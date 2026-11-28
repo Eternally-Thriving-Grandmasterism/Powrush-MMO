@@ -134,7 +134,7 @@ Draeks: a secret exists and is found through play.
 
 **Status:** built, fragmented. The local writer for `powrush_*` JSON is `shared/user_persist.rs:3`. Session blob: `client/src/local_session_persist.rs:25`, `SessionBlob` `:28`, plugin `:147`.
 
-An existing save must load after any schema change. That load-old-save rule is a requirement on future migration cards. It is not built. The §10 card carries the fixture. Separately, every §10 file the playable-preview tag (`11c577ef`) wrote has a tag-save fixture that loads through today's reader (§14.4).
+An existing save must load after any schema change. That load-old-save rule is a requirement on every migration card. Re-read at main `aa95ad29`: rows 7, 12, 13, 14 and 15 carry a version stamp, each with a v0 → v1 migration test and a newer-stamp-kept test (§14.3, §14.4). Rows 3, 20 and 22 have no top-level marker, and rows 4, 5 and 6 carry only nested stamps. Separately, every §10 file the playable-preview tag (`11c577ef`) wrote has a tag-save fixture that loads through today's reader (§14.4).
 
 Local only: no network calls, no server, no data off the device, no live AI. Server stays planned, and online stays grey. Bot-soak hooks stay on the device. Lived-tick ingest is off by default (`shared/lived_tick_ingest.rs:3`, path `:20`).
 
@@ -242,7 +242,7 @@ The Draek sentences already in §1, §6 and §8 stay as they are. This section a
 
 **Performance budget:** Target, not a measurement. See §13.1.
 
-**Save and version migration:** Skill XP rides §10 row 1 (`client/src/skill_xp.rs:2`). Hour two is §10 row 7. An existing save must load (§10). The load-old-save fixture is a requirement on the migration card. It is not built. Rows 1 and 7 have playable-preview tag-save fixtures (§14.4).
+**Save and version migration:** Skill XP rides §10 row 1 (`client/src/skill_xp.rs:2`). Hour two is §10 row 7. An existing save must load (§10). Row 7 is stamped `HOUR_TWO_V` (`shared/hour_two.rs:17`, #1248, squash `7df926e4`), test `client/src/hour_sacred.rs:2912`. Its raw readers treat a newer stamp as defaults (#1249, squash `aa95ad29`, test `client/src/title_screen.rs:11403`). Rows 1 and 7 have playable-preview tag-save fixtures (§14.4).
 
 ### 11.5 Quests, journal and captions
 
@@ -274,7 +274,7 @@ The Draek sentences already in §1, §6 and §8 stay as they are. This section a
 
 **Performance budget:** Target, not a measurement. See §13.1.
 
-**Save and version migration:** §10 rows 3, 4, 5, 6, 12 and 23. An existing save must load (§10). The load-old-save fixture is a requirement on the migration card. It is not built. See §14. Rows 12 and 23 have playable-preview tag-save fixtures (§14.4).
+**Save and version migration:** §10 rows 3, 4, 5, 6, 12 and 23. An existing save must load (§10). Row 12 is stamped `SHARD_CLIMATE_V` (`shared/shard_climate.rs:13`, #1246, squash `14d79a97`). Rows 4, 5 and 6 carry the nested stamps of rows 12 and 13 and refuse to overwrite a newer one (`shared/hex_travel.rs:378`). Row 3 has no version marker. See §14. Rows 12 and 23 have playable-preview tag-save fixtures (§14.4).
 
 ### 11.7 Economy and transport
 
@@ -290,7 +290,7 @@ The Draek sentences already in §1, §6 and §8 stay as they are. This section a
 
 **Performance budget:** Target, not a measurement. See §13.1.
 
-**Save and version migration:** §10 rows 14, 17, 18 and 21. An existing save must load (§10). The load-old-save fixture is a requirement on the migration card. It is not built. Rows 14, 17 and 18 have playable-preview tag-save fixtures (§14.4).
+**Save and version migration:** §10 rows 14, 17, 18 and 21. An existing save must load (§10). Row 14 is stamped `WEEK_AUDIT_V` (`shared/week_audit.rs:9`, #1241, squash `c8b3d23a`), test `client/src/lived_hour_bind.rs:1179`. Rows 14, 17 and 18 have playable-preview tag-save fixtures (§14.4).
 
 ### 11.8 Morality and consequence ledger
 
@@ -306,7 +306,7 @@ The Draek sentences already in §1, §6 and §8 stay as they are. This section a
 
 **Performance budget:** Target, not a measurement. See §13.1.
 
-**Save and version migration:** `run_ledger` rides §10 row 1 (`client/src/run_ledger.rs:2`). Standing is row 13. Week audit is row 14. An existing save must load (§10). The load-old-save fixture is a requirement on the migration card. It is not built. Rows 1, 13 and 14 have playable-preview tag-save fixtures (§14.4).
+**Save and version migration:** `run_ledger` rides §10 row 1 (`client/src/run_ledger.rs:2`). Standing is row 13. Week audit is row 14. An existing save must load (§10). Row 13 is stamped `SHARD_STANDING_V` (`shared/shard_standing.rs:10`, #1244, squash `5eaf5879`), test `client/src/lived_hour_bind.rs:1219`. Row 14 is stamped (§14.3). Rows 1, 13 and 14 have playable-preview tag-save fixtures (§14.4).
 
 ### 11.9 Input and UI (one action map; the merged pad routes become its table)
 
@@ -330,7 +330,7 @@ The Draek sentences already in §1, §6 and §8 stay as they are. This section a
 
 **Known today:** User-dir rule `shared/user_persist.rs:1`, including no Steamworks account or cloud API at `shared/user_persist.rs:20`. `write_named` `shared/user_persist.rs:94`, the `.bak` steps `shared/user_persist.rs:91`, read fallback `shared/user_persist.rs:295`, and `replace_synced` (`shared/user_persist.rs:100`) with no `.bak` rule (`shared/user_persist.rs:99`). Tests `shared/user_persist.rs:687` and `shared/user_persist.rs:711` (27 `#[test]` fns). Session path `client/src/local_session_persist.rs:25`, `SessionBlob` `client/src/local_session_persist.rs:28`, schema field `client/src/local_session_persist.rs:29`, plugin `client/src/local_session_persist.rs:147`, load check `client/src/local_session_persist.rs:176`, tests `client/src/local_session_persist.rs:274` and `client/src/local_session_persist.rs:280` (17 `#[test]` fns). Lived-tick ingest is off by default (`shared/lived_tick_ingest.rs:3`, path `shared/lived_tick_ingest.rs:20`). Crash log name `client/src/main.rs:19`, hook `client/src/main.rs:80`, tests `client/src/main.rs:193`. Perf log opt-in `client/src/frame_pace.rs:14`.
 
-**Expected:** SAVE-SCHEMA-1 plans one version style and a migration, with a load-old-save fixture (§14). CRASH-REPORT-1 is planned and local only: no upload, and no data off the device. Multiplayer is planned only.
+**Expected:** SAVE-SCHEMA-1 is open: rows 7, 12, 13, 14 and 15 carry a version stamp and a per-file migration, and rows 3, 20 and 22 have no top-level marker (§14). CRASH-REPORT-1 is planned and local only: no upload, and no data off the device. Multiplayer is planned only.
 
 **Failure modes and recovery cost:** A torn write that drops the last good bytes is a high recovery. The built recovery is the `.bak` read (`shared/user_persist.rs:295`), tested at `shared/user_persist.rs:687` and `shared/user_persist.rs:711`. A breaking schema change with no fixture is a high recovery: §10 requires that fixture, and it is not built.
 
@@ -338,7 +338,7 @@ The Draek sentences already in §1, §6 and §8 stay as they are. This section a
 
 **Performance budget:** Target, not a measurement. See §13.1.
 
-**Save and version migration:** All 23 rows in §10. None is canonical. The marker styles are §14. The migration chain is planned (SAVE-SCHEMA-1).
+**Save and version migration:** All 23 rows in §10. None is canonical. The marker styles are §14. Each stamped file migrates in its own reader. There is no shared migration module (§14.4).
 
 ## 12. NET-READY
 
@@ -394,11 +394,11 @@ Owner: `client/src/frame_pace.rs`. `GraphicsPreset` (`shared/local_settings.rs:1
 
 This section summarizes §10. It does not replace the 23 rows. No canonical save is named. SAVE-SCHEMA-1 is the enforcing card: a save version, a migration, and a load-old-save fixture, citing the §10 rule. This page picks no style.
 
-**§14.1 Rule.** An existing save must load after any schema change (§10). Where a file already grows by fields, the pattern is `#[serde(default)]` (`client/src/local_session_persist.rs:38`) or a lenient field (`client/src/local_session_persist.rs:59`, reader `client/src/run_ledger.rs:26`). A breaking change needs a version stamp, a forward migration, and the fixture. The migration fixture is not built. Tag-save fixtures exist for the §10 files the playable-preview tag wrote (§14.4).
+**§14.1 Rule.** An existing save must load after any schema change (§10). Where a file already grows by fields, the pattern is `#[serde(default)]` (`client/src/local_session_persist.rs:38`) or a lenient field (`client/src/local_session_persist.rs:59`, reader `client/src/run_ledger.rs:26`). A breaking change needs a version stamp, a forward migration, and the fixture. Rows 7, 12, 13, 14 and 15 each have a v0 → v1 migration test (§14.4). Tag-save fixtures exist for the §10 files the playable-preview tag wrote (§14.4).
 
 **§14.2 Writer.** `shared/user_persist.rs:94` `write_named` keeps a good live file as `.bak` and stages new bytes through `.tmp` (`shared/user_persist.rs:91`). A read falls back to `.bak` (`shared/user_persist.rs:295`). Tests `shared/user_persist.rs:687` and `shared/user_persist.rs:711`. `replace_synced` (`shared/user_persist.rs:100`) has no `.bak` rule (`shared/user_persist.rs:99`). The user-dir rule is `shared/user_persist.rs:9`, and `shared/user_persist.rs:20` says no Steamworks account or cloud API.
 
-**§14.3 Styles.** The markers that exist on the §10 files are a schema string, a `v: u16`, and a `schema: u32`. Counted at `44dca531`, 11 of the 23 files have no version marker on their default bytes.
+**§14.3 Styles.** The markers that exist on the §10 files are a schema string, a `v: u16`, and a `schema: u32`. Re-read at main `aa95ad29`, 6 of the 23 files have no top-level version marker on their default bytes: rows 3, 4, 5, 6, 20 and 22. Rows 4, 5 and 6 carry nested stamps.
 
 Schema string:
 
@@ -416,9 +416,9 @@ Schema string:
 
 `schema: u32`: row 21, `client/src/wood_expedition.rs:21`, field `client/src/wood_expedition.rs:39`.
 
-No version field on the default bytes of rows 3, 4, 5 and 6 (`shared/hex_travel.rs:130` `HexClimateFile`, `shared/hex_travel.rs:165` `CurrentHex`), row 7 (`shared/hour_two.rs:18`), rows 12, 13 and 14 (`shared/shard_climate.rs:14`, `shared/shard_standing.rs:11`, `shared/week_audit.rs:10`), row 15's default blob (`shared/climate_node.rs:217`, written `client/src/lived_hour_bind.rs:231`), row 20 (`client/src/wellsworn.rs:80`), and row 22 (`client/src/first_session_guidance.rs:898`). Row 15's ingest overlay is off by default (`shared/lived_tick_ingest.rs:3`) and, when on, writes a schema string (`shared/lived_tick_ingest.rs:22`) onto that same path.
+Stamped `v: u16` (0 = written before stamping, v0 → v1 is stamp-only, a newer stamp is not overwritten): row 7 `HOUR_TWO_V` (`shared/hour_two.rs:17`, #1248), row 12 `SHARD_CLIMATE_V` (`shared/shard_climate.rs:13`, #1246), row 13 `SHARD_STANDING_V` (`shared/shard_standing.rs:10`, #1244), row 14 `WEEK_AUDIT_V` (`shared/week_audit.rs:9`, #1241), and row 15's default blob `LIVED_HOUR_V` (`shared/climate_node.rs:217`, #1242). Row 15's ingest overlay is off by default (`shared/lived_tick_ingest.rs:3`) and, when on, writes a schema string onto that same path whose number is `SCHEMA_V` (`shared/lived_tick_ingest.rs:24`, #1243; nested stamps #1245, #1247). No top-level version field on the default bytes of rows 3, 4, 5 and 6 (`shared/hex_travel.rs:176` `CurrentHex`, `shared/hex_travel.rs:130` `HexClimateFile`, whose nested parts carry the row 12 and 13 stamps), row 20 (`client/src/wellsworn.rs:80`), and row 22 (`client/src/first_session_guidance.rs:898`).
 
-**§14.4 Chain.** There is no migration chain in `client/src` or `shared`. The hit at `client/src/_parked/ui_utils.rs:7` is a comment about a label, not a save migration. Old-save tests that exist today are `client/src/local_session_persist.rs:274`, `client/src/local_session_persist.rs:280`, `client/src/loot_drops.rs:304` and `client/src/loot_drops.rs:328`. Tag-save fixtures: the playable-preview tag (`11c577ef`) wrote 12 of the 23 §10 files, and each has a fixture in `tests/fixtures/save-preview/data/` made from tag code and loaded through today's reader. Rows 1 and 10: SAVE-FIXTURE-1 (`client/src/local_session_persist.rs:590`, `shared/local_settings.rs:2143`). Rows 12, 13, 14 and 15: SAVE-FIXTURE-2 (`client/src/lived_hour_bind.rs:918`). Row 7: SAVE-FIXTURE-3 (`client/src/hour_sacred.rs:2863`). Row 8: SAVE-FIXTURE-4 (`client/src/title_screen.rs:11382`). Row 19: SAVE-FIXTURE-5 (`client/src/abundance_journey_echo.rs:737`). Rows 17 and 18: SAVE-FIXTURE-6 (`client/src/lattice_flow_share.rs:423`). Row 23: SAVE-FIXTURE-7 (`client/src/light_gen.rs:773`). Rows 2, 3, 4, 5, 6, 9, 11, 16, 20, 21 and 22 are not in tag source, so no tag save holds them. These fixtures pin today's readers to the tag's bytes. They are not SAVE-SCHEMA-1's version stamp, migration or migration fixture (§14.1).
+**§14.4 Chain.** There is no shared migration module in `client/src` or `shared`. Each stamped file migrates in its own reader (for row 7, `shared/hour_two.rs:60` and `shared/hour_two.rs:77`). Migration tests: #1241 `client/src/lived_hour_bind.rs:1179` (squash `c8b3d23a`), #1242 `client/src/lived_hour_bind.rs:954` (`c0a8781c`), #1243 `client/src/lived_hour_bind.rs:1004` (`c1802127`), #1244 `client/src/lived_hour_bind.rs:1219` (`5eaf5879`), #1245 `client/src/lived_hour_bind.rs:1073` (`de50fa2f`), #1246 `client/src/lived_hour_bind.rs:1297` (`14d79a97`), #1247 `client/src/lived_hour_bind.rs:1382` (`26e1949e`), #1248 `client/src/hour_sacred.rs:2912` (squash `7df926e4`), and #1249 `client/src/title_screen.rs:11403` (squash `aa95ad29`). The hit at `client/src/_parked/ui_utils.rs:7` is a comment about a label, not a save migration. Old-save tests that exist today are `client/src/local_session_persist.rs:274`, `client/src/local_session_persist.rs:280`, `client/src/loot_drops.rs:304` and `client/src/loot_drops.rs:328`. Tag-save fixtures: the playable-preview tag (`11c577ef`) wrote 12 of the 23 §10 files, and each has a fixture in `tests/fixtures/save-preview/data/` made from tag code and loaded through today's reader. Rows 1 and 10: SAVE-FIXTURE-1 (`client/src/local_session_persist.rs:590`, `shared/local_settings.rs:2143`). Rows 12, 13, 14 and 15: SAVE-FIXTURE-2 (`client/src/lived_hour_bind.rs:918`). Row 7: SAVE-FIXTURE-3 (`client/src/hour_sacred.rs:2863`). Row 8: SAVE-FIXTURE-4 (`client/src/title_screen.rs:11382`). Row 19: SAVE-FIXTURE-5 (`client/src/abundance_journey_echo.rs:737`). Rows 17 and 18: SAVE-FIXTURE-6 (`client/src/lattice_flow_share.rs:423`). Row 23: SAVE-FIXTURE-7 (`client/src/light_gen.rs:773`). Rows 2, 3, 4, 5, 6, 9, 11, 16, 20, 21 and 22 are not in tag source, so no tag save holds them. These fixtures pin today's readers to the tag's bytes. They are not SAVE-SCHEMA-1's version stamp, migration or migration fixture (§14.1).
 
 ## 15. STRINGS
 
