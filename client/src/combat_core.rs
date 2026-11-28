@@ -1478,6 +1478,43 @@ mod tests {
         assert!(x.abs() + REACH < PLAY_HALF && z.abs() + REACH < PLAY_HALF);
     }
 
+    // VIS-GUARD-1a: the Predator is the one walking body with no feet pin (GROUND-SNAP-1 pinned the grazer, droid, deer and travelers).
+    #[test]
+    fn vis_guard_1_predator_base_sits_on_the_yard_at_spawn() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.run_system_once(spawn_predator).unwrap();
+        let (y, h) = { let mut q = world.query_filtered::<(&Transform, &Mesh3d), With<Predator>>(); let (t, m) = q.single(&world).unwrap(); (t.translation.y, m.0.clone()) };
+        let min = world.resource::<Assets<Mesh>>().get(&h).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+        assert!((y + min).abs() <= 0.01, "predator base {} off the yard", y + min);
+    }
+
+    // VIS-GUARD-1a: the re-seat and the lunge write x/z only, so the drawn ground under every spot the Predator can stand on must be the flat plate.
+    #[test]
+    fn vis_guard_1_predator_ground_is_flat_under_every_home_lean_preset_and_realm() {
+        use crate::terrain::{ground_offset, play_footprint, terrain_plan};
+        use shared::{hex_travel::LOCAL_HEXES, local_settings::GraphicsPreset};
+        for place in LOCAL_HEXES { assert_eq!(home_shift(place).y, 0.0, "{place:?} re-seat moves y"); }
+        for place in LOCAL_HEXES.into_iter().filter(|p| fight_present(*p)) {
+            let [hx, hz] = fight_home(place);
+            for k in 0..16 {
+                let a = std::f32::consts::TAU * k as f32 / 16.0;
+                for lean in [0.0, LUNGE_LEAN] {
+                    let (x, z) = (hx + lean * a.cos(), hz + lean * a.sin());
+                    assert!(play_footprint(x, z), "{place:?} ({x},{z}) off the plate");
+                    for preset in GraphicsPreset::ALL {
+                        for realm in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
+                            let off = ground_offset(x, z, terrain_plan(preset), realm);
+                            assert!(off.abs() <= 1e-4, "{place:?} {preset:?} {realm:?} ({x},{z}) ground offset {off}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn defeat_reseats_with_inventory_unchanged() {
         let inv = HumanInventory::default();
