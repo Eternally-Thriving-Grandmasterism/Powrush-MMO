@@ -382,6 +382,10 @@ pub fn f5_title_is_race_lobby() -> bool {
 
 /// CARD S2 — read People+Place seal from existing hour-two JSON extra keys.
 pub fn gate_seal_from_hour_two_json(raw: &str) -> Option<(HousePeople, PeopleLanding)> {
+    // HOUR-TWO-2 — a newer stamp shows no seal, as `HourTwoPack::from_json` loads defaults.
+    if HourTwoPack::stamp_is_newer(raw) {
+        return None;
+    }
     let value = serde_json::from_str::<serde_json::Value>(raw).ok()?;
     let people = value
         .get(SEALED_PEOPLE_KEY)?
@@ -551,6 +555,9 @@ pub const SEALED_STANCE_KEY: &str = "sealed_stance";
 
 /// CARD F1 — raw extra-key read. Garden light still has no live stance.
 pub fn stance_key_from_hour_two_json(raw: &str) -> Option<SoulStance> {
+    if HourTwoPack::stamp_is_newer(raw) {
+        return None;
+    }
     let value = serde_json::from_str::<serde_json::Value>(raw).ok()?;
     value
         .get(SEALED_STANCE_KEY)?

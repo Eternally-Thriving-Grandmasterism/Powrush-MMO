@@ -609,6 +609,8 @@ impl Default for HouseLabel {
         let hour_two_json = shared::user_persist::named_exists(HOUR_TWO_PATH)
             .then(|| shared::user_persist::read_named(HOUR_TWO_PATH).ok())
             .flatten()
+            // HOUR-TWO-2 — a newer stamp holds neither flag, as `HourTwoPack::from_json` loads defaults.
+            .filter(|r| !shared::hour_two::HourTwoPack::stamp_is_newer(r))
             .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok());
         let hour_two_held = hour_two_json
             .as_ref()
@@ -11393,5 +11395,81 @@ mod tests {
         assert_eq!(h.seed, 0);
         assert!(label.persist_present && label.seals_offered);
         assert!(!label.hour_two_held && !label.book_held);
+    }
+
+    /// CARD HOUR-TWO-2 — the raw title and seal readers treat a newer hour-two stamp as `HourTwoPack::from_json` does.
+    /// v0 and v1 show the seal, stance and held flags. A newer stamp shows none of them. Every raw key is checked first.
+    #[test]
+    fn hour_two_2_raw_readers_treat_a_newer_stamp_as_defaults() {
+        use crate::hour_sacred::{
+            ah_window_may_open_from_hour_two_json, garden_light_stance_from_hour_two_json,
+            gate_seal_from_hour_two_json, merge_gate_seal_into_hour_two_json,
+            merge_stance_into_hour_two_json, preserve_gate_seal_in_hour_two_json,
+            preserve_stance_in_hour_two_json, sealed_dress_from_hour_two_json,
+            sealed_soul_stance_from_hour_two_json, set_sealed_soul_stance,
+            soul_may_trade_from_hour_two_json, stance_key_from_hour_two_json,
+        };
+        use shared::hex_travel::PlaceId;
+        use shared::persona::SoulStance;
+        let fixture = include_str!("../../tests/fixtures/save-preview/data/powrush_hour_two.json");
+        let sealed = merge_stance_into_hour_two_json(
+            &merge_gate_seal_into_hour_two_json(fixture, HousePeople::Cydruid, PeopleLanding::Heartwood),
+            SoulStance::OpenTrade,
+        );
+        let stamped = |v: Option<u64>| {
+            let mut j: serde_json::Value = serde_json::from_str(&sealed).unwrap();
+            if let Some(v) = v {
+                j["v"] = v.into();
+            }
+            serde_json::to_string_pretty(&j).unwrap()
+        };
+        let keys = [
+            "charter_id", "hex", "kind", "warrant", "factory", "witness", "board", "fabricator", "embassy",
+            "complete", "hour_three_complete", "sealed_people", "sealed_landing", "sealed_stance",
+        ];
+        let soul = GardenRosterSoul::Sealed { people: HousePeople::Cydruid, landing: PeopleLanding::Heartwood };
+        let scratch = NameRiteUserDir::new("hour-two-2");
+        for (tag, v, shown) in [("v0", None, true), ("v1", Some(1), true), ("v2", Some(2), false), ("v 2^32", Some(1 << 32), false)] {
+            let raw = stamped(v);
+            let j: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            for key in keys {
+                assert!(j.get(key).is_some(), "{tag} raw carries {key}");
+            }
+            assert_eq!(j.get("v").and_then(|x| x.as_u64()), v, "{tag} raw stamp");
+            assert_eq!((j["complete"].as_bool(), j["hour_three_complete"].as_bool()), (Some(true), Some(true)), "{tag} raw flags");
+            assert_eq!(shared::hour_two::HourTwoPack::stamp_is_newer(&raw), !shown, "{tag} stamp");
+            let pack = shared::hour_two::HourTwoPack::from_json(&raw);
+            assert_eq!((pack.complete, pack.hour_three_complete), (shown, shown), "{tag} typed read");
+            // Seal readers.
+            let pair = Some((HousePeople::Cydruid, PeopleLanding::Heartwood));
+            let line = s3_continue_roster_line(soul);
+            assert_eq!(gate_seal_from_hour_two_json(&raw), pair.filter(|_| shown), "{tag} seal");
+            assert_eq!(stance_key_from_hour_two_json(&raw), Some(SoulStance::OpenTrade).filter(|_| shown), "{tag} stance key");
+            assert_eq!(sealed_soul_stance_from_hour_two_json(&raw), Some(SoulStance::OpenTrade).filter(|_| shown), "{tag} sealed stance");
+            assert_eq!(garden_light_stance_from_hour_two_json(&raw), Some(SoulStance::OpenTrade).filter(|_| shown), "{tag} live stance");
+            assert_eq!(sealed_dress_from_hour_two_json(&raw), Some(HousePeople::Cydruid).filter(|_| shown), "{tag} dress");
+            assert_eq!((soul_may_trade_from_hour_two_json(&raw), ah_window_may_open_from_hour_two_json(&raw)), (shown, shown), "{tag} trade and AH window");
+            assert_eq!(set_sealed_soul_stance(&raw, SoulStance::Closed).is_some(), shown, "{tag} stance set");
+            let kept = preserve_stance_in_hour_two_json(&raw, &preserve_gate_seal_in_hour_two_json(&raw, "{}"));
+            assert_eq!(gate_seal_from_hour_two_json(&kept), pair.filter(|_| shown), "{tag} seal kept onto next");
+            assert_eq!(stance_key_from_hour_two_json(&kept), Some(SoulStance::OpenTrade).filter(|_| shown), "{tag} stance kept onto next");
+            // Title readers, from the raw string and from the disk.
+            std::fs::write(scratch.dir.join("powrush_hour_two.json"), &raw).unwrap();
+            let disk = read_hour_two_json();
+            assert_eq!(disk.as_deref(), Some(raw.as_str()), "{tag} disk");
+            let want: Vec<GardenRosterSoul> = if shown { vec![soul] } else { Vec::new() };
+            assert_eq!(continue_sealed_souls_from_hour_two_json(&raw), want, "{tag} roster");
+            assert_eq!(f6_continue_bodies(disk.as_deref()), want, "{tag} bodies");
+            assert_eq!(s3_continue_roster_cue(disk.as_deref()), Some(line).filter(|_| shown), "{tag} cue");
+            let mut travel = HexTravelState { current: PlaceId::Sanctuary };
+            let (mut bind, hour) = (l5_demo_bind(), HourSacred::default());
+            assert_eq!(s3_continue_boot(disk.as_deref(), &mut travel, &mut bind, &hour, None), want, "{tag} continue roster");
+            let mut bare = HexTravelState { current: PlaceId::Sanctuary };
+            s3_continue_boot(None, &mut bare, &mut l5_demo_bind(), &hour, None);
+            let place = if shown { PlaceId::Heartwood } else { bare.current };
+            assert_eq!(travel.current, place, "{tag} continue place (a newer file boots as no file)");
+            let label = HouseLabel::default();
+            assert_eq!((label.hour_two_held, label.book_held), (shown, shown), "{tag} title flags");
+        }
     }
 }
