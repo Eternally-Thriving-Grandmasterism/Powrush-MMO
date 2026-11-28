@@ -2727,4 +2727,59 @@ mod tests {
         app.insert_resource(PpTape(Vec::new())).add_systems(Last, pp_rec); app.update(); app.update(); app.world_mut().resource_mut::<PpTape>().0.clear();
         app.update(); app.update(); app.update(); assert!(app.world().resource::<PpTape>().0.iter().all(|c| !*c), "F8");
     }
+    /// CARD SAVE-VERSION-9 — the pre-stamp pointer (no `"v"`) loads through the real named readers and boots
+    /// Continue to its place; the next travel save stamps v1 and the old bytes stay as `.bak`.
+    #[test]
+    fn save_version_9_current_hex_named_v0_reads_and_save_stamps_v1() {
+        let dir = std::env::temp_dir().join(format!("powrush-sv9-a-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _hold = UserDirEnvHold::set(&dir);
+        let (live, bak) = (dir.join(CURRENT_HEX_FILE), dir.join(format!("{CURRENT_HEX_FILE}.bak")));
+        let v0 = "{\n  \"hex_id\": \"heartwood\"\n}";
+        let raw: serde_json::Value = serde_json::from_str(v0).unwrap();
+        raw.get("hex_id").expect("hex_id");
+        assert!(raw.get("v").is_none(), "pre-stamp file is v0");
+        std::fs::write(&live, v0).unwrap();
+        assert_eq!(read_current_named(), Some(PlaceId::Heartwood));
+        assert_eq!(HexTravelState::default().current, PlaceId::Heartwood);
+        assert_eq!(boot_place(BootKind::Continue, true, read_current_named()), PlaceId::Heartwood);
+        shared::hex_travel::write_current_named(PlaceId::Depths).unwrap();
+        let stamped = |p: &std::path::Path| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p).unwrap()).unwrap();
+        assert_eq!((stamped(&live)["v"].as_u64(), stamped(&live)["hex_id"].as_str().map(str::to_owned)), (Some(1), Some("depths".into())), "save stamps v1");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), v0, ".bak keeps the v0 bytes");
+        shared::hex_travel::write_current_named(PlaceId::Heartwood).unwrap();
+        assert_eq!((read_current_named(), stamped(&live)["v"].as_u64()), (Some(PlaceId::Heartwood), Some(1)), "a v1 file is not newer: it is written over");
+        std::fs::remove_file(&live).unwrap();
+        assert_eq!(read_current_named(), Some(PlaceId::Depths), ".bak fallback reads");
+    }
+
+    /// CARD SAVE-VERSION-9 — a pointer stamped newer than this build reads as no pointer (Sanctuary on boot),
+    /// and neither `write_current_named` nor a real travel writes over its live file or `.bak`.
+    #[test]
+    fn save_version_9_current_hex_named_newer_stamp_is_defaults_and_kept() {
+        let dir = std::env::temp_dir().join(format!("powrush-sv9-b-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _hold = UserDirEnvHold::set(&dir);
+        let (live, bak) = (dir.join(CURRENT_HEX_FILE), dir.join(format!("{CURRENT_HEX_FILE}.bak")));
+        let v0 = "{\n  \"hex_id\": \"heartwood\"\n}";
+        let mut newer: serde_json::Value = serde_json::from_str(v0).unwrap();
+        newer["v"] = 2.into();
+        newer["future_key"] = "kept".into();
+        let newer = serde_json::to_string_pretty(&newer).unwrap();
+        for key in ["hex_id", "v", "future_key"] {
+            serde_json::from_str::<serde_json::Value>(&newer).unwrap().get(key).expect(key);
+        }
+        std::fs::write(&live, &newer).unwrap();
+        std::fs::write(&bak, v0).unwrap();
+        assert_eq!(read_current_named(), None, "newer pointer is refused");
+        assert_eq!(HexTravelState::default().current, PlaceId::Sanctuary);
+        assert_eq!(boot_place(BootKind::Continue, true, read_current_named()), PlaceId::Sanctuary);
+        assert!(shared::hex_travel::write_current_named(PlaceId::Depths).is_err(), "newer pointer is not written over");
+        let landed = apply_travel_named(true, true, PlaceId::Sanctuary, PlaceId::Depths, &Default::default(), &Default::default());
+        assert!(landed.is_ok(), "travel itself still lands");
+        assert_eq!(std::fs::read_to_string(&live).unwrap(), newer, "live kept");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), v0, ".bak kept");
+    }
 }
