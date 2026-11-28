@@ -20,6 +20,8 @@ pub const OATH: [&str; 6] = [
 pub const PLAQUE_TEXT: &str = "Stavehold gate. Nine staves stand where Sanctuary meets the Contested ground; the ninth is uncarved.";
 pub const QUEST_TEXT: &str = "Draw From the Well: draw at the Verdant well, carry the flask to the gate, pour it on the ninth stave.";
 pub const SAVE_NAME: &str = "powrush_wellsworn.json";
+/// SAVE-VERSION-10. Stamp this build writes as `"v"`. A bare rank (`null` or a rank string) is v0 (written before stamping).
+pub const WELLSWORN_V: u16 = 1;
 /// Sanctuary ground (x, z), south of the three wells.
 pub const PLAQUE_SPOT: [f32; 2] = [-5.0, -10.0];
 pub const BOOK_SPOT: [f32; 2] = [5.0, -10.0];
@@ -76,10 +78,26 @@ pub fn spot_at(place: PlaceId, x: f32, z: f32) -> Option<Spot> {
     let spots = [(PLAQUE_SPOT, Spot::Plaque), (BOOK_SPOT, Spot::Book), (STAVEHOLD_GATE_SPOT, Spot::Gate)];
     spots.into_iter().find(|(s, _)| place == PlaceId::Sanctuary && dist_xz(x, z, s[0], s[1]) <= SPOT_REACH).map(|(_, spot)| spot)
 }
-pub fn decode_rank(raw: Option<&str>) -> Option<WellswornRank> { raw.and_then(|s| serde_json::from_str(s).ok()).flatten() }
-pub fn encode_rank(rank: Option<WellswornRank>) -> String { serde_json::to_string(&rank).unwrap_or_default() }
+/// SAVE-VERSION-10. On disk: `{"v":1,"rank":..}`. The bare v0 forms (`null`, `"Drawn"`, `"Sworn"`, ..) still load. A newer stamp reads as no rank.
+pub fn decode_rank(raw: Option<&str>) -> Option<WellswornRank> {
+    let raw = raw?;
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Object(_)) if stamp_is_newer(raw) => None,
+        Ok(serde_json::Value::Object(o)) => o.get("rank").and_then(|r| serde_json::from_value::<Option<WellswornRank>>(r.clone()).ok()).flatten(),
+        _ => serde_json::from_str::<Option<WellswornRank>>(raw).ok().flatten(),
+    }
+}
+pub fn encode_rank(rank: Option<WellswornRank>) -> String { serde_json::json!({ "v": WELLSWORN_V, "rank": rank }).to_string() }
+/// SAVE-VERSION-10. True when `raw` carries a stamp newer than this build. Do not write over it.
+pub fn stamp_is_newer(raw: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|j| j.get("v")?.as_u64()).is_some_and(|v| v > u64::from(WELLSWORN_V))
+}
 pub fn load_rank() -> Option<WellswornRank> { decode_rank(shared::user_persist::read_named(SAVE_NAME).ok().as_deref()) }
-pub fn save_rank(rank: Option<WellswornRank>) { let _ = shared::user_persist::write_named(SAVE_NAME, encode_rank(rank)); }
+pub fn save_rank(rank: Option<WellswornRank>) {
+    // SAVE-VERSION-10 — a rank file stamped newer than this build is not written over (live or `.bak`).
+    if shared::user_persist::read_named(SAVE_NAME).is_ok_and(|raw| stamp_is_newer(&raw)) { return; }
+    let _ = shared::user_persist::write_named(SAVE_NAME, encode_rank(rank));
+}
 fn use_key(cfg: Option<&LocalSettingsState>) -> PeaceKey { cfg.map(|s| s.inner.key_use).unwrap_or_else(|| LocalSettings::default().key_use) }
 #[derive(Component)]
 struct WellswornSlab;
@@ -269,5 +287,57 @@ mod tests {
             back.push(s.rank);
         }
         assert_eq!(back, vec![Some(WellswornRank::Stave), Some(WellswornRank::Wellkeeper)]);
+    }
+    /// CARD SAVE-VERSION-10 — a bare rank file (`null` or a rank string) is v0 and loads through the real reader;
+    /// the next save stamps v1 and keeps the old bytes as `.bak`; a v1 file is written over.
+    #[test]
+    fn save_version_10_wellsworn_bare_rank_loads_and_save_stamps_v1() {
+        let dir = std::env::temp_dir().join(format!("powrush-sv10-a-{}", std::process::id()));
+        let _guard = crate::test_env::lock();
+        let _user_dir = UserDirOverride::set(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (live, bak) = (dir.join(SAVE_NAME), dir.join(format!("{SAVE_NAME}.bak")));
+        for (old, want) in [("null", None), ("\"Drawn\"", Some(WellswornRank::Drawn)), ("\"Sworn\"", Some(WellswornRank::Sworn)), ("\"Stave\"", Some(WellswornRank::Stave)), ("\"Wellkeeper\"", Some(WellswornRank::Wellkeeper))] {
+            let raw: serde_json::Value = serde_json::from_str(old).unwrap();
+            assert!(raw.is_string() || raw.is_null(), "bare value, no object: {old}");
+            std::fs::write(&live, old).unwrap();
+            assert_eq!(load_rank(), want, "{old}");
+        }
+        std::fs::write(&live, "\"Sworn\"").unwrap();
+        let _ = std::fs::remove_file(&bak);
+        save_rank(Some(WellswornRank::Stave));
+        let out: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&live).unwrap()).unwrap();
+        assert_eq!((out.get("v").and_then(|v| v.as_u64()), out.get("rank").and_then(|r| r.as_str())), (Some(1), Some("Stave")), "save stamps v1");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "\"Sworn\"", ".bak keeps the bare bytes");
+        assert_eq!(load_rank(), Some(WellswornRank::Stave));
+        save_rank(Some(WellswornRank::Wellkeeper));
+        assert_eq!(load_rank(), Some(WellswornRank::Wellkeeper), "a v1 file is not newer: it is written over");
+        std::fs::remove_file(&live).unwrap();
+        assert_eq!(load_rank(), Some(WellswornRank::Stave), ".bak fallback reads");
+    }
+    /// CARD SAVE-VERSION-10 — a rank file stamped newer than this build reads as no rank, and a draw plus save
+    /// leaves its live file and `.bak` byte-identical.
+    #[test]
+    fn save_version_10_wellsworn_newer_stamp_is_defaults_and_kept() {
+        let dir = std::env::temp_dir().join(format!("powrush-sv10-b-{}", std::process::id()));
+        let _guard = crate::test_env::lock();
+        let _user_dir = UserDirOverride::set(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (live, bak) = (dir.join(SAVE_NAME), dir.join(format!("{SAVE_NAME}.bak")));
+        let mut newer: serde_json::Value = serde_json::from_str("{\"rank\":\"Sworn\"}").unwrap();
+        newer["v"] = 2.into();
+        newer["future_key"] = "kept".into();
+        let newer = serde_json::to_string_pretty(&newer).unwrap();
+        for key in ["rank", "v", "future_key"] { serde_json::from_str::<serde_json::Value>(&newer).unwrap().get(key).expect(key); }
+        std::fs::write(&live, &newer).unwrap();
+        std::fs::write(&bak, "\"Drawn\"").unwrap();
+        assert_eq!(load_rank(), None, "newer rank file reads as no rank");
+        assert_eq!(decode_rank(Some("{\"v\":1,\"rank\":\"Oathbreaker\"}")), None, "unknown rank in a v1 file reads as none");
+        let mut s = WellswornState { rank: load_rank(), ..Default::default() };
+        s.observe((1, 1), true);
+        assert_eq!(s.rank, Some(WellswornRank::Drawn), "the draw still works in memory");
+        save_rank(s.rank);
+        assert_eq!(std::fs::read_to_string(&live).unwrap(), newer, "live kept");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "\"Drawn\"", ".bak kept");
     }
 }
