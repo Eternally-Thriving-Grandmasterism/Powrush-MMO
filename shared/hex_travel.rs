@@ -38,6 +38,8 @@ pub const ISOLATION_GAMMA: f32 = 0.0;
 pub const HEX_FILE_PREFIX: &str = "powrush_hex_";
 pub const HEX_FILE_SUFFIX: &str = ".json";
 pub const CURRENT_HEX_FILE: &str = "powrush_hex_current.json";
+/// SAVE-VERSION-9. Stamp this build writes as `"v"`. No `"v"` on disk is v0 (written before stamping).
+pub const CURRENT_HEX_V: u16 = 1;
 
 /// Confirm copy on the Places plate (after a dest is chosen).
 pub const LEAVE_CONFIRM: &str = "Leave this hex?";
@@ -174,12 +176,16 @@ impl HexClimateFile {
 /// Last hex pointer (`powrush_hex_current.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CurrentHex {
+    /// SAVE-VERSION-9. Absent reads as 0 (v0); `from_json` migrates it to `CURRENT_HEX_V`.
+    #[serde(default)]
+    pub v: u16,
     pub hex_id: String,
 }
 
 impl CurrentHex {
     pub fn new(place: PlaceId) -> Self {
         Self {
+            v: CURRENT_HEX_V,
             hex_id: place.as_str().into(),
         }
     }
@@ -193,7 +199,22 @@ impl CurrentHex {
     }
 
     pub fn from_json(raw: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(raw)
+        serde_json::from_str::<Self>(raw)?.migrate()
+    }
+
+    /// SAVE-VERSION-9. v0 → v1 is stamp-only: v1 is the v0 field plus `v`. A newer stamp is refused.
+    fn migrate(mut self) -> Result<Self, serde_json::Error> {
+        match self.v {
+            0 => self.v = 1,
+            CURRENT_HEX_V => {}
+            _ => return Err(serde::de::Error::custom("current hex stamp is newer than this build")),
+        }
+        Ok(self)
+    }
+
+    /// SAVE-VERSION-9. True when `raw` carries a stamp newer than this build. Do not write over it.
+    pub fn stamp_is_newer(raw: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|j| j.get("v")?.as_u64()).is_some_and(|v| v > u64::from(CURRENT_HEX_V))
     }
 }
 
@@ -390,6 +411,10 @@ pub fn read_hex_named(place: PlaceId) -> Option<HexClimateFile> {
 }
 
 pub fn write_current_named(place: PlaceId) -> std::io::Result<()> {
+    // SAVE-VERSION-9 — a pointer stamped newer than this build is not written over (live or `.bak`).
+    if user_persist::read_named(CURRENT_HEX_FILE).is_ok_and(|raw| CurrentHex::stamp_is_newer(&raw)) {
+        return Err(std::io::Error::other("newer current hex stamp on disk; kept"));
+    }
     let json = CurrentHex::new(place)
         .to_json()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -1100,6 +1125,39 @@ mod tests {
             assert_eq!((landed.climate.tons_moved, landed.climate.restored_count), (0, 0));
             assert!(apply_travel_at(&dir, true, true, to, PlaceId::Sanctuary, &landed.climate, &landed.standing).is_ok());
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// CARD SAVE-VERSION-9 — a pointer written before stamping (no `"v"`) is v0 and reads through the real
+    /// reader; a save stamps v1; a newer stamp is refused, so the reader shows no pointer.
+    #[test]
+    fn save_version_9_current_hex_v0_migrates_and_newer_stamp_is_refused() {
+        let v0 = "{\n  \"hex_id\": \"heartwood\"\n}";
+        let raw: serde_json::Value = serde_json::from_str(v0).unwrap();
+        raw.get("hex_id").expect("hex_id");
+        assert!(raw.get("v").is_none(), "pre-stamp file is v0");
+        let stamped = |v: u64| {
+            let mut n = raw.clone();
+            n["v"] = v.into();
+            serde_json::to_string_pretty(&n).unwrap()
+        };
+        let place = |s: &str| CurrentHex::from_json(s).ok().map(|c| c.place());
+        assert_eq!((place(v0), place(&stamped(0)), place(&stamped(1))), (Some(PlaceId::Heartwood), Some(PlaceId::Heartwood), Some(PlaceId::Heartwood)), "v0, v=0 and v=1 load");
+        assert_eq!(place(&stamped(2)), None, "newer stamp is refused");
+        assert!(CurrentHex::from_json(&stamped(2)).is_err());
+        let out: serde_json::Value = serde_json::from_str(&CurrentHex::new(PlaceId::Depths).to_json().unwrap()).unwrap();
+        assert_eq!((out.get("v").and_then(|v| v.as_u64()), out.get("hex_id").and_then(|h| h.as_str())), (Some(1), Some("depths")), "new pointer stamps v1");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&CurrentHex::from_json(v0).unwrap().to_json().unwrap()).unwrap()["v"], 1, "v0 round-trips as v1");
+        let dir = scratch("sv9");
+        let file = dir.join(CURRENT_HEX_FILE);
+        fs::write(&file, v0).unwrap();
+        assert_eq!(read_current_at(&dir), Some(PlaceId::Heartwood), "v0 file");
+        write_current_at(&dir, PlaceId::Depths).unwrap();
+        let live: serde_json::Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(live["v"], 1, "write stamps v1");
+        assert_eq!(read_current_at(&dir), Some(PlaceId::Depths));
+        fs::write(&file, stamped(2)).unwrap();
+        assert_eq!(read_current_at(&dir), None, "newer file shows no pointer");
         let _ = fs::remove_dir_all(&dir);
     }
 
