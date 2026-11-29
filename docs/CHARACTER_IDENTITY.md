@@ -19,7 +19,7 @@ Parent law (cross-linked, not restated):
 > **LEVELS-CANON-1 (2026-10-27):** "the only ladder" means the only *power* ladder. Levels unlock recipes and access, not raw stats ([LEVELS_CANON](design/LEVELS_CANON.md) R3).
 
 ## 2. Creator scope
-- **When:** after Settled, extending D3 (LAUNCH_UX). Skippable; a default preset applies. Never at Title.
+- **When:** on a first run the existing Persona plate opens before Play (CHAR-CREATE-1) and stays reachable from Title; D3 seals and heritage still come after Settled (LAUNCH_UX). Skippable; a default preset applies. Never a lobby: no stats, no matchmaking.
 - **Peoples:** the five in PLAYABLE_RACES only: Human, Cydruid, Quellorian, Ambrosian, Draek. No sixth People.
 - **Presets:** 3 to 4 per People, each a full readable look.
 - **Optional options (curated, not free sliders):** tone (skin, chitin, crystal) from the palette; hair, crest or crown shape (few choices); face preset; marks or scars; seam or light colour within that People's canon; build in 3 steps. Canon guards: Draek and Vrendak's kind are plated chitin, never scaly or reptile (CODEX_ART_PROMPTS); Humans alone may show alignment-shift traits (veins, grafts, crystal inclusions; HUMAN_RACE_MECHANICS §3).

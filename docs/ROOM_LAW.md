@@ -12,7 +12,7 @@ Refuse is **not** “never build an MMO.” It is “do not smash Product 2 chro
 |---|---|---|
 | **NEVER** | Ethics / honesty / safety. No phase unlocks these. | P2W, NFT as power, Title Online looking live while grey, invent PATHS, invent minutes/ticks, `0.0.0.0`, secrets in logs, eat-on-screen, “gameplay complete” lie, Comfort Ultra that drops Low, xAI certification claims |
 | **HOLD → named later** | Wanted for the long game. Needs phase + Core CARD + exact PATHS + QA. | Combat as second verb, craft-as-scene, MESH-PERSONA dress, UI Drive after share, sockets as Temper jewelry not mall, chat after `online yes`, shard weather / weekly wars with **same week math**, Sky / live Earth after online yes |
-| **DEMO REFUSE as SKU teacher** | Tape showed it; Offline 1.0 must not *teach* it. May return **dressed** later. | Gold till, XP sparkle, death tax, Blade Striker lobby, globes+hotbar+minimap as **second** HUD, vendor Sell Value, Link-in-Chat |
+| **DEMO REFUSE as SKU teacher** | Tape showed it; Offline 1.0 must not *teach* it. May return **dressed** later. | Gold till, XP sparkle, death tax, Blade Striker lobby (a face-as-class Title lobby; the first-run Persona creator is not one: no class from a face, no stats), globes+hotbar+minimap as **second** HUD, vendor Sell Value, Link-in-Chat |
 
 Gold/XP are refused as **the bill**. The bill stays **week = tons + restored**. Later Online may have a social purse **on top of** that bill — never instead of it.
 
