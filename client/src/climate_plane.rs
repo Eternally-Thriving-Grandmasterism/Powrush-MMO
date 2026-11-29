@@ -1560,8 +1560,8 @@ fn spawn_climate_place(
             ));
         }
     }
-    // CARD PLATE-EDGE-CUE-1 — post-and-top-rail on the plate rim. The walk clamp stops at
-    // PLAY_HALF, so the edge is always shown and never gated on stone, realm or preset (PR3).
+    // CARD PLATE-EDGE-CUE-1 — post-and-top-rail on the plate rim. Where no terrace is drawn the walk clamp stops at
+    // PLAY_HALF (WORLD-TRAVEL-1a); the edge is always shown and never gated on stone, realm or preset (PR3).
     // Not PlaceLodMesh: a Comfort scale would move the inner face off PLAY_HALF.
     let (half, floor) = (crate::terrain::PLAY_HALF, crate::terrain::PLAY_FLOOR_Y);
     let (mid, rail_h) = (half + PLATE_EDGE_T * 0.5, 0.10);

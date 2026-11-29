@@ -1495,7 +1495,7 @@ fn apply_locomotion(
     push_out_of_riser_lips(&mut presence.position, &mut vel, plan, realm, pre_y);
     presence.velocity = vel;
     // CARD TERRAIN-GROUND-1 / YARD-EDGE-1 — outer shelf bound after the push-outs; outward vel drops M8-style.
-    let (plate, n) = push_out_of_plate_edge(presence.position.xz());
+    let (plate, n) = push_out_of_plate_edge(presence.position.xz(), realm);
     (presence.position.x, presence.position.z) = (plate.x, plate.y);
     let into = presence.velocity.x * n.x + presence.velocity.z * n.y;
     if into < 0.0 {
@@ -1503,7 +1503,7 @@ fn apply_locomotion(
         presence.velocity.z -= into * n.y;
     }
     // The landing snap below reads `wish_vel`; at the edge it keeps only the part along the bound.
-    let (_, rim) = push_out_of_plate_edge(presence.position.xz() + wish_vel * dt);
+    let (_, rim) = push_out_of_plate_edge(presence.position.xz() + wish_vel * dt, realm);
     wish_vel -= wish_vel.dot(rim).min(0.0) * rim;
     let ground = crate::terrain::ground_offset(presence.position.x, presence.position.z, plan, realm);
     let hip = STAND + ground;
@@ -1606,7 +1606,13 @@ fn push_out_of_riser_lips(pos: &mut Vec3, vel: &mut Vec3, plan: crate::terrain::
 }
 
 /// CARD YARD-EDGE-1 — clamp x/z inside the outermost shelf. `n` is the push direction back onto it, ZERO inside.
-fn push_out_of_plate_edge(xz: Vec2) -> (Vec2, Vec2) {
+/// WORLD-TRAVEL-1a — where no terrace is drawn (realms 1–4) the walk stops at the plate rail instead.
+fn push_out_of_plate_edge(xz: Vec2, realm: Option<u8>) -> (Vec2, Vec2) {
+    if !crate::terrain::terrace_shown(realm) {
+        let b = crate::terrain::PLAY_HALF - PLAYER_TRUNK_RADIUS;
+        let at = xz.clamp(Vec2::splat(-b), Vec2::splat(b));
+        return (at, (at - xz).normalize_or_zero());
+    }
     let bound = crate::terrain::SHELF_OUTER[crate::terrain::SHELF_COUNT - 1] - PLAYER_TRUNK_RADIUS;
     let r = xz.length();
     if r <= bound {
@@ -7824,11 +7830,13 @@ mod tests {
                         let (x, z) = (t.cos() * rr, t.sin() * rr);
                         // Truth is spelled out here, not read from terrain::terrace_shown.
                         let truth = if matches!(realm, None | Some(0)) { gs2_hip(&mesh, x, z) } else { STAND };
+                        // WORLD-TRAVEL-1a: realms 1–4 hold the body at the plate rail (27.7 = PLAY_HALF − trunk), spelled out.
+                        let want = if matches!(realm, None | Some(0)) { Vec2::new(x, z) } else { Vec2::new(x, z).clamp(Vec2::splat(-27.7), Vec2::splat(27.7)) };
                         gs2_place(&mut app, Vec3::new(x, truth, z), Vec2::ZERO);
                         jb_step(&mut app);
                         let at = app.world().resource::<SoftPresence>();
                         probes += 1;
-                        if (at.position.y - truth).abs() > 0.01 || !at.grounded || (at.position.xz() - Vec2::new(x, z)).length() > 1e-3 {
+                        if (at.position.y - truth).abs() > 0.01 || !at.grounded || (at.position.xz() - want).length() > 1e-3 {
                             bad.push(format!("{p:?} {realm:?} ix {ix} r {rr:.2} at {:?} truth {truth:.3}", at.position));
                         }
                     }
@@ -7852,17 +7860,17 @@ mod tests {
         jb_step(&mut app);
         let p = app.world().resource::<SoftPresence>();
         assert!((p.position.y - STAND).abs() <= 1e-4 && p.grounded, "(a) {:?}", p.position);
-        // (b) Heartwood: walk out over rim 42 and the undrawn moat band; flat, grounded, never shoved back.
-        gs2_place(&mut app, Vec3::new(42.5, STAND, 0.0), gs2_stick(1.0, 0.0));
-        let mut last = 42.5;
+        // (b) Heartwood: walk out toward rim 42; flat, grounded, and held at the plate rail (WORLD-TRAVEL-1a).
+        gs2_place(&mut app, Vec3::new(25.0, STAND, 0.0), gs2_stick(1.0, 0.0));
+        let mut last = 25.0;
         for tick in 0..450 {
             jb_step(&mut app);
             let p = app.world().resource::<SoftPresence>();
             let r = p.position.xz().length();
-            assert!((p.position.y - STAND).abs() <= 1e-4 && p.grounded && r >= last - 1e-5, "(b) tick {tick} {:?}", p.position);
+            assert!((p.position.y - STAND).abs() <= 1e-4 && p.grounded && r >= last - 1e-5 && r <= 27.7 + 1e-4, "(b) tick {tick} {:?}", p.position);
             last = r;
         }
-        assert!(last > 66.3, "(b) stopped at {last}");
+        assert!((last - 27.7).abs() <= 1e-3, "(b) stopped at {last}");
         // (c) Back to the Sanctuary at r 44 walking out: the tread drop starts a fall onto shelf 1.
         gs2_place(&mut app, Vec3::new(44.0, STAND, 0.0), gs2_stick(1.0, 0.0));
         set(&mut app, Some(0));
@@ -7874,10 +7882,9 @@ mod tests {
             p.grounded && (p.position.y - shelf1).abs() <= 0.01
         });
         assert!(landed, "(c) never landed on shelf 1");
-        // (d) The same switch standing still snaps down on that tick.
+        // (d) The same switch standing still snaps down on that tick (placed at r 44 under realm 2, switched before any Heartwood tick).
         set(&mut app, Some(2));
         gs2_place(&mut app, Vec3::new(44.0, STAND, 0.0), Vec2::ZERO);
-        jb_step(&mut app);
         set(&mut app, Some(0));
         jb_step(&mut app);
         let p = app.world().resource::<SoftPresence>();
@@ -7900,11 +7907,39 @@ mod tests {
                 gs2_place(&mut app, at, Vec2::ZERO);
                 jb_step(&mut app);
                 let p = app.world().resource::<SoftPresence>().position;
-                let want = if realm == Some(0) { pushed } else { at.xz().length() };
+                let want = if realm == Some(0) { pushed } else { at.xz().clamp(Vec2::splat(-27.7), Vec2::splat(27.7)).length() };
                 assert!((p.xz().length() - want).abs() <= 1e-3, "{realm:?} {what} r {} want {want}", p.xz().length());
                 assert!(realm == Some(0) || (p.y - STAND).abs() <= 1e-4, "{realm:?} {what} y {}", p.y);
             }
         }
+    }
+
+    // WORLD-TRAVEL-1a — realms 1–4 draw nothing past the plate, so the walk stops at the rail; the Sanctuary keeps the shelves.
+    #[test]
+    fn world_travel_1a_heartwood_and_depths_walk_stops_at_the_rail() {
+        for realm in [Some(1), Some(2), Some(3), Some(4)] {
+            for (sx, sz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0)] {
+                let mut app = gs4_app(GraphicsPreset::Medium, realm);
+                gs2_place(&mut app, Vec3::new(sx * 24.0, STAND, sz * 24.0), gs2_stick(sx, sz));
+                for tick in 0..240 {
+                    jb_step(&mut app);
+                    let p = app.world().resource::<SoftPresence>();
+                    assert!(p.position.x.abs() <= 27.7 + 1e-4 && p.position.z.abs() <= 27.7 + 1e-4 && p.grounded && (p.position.y - STAND).abs() <= 1e-4, "{realm:?} ({sx},{sz}) tick {tick} {:?}", p.position);
+                }
+                let p = app.world().resource::<SoftPresence>().position;
+                assert!((p.x.abs().max(p.z.abs()) - 27.7).abs() <= 1e-3, "{realm:?} ({sx},{sz}) never reached the rail {p:?}");
+                assert!(mf_horiz(&app).dot(Vec2::new(sx, sz)) <= 1e-4, "{realm:?} ({sx},{sz}) kept outward speed at the rail {:?}", mf_horiz(&app));
+            }
+        }
+        let mut app = gs4_app(GraphicsPreset::Medium, Some(0));
+        gs2_place(&mut app, Vec3::new(24.0, STAND, 0.0), gs2_stick(1.0, 0.0));
+        for _ in 0..240 { jb_step(&mut app); }
+        assert!(app.world().resource::<SoftPresence>().position.x > 28.5, "Sanctuary still walks out over the shelves");
+        let mut app = gs4_app(GraphicsPreset::Medium, Some(2));
+        gs2_place(&mut app, Vec3::new(27.6, STAND, 0.0), gs2_stick(1.0, 0.0));
+        { app.world_mut().resource_mut::<JumpLatch>().pending = true; app.world_mut().resource_mut::<LandingRecovery>().remaining = 0.0; }
+        let landed = (0..90).map(|_| { jb_step(&mut app); (app.world().resource::<SoftPresence>().grounded, mf_horiz(&app).x) }).skip_while(|s| s.0).find(|s| s.0);
+        assert!(matches!(landed, Some((true, vx)) if vx <= 1e-4), "landing at the rail kept outward speed {landed:?}");
     }
 
     // GROUND-SNAP-5 — riser lips read the feet from before this tick's fall: no gravity-sag shove.
