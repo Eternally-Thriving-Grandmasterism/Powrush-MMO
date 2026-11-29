@@ -25,11 +25,11 @@ enum AgeBtn { MonthDec, MonthInc, YearDec, YearInc, Continue, Quit }
 pub struct AgeGatePlugin;
 impl Plugin for AgeGatePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, boot_age_gate).add_systems(Update, (age_gate_input, age_gate_sync).chain()).add_systems(PostUpdate, age_gate_close);
+        app.add_systems(Startup, boot_age_gate).add_systems(Update, (age_gate_input.run_if(crate::boot_splash::splash_clear), age_gate_sync).chain()).add_systems(PostUpdate, age_gate_close);
     }
 }
-/// Absent resource counts as clear, so a schedule without this plugin plays as today.
-pub fn age_gate_clear(gate: Option<Res<AgeGate>>) -> bool { gate.is_none_or(|gate| !gate.open) }
+/// Absent resource counts as clear, so a schedule without this plugin plays as today. BOOT-SPLASH-1: an open splash holds it too.
+pub fn age_gate_clear(gate: Option<Res<AgeGate>>, splash: Option<Res<crate::boot_splash::BootSplash>>) -> bool { gate.is_none_or(|gate| !gate.open) && splash.is_none_or(|splash| !splash.open) }
 fn boot_age_gate(mut commands: Commands, settings: Res<LocalSettingsState>) {
     let open = settings.inner.should_show_age_gate();
     commands.insert_resource(AgeGate { open });
@@ -242,6 +242,37 @@ mod tests {
             std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &open.0);
             let mut app = boot(false); app.update();
             assert!(app.world().get_resource::<AgeGate>().is_none());
+            tap(&mut app, KeyCode::Enter, Key::Enter);
+            assert_eq!(door(&app), LaunchDoor::InYard);
+        }));
+        match &prev { Some(value) => std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, value), None => std::env::remove_var(shared::user_persist::USER_DIR_OVERRIDE_ENV) }
+        if let Err(payload) = run { std::panic::resume_unwind(payload); }
+    }
+    /// BOOT-SPLASH-1: the press that skips the splash is not also a month nudge or a Play. Gate open, then gate absent.
+    #[test]
+    fn boot_splash_skip_press_is_not_passed_to_the_age_gate_or_title() {
+        let _lock = crate::test_env::lock();
+        let prev = std::env::var(shared::user_persist::USER_DIR_OVERRIDE_ENV).ok();
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let fresh = tmp("splash");
+            std::fs::write(fresh.0.join("powrush_house.json"), "{}").unwrap();
+            std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &fresh.0);
+            let step = || bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(1));
+            let mut app = boot(true);
+            app.add_plugins(crate::boot_splash::BootSplashPlugin).insert_resource(step());
+            app.update();
+            assert!(app.world().resource::<crate::boot_splash::BootSplash>().open && app.world().resource::<AgeGate>().open && app.world().get_resource::<AgeEntry>().is_some(), "fixture: splash over an open gate");
+            tap(&mut app, KeyCode::ArrowUp, Key::ArrowUp);
+            assert!(!app.world().resource::<crate::boot_splash::BootSplash>().open && app.world().resource::<AgeEntry>().month.is_none(), "the skip press nudged nothing");
+            tap(&mut app, KeyCode::ArrowUp, Key::ArrowUp);
+            assert!(app.world().resource::<AgeEntry>().month.is_some(), "the next press reaches the gate");
+            drop(app);
+            let mut app = boot(false);
+            app.add_plugins(crate::boot_splash::BootSplashPlugin).insert_resource(step());
+            app.update();
+            assert!(app.world().resource::<crate::boot_splash::BootSplash>().open && door(&app) == LaunchDoor::Title, "fixture: splash over Title");
+            tap(&mut app, KeyCode::Enter, Key::Enter);
+            assert_eq!(door(&app), LaunchDoor::Title, "the Enter that skips does not also play");
             tap(&mut app, KeyCode::Enter, Key::Enter);
             assert_eq!(door(&app), LaunchDoor::InYard);
         }));

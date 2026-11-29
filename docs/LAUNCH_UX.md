@@ -17,7 +17,7 @@ Law for the cold open: the yard before the account wall. House before peer count
 ## Recommended flow
 
 ```
-Boot → Title (climate breathing; no peer count)
+Boot → splash → Title (climate breathing; no peer count)
   → [ Hands ] start/continue local (default)
   → [ House ] after first session: name charter (optional)
   → [ Online ] honest mode, grey until net exists

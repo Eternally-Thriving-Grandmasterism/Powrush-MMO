@@ -106,6 +106,7 @@ pub mod loading_lines;
 pub mod loading_screen;
 pub mod frame_pace;
 #[cfg(test)] mod entity_policy;
+pub mod boot_splash;
 
 /// CARD CLIENT-ENV-LOCK-1 — one process-wide lock for `POWRUSH_USER_DIR` in `--lib` tests.
 #[cfg(test)]
@@ -343,6 +344,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(hud_presets::HudLayoutPlugin);
         app.add_plugins(hud_edit_mode::HudEditModePlugin);
         app.add_plugins(loading_screen::LoadingScreenPlugin);
+        app.add_plugins(boot_splash::BootSplashPlugin);
     }
 }
 
