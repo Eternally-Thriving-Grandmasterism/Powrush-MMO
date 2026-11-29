@@ -374,6 +374,27 @@ mod tests {
         app.world_mut().resource_mut::<crate::wood_expedition::WoodHub>().shutdown(); // WOOD-WORKER-READ-1: the Disk worker's boot reads finish under the lock.
     }
 
+    /// BOOT-SPLASH-1: the shipping bundle opens on the company line over Title, and a key skips it.
+    #[test]
+    fn the_shipping_bundle_opens_on_the_splash_and_a_key_skips_it() {
+        let _lock = crate::test_env::lock();
+        let _dir = scratch("splash");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::input::InputPlugin)).set_error_handler(bevy::ecs::error::ignore)
+            .init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<Shader>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>().init_asset::<bevy::audio::AudioSource>()
+            .add_message::<bevy::input::gamepad::GamepadRumbleRequest>().add_plugins(crate::PowrushClientBundle);
+        let texts = |app: &mut App| app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.as_str().to_string()).collect::<Vec<_>>();
+        crate::test_env::single_thread(&mut app);
+        (0..3).for_each(|_| app.update());
+        assert!(texts(&mut app).iter().any(|t| t.as_str() == crate::title_screen::TITLE_CHROME_PLAY), "fixture: Title texts exist");
+        assert!(texts(&mut app).iter().any(|t| t.as_str() == "Autonomicity Games Inc."), "the splash shows the company line");
+        tap(&mut app, KeyCode::ArrowUp);
+        assert!(texts(&mut app).iter().all(|t| t.as_str() != "Autonomicity Games Inc."), "a key skipped it");
+        assert!(texts(&mut app).iter().any(|t| t.as_str() == crate::title_screen::TITLE_CHROME_PLAY), "Title still there");
+        app.world_mut().resource_mut::<crate::wood_expedition::WoodHub>().shutdown();
+    }
+
     /// Fixture 7 (rows): the D-pad walks every live row in plate order and wraps; Online grey has no row tag;
     /// the focus fill shows only once a pad is connected.
     #[test]
