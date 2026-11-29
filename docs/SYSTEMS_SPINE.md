@@ -184,7 +184,7 @@ The Draek sentences already in §1, §6 and §8 stay as they are. This section a
 
 **Contract:** A mesh in the world has a policy row, and a spawn for that place sits on the yard.
 
-**Known today:** Test-side ENTITY-CONTRACT at `client/src/entity_policy.rs:2`, `#![cfg(test)]` at `client/src/entity_policy.rs:1`, declared at `client/src/lib.rs:108`. The table starts at `client/src/entity_policy.rs:37`. Tests `client/src/entity_policy.rs:287` and `client/src/entity_policy.rs:289` (7 `#[test]` fns). The runtime registry is planned (ENTITY-PURPOSE-1). Spawn sites are the consts named in §1.
+**Known today:** Test-side ENTITY-CONTRACT at `client/src/entity_policy.rs:2`, `#![cfg(test)]` at `client/src/entity_policy.rs:1`, declared at `client/src/lib.rs:108`. The table starts at `client/src/entity_policy.rs:37`. Tests `client/src/entity_policy.rs:294` through `client/src/entity_policy.rs:577` (11 `#[test]` fns). The runtime registry is planned (ENTITY-PURPOSE-1). Spawn sites are the consts named in §1.
 
 **Expected:** ENTITY-PURPOSE-1 is the planned runtime registry. Multiplayer is planned only.
 
