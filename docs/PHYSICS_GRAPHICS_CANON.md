@@ -53,7 +53,7 @@ Soft GPU first-class — lavapipe is a **walk proof**, not a unit-test name and 
 
 ## Standing orders
 
-1. No race / class select in Hour 1. Lore ≤ one flavor line.
+1. No race / class select in Hour 1 as a Title or power select. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator before Play; no kit, no stats, no matchmaking. Lore ≤ one flavor line.
 2. No Brood Spire / Crownstone integrity on the first card.
 3. Online grey. `POWRUSH_NET` off by default. No `playable-preview` from checklist alone.
 4. Peoples dress later places. They do not replace Play.

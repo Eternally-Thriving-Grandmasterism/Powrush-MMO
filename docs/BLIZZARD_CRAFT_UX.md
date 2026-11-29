@@ -45,7 +45,7 @@ Vanilla / TBC cited as **craft only**: readable plates, ranked type, one thing a
 | **Transform** | Opaque menu contrast over a breathing world. | Already law — Title opaque contrast stays (`LAUNCH_UX` After-D3). Craft may not wash the Title into the climate breath. |
 | **Transform** | Character silhouette read at a glance. | **Later.** Rung **B**, after rung A's shots, within a named asset budget. No silhouette, no mesh and no pose from this file. |
 | **Refuse** | **Auction house / gold chrome.** | Credit, not gold. Market stays **HOLD** and is not a menu row. |
-| **Refuse** | **Race / class lobby at character select.** | Peoples are post-House dress. Never a Title picker (`LAUNCH_UX` veto). |
+| **Refuse** | **Race / class lobby at character select.** | Peoples are post-House dress. Never a Title picker (`LAUNCH_UX` veto). CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator; it is not a Title picker and grants no kit, no stats and no matchmaking. |
 | **Refuse** | **Ability bars / F-row / cooldown rotation.** | One Use verb — **E** / pad South (`INPUT_CANON`). One HUD. |
 | **Refuse** | **Raid calendar / lockout week · peer counts · Title Online lit.** | Week is a bill, not a calendar. No peer count. Online stays grey until the steward writes `online yes`. |
 
