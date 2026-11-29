@@ -9,7 +9,7 @@ Law for the cold open: the yard before the account wall. House before peer count
 
 - **First run offline.** No account wall before the yard.
 - **Default binary:** `cargo run -p powrush-client`.
-- **No fake players online.** No race / class / DPS picker.
+- **No fake players online.** No race / class / DPS lobby or power pick. The skippable Persona creator may open before Play on a first run (CHAR-CREATE-1): no stats, no matchmaking.
 - **Lethal is opt-in after the book.** Never default E. Peace hour silent.
 - **Appearance / name may exist** — must not replace climate, standing, or book.
 - **Online login is a mode** after / beside a working offline House — never the door to play.
@@ -48,7 +48,7 @@ Stub + honest copy (*Online — off (no listen)*). Feature-flagged **off** by de
 ## Veto list
 
 - Login before first E
-- Race / class select
+- Race / class select as a lobby or a power pick (the skippable Persona creator is neither: no stats, no matchmaking; Skip = nameless Steward)
 - Player counts on title / Peace hour
 - Paid skins as default
 - Deleting Unnamed House progress on skip / quit

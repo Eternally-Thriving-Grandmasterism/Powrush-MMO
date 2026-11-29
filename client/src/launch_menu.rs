@@ -200,6 +200,37 @@ fn sync_title_scrim(settings: Res<LocalSettingsState>, mut roots: Query<&mut Bac
     }
 }
 
+/// CARD CHAR-CREATE-1a — on a first run (no yard file, no saved persona) the existing Persona plate opens once, before Play,
+/// after the age gate (and any splash) clear. Skip (Esc, pad East), Keep and Commit close it as they do today. Not opened
+/// for a script, a capture boot or `POWRUSH_Q2_FRAME`. No new copy, no new persisted field.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct FirstRunCreator { pub pending: bool }
+
+pub struct FirstRunCreatorPlugin;
+
+impl Plugin for FirstRunCreatorPlugin {
+    fn build(&self, app: &mut App) {
+        // Same wait-out-a-test's-user-dir-override read as `HouseLabel::default`.
+        #[cfg(test)]
+        let _user_dir = crate::test_env::lock();
+        let pending = PERSONA_CREATOR_ENABLED
+            && std::env::var_os("POWRUSH_Q2_FRAME").is_none()
+            && !shared::user_persist::named_exists(shared::persona::PERSONA_PATH);
+        app.insert_resource(FirstRunCreator { pending }).add_systems(Update, open_creator_on_first_run.run_if(age_gate_clear));
+    }
+}
+
+fn open_creator_on_first_run(
+    mut first: ResMut<FirstRunCreator>, door: Res<LaunchDoor>, label: Res<HouseLabel>, mut persona: ResMut<PersonaCreatorState>,
+    script: Option<Res<crate::input::ScriptTimeline>>, no_ui: Option<Res<crate::ui_above_world::CaptureNoUi>>,
+) {
+    if !first.pending { return; }
+    first.pending = false;
+    if *door == LaunchDoor::Title && !label.persist_present && script.is_none() && !no_ui.is_some_and(|no_ui| no_ui.0) {
+        crate::title_screen::try_open_persona_creator(&mut persona, PERSONA_CREATOR_ENABLED);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,5 +566,61 @@ mod tests {
                 assert_eq!((app.world().get::<ComputedNode>(*e).unwrap().size(), app.world().get::<bevy::ui::UiGlobalTransform>(*e).unwrap().translation), (*size, *pos), "{w}x{h}");
             }
         }
+    }
+
+    fn first_run_app(pending: bool, door: LaunchDoor, persist_present: bool) -> App {
+        let house = HouseLabel { house: shared::house_name::HouseName::default(), persist_present, hour_two_held: false, book_held: false, settings_open: false, draft: String::new(), naming_offered: false, seals_offered: false };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).insert_resource(door).insert_resource(house).init_resource::<PersonaCreatorState>()
+            .insert_resource(FirstRunCreator { pending }).insert_resource(AgeGate { open: true })
+            .add_systems(Update, open_creator_on_first_run.run_if(age_gate_clear));
+        app
+    }
+    /// CHAR-CREATE-1a: the plate opens once, only on a first Title run, only after the gate clears.
+    #[test]
+    fn first_run_opens_the_persona_plate_once_after_the_gate_clears() {
+        let cases = [("fresh", true, LaunchDoor::Title, false, 0u8, true), ("returning", true, LaunchDoor::Title, true, 0, false), ("not pending", false, LaunchDoor::Title, false, 0, false),
+            ("in yard", true, LaunchDoor::InYard, false, 0, false), ("script", true, LaunchDoor::Title, false, 1, false), ("capture", true, LaunchDoor::Title, false, 2, false)];
+        for (name, pending, door, persist, extra, want) in cases {
+            let mut app = first_run_app(pending, door, persist);
+            match extra { 1 => { app.insert_resource(crate::input::ScriptTimeline::from_path("t.txt")); } 2 => { app.insert_resource(crate::ui_above_world::CaptureNoUi(true)); } _ => {} }
+            assert!(app.world().get_resource::<PersonaCreatorState>().is_some_and(|p| !p.open) && app.world().resource::<FirstRunCreator>().pending == pending, "fixture {name}: plate shut, flag as set");
+            app.update();
+            assert!(!app.world().resource::<PersonaCreatorState>().open, "{name}: held while the age gate is open");
+            app.world_mut().resource_mut::<AgeGate>().open = false;
+            app.update();
+            let persona = app.world().resource::<PersonaCreatorState>();
+            assert_eq!(persona.open, want, "{name}");
+            assert!(persona.step == crate::title_screen::PersonaCreatorStep::MechanicalModule, "{name}: step 1");
+            assert!(!app.world().resource::<FirstRunCreator>().pending, "{name}: the flag is spent");
+            if want {
+                crate::title_screen::skip_persona_to_nameless(&mut app.world_mut().resource_mut::<PersonaCreatorState>());
+                (0..3).for_each(|_| app.update());
+                assert!(!app.world().resource::<PersonaCreatorState>().open, "a skipped plate stays shut");
+            }
+        }
+    }
+
+    /// CHAR-CREATE-1a: in the shipping bundle a first run opens the Persona plate once the gates clear; Esc skips it for good.
+    #[test]
+    fn the_shipping_bundle_opens_the_persona_plate_on_a_first_run() {
+        let _lock = crate::test_env::lock();
+        let _dir = scratch("firstrun");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::input::InputPlugin)).set_error_handler(bevy::ecs::error::ignore)
+            .init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<Shader>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>().init_asset::<bevy::audio::AudioSource>()
+            .add_message::<bevy::input::gamepad::GamepadRumbleRequest>().add_plugins(crate::PowrushClientBundle);
+        crate::test_env::single_thread(&mut app);
+        (0..3).for_each(|_| app.update());
+        assert!(!app.world().resource::<PersonaCreatorState>().open && *app.world().resource::<LaunchDoor>() == LaunchDoor::Title && !app.world().resource::<HouseLabel>().persist_present, "fixture: fresh Title, plate shut");
+        tap(&mut app, KeyCode::ArrowUp);
+        app.world_mut().resource_mut::<AgeGate>().open = false;
+        (0..2).for_each(|_| app.update());
+        assert!(app.world().resource::<PersonaCreatorState>().open, "a first run opens the Persona plate before Play");
+        tap(&mut app, KeyCode::Escape);
+        (0..3).for_each(|_| app.update());
+        assert!(!app.world().resource::<PersonaCreatorState>().open && *app.world().resource::<LaunchDoor>() == LaunchDoor::Title, "Esc skips it; still Title, not reopened");
+        app.world_mut().resource_mut::<crate::wood_expedition::WoodHub>().shutdown();
     }
 }

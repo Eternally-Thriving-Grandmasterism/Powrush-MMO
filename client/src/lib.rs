@@ -259,6 +259,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(hour_sacred::HourSacredPlugin);
         app.add_plugins(ui_above_world::UiAboveWorldPlugin);
         app.add_plugins(title_screen::TitleScreenPlugin);
+        app.add_plugins(launch_menu::FirstRunCreatorPlugin);
         app.add_plugins(launch_menu::LaunchMenuPlugin);
         app.add_plugins(vertical_factory::VerticalFactoryPlugin);
         app.add_plugins(coop_voice::CoopVoicePlugin);
