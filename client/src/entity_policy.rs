@@ -1,7 +1,7 @@
 #![cfg(test)]
 //! ENTITY-CONTRACT-1a. C1 names any Mesh3d with no policy. C2: walk-throughs are only `KNOWN_GAPS` rows, so dropping a row fails C1. C3: each place's spawn is on the yard and misses shown solids. C6: tells are NoCollide.
-//! ENTITY-CONTRACT-1b. C4: every free cell of the PLAY_HALF yard joins the spawn's region (a `pocket@x,z` gap row excuses one). C5: every Trigger or usable has a reached cell inside its named use radius.
-//! C4 walls the sweep at PLAY_HALF itself, not the 27.7 inset (PLAY_HALF − body radius). Locomotion has no plate clamp yet, so an edge-pinned pocket here may be a false red, and pockets the inset would make wait on YARD-EDGE-1 (C7).
+//! ENTITY-CONTRACT-1b. C4: every free cell of the 27.7 m rail inset (PLAY_HALF − body radius) joins the spawn's region (a `pocket@x,z` gap row excuses one). C5: every Trigger or usable has a reached cell inside its named use radius.
+//! C4 walls the sweep at that inset, where WORLD-TRAVEL-1a stops the walk in realms 1–4 (Heartwood and Depths included). Sanctuary realms None and 0 walk on past the yard, so an edge-pinned pocket there may still be a false red.
 
 use bevy::prelude::*;
 use shared::{heartwood_wards::WARD_USE_RADIUS, hex_travel::PlaceId, skirmish_well::{CONTEST_REACH, WELL_ANCHORS}};
@@ -167,6 +167,8 @@ fn fill(free: &[bool], seen: &mut [bool], start: usize) -> usize {
     }
     count
 }
+/// Rail inset (m): the sweep treats cells past it as walls.
+const SWEEP_HALF: f32 = PLAY_HALF - BODY_R;
 /// Free cells, and the cells the body reaches from `spawn` in 4-neighbour steps.
 fn sweep(solids: &[(Vec2, f32)], spawn: Vec2) -> (Vec<bool>, Vec<bool>) {
     let mut free = vec![true; CELLS * CELLS];
@@ -182,6 +184,7 @@ fn sweep(solids: &[(Vec2, f32)], spawn: Vec2) -> (Vec<bool>, Vec<bool>) {
             }
         }
     }
+    for i in 0..free.len() { if cell_xz(i).abs().max_element() > SWEEP_HALF + 1.0e-3 { free[i] = false; } }
     let at = ((spawn + Vec2::splat(PLAY_HALF)) / STEP).round();
     let start = at.y as usize * CELLS + at.x as usize;
     assert!(free[start], "C4 spawn cell {:?} is blocked", cell_xz(start));
@@ -339,6 +342,18 @@ fn c4_c5_fail_first_fixtures() {
         ("OpenNode".to_string(), Vec3::new(-10.0, y, -10.0), HARVEST_REACH, false),
     ];
     assert_eq!(unreachable(&uses, &reached), ["OutOfYard", "SwallowedNode"]);
+}
+/// A wall of discs across the yard whose end leaves a gap at the rail: shut inside the inset when the gap lies past it, open when it does not.
+#[test]
+fn c4_inset_shuts_a_rail_band_gap_and_keeps_a_wide_one() {
+    for (top, want) in [(26.75, 1), (26.65, 0)] {
+        for k in 0..4 {
+            let (swap, s) = (k & 1 == 1, if k & 2 == 0 { 1.0 } else { -1.0 });
+            let wall: Vec<(Vec2, f32)> = (0..37).map(|i| { let p = Vec2::new(10.0, s * (top - 1.5 * i as f32)); (if swap { p.yx() } else { p }, 0.7) }).collect();
+            let (free, reached) = sweep(&wall, Vec2::ZERO);
+            assert_eq!(pockets(&free, &reached).len(), want, "C4 inset: wall end {top}, orientation {k}");
+        }
+    }
 }
 /// EC-1c R-C: no belt trunk (r 0.18·s) reaches the plate inflated by BODY_R, so NoCollide on the belt hides no solid.
 #[test]
