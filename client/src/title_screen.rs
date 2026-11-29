@@ -138,7 +138,7 @@ use shared::title_house_proof::{online_row_is_honest_disabled, ONLINE_STUB_LABEL
 use shared::persona::{
     cycle_story_provider, default_story_provider, online_picker_allows_online_rows,
     persona_copy_is_honest, resolve_story_provider, story_provider_btn_label,
-    story_provider_may_select, CommitError, CustomPeople, MechanicalRace, PeopleChoice,
+    story_provider_may_select, ClassChoice, CommitError, CustomPeople, MechanicalRace, PeopleChoice,
     PeoplePreset, Persona, PersonaCommit, Phenotype, StoryProvider, StoryShare,
     GIVEN_NAME_MAX, ONLINE_PICKER_ENABLED, PERSONA_CREATOR_ENABLED, PERSONA_PATH,
     STEWARD_ONLINE_YES, STORY_TEXT_MAX,
@@ -901,6 +901,10 @@ struct PersonaStoryShareBtn;
 #[derive(Component)]
 struct PersonaStoryShareLabel;
 #[derive(Component)]
+struct PersonaClassBtn;
+#[derive(Component)]
+struct PersonaClassLabel;
+#[derive(Component)]
 struct PersonaStoryAiStubBtn;
 #[derive(Component)]
 struct PersonaOnlinePickerBtn;
@@ -961,6 +965,7 @@ pub enum PersonaCreatorStep {
     People,
     Phenotype,
     Story,
+    Class,
     Preview,
 }
 
@@ -972,7 +977,8 @@ impl PersonaCreatorStep {
             Self::Phenotype => "3 · Phenotype (appearance sliders)",
             // Keyboard text only. No model runs, so this heading does not say one records it.
             Self::Story => "4 · Story (your own words)",
-            Self::Preview => "5 · Preview (Keep draft soft · Commit persists)",
+            Self::Class => "5 · Class (no kit · no stats · no matchmaking)",
+            Self::Preview => "6 · Preview (Keep draft soft · Commit persists)",
         }
     }
 
@@ -981,7 +987,8 @@ impl PersonaCreatorStep {
             Self::MechanicalModule => Self::People,
             Self::People => Self::Phenotype,
             Self::Phenotype => Self::Story,
-            Self::Story => Self::Preview,
+            Self::Story => Self::Class,
+            Self::Class => Self::Preview,
             Self::Preview => Self::Preview,
         }
     }
@@ -992,7 +999,8 @@ impl PersonaCreatorStep {
             Self::People => Self::MechanicalModule,
             Self::Phenotype => Self::People,
             Self::Story => Self::Phenotype,
-            Self::Preview => Self::Story,
+            Self::Class => Self::Story,
+            Self::Preview => Self::Class,
         }
     }
 }
@@ -1111,6 +1119,9 @@ pub fn persona_step_guidance(step: PersonaCreatorStep) -> &'static str {
         PersonaCreatorStep::Story => {
             "Write your own tale. Provider picker default-off · offline LocalTemplate/records-only · Online grey."
         }
+        PersonaCreatorStep::Class => {
+            "Class is a name on this plate. Not a Title lobby. No kit. No stats. No matchmaking."
+        }
         PersonaCreatorStep::Preview => {
             "Keep draft = soft-caps local. Commit validates + persists PersonaCommit. Skip = nameless Steward."
         }
@@ -1198,6 +1209,25 @@ pub fn people_choice_btn_label(state: &PersonaCreatorState) -> String {
         ),
         PeopleChoice::Mixed { parts } => format!("People · mixed · {}", parts.join("+")),
         PeopleChoice::Unset => "People · unset (nameless ok)".into(),
+    }
+}
+
+pub fn cycle_class_choice(class: ClassChoice) -> ClassChoice {
+    match class {
+        ClassChoice::Unset => ClassChoice::Legionnaire,
+        ClassChoice::Legionnaire => ClassChoice::Arcblade,
+        ClassChoice::Arcblade => ClassChoice::Striker,
+        ClassChoice::Striker => ClassChoice::Resonator,
+        ClassChoice::Resonator => ClassChoice::Wayfarer,
+        ClassChoice::Wayfarer => ClassChoice::Hearthkeeper,
+        ClassChoice::Hearthkeeper => ClassChoice::Unset,
+    }
+}
+
+pub fn class_choice_btn_label(class: ClassChoice) -> String {
+    match class {
+        ClassChoice::Unset => "Class · unset".into(),
+        named => format!("Class · {} · no kit · no matchmaking", named.as_str()),
     }
 }
 
@@ -1445,6 +1475,7 @@ impl Plugin for TitleScreenPlugin {
                     persona_creator_text_input.before(name_house_text_input),
                     persona_creator_buttons,
                     refresh_persona_creator_labels,
+                    refresh_persona_class_label,
                     sync_persona_creator_visibility,
                 ),
             )
@@ -2417,6 +2448,12 @@ TextColor(TITLE_TEXT_PRIMARY),
                         spawn_menu_btn(p, &label, PersonaOnlinePickerBtn, false);
                     }
                 }
+                spawn_persona_cycle_btn(
+                    p,
+                    "Class · unset",
+                    PersonaClassBtn,
+                    PersonaClassLabel,
+                );
                 spawn_menu_btn(p, "Back", PersonaBackBtn, true);
                 spawn_menu_btn(p, "Next", PersonaNextBtn, true);
                 spawn_menu_btn(p, "Keep draft · local only", PersonaKeepDraftBtn, true);
@@ -5255,6 +5292,19 @@ fn refresh_persona_creator_labels(
     }
 }
 
+fn refresh_persona_class_label(
+    persona: Res<PersonaCreatorState>,
+    mut class: Query<&mut Text, With<PersonaClassLabel>>,
+) {
+    if !persona.open || !PERSONA_CREATOR_ENABLED {
+        return;
+    }
+    let label = class_choice_btn_label(persona.draft.presentation.class);
+    for mut text in &mut class {
+        set_btn_section_text(&mut text, &label);
+    }
+}
+
 fn persona_creator_text_input(
     mut persona: ResMut<PersonaCreatorState>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -5304,6 +5354,7 @@ fn persona_creator_buttons(
     people: Query<&Interaction, (Changed<Interaction>, With<PersonaPeopleBtn>)>,
     pheno: Query<&Interaction, (Changed<Interaction>, With<PersonaPhenotypeBtn>)>,
     share: Query<&Interaction, (Changed<Interaction>, With<PersonaStoryShareBtn>)>,
+    class: Query<&Interaction, (Changed<Interaction>, With<PersonaClassBtn>)>,
     picker: Query<&Interaction, (Changed<Interaction>, With<PersonaOnlinePickerBtn>)>,
     next: Query<&Interaction, (Changed<Interaction>, With<PersonaNextBtn>)>,
     back: Query<&Interaction, (Changed<Interaction>, With<PersonaBackBtn>)>,
@@ -5335,6 +5386,11 @@ fn persona_creator_buttons(
         if *i == Interaction::Pressed {
             persona.draft.presentation.story.shared_in_world =
                 cycle_story_share(persona.draft.presentation.story.shared_in_world);
+        }
+    }
+    for i in &class {
+        if *i == Interaction::Pressed {
+            persona.draft.presentation.class = cycle_class_choice(persona.draft.presentation.class);
         }
     }
     for i in &picker {
@@ -8572,7 +8628,7 @@ mod tests {
         assert!(!persona_copy_is_honest(refuse));
         // Step walk Preview: soft Keep + Commit persist — never Online required.
         let mut step = PersonaCreatorStep::MechanicalModule;
-        for _ in 0..4 {
+        for _ in 0..5 {
             step = step.next();
         }
         assert_eq!(step, PersonaCreatorStep::Preview);
@@ -8943,6 +8999,89 @@ mod tests {
             assert!(!marked_line.contains("assist"));
             assert!(!marked_line.contains("Rathor-should-not-show"));
         }
+    }
+
+    /// CHAR-CREATE-1b (AMEND-4 7256337882): the law lines allow the creator's class step. Docs pin.
+    #[test]
+    fn amend4_law_lines_allow_the_creator_class_step() {
+        fn nth(src: &str, n: usize) -> &str {
+            src.lines().nth(n - 1).unwrap_or_default()
+        }
+        let levels = include_str!("../../docs/design/LEVELS_CANON.md");
+        let combat = include_str!("../../docs/design/COMBAT_AND_PVP.md");
+        let pillars = include_str!("../../docs/DESIGN_PILLARS.md");
+        let launch = include_str!("../../docs/LAUNCH_UX.md");
+        let immersion = include_str!("../../docs/GDD_IMMERSION_REVISION.md");
+        let adapt = include_str!("../../docs/GDD_ADAPTATION.md");
+        let phys = include_str!("../../docs/PHYSICS_GRAPHICS_CANON.md");
+        let blizz = include_str!("../../docs/BLIZZARD_CRAFT_UX.md");
+        let pins = [
+            (levels, 66, "The playable class still unlocks after House, in play. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the skippable first-run Persona creator before Play. That step is not a Title lobby and grants no kit, no stats and no matchmaking."),
+            (combat, 451, " A class step in the skippable first-run Persona creator (CHAR-CREATE-1b) does not choose a kit and is not that Title class lobby."),
+            (combat, 463, "The playable class still unlocks after House, in play. A class lobby on the Title screen stays refused. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the skippable first-run Persona creator before Play. That step is not a Title lobby and grants no kit, no stats and no matchmaking."),
+            (combat, 463, "a class step inside it, CHAR-CREATE-1b (AMEND-3 7250501045), offers all six names and does not choose a kit, so the kit line above the table stays true."),
+            (pillars, 39, "Six classes, plus Confluence. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator; the playable class still unlocks after House, in play"),
+            (pillars, 83, " AMEND-4: the Title-door refusal still binds. CHAR-CREATE-1b is not that Title door."),
+            (launch, 12, " A class step in that creator (CHAR-CREATE-1b) offers the six names only; it is not a lobby or a power pick, and it grants no kit."),
+            (launch, 51, "; a class step in that creator (CHAR-CREATE-1b) is also neither, and grants no kit"),
+            (launch, 71, "No race · no class · no DPS as a Title or power picker. CHAR-CREATE-1b may offer the six names in the skippable first-run creator; no kit, no stats, no matchmaking."),
+            (immersion, 83, " A class step in that creator (CHAR-CREATE-1b) may offer the six names. It is not a lobby or a power pick and grants no kit, no stats and no matchmaking. The playable class still unlocks after House, in play."),
+            (immersion, 182, "Peoples are post-House dress. A Title class select stays refused. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator before Play; it is not a Title class select and grants no kit, no stats and no matchmaking."),
+            (adapt, 35, "**Refuse at door** as a Title or power select. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator; no kit, no stats, no matchmaking. Practices appear as speech + post-book places"),
+            (phys, 56, "No race / class select in Hour 1 as a Title or power select. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator before Play; no kit, no stats, no matchmaking."),
+            (blizz, 48, " CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator; it is not a Title picker and grants no kit, no stats and no matchmaking."),
+        ];
+        for (src, n, want) in pins {
+            assert!(nth(src, n).contains(want), "docs line {n} lacks: {want}");
+        }
+        let canon = nth(combat, 463);
+        assert!(!canon.contains("waits for Core's ruling"), "COMBAT_AND_PVP.md:463 still waits on the class count");
+        assert!(!canon.contains("never at a Title lobby."), "COMBAT_AND_PVP.md:463 still bars the creator's class step");
+    }
+
+    /// CHAR-CREATE-1b: the class step is step 5; Preview moves to 6 and only its integer changes.
+    #[test]
+    fn class_step_heading_numbers_preview_six() {
+        assert_eq!(
+            PersonaCreatorStep::Preview.as_label(),
+            "6 · Preview (Keep draft soft · Commit persists)"
+        );
+    }
+
+    #[test]
+    fn class_step_is_a_name_only_plate_and_skip_leaves_it_unset() {
+        assert_eq!(PersonaCreatorStep::Story.next(), PersonaCreatorStep::Class);
+        assert_eq!(PersonaCreatorStep::Class.next(), PersonaCreatorStep::Preview);
+        assert_eq!(PersonaCreatorStep::Class.back(), PersonaCreatorStep::Story);
+        assert_eq!(PersonaCreatorStep::Preview.back(), PersonaCreatorStep::Class);
+        assert_eq!(
+            PersonaCreatorStep::Class.as_label(),
+            "5 · Class (no kit · no stats · no matchmaking)"
+        );
+        assert_eq!(
+            persona_step_guidance(PersonaCreatorStep::Class),
+            "Class is a name on this plate. Not a Title lobby. No kit. No stats. No matchmaking."
+        );
+        assert_eq!(class_choice_btn_label(ClassChoice::Unset), "Class · unset");
+        let mut class = ClassChoice::Unset;
+        let mut labels = Vec::new();
+        for _ in 0..7 {
+            class = cycle_class_choice(class);
+            labels.push(class_choice_btn_label(class));
+        }
+        assert_eq!(labels[0], "Class · Legionnaire · no kit · no matchmaking");
+        assert_eq!(labels[5], "Class · Hearthkeeper · no kit · no matchmaking");
+        assert_eq!(labels[6], "Class · unset");
+        // A pick is a label on the draft: nothing else on the persona moves.
+        let mut state = PersonaCreatorState::default();
+        state.draft.presentation.class = ClassChoice::Arcblade;
+        let mut unpicked = state.draft.clone();
+        unpicked.presentation.class = ClassChoice::Unset;
+        assert_eq!(unpicked, Persona::nameless_steward());
+        skip_persona_to_nameless(&mut state);
+        assert_eq!(state.draft, Persona::nameless_steward());
+        assert!(persona_copy_is_honest(PersonaCreatorStep::Class.as_label()));
+        assert!(persona_copy_is_honest(&class_choice_btn_label(ClassChoice::Wayfarer)));
     }
 
     #[test]

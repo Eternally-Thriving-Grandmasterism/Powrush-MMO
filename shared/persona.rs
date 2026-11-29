@@ -513,6 +513,34 @@ pub enum PeopleChoice {
     Unset,
 }
 
+/// Class name shown on the CHAR-CREATE-1b plate. A name only: it grants no kit and no stats,
+/// and nothing in play reads it. `Unset` is Skip and the nameless Steward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ClassChoice {
+    #[default]
+    Unset,
+    Legionnaire,
+    Arcblade,
+    Striker,
+    Resonator,
+    Wayfarer,
+    Hearthkeeper,
+}
+
+impl ClassChoice {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unset => "Unset",
+            Self::Legionnaire => "Legionnaire",
+            Self::Arcblade => "Arcblade",
+            Self::Striker => "Striker",
+            Self::Resonator => "Resonator",
+            Self::Wayfarer => "Wayfarer",
+            Self::Hearthkeeper => "Hearthkeeper",
+        }
+    }
+}
+
 /// Consent for sharing story text in-world (display later; P1 data only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StoryShare {
@@ -706,6 +734,8 @@ pub struct Presentation {
     pub given_name: String,
     pub pronouns: String,
     pub people: PeopleChoice,
+    #[serde(default)]
+    pub class: ClassChoice,
     pub phenotype: Phenotype,
     pub story: StoryDraft,
     /// F dress card later; store intent string only until then.
@@ -718,6 +748,7 @@ impl Default for Presentation {
             given_name: String::new(),
             pronouns: String::new(),
             people: PeopleChoice::Unset,
+            class: ClassChoice::Unset,
             phenotype: Phenotype::default(),
             story: StoryDraft::default(),
             dress_intent: None,
@@ -1204,6 +1235,45 @@ mod tests {
         let json = serde_json::to_string(&p).expect("serialize");
         let back: Persona = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, p);
+    }
+
+    #[test]
+    fn class_choice_is_one_unset_field_on_presentation_and_old_files_load() {
+        let p = Persona::nameless_steward();
+        assert_eq!(p.presentation.class, ClassChoice::Unset);
+        let commit = PersonaCommit::from_soft_draft(&p).expect("commit");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&commit.to_json().expect("json")).expect("value");
+        assert_eq!(value["persona"]["presentation"]["class"], "Unset");
+        // An existing powrush_persona.json has no class key: it still loads, as Unset.
+        value["persona"]["presentation"]
+            .as_object_mut()
+            .expect("presentation")
+            .remove("class");
+        let old = PersonaCommit::from_json(&value.to_string()).expect("old file loads");
+        assert_eq!(old.persona.presentation.class, ClassChoice::Unset);
+        assert_eq!(old.schema, PERSONA_SCHEMA);
+        // No deny_unknown_fields: an unknown key still loads.
+        value["persona"]["presentation"]["not_a_field"] = serde_json::json!(1);
+        assert!(PersonaCommit::from_json(&value.to_string()).is_ok());
+        for class in [
+            ClassChoice::Legionnaire,
+            ClassChoice::Arcblade,
+            ClassChoice::Striker,
+            ClassChoice::Resonator,
+            ClassChoice::Wayfarer,
+            ClassChoice::Hearthkeeper,
+        ] {
+            let mut q = Persona::nameless_steward();
+            q.presentation.class = class;
+            let json = PersonaCommit::from_soft_draft(&q).expect("commit").to_json().expect("json");
+            let back = PersonaCommit::from_json(&json).expect("round trip");
+            assert_eq!(back.persona.presentation.class, class);
+            assert_eq!(back.persona.mechanical_race, MechanicalRace::Human);
+            assert_eq!(back.persona.body_kit, BodyKit::default());
+            assert_eq!(serde_json::to_string(&class).expect("name"), format!("\"{}\"", class.as_str()));
+            assert!(persona_copy_is_honest(class.as_str()));
+        }
     }
 
     #[test]
