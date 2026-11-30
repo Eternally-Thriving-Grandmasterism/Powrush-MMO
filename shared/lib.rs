@@ -36,6 +36,7 @@ pub mod shard_slots;
 pub mod space_law;
 pub mod hour_two;
 pub mod vertical_factory;
+pub mod flow_graph; // FLOW-GRAPH-1 (docs/LAYERED_GAMES_AND_SERVER.md §10 card 3)
 pub mod coop_voice;
 pub mod infra_spill;
 pub mod ledger_bind;
