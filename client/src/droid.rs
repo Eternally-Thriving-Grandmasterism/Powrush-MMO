@@ -34,6 +34,8 @@ pub struct Droid;
 
 #[derive(Component)] // one ground dot of the droid's shot telegraph
 pub struct DroidTell;
+#[derive(Component)] // BULWARK-WALL-MARK-1: one ground dot of the standing Wall's shelter ring
+pub struct WallMark;
 
 /// The one reach formula for shot, tell and strike: Heartwood and xz ≤ `DROID_REACH` of `DROID_HOME`, inclusive.
 /// Alive is checked by the callers, so a press on a down droid still reads "Missed".
@@ -104,6 +106,14 @@ pub fn droid_tell_ring(home: [f32; 2]) -> [Vec3; LUNGE_TELL_DOTS] {
         Vec3::new(home[0] + DROID_REACH * a.cos(), LUNGE_TELL_LIFT, home[1] + DROID_REACH * a.sin())
     })
 }
+/// BULWARK-WALL-MARK-1 — `droid_tell_ring`'s layout at radius `WALL_M / 2` around where the Wall stands.
+pub fn wall_mark_ring(at: [f32; 2]) -> [Vec3; LUNGE_TELL_DOTS] {
+    std::array::from_fn(|i| {
+        let a = std::f32::consts::TAU * i as f32 / LUNGE_TELL_DOTS as f32;
+        let r = crate::combat_core::WALL_M / 2.0;
+        Vec3::new(at[0] + r * a.cos(), LUNGE_TELL_LIFT, at[1] + r * a.sin())
+    })
+}
 
 pub struct DroidPlugin;
 
@@ -111,6 +121,7 @@ impl Plugin for DroidPlugin {
     fn build(&self, app: &mut App) {
         let app = app.init_resource::<DroidState>().add_systems(Startup, spawn_droid);
         app.add_systems(Update, droid_tick.after(combat_fire));
+        app.add_systems(Update, wall_mark.after(droid_tick)); // BULWARK-WALL-MARK-1
     }
 }
 
@@ -127,9 +138,21 @@ fn spawn_droid(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Re
         cmd.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(at)))
             .insert((Visibility::Hidden, DroidTell));
     }
+    let wall = mats.add(StandardMaterial { base_color: crate::player_lineage::PLATE_TINT, unlit: true, ..default() }); // BULWARK-WALL-MARK-1: the Bulwark tint
+    for at in wall_mark_ring(DROID_HOME) {
+        cmd.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(wall.clone()), Transform::from_translation(at))).insert((Visibility::Hidden, WallMark));
+    }
 }
 
 fn show(on: bool) -> Visibility { if on { Visibility::Visible } else { Visibility::Hidden } }
+/// BULWARK-WALL-MARK-1 — the ring shows while a Wall stands, seated where it was raised.
+fn wall_mark(combat: Res<CombatState>, mut marks: Query<(&mut Transform, &mut Visibility), With<WallMark>>) {
+    let up = combat.wall_secs > 0.0;
+    for ((mut t, mut v), at) in marks.iter_mut().zip(wall_mark_ring(combat.wall_at)) {
+        if up && t.translation != at { t.translation = at; }
+        _ = v.set_if_neq(show(up));
+    }
+}
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn droid_tick(
@@ -678,5 +701,23 @@ mod tests {
         let (mut idle, mut tell, mut shot) = (false, false, false);
         for _ in 0..16 { a.update(); let (st, hit) = (a.world().resource::<DroidState>().shot_timer, a.world().resource::<CombatState>().player_taken); let tag = if hit >= DROID_HIT { shot = true; "shot" } else if shot_tell_visible(st, true) { tell = true; "tell" } else { idle = true; "idle" }; sit(&mut a, tag); if shot { break; } }
         assert!(idle && tell && shot, "phases idle {idle} tell {tell} shot {shot}"); a.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(crate::grazer::GRAZER_HOME[0], 0.9, crate::grazer::GRAZER_HOME[1]); for _ in 0..8 { a.update(); sit(&mut a, "flee"); }
+    }
+    #[test]
+    fn bulwark_wall_mark_1_ring_shows_where_the_wall_stands_and_drops_with_it() {
+        yard("wm1", crate::hud_presets::HudPresetId::Classic, DifficultyTier::Sheltered, |app| {
+            let spot = [DROID_HOME[0], DROID_HOME[1] - 1.0];
+            let hidden = |app: &mut App| rings::<WallMark>(app).iter().all(|v| *v == Visibility::Hidden);
+            assert!(rings::<WallMark>(app).len() == LUNGE_TELL_DOTS && hidden(app), "spawned hidden, one dot per tell slot");
+            { let mut c = app.world_mut().resource_mut::<CombatState>(); (c.wall_secs, c.wall_at) = (crate::combat_core::WALL_SECS, spot); }
+            tick(app, 0.0);
+            assert!(rings::<WallMark>(app).iter().all(|v| *v == Visibility::Visible), "a standing Wall shows its ring");
+            let want = wall_mark_ring(spot);
+            let seats: Vec<Vec3> = app.world_mut().query_filtered::<&Transform, With<WallMark>>().iter(app.world()).map(|t| t.translation).collect();
+            assert!(seats.iter().all(|s| want.contains(s)), "seated at wall_at");
+            assert!(((want[0] - Vec3::new(spot[0], LUNGE_TELL_LIFT, spot[1])).length() - crate::combat_core::WALL_M / 2.0).abs() < 1e-4, "radius WALL_M / 2");
+            app.world_mut().resource_mut::<CombatState>().wall_secs = 0.0;
+            tick(app, 0.0);
+            assert!(hidden(app), "no Wall, no ring");
+        });
     }
 }
