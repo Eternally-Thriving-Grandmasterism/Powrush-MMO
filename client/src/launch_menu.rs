@@ -15,7 +15,7 @@ use crate::licences_screen::{open_licences, LicencesScreen};
 use crate::lived_hour_bind::LivedHourBind;
 use crate::local_settings::LocalSettingsState;
 use crate::title_screen::{
-    quit_to_desktop, skip_persona_to_nameless, spawn_title_plate_btn, sync_title_visibility, title_button_clicks,
+    quit_to_desktop, spawn_title_plate_btn, sync_title_visibility, title_button_clicks,
     HouseLabel, LaunchDoor, PersonaCreatorState, TitleContinueBtn, TitlePersonaBtn, TitlePlayBtn, TitleRoot,
     TitleSettingsBtn, TITLE_CHROME_CREDITS, TITLE_CHROME_QUIT,
 };
@@ -96,7 +96,7 @@ fn launch_pad_nav(
     pads: Query<&Gamepad>,
     (door, licences): (Res<LaunchDoor>, Option<Res<LicencesScreen>>),
     mut label: ResMut<HouseLabel>,
-    mut persona: ResMut<PersonaCreatorState>,
+    persona: Res<PersonaCreatorState>,
     mut focus: ResMut<LaunchFocus>,
     mut rows: Query<(Entity, &LaunchRow, &mut Interaction)>,
     (mut pressed, mut licences_was_open): (Local<Option<Entity>>, Local<bool>),
@@ -112,9 +112,7 @@ fn launch_pad_nav(
     }
     let edge = |b| pads.iter().any(|g| g.just_pressed(b));
     if persona.open || label.settings_open {
-        if edge(GamepadButton::East) && persona.open {
-            skip_persona_to_nameless(&mut persona);
-        } else if edge(GamepadButton::East) {
+        if edge(GamepadButton::East) && !persona.open {
             label.settings_open = false;
         }
         return;
@@ -601,7 +599,7 @@ mod tests {
         }
     }
 
-    /// CHAR-CREATE-1a: in the shipping bundle a first run opens the Persona plate once the gates clear; Esc skips it for good.
+    /// CHAR-CREATE-1a: in the shipping bundle a first run opens the Persona plate once the gates clear; Esc does not close it.
     #[test]
     fn the_shipping_bundle_opens_the_persona_plate_on_a_first_run() {
         let _lock = crate::test_env::lock();
@@ -620,7 +618,7 @@ mod tests {
         assert!(app.world().resource::<PersonaCreatorState>().open, "a first run opens the Persona plate before Play");
         tap(&mut app, KeyCode::Escape);
         (0..3).for_each(|_| app.update());
-        assert!(!app.world().resource::<PersonaCreatorState>().open && *app.world().resource::<LaunchDoor>() == LaunchDoor::Title, "Esc skips it; still Title, not reopened");
+        assert!(app.world().resource::<PersonaCreatorState>().open && *app.world().resource::<LaunchDoor>() == LaunchDoor::Title, "Esc does not close it; still Title");
         app.world_mut().resource_mut::<crate::wood_expedition::WoodHub>().shutdown();
     }
 }
