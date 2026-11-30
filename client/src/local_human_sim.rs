@@ -20,6 +20,7 @@ use shared::skirmish_well::WELL_ANCHORS;
 const PEER_PATH: &str = "data/powrush_lattice_flow_share_peer.json";
 const POCKET: f32 = 5.8;
 const WALK: &str = "CharacterArmature|Walk";
+const TRAVELER_WALK_CLIP_SPEED: f32 = 1.35; // m/s at rate 1.0
 const FOOT: f32 = 0.695;
 const YARD_GROUND_Y: f32 = 0.0; // ClimateGround climate_plane.rs:1525
 fn traveler_root(at: Vec3) -> Vec3 { at.with_y(YARD_GROUND_Y + FOOT) }
@@ -34,6 +35,7 @@ const WELLS: [Vec3; 3] = [
 struct PracticeTraveler {
     well: usize,
     phase: f32,
+    walk_rate: f32,
 }
 
 #[derive(Component)]
@@ -69,7 +71,7 @@ impl Plugin for LocalHumanSimPlugin {
         app.init_resource::<LocalHumanSim>()
             .add_systems(Startup, seed_travelers)
             .add_systems(Update, (walk_wells, share_inhale, write_practice_peer))
-            .add_systems(Update, (attach_traveler_scene, dress_walk).chain());
+            .add_systems(Update, (attach_traveler_scene, dress_walk, pace_walk.after(walk_wells)).chain());
     }
 }
 
@@ -101,7 +103,7 @@ fn seed_travelers(
             ..default()
         });
         let pos = traveler_root(WELLS[well] + Vec3::new(1.4, 0.0, 0.6));
-        let tag = (PracticeTraveler { well, phase: well as f32 * 0.33 }, Name::new(name));
+        let tag = (PracticeTraveler { well, phase: well as f32 * 0.33, walk_rate: 1.0 }, Name::new(name));
         if asset_file_present(glb(name)) && gltfs.is_some() {
             commands.spawn((Transform::from_translation(pos), Visibility::default(), TravelerDress(assets.load(glb(name))), tag.0, tag.1));
         } else {
@@ -167,6 +169,25 @@ fn dress_walk(
     }
 }
 
+fn traveler_walk_rate(speed: f32) -> f32 {
+    speed / TRAVELER_WALK_CLIP_SPEED
+}
+
+fn pace_walk(
+    travelers: Query<(Entity, &PracticeTraveler), With<TravelerWalkReady>>,
+    children: Query<&Children>,
+    mut players: Query<(&AnimationTransitions, &mut AnimationPlayer)>,
+) {
+    for (root, t) in &travelers {
+        for desc in children.iter_descendants(root) {
+            let Ok((transitions, mut player)) = players.get_mut(desc) else { continue };
+            if let Some(active) = transitions.get_main_animation().and_then(|n| player.animation_mut(n)) {
+                active.set_speed(t.walk_rate);
+            }
+        }
+    }
+}
+
 fn walk_wells(time: Res<Time>, mut q: Query<(&mut Transform, &mut PracticeTraveler)>) {
     let dt = time.delta_secs();
     let n = WELLS.len();
@@ -177,7 +198,15 @@ fn walk_wells(time: Res<Time>, mut q: Query<(&mut Transform, &mut PracticeTravel
             t.well = (t.well + 1) % n;
         }
         let want = traveler_root(WELLS[t.well].lerp(WELLS[(t.well + 1) % n], t.phase) + Vec3::new(1.2, 0.0, 0.4));
+        let before = tf.translation;
         tf.translation = tf.translation.lerp(want, (1.4 * dt).min(1.0));
+        if dt > 0.0 {
+            let v = (tf.translation - before).with_y(0.0) / dt;
+            if v.length_squared() > 0.04 {
+                tf.rotation = Quat::from_rotation_y(v.x.atan2(v.z));
+                t.walk_rate = traveler_walk_rate(v.length());
+            }
+        }
     }
 }
 
@@ -462,5 +491,65 @@ mod tests {
             assert!(y.abs() <= 0.01, "{w:?} dressed origin {y}");
         }
         assert!((0.95f32 * 0.5 + 0.22 - FOOT).abs() < 1e-6);
+    }
+
+    /// NPC-LOCOMOTION-1 — each frame a practice traveler moves above 0.2 m/s, its local +Z points along its horizontal travel.
+    #[test]
+    fn npc_locomotion_1_traveler_local_z_follows_horizontal_travel() {
+        use bevy::time::TimeUpdateStrategy;
+        let mut app = App::new();
+        let asset = AssetPlugin { watch_for_changes_override: Some(false), use_asset_processor_override: Some(false), ..default() };
+        app.add_plugins((MinimalPlugins, asset, bevy::mesh::MeshPlugin)).init_asset::<Mesh>().init_asset::<StandardMaterial>().add_systems(Startup, seed_travelers).add_systems(Update, walk_wells).insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO));
+        app.finish();
+        app.cleanup();
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(50)));
+        let mut q = app.world_mut().query::<(&Transform, &Name, &PracticeTraveler)>();
+        let mut checked = 0;
+        for step in 1..=400 {
+            let before: Vec<(String, Vec3)> = q.iter(app.world()).map(|(tf, n, _)| (n.as_str().to_owned(), tf.translation)).collect();
+            app.update();
+            for (tf, n, _) in q.iter(app.world()) {
+                let b = before.iter().find(|(m, _)| m == n.as_str()).unwrap().1;
+                let v = (tf.translation - b).with_y(0.0) / 0.05;
+                if v.length_squared() <= 0.04 { continue }
+                let fwd = tf.rotation * Vec3::Z;
+                assert!(fwd.dot(v.normalize()) > 0.999, "{n} step {step} local +Z {fwd:?} vs travel {v:?}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    /// NPC-LOCOMOTION-1 — the traveler Walk rate is horizontal speed over the clip ground speed, stored each frame above 0.2 m/s.
+    #[test]
+    fn npc_locomotion_1_traveler_walk_rate_follows_horizontal_speed() {
+        use bevy::time::TimeUpdateStrategy;
+        assert!((traveler_walk_rate(TRAVELER_WALK_CLIP_SPEED) - 1.0).abs() < 1e-6);
+        assert!((traveler_walk_rate(0.675) - 0.5).abs() < 1e-6);
+        assert!(traveler_walk_rate(1.3) > traveler_walk_rate(0.7));
+        let mut app = App::new();
+        let asset = AssetPlugin { watch_for_changes_override: Some(false), use_asset_processor_override: Some(false), ..default() };
+        app.add_plugins((MinimalPlugins, asset, bevy::mesh::MeshPlugin)).init_asset::<Mesh>().init_asset::<StandardMaterial>().add_systems(Startup, seed_travelers).add_systems(Update, walk_wells).insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO));
+        app.finish();
+        app.cleanup();
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(50)));
+        let mut q = app.world_mut().query::<(&Transform, &Name, &PracticeTraveler)>();
+        let mut checked = 0;
+        for step in 1..=400 {
+            let before: Vec<(String, Vec3)> = q.iter(app.world()).map(|(tf, n, _)| (n.as_str().to_owned(), tf.translation)).collect();
+            app.update();
+            for (tf, n, t) in q.iter(app.world()) {
+                let b = before.iter().find(|(m, _)| m == n.as_str()).unwrap().1;
+                let v = (tf.translation - b).with_y(0.0) / 0.05;
+                if v.length_squared() <= 0.04 { continue }
+                assert!((t.walk_rate - v.length() / TRAVELER_WALK_CLIP_SPEED).abs() < 1e-3, "{n} step {step} rate {} speed {}", t.walk_rate, v.length());
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
     }
 }
