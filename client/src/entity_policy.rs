@@ -11,6 +11,7 @@ use crate::{
     combat_core::{ClearedTell, CombatCorePlugin, LungeTell, Predator, RiseTell},
     depths_landing::DepthsLandingPlugin,
     droid::{Droid, DroidPlugin, DroidTell},
+    droid::WallMark,
     grazer::{Grazer, GrazerPlugin},
     heartwood_lip::HeartwoodLipPlugin,
     heartwood_wards::HeartwoodWardsPlugin,
@@ -97,6 +98,7 @@ fn policy(world: &World, id: Entity) -> Result<Policy, String> {
         world.get::<ClimateStone>(id).is_some() || world.get::<LungeTell>(id).is_some()
             || world.get::<RiseTell>(id).is_some() || world.get::<DroidTell>(id).is_some()
             || world.get::<ClearedTell>(id).is_some() || world.get::<BathMark>(id).is_some()
+            || world.get::<WallMark>(id).is_some() // BULWARK-WALL-MARK-1: telegraph dots, NoCollide
             || world.get::<HumanPresence>(id).is_some()
     };
     if has(id) { return Ok(Policy::NoCollide); }
@@ -373,7 +375,7 @@ macro_rules! site {
 fn mesh3d_site_count_guard() {
     let rows = [
         site!("gltf_integration.rs", 1), site!("climate_plane.rs", 10), site!("combat_core.rs", 4), site!("depths_landing.rs", 2),
-        site!("droid.rs", 2), site!("flow_weather.rs", 2), site!("grazer.rs", 1),
+        site!("droid.rs", 3), site!("flow_weather.rs", 2), site!("grazer.rs", 1),
         site!("heartwood_lip.rs", 4), site!("heartwood_wards.rs", 1), site!("human_presence.rs", 9),
         site!("light_gen.rs", 4), site!("living_ecology.rs", 6), site!("local_human_sim.rs", 0),
         site!("mercy_harvest_nodes.rs", 1), site!("sky_backdrop.rs", 6), site!("stone_ground.rs", 1),
