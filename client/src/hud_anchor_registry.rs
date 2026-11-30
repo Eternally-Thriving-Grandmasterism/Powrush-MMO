@@ -114,13 +114,13 @@ const ACTION_BAR_OCCUPANTS: [HudOccupant; 5] = [
         width: 460.0,
         height_b: 56.4,
     },
-    // HUD-LAYOUT-1: 240x52 is council wording, Sherif may veto. Clears the centre-50% box and PULSE.
+    // HUD-LAYOUT-1: 240x69 (BULWARK-WALL-TIP-1: three forced lines) is council wording, Sherif may veto. Clears the centre-50% box and PULSE.
     HudOccupant {
         id: ID_ABILITY_TIP,
         rank: 3,
         class: 3,
         width: 240.0,
-        height_b: 52.0,
+        height_b: 69.0,
     },
     HudOccupant {
         id: ID_GUIDANCE,
@@ -1151,9 +1151,9 @@ mod tests {
 
     #[test]
     fn ability_tip_rect_clears_pulse_and_centre_box() {
-        assert_eq!(HudAnchor::ability_tip_rect(1024.0, 640.0), rect(768, 444, 1008, 496));
-        assert_eq!(HudAnchor::ability_tip_rect(1920.0, 1080.0), rect(1664, 884, 1904, 936));
-        assert_eq!(HudAnchor::ability_tip_rect(2560.0, 1440.0), rect(2304, 1244, 2544, 1296));
+        assert_eq!(HudAnchor::ability_tip_rect(1024.0, 640.0), rect(768, 427, 1008, 496));
+        assert_eq!(HudAnchor::ability_tip_rect(1920.0, 1080.0), rect(1664, 867, 1904, 936));
+        assert_eq!(HudAnchor::ability_tip_rect(2560.0, 1440.0), rect(2304, 1227, 2544, 1296));
         for (w, h) in [(1024.0_f32, 640.0_f32), (1280.0, 800.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
             let tip = HudAnchor::ability_tip_rect(w, h);
             let centre = rect((w / 4.0) as i32, (h / 4.0) as i32, (w * 0.75) as i32, (h * 0.75) as i32);

@@ -106,7 +106,7 @@ const SLAB_METRICS: [HudSlabMetrics; 28] = [
     m(ID_JOURNEY, 42, CLASS_PANEL, 360.0, 280.0, 280.0),
     m(ID_PEER, 43, CLASS_STATUS, 280.0, 37.0, 52.0),
     m(ID_PLACE_NAME, 44, CLASS_STATUS, 280.0, 31.0, 31.0),
-    m(ID_ABILITY_TIP, 47, CLASS_TUTOR, 240.0, 35.0, 52.0),
+    m(ID_ABILITY_TIP, 47, CLASS_TUTOR, 240.0, 52.0, 69.0),
 ];
 
 const fn m(
@@ -2293,7 +2293,7 @@ mod tests {
                 4,
                 40,
                 40,
-                53,
+                54,
             ),
             (
                 HudPresetId::Management,
@@ -2323,7 +2323,7 @@ mod tests {
                 3,
                 40,
                 6,
-                36,
+                37,
             ),
         ];
         assert_eq!(expect.len(), PRESETS.len() * 2 * 2);
@@ -2357,7 +2357,7 @@ mod tests {
             (HudPresetId::Classic, 1920, 1080) => (3, 33, 10, 12),
             (HudPresetId::Minimal, 1280, 720) => (3, 76, 51, 40 + 3 * b),
             (HudPresetId::Minimal, 1920, 1080) => (3, 76, 27, 14),
-            (HudPresetId::Management, 1280, 720) => (3, 40, 6, 35 + 7 * b),
+            (HudPresetId::Management, 1280, 720) => (3, 40, 6, 35 + 8 * b),
             (HudPresetId::Management, 1920, 1080) => (3, 40, 0, 10 + b),
             _ => panic!("unknown t1 §3.5 cell {id:?} {view_w}x{view_h}"),
         }
