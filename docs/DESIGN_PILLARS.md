@@ -80,7 +80,7 @@ Each row is a PROPOSAL until Sherif's veto window passes. Realm ids stay for the
 | Old line | Proposal | Rests on |
 |---|---|---|
 | [GDD_IMMERSION_REVISION.md:80](GDD_IMMERSION_REVISION.md#L80) no quest log | PROPOSAL: supersede those words. The one card, one sentence, hideable by H, stays until a later CUT names the tiers. | 7117081816 |
-| [GDD_IMMERSION_REVISION.md:83](GDD_IMMERSION_REVISION.md#L83) race or class lobby at select | PROPOSAL: still binds as a Title-door refusal. Classes and talents stay in-play growth after House. AMEND-4: the Title-door refusal still binds. CHAR-CREATE-1b is not that Title door. | 7117081816 |
+| [GDD_IMMERSION_REVISION.md:83](GDD_IMMERSION_REVISION.md#L83) race or class lobby at select | PROPOSAL: still binds as a Title-door refusal. AMEND-4: the Title-door refusal still binds. CHAR-CREATE-1b is not that Title door. | 7117081816 |
 | [GDD_IMMERSION_REVISION.md:85](GDD_IMMERSION_REVISION.md#L85) talent panel | PROPOSAL: still binds as a panel refusal, with no second HUD at [:86](GDD_IMMERSION_REVISION.md#L86). Talents in play stay the classes row above. | 7117081816 |
 | [GDD_IMMERSION_REVISION.md:96](GDD_IMMERSION_REVISION.md#L96) no combat | PROPOSAL: supersede that keep. Fast click combat is in the weighted core. | 7117051674, 7117081816 |
 | [GDD_IMMERSION_REVISION.md:88](GDD_IMMERSION_REVISION.md#L88) combat never scores the week | PROPOSAL: still binds. Week score stays tons plus restored. | 7117081816 |

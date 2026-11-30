@@ -514,7 +514,7 @@ pub enum PeopleChoice {
 }
 
 /// Class name shown on the CHAR-CREATE-1b plate. A name only: it grants no kit and no stats,
-/// and nothing in play reads it. `Unset` is Skip and the nameless Steward.
+/// and nothing in play reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ClassChoice {
     #[default]

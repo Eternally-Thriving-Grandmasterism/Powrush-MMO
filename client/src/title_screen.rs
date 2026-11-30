@@ -46,7 +46,7 @@
 //! (shared/persona.rs). Flag off → Hour 1 nameless Steward unchanged; no LLM; Online grey.
 //! MechanicalRace shown as lattice module only — never Title race-lobby as power.
 //! P4: Preview soft draft → **Commit** via `PersonaCommit` (validate+persist). Keep draft
-//! remains local soft-caps only. Skip = nameless Steward. Online stays grey.
+//! remains local soft-caps only. Online stays grey.
 //! P5: story-provider picker `None | LocalTemplate | (opt-in online)`
 //! behind `ONLINE_PICKER_ENABLED` (default false) + steward `online yes`.
 //! `RathorOfflineShard` is legacy, hidden, and treated as `None`. Never lights
@@ -9115,6 +9115,7 @@ mod tests {
         let canon = nth(combat, 463);
         assert!(!canon.contains("waits for Core's ruling"), "COMBAT_AND_PVP.md:463 still waits on the class count");
         assert!(!canon.contains("never at a Title lobby."), "COMBAT_AND_PVP.md:463 still bars the creator's class step");
+        assert!(!nth(pillars, 83).contains("in-play growth after House"), "DESIGN_PILLARS.md:83 still holds the class back until after House");
         for (src, n) in [(levels, 66), (combat, 451), (combat, 463), (pillars, 39), (launch, 12), (launch, 51), (launch, 71), (immersion, 64), (immersion, 83), (immersion, 182), (adapt, 35), (phys, 56), (blizz, 48), (legacy, 170)] {
             for gone in ["grants no kit", "does not choose a kit", "unlocks after House", "no kit,"] {
                 assert!(!nth(src, n).contains(gone), "docs line {n} still says: {gone}");

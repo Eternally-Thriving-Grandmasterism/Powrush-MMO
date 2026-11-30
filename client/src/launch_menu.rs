@@ -90,7 +90,7 @@ pub(crate) fn spawn_launch_rows(p: &mut ChildSpawnerCommands, text_scale: f32) {
 }
 
 /// D-pad up/down walks the live rows and South presses the focused one. East backs out of
-/// Settings or Persona the way Esc does. Licences owns the pad while open and for one frame
+/// Settings the way Esc does. Licences owns the pad while open and for one frame
 /// after, so the East that closed it closes nothing else.
 fn launch_pad_nav(
     pads: Query<&Gamepad>,
@@ -199,7 +199,7 @@ fn sync_title_scrim(settings: Res<LocalSettingsState>, mut roots: Query<&mut Bac
 }
 
 /// CARD CHAR-CREATE-1a — on a first run (no yard file, no saved persona) the existing Persona plate opens once, before Play,
-/// after the age gate (and any splash) clear. Skip (Esc, pad East), Keep and Commit close it as they do today. Not opened
+/// after the age gate (and any splash) clear. Keep and Commit close it as they do today. Not opened
 /// for a script, a capture boot or `POWRUSH_Q2_FRAME`. No new copy, no new persisted field.
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct FirstRunCreator { pub pending: bool }
