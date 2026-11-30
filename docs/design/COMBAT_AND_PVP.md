@@ -434,7 +434,7 @@ Skillshots are aimed volumes with travel time. Every damaging ability except the
 
 The basic strike is short range, 0.2 s, 8 damage, costs no charge, and is aimed at a body in front of you.
 
-Jump is part of the dodge. Air time 0.4 s. Landing recovery 0.15 s. Height 1.2 m. A ground-aimed shot misses an airborne body. Shots marked air-true can hit. Air-true is rare: the Striker's line lance is the only air-true shot in the starting kits.
+Jump is part of the dodge. Air time about 0.74 s, the live jump until tested in play (2·JUMP/GRAVITY, `client/src/human_presence.rs:142-143`). Landing recovery 0.15 s. Height 1.2 m. A ground-aimed shot misses an airborne body. Shots marked air-true can hit. Air-true is rare: the Striker's line lance is the only air-true shot in the starting kits.
 
 Hard crowd control diminishes. The second hard control inside 8 s lasts half as long. The third grants immunity for 8 s.
 
@@ -673,7 +673,7 @@ Numbers only. The rulings above stay if these move.
 - Battlegrounds 15 / 20 / 12 min. Lane Trial 25 min, wave 30 s, match proficiency 1–12, last hit 20, deny 2, beacon 40, player-kill charge 30.
 - Duel: within 5 proficiency, 3 min, offer escrow 60 s, reward lockout 30 days. 5v5 spread 10.
 - Scrimmage: 15 min, 3 starts, 1 payout per day. Brackets of 10 from 1 to 60.
-- Tells 0.35 s minimum. Basic strike 8 damage and 0.2 s. Jump 0.4 s air, 0.15 s land, 1.2 m. Control diminish 8 s.
+- Tells 0.35 s minimum. Basic strike 8 damage and 0.2 s. Jump about 0.74 s air (live, until tested in play), 0.15 s land, 1.2 m. Control diminish 8 s.
 - Control cap 4 s total per fight (design target, untuned; §14.1 :443).
 - Kit damage figures in §14.2. Raid pool 4,000. Place hits 15 / 25 / 35.
 - Surge drain 8 per 10 s, regen 2 per 10 s, speed +8%, crash 20 s at −8% after a peak of 60. Tolerance 100% / 70% / 40% / 0 inside 10 min. Quality use-time ±20%. Faction Surge +5.
