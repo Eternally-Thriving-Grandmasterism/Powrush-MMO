@@ -188,6 +188,7 @@ fn droid_tick(
     let before = combat.player_taken;
     let grounded = presence.as_deref().is_some_and(|p| p.grounded);
     let (shot_t0, armed_b) = (state.shot_timer, shot_armed(&state, combat.player_taken, gate, reach));
+    let walled = crate::combat_core::wall_blocks(&combat, at); // BULWARK-WALL-MISS-1: read before the step decays the Wall
     let armed = walled_shot_step(&mut state, &mut combat, at, dt, (gate, reach, grounded), tier); // BULWARK-WALL-1
     if hurt_edge(before, combat.player_taken) { // DROID-HURT-READOUT-1: the predator's hurt path, combat_core.rs:723-734
         combat.hurt = combat.hurt.wrapping_add(1);
@@ -209,7 +210,7 @@ fn droid_tick(
     if let Some(p) = at {
         crate::combat_text::hook_droid_frame(
             &mut cmd, settings.as_deref_mut(), strike_b, state.taken, strike_miss, shot_t0, before,
-            combat.player_taken, dt, armed_b, grounded, tip_edge, p,
+            combat.player_taken, dt, armed_b, grounded && !walled, tip_edge, p, // BULWARK-WALL-MISS-1: a walled shot reads as a miss
         );
     }
     let tell = tell && !hides_cues(tier); // tiers 3-4: the ring stays hidden
@@ -718,6 +719,18 @@ mod tests {
             app.world_mut().resource_mut::<CombatState>().wall_secs = 0.0;
             tick(app, 0.0);
             assert!(hidden(app), "no Wall, no ring");
+        });
+    }
+    #[test]
+    fn bulwark_wall_miss_1_a_walled_shot_reads_as_a_miss() {
+        use crate::combat_text::{CombatTextKind, CombatTextQueue};
+        yard("wms1", crate::hud_presets::HudPresetId::Classic, DifficultyTier::Sworn, |app| {
+            app.init_resource::<CombatTextQueue>();
+            { let mut c = app.world_mut().resource_mut::<CombatState>(); (c.wall_secs, c.wall_at) = (crate::combat_core::WALL_SECS, DROID_HOME); }
+            app.insert_resource(DroidState { shot_timer: DROID_SHOT_SECS - 0.01, ..default() });
+            tick(app, 0.02);
+            let kinds: Vec<CombatTextKind> = app.world().resource::<CombatTextQueue>().events.iter().map(|e| e.kind).collect();
+            assert!(app.world().resource::<CombatState>().player_taken == 0 && kinds.contains(&CombatTextKind::EnemyMissed), "{kinds:?}");
         });
     }
 }
