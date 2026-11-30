@@ -9092,21 +9092,22 @@ mod tests {
         let adapt = include_str!("../../docs/GDD_ADAPTATION.md");
         let phys = include_str!("../../docs/PHYSICS_GRAPHICS_CANON.md");
         let blizz = include_str!("../../docs/BLIZZARD_CRAFT_UX.md");
+        let legacy = include_str!("../../docs/design/LEGACY_GDD_RECONCILIATION.md");
         let pins = [
-            (levels, 66, "The playable class still unlocks after House, in play. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the first-run Persona creator before Play. That step is not a Title lobby and grants no kit, no stats and no matchmaking."),
-            (combat, 451, " A class step in the first-run Persona creator (CHAR-CREATE-1b) does not choose a kit and is not that Title class lobby."),
-            (combat, 463, "The playable class still unlocks after House, in play. A class lobby on the Title screen stays refused. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the first-run Persona creator before Play. That step is not a Title lobby and grants no kit, no stats and no matchmaking."),
-            (combat, 463, "a class step inside it, CHAR-CREATE-1b (AMEND-3 7250501045), offers all six names and does not choose a kit, so the kit line above the table stays true."),
-            (pillars, 39, "Six classes, plus Confluence. CHAR-CREATE-1b may offer the six names in the first-run Persona creator; the playable class still unlocks after House, in play"),
+            (levels, 66, "CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the first-run Persona creator before Play. That step is not a Title lobby and grants no stats and no matchmaking."),
+            (combat, 451, " A class step in the first-run Persona creator (CHAR-CREATE-1b) is not that Title class lobby."),
+            (combat, 463, "A class lobby on the Title screen stays refused. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the first-run Persona creator before Play. That step is not a Title lobby and grants no stats and no matchmaking."),
+            (combat, 463, "a class step inside it, CHAR-CREATE-1b (AMEND-3 7250501045), offers all six names."),
+            (pillars, 39, "Six classes, plus Confluence. CHAR-CREATE-1b may offer the six names in the first-run Persona creator"),
             (pillars, 83, " AMEND-4: the Title-door refusal still binds. CHAR-CREATE-1b is not that Title door."),
-            (launch, 12, " A class step in that creator (CHAR-CREATE-1b) offers the six names only; it is not a lobby or a power pick, and it grants no kit."),
-            (launch, 51, "; a class step in that creator (CHAR-CREATE-1b) is also neither, and grants no kit"),
-            (launch, 71, "No race · no class · no DPS as a Title or power picker. CHAR-CREATE-1b may offer the six names in the first-run creator; no kit, no stats, no matchmaking."),
-            (immersion, 83, " A class step in that creator (CHAR-CREATE-1b) may offer the six names. It is not a lobby or a power pick and grants no kit, no stats and no matchmaking. The playable class still unlocks after House, in play."),
-            (immersion, 182, "Peoples are post-House dress. A Title class select stays refused. CHAR-CREATE-1b may offer the six names in the first-run Persona creator before Play; it is not a Title class select and grants no kit, no stats and no matchmaking."),
-            (adapt, 35, "**Refuse at door** as a Title or power select. CHAR-CREATE-1b may offer the six names in the first-run Persona creator; no kit, no stats, no matchmaking. Practices appear as speech + post-book places"),
-            (phys, 56, "No race / class select in Hour 1 as a Title or power select. CHAR-CREATE-1b may offer the six names in the first-run Persona creator before Play; no kit, no stats, no matchmaking."),
-            (blizz, 48, " CHAR-CREATE-1b may offer the six names in the first-run Persona creator; it is not a Title picker and grants no kit, no stats and no matchmaking."),
+            (launch, 12, " A class step in that creator (CHAR-CREATE-1b) offers the six names only; it is not a lobby or a power pick."),
+            (launch, 51, "; a class step in that creator (CHAR-CREATE-1b) is also neither"),
+            (launch, 71, "No race · no class · no DPS as a Title or power picker. CHAR-CREATE-1b may offer the six names in the first-run creator; no stats, no matchmaking."),
+            (immersion, 83, " A class step in that creator (CHAR-CREATE-1b) may offer the six names. It is not a lobby or a power pick and grants no stats and no matchmaking."),
+            (immersion, 182, "Peoples are post-House dress. A Title class select stays refused. CHAR-CREATE-1b may offer the six names in the first-run Persona creator before Play; it is not a Title class select and grants no stats and no matchmaking."),
+            (adapt, 35, "**Refuse at door** as a Title or power select. CHAR-CREATE-1b may offer the six names in the first-run Persona creator; no stats, no matchmaking. Practices appear as speech + post-book places"),
+            (phys, 56, "No race / class select in Hour 1 as a Title or power select. CHAR-CREATE-1b may offer the six names in the first-run Persona creator before Play; no stats, no matchmaking."),
+            (blizz, 48, " CHAR-CREATE-1b may offer the six names in the first-run Persona creator; it is not a Title picker and grants no stats and no matchmaking."),
         ];
         for (src, n, want) in pins {
             assert!(nth(src, n).contains(want), "docs line {n} lacks: {want}");
@@ -9114,6 +9115,11 @@ mod tests {
         let canon = nth(combat, 463);
         assert!(!canon.contains("waits for Core's ruling"), "COMBAT_AND_PVP.md:463 still waits on the class count");
         assert!(!canon.contains("never at a Title lobby."), "COMBAT_AND_PVP.md:463 still bars the creator's class step");
+        for (src, n) in [(levels, 66), (combat, 451), (combat, 463), (pillars, 39), (launch, 12), (launch, 51), (launch, 71), (immersion, 64), (immersion, 83), (immersion, 182), (adapt, 35), (phys, 56), (blizz, 48), (legacy, 170)] {
+            for gone in ["grants no kit", "does not choose a kit", "unlocks after House", "no kit,"] {
+                assert!(!nth(src, n).contains(gone), "docs line {n} still says: {gone}");
+            }
+        }
     }
 
     /// CHAR-CREATE-1b: the class step is step 5; Preview moves to 6 and only its integer changes.
