@@ -87,7 +87,7 @@ pub struct CombatState {
     pub plate_armed: bool,
     /// BULWARK-WALL-1 — seconds of Wall left; up while > 0. Raised by key 3, decays in `droid::walled_shot_step`.
     pub wall_secs: f32,
-    /// BULWARK-WALL-1 — a Wall was raised this droid shot; clears on the shot wrap.
+    /// BULWARK-WALL-1 — a Wall was raised this droid shot; clears on the shot wrap and in `reseat_at`.
     pub wall_armed: bool,
     /// BULWARK-WALL-1 — where the Wall stands (x, z).
     pub wall_at: [f32; 2],
