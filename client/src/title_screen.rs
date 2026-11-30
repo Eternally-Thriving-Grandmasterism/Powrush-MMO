@@ -143,6 +143,7 @@ use shared::persona::{
     GIVEN_NAME_MAX, ONLINE_PICKER_ENABLED, PERSONA_CREATOR_ENABLED, PERSONA_PATH,
     STEWARD_ONLINE_YES, STORY_TEXT_MAX,
     GearCut,
+    ClassKit,
 };
 
 use crate::embassy::EmbassyYard;
@@ -1229,6 +1230,14 @@ pub fn class_choice_btn_label(class: ClassChoice) -> String {
     match class {
         ClassChoice::Unset => "Class · unset".into(),
         named => format!("Class · {} · no kit · no matchmaking", named.as_str()),
+    }
+}
+
+/// CLASS-KIT-EQUIP-1 (t2555u 1a): "no kit" until the class's own kit equips, then the kit name.
+pub fn class_kit_btn_label(class: ClassChoice, equipped: Option<ClassKit>) -> String {
+    match class.kit() {
+        Some(kit) if equipped == Some(kit) => format!("Class · {} · {} · no matchmaking", class.as_str(), kit.as_str()),
+        _ => class_choice_btn_label(class),
     }
 }
 
@@ -5364,11 +5373,12 @@ fn refresh_persona_creator_labels(
 fn refresh_persona_class_label(
     persona: Res<PersonaCreatorState>,
     mut class: Query<&mut Text, With<PersonaClassLabel>>,
+    finds: Option<Res<crate::loot_drops::FoundFinds>>,
 ) {
     if !persona.open || !PERSONA_CREATOR_ENABLED {
         return;
     }
-    let label = class_choice_btn_label(persona.draft.presentation.class);
+    let label = class_kit_btn_label(persona.draft.presentation.class, crate::combat_core::equipped_kit(finds.as_deref()));
     for mut text in &mut class {
         set_btn_section_text(&mut text, &label);
     }
@@ -9205,6 +9215,16 @@ mod tests {
         assert_eq!(unpicked, Persona::nameless_steward());
         assert!(persona_copy_is_honest(PersonaCreatorStep::Class.as_label()));
         assert!(persona_copy_is_honest(&class_choice_btn_label(ClassChoice::Wayfarer)));
+    }
+
+    #[test]
+    fn class_kit_label_names_the_kit_only_when_its_own_kit_equips() {
+        let all = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Striker, ClassChoice::Resonator, ClassChoice::Wayfarer, ClassChoice::Hearthkeeper];
+        for c in all { assert_eq!(class_kit_btn_label(c, None), class_choice_btn_label(c)); }
+        let label = class_kit_btn_label(ClassChoice::Legionnaire, Some(ClassKit::Bulwark));
+        assert_eq!(label, "Class · Legionnaire · Bulwark · no matchmaking");
+        for c in all.into_iter().filter(|c| *c != ClassChoice::Legionnaire) { assert_eq!(class_kit_btn_label(c, Some(ClassKit::Bulwark)), class_choice_btn_label(c)); }
+        assert!(persona_copy_is_honest(&label));
     }
 
     #[test]
