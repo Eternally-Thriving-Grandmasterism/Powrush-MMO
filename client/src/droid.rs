@@ -67,6 +67,17 @@ pub fn shot_step(state: &mut DroidState, player_taken: &mut u32, dt: f32, gate: 
     }
     shot_armed(state, *player_taken, gate, reach)
 }
+/// BULWARK-WALL-1 — `shot_step`, except a due shot is blocked while a Wall shelters the player (COMBAT_AND_PVP.md:456).
+/// A shot wrap (or reset) re-allows the next Wall; the Wall decays here; the droid's tell is published for `wall_raise`.
+pub fn walled_shot_step(state: &mut DroidState, combat: &mut CombatState, at: Option<Vec3>, dt: f32, (gate, reach, grounded): (bool, bool, bool), tier: DifficultyTier) -> bool {
+    let (t0, walled, mut taken) = (state.shot_timer, crate::combat_core::wall_blocks(combat, at), combat.player_taken);
+    let armed = shot_step(state, &mut taken, dt, gate, reach, grounded, tier);
+    let armed = if walled { shot_armed(state, combat.player_taken, gate, reach) } else { combat.player_taken = taken; armed };
+    if state.shot_timer < t0 { combat.wall_armed = false; }
+    combat.wall_secs = (combat.wall_secs - dt.max(0.0)).max(0.0);
+    combat.droid_tell = shot_tell_visible(state.shot_timer, armed);
+    armed
+}
 
 /// One frame of the strike rise. The baseline always refreshes; a line comes back only on a
 /// rise with the gate on and the player in reach. Never touches `SkillXp` or `predator_taken`.
@@ -154,7 +165,7 @@ fn droid_tick(
     let before = combat.player_taken;
     let grounded = presence.as_deref().is_some_and(|p| p.grounded);
     let (shot_t0, armed_b) = (state.shot_timer, shot_armed(&state, combat.player_taken, gate, reach));
-    let armed = shot_step(&mut state, &mut combat.player_taken, dt, gate, reach, grounded, tier);
+    let armed = walled_shot_step(&mut state, &mut combat, at, dt, (gate, reach, grounded), tier); // BULWARK-WALL-1
     if hurt_edge(before, combat.player_taken) { // DROID-HURT-READOUT-1: the predator's hurt path, combat_core.rs:723-734
         combat.hurt = combat.hurt.wrapping_add(1);
         play_hurt(&mut cmd, assets.as_deref(), mute.as_deref());
@@ -374,6 +385,20 @@ mod tests {
         assert!((0..15).all(|_| !droid_cadence(&mut s, &mut p, &mut was, true, 0.25, DifficultyTier::Sworn).1));
     }
     #[test]
+    fn bulwark_wall_1_blocks_the_due_shot_then_rearms_on_the_wrap() {
+        let (at, spot) = (Some(Vec3::new(DROID_HOME[0], 0.9, DROID_HOME[1] - 1.0)), [DROID_HOME[0], DROID_HOME[1] - 1.0]);
+        let (mut s, mut c) = (DroidState::default(), CombatState::default());
+        walled_shot_step(&mut s, &mut c, at, DROID_SHOT_SECS - 0.1, (true, true, true), DifficultyTier::Sheltered);
+        assert!(c.droid_tell && crate::combat_core::wall_raise(&mut c, spot), "raised inside the tell");
+        walled_shot_step(&mut s, &mut c, at, 0.2, (true, true, true), DifficultyTier::Sheltered);
+        assert_eq!(c.player_taken, 0, "the Wall blocks the shot");
+        assert!(!c.wall_armed && c.wall_secs > 0.0 && c.wall_secs < crate::combat_core::WALL_SECS, "wrap re-allows; Wall decays");
+        let (mut s2, mut c2, mut t) = (DroidState::default(), CombatState::default(), 0u32);
+        walled_shot_step(&mut s2, &mut c2, at, DROID_SHOT_SECS + 0.1, (true, true, true), DifficultyTier::Sheltered);
+        shot_step(&mut DroidState::default(), &mut t, DROID_SHOT_SECS + 0.1, true, true, true, DifficultyTier::Sheltered);
+        assert!(t > 0 && c2.player_taken == t, "no Wall: same as shot_step");
+    }
+    #[test]
     fn droid_sting_bytes_and_gain_unchanged() {
         let src = include_str!("droid.rs");
         let branch = &src[src.find(concat!("if tell_arm", "(&mut was, armed, tell) {")).unwrap()..][..260];
@@ -400,7 +425,7 @@ mod tests {
     #[test]
     fn droid_hurt_branch_sits_after_shot_step() {
         let src = include_str!("droid.rs");
-        let next = src[src.find(concat!("let armed = shot_step", "(&mut state, &mut combat.player_taken")).unwrap()..].split_once('\n').unwrap().1;
+        let next = src[src.find(concat!("let armed = walled_shot_step", "(&mut state, &mut combat")).unwrap()..].split_once('\n').unwrap().1;
         let branch = &next[..next.find("\n    }\n").unwrap()];
         assert!(next.starts_with(concat!("    if hurt_edge", "(before, combat.player_taken) {")) && ["was", "armed =", "tell", "play_tell"].iter().all(|w| !branch.contains(w)) && src.matches(concat!("hurt_edge", "(before, combat.player_taken)")).count() == 1);
     }

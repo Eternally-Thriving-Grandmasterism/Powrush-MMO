@@ -85,6 +85,14 @@ pub struct CombatState {
     pub plate_secs: f32,
     /// COMBAT-CORE-2a — Plate already armed this lunge; clears on the timer wrap or reset and in `reseat_at`.
     pub plate_armed: bool,
+    /// BULWARK-WALL-1 — seconds of Wall left; up while > 0. Raised by key 3, decays in `droid::walled_shot_step`.
+    pub wall_secs: f32,
+    /// BULWARK-WALL-1 — a Wall was raised this droid shot; clears on the shot wrap.
+    pub wall_armed: bool,
+    /// BULWARK-WALL-1 — where the Wall stands (x, z).
+    pub wall_at: [f32; 2],
+    /// BULWARK-WALL-1 — the droid's shot tell is up this frame. Only writer: `droid::walled_shot_step`.
+    pub droid_tell: bool,
     pub strike_terms: Option<(bool, bool, bool, bool)>, // COMBAT-FAIR-1: grab, plate, ui, prompts; None stays open
 }
 
@@ -101,6 +109,20 @@ pub fn plate_arm(combat: &mut CombatState, reach: bool, shell: bool) -> bool {
     let arm = shell && tell_visible(combat.lunge_timer, reach) && !combat.plate_armed && combat.plate_secs <= 0.0;
     if arm { (combat.plate_secs, combat.plate_armed) = (PLATE_SECS, true); }
     arm
+}
+/// BULWARK-WALL-1 — COMBAT_AND_PVP.md:456 "Wall, 4 m, 4 s, blocks shots".
+pub const WALL_SECS: f32 = 4.0;
+/// BULWARK-WALL-1 — the Wall's width; it shelters within half of it. COUNCIL CHOICE (t2570u).
+pub const WALL_M: f32 = 4.0;
+/// BULWARK-WALL-1 — key 3 raises a Wall where the player stands, only inside the droid's visible tell, once per shot, never while one stands. True when raised.
+pub fn wall_raise(combat: &mut CombatState, at: [f32; 2]) -> bool {
+    let arm = combat.droid_tell && !combat.wall_armed && combat.wall_secs <= 0.0;
+    if arm { (combat.wall_secs, combat.wall_armed, combat.wall_at) = (WALL_SECS, true, at); }
+    arm
+}
+/// BULWARK-WALL-1 — a standing Wall blocks a shot on a player within `WALL_M / 2` of it.
+pub fn wall_blocks(combat: &CombatState, at: Option<Vec3>) -> bool {
+    combat.wall_secs > 0.0 && at.is_some_and(|p| Vec2::new(p.x, p.z).distance(Vec2::from_array(combat.wall_at)) <= WALL_M / 2.0)
 }
 
 #[derive(Component)]
@@ -593,9 +615,11 @@ pub fn combat_fire(
         realm.is_some_and(|r| r.realm_open),
     );
     let plate_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(1); // COMBAT-CORE-2a: key 2, digit path only
+    let wall_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(2); // BULWARK-WALL-1: key 3, digit path only
     let pressed = strike_pressed(fire, input.and_then(|i| i.ability_slot), gate);
     let pulse = buffer.as_ref().is_some_and(|b| b.fire);
     let pulse = pulse || plate_key; // key 2 also wakes the fire path; the strike below re-reads the buffer
+    let pulse = pulse || wall_key; // key 3 also wakes the fire path
     {
         let grab = fire_grab_terms(door.as_deref().copied() == Some(LaunchDoor::InYard), house.as_deref().is_some_and(|l| l.settings_open), edit.as_deref().is_some_and(|m| m.active), windows.iter().any(|w| w.focused));
         let hidden = bind.as_ref().is_some_and(|b| b.guidance_hidden);
@@ -624,6 +648,7 @@ pub fn combat_fire(
     let allowed = fire_allowed(grab, plate_open, ui.iter().any(|i| *i != Interaction::None), prompts);
     let reach = in_reach(travel.current, &combat, presence.position.x, presence.position.z);
     if plate_key && allowed { plate_arm(&mut combat, reach, true); }
+    if wall_key && allowed { wall_raise(&mut combat, [presence.position.x, presence.position.z]); }
     if (pressed || buffer.as_ref().is_some_and(|b| b.fire)) && reach {
         let home = fight_home(travel.current);
         let to = Vec2::new(home[0] - presence.position.x, home[1] - presence.position.z);
@@ -3007,6 +3032,18 @@ mod tests {
         let kits: Vec<_> = NAMED_FINDS.iter().map(|f| { let geared = FoundFinds { equipped: Some(f.name), ..all.clone() };
             assert_eq!(equipped_kit(Some(&geared)), shell_equipped(Some(&geared)).then_some(ClassKit::Bulwark), "{}", f.name); equipped_kit(Some(&geared)) }).collect();
         assert!(kits.contains(&Some(ClassKit::Bulwark)) && kits.contains(&None));
+    }
+    #[test]
+    fn bulwark_wall_1_raise_only_in_tell_once_and_blocks_within_half_width() {
+        let mut c = CombatState::default();
+        assert!(!wall_raise(&mut c, [0.0, 0.0]) && c.wall_secs == 0.0, "no tell, no Wall");
+        c.droid_tell = true;
+        assert!(wall_raise(&mut c, [1.0, 2.0]) && c.wall_secs == WALL_SECS && c.wall_armed && c.wall_at == [1.0, 2.0]);
+        assert!(!wall_raise(&mut c, [5.0, 5.0]) && c.wall_at == [1.0, 2.0], "never while one stands");
+        assert!(wall_blocks(&c, Some(Vec3::new(1.0 + WALL_M / 2.0, 0.9, 2.0))) && !wall_blocks(&c, Some(Vec3::new(1.0 + WALL_M / 2.0 + 0.01, 0.9, 2.0))) && !wall_blocks(&c, None));
+        c.wall_secs = 0.0;
+        assert!(!wall_blocks(&c, Some(Vec3::new(1.0, 0.9, 2.0))) && !wall_raise(&mut c, [1.0, 2.0]), "once per shot");
+        assert!(docs_combat_456().contains("Wall, 4 m, 4 s, blocks shots") && WALL_SECS == 4.0 && WALL_M == 4.0);
     }
     fn docs_combat_456() -> String { include_str!("../../docs/design/COMBAT_AND_PVP.md").lines().nth(455).unwrap_or_default().to_string() }
     #[test]
