@@ -278,15 +278,16 @@ pub fn skill_gate_allows(allocate: bool, voice: bool, ledger: bool, satchel: boo
     !(allocate || voice || ledger || satchel || realm)
 }
 
-/// SKILL-KEYS-1 — only slot 0 (key 1) is the strike. Slots 1-3 have no kit yet and do nothing.
+/// SKILL-KEYS-1 — only slot 0 (key 1) is the strike. Slot 1 (key 2) is Plate, slot 2 (key 3) is Wall; slot 3 does nothing yet.
 pub fn slot_strikes(slot: Option<u32>) -> bool {
     slot == Some(0)
 }
 
 /// ABILITY-TOOLTIP-1 — tooltip text for an ability slot. STRIKE-HINT-1: slot 0 is council wording (Sherif may veto), shown first on the AbilityTip slab.
-/// ABILITY-TOOLTIP-SHOW-1 A1 — slot 1 (Plate) is COMBAT_AND_PVP.md:456 verbatim, shown on the AbilityTip slab. Slots 2-3 get none.
+/// ABILITY-TOOLTIP-SHOW-1 A1 — slot 1 (Plate) and slot 2 (Wall, BULWARK-WALL-TIP-1) are COMBAT_AND_PVP.md:456 verbatim, shown on the AbilityTip slab. Slot 3 gets none.
 pub fn slot_tooltip(slot: u32) -> Option<String> {
     if slot == 1 { return Some("Plate, 3 s, incoming damage reduced by 30%.".into()); }
+    if slot == 2 { return Some("Wall, 4 m, 4 s, blocks shots.".into()); }
     slot_strikes(Some(slot)).then(|| "Strike: left click, right trigger or 1".into())
 }
 
@@ -441,6 +442,7 @@ pub fn reseat_at(place: PlaceId, combat: &mut CombatState, presence: &mut SoftPr
     (presence.position, presence.velocity) = (Vec3::new(x, STAND_HEIGHT, z), Vec3::ZERO);
     presence.grounded = true;
     (combat.player_taken, combat.lunge_timer, combat.plate_secs, combat.plate_armed) = (0, 0.0, 0.0, false);
+    (combat.wall_secs, combat.wall_armed) = (0.0, false); // BULWARK-WALL-TIP-1: defeat drops the Wall as it drops Plate
 }
 
 /// FEEL-PASS-1 — the line for one FIRE that passed `fire_allowed`. `gained` is the real XP change.
@@ -1025,13 +1027,13 @@ fn cleared_show(travel: Option<Res<HexTravelState>>, combat: Option<Res<CombatSt
     disc.iter_mut().for_each(|mut vis| { vis.set_if_neq(if on { Visibility::Visible } else { Visibility::Hidden }); });
 }
 
-/// ABILITY-TOOLTIP-SHOW-1 — the AbilityTip slab (registry ACTION_BAR occupant, rank 3 per STRIKE-HINT-1, class 3, 240 px) holding slot 0's strike line, then slot 1's text,
+/// ABILITY-TOOLTIP-SHOW-1 — the AbilityTip slab (registry ACTION_BAR occupant, rank 3 per STRIKE-HINT-1, class 3, 240 px) holding slot 0's strike line, then slot 1's and slot 2's text,
 /// in the Practice strip's existing plate style. Spawns Hidden; the active preset places it and applies R5/R2/§6.3.
 fn spawn_ability_tip(mut commands: Commands) {
     use crate::{hud_anchor_registry::{HudSlab, ACTION_BAR, ID_ABILITY_TIP}, ui_kit::{TITLE_BORDER, TITLE_PLATE_BG, TITLE_TEXT_PRIMARY}};
     let node = Node { position_type: PositionType::Absolute, bottom: ACTION_BAR.bottom(), right: ACTION_BAR.right(), width: Val::Px(240.0), padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(Val::Px(1.5)), ..default() };
     commands.spawn((node, BackgroundColor(TITLE_PLATE_BG), crate::ui_frame::plate_frame(), BorderColor::all(TITLE_BORDER), Visibility::Hidden, HudSlab(ID_ABILITY_TIP))).with_children(|tip| {
-        tip.spawn((Text::new(format!("{}\n{}", slot_tooltip(0).unwrap_or_default(), slot_tooltip(1).unwrap_or_default())), TextFont { font_size: FontSize::Px(15.5 / 1.2), ..default() }, TextColor(TITLE_TEXT_PRIMARY)));
+        tip.spawn((Text::new(format!("{}\n{}\n{}", slot_tooltip(0).unwrap_or_default(), slot_tooltip(1).unwrap_or_default(), slot_tooltip(2).unwrap_or_default())), TextFont { font_size: FontSize::Px(15.5 / 1.2), ..default() }, TextColor(TITLE_TEXT_PRIMARY)));
     });
 }
 /// ABILITY-TOOLTIP-SHOW-1 A2 — the tip's own Visibility, set each frame after `combat_fire` (`set_if_neq`, TIP-NEQ-1):
@@ -1094,7 +1096,7 @@ mod tests {
         assert_eq!(text, SH_STRIKE); // STRIKE-HINT-1: the pinned bytes
         assert!(["left click", "right trigger", " 1"].iter().all(|w| text.contains(w)), "{text}");
         for s in 0..=4 {
-            assert_eq!(slot_tooltip(s).is_some(), s <= 1, "slot {s}"); // ABILITY-TOOLTIP-SHOW-1 A3: slot 1 carries the Plate line
+            assert_eq!(slot_tooltip(s).is_some(), s <= 2, "slot {s}"); // BULWARK-WALL-TIP-1: slot 1 Plate, slot 2 Wall
         }
         let lower = text.to_lowercase();
         for banned in ["class", "soon", "coming", "unlock", "cooldown"] {
@@ -2953,6 +2955,7 @@ mod tests {
     // with the Shell ward equipped and the fight in reach; HudLayoutPlugin owns the final Visibility (R5, R2, §6.3).
     use crate::hud_anchor_registry::{ID_ABILITY_TIP, ID_CARE_STRIP};
     const ATS_PLATE: &str = "Plate, 3 s, incoming damage reduced by 30%.";
+    const ATS_WALL: &str = "Wall, 4 m, 4 s, blocks shots.";
     /// Each AbilityTip slab: (final Visibility, its child texts).
     fn ats_tips(app: &mut App) -> Vec<(Visibility, Vec<String>)> {
         let w = app.world_mut();
@@ -3025,6 +3028,14 @@ mod tests {
         assert!(docs_combat_456().contains(&format!("| **Bulwark** | {ATS_PLATE} ")));
     }
     #[test]
+    fn bulwark_wall_tip_1_slot_two_is_the_canon_wall_line_and_reseat_drops_the_wall() {
+        assert_eq!(slot_tooltip(2), Some(ATS_WALL.to_string()));
+        assert!(docs_combat_456().contains(&format!("| **Bulwark** | {ATS_PLATE} {ATS_WALL} ")));
+        let (mut c, mut p) = (CombatState { wall_secs: WALL_SECS, wall_armed: true, ..Default::default() }, SoftPresence::default());
+        reseat_at(PlaceId::Heartwood, &mut c, &mut p);
+        assert_eq!((c.wall_secs, c.wall_armed, c.plate_secs, c.plate_armed), (0.0, false, 0.0, false));
+    }
+    #[test]
     fn class_kit_equip_1_only_shell_equips_bulwark() {
         use shared::{persona::ClassKit, temper::NAMED_FINDS};
         assert_eq!((equipped_kit(None), equipped_kit(Some(&FoundFinds::default()))), (None, None));
@@ -3048,11 +3059,11 @@ mod tests {
     fn docs_combat_456() -> String { include_str!("../../docs/design/COMBAT_AND_PVP.md").lines().nth(455).unwrap_or_default().to_string() }
     #[test]
     fn ats1_r9_budget_44_banned_words_and_plate_values() {
-        for t in slot_tooltip(0).iter().chain(slot_tooltip(1).iter()).chain([ATS_PLATE.to_string()].iter()) {
+        for t in slot_tooltip(0).iter().chain(slot_tooltip(1).iter()).chain(slot_tooltip(2).iter()).chain([ATS_PLATE.to_string(), ATS_WALL.to_string()].iter()) {
             assert!(t.chars().count() <= 44, "{t}");
             assert!(t.to_lowercase().split(|c: char| !c.is_alphanumeric()).all(|w| !["class", "soon", "coming", "unlock", "cooldown"].contains(&w)), "{t}"); // AMEND 7066441253: whole words; "incoming" is the canon word (COMBAT_AND_PVP.md:456)
         }
-        assert!(slot_tooltip(2).is_none() && slot_tooltip(3).is_none() && PLATE_SECS == 3.0 && plate_hit(100) == 70);
+        assert!(slot_tooltip(2).as_deref() == Some(ATS_WALL) && slot_tooltip(3).is_none() && PLATE_SECS == 3.0 && plate_hit(100) == 70);
     }
     #[test]
     fn ats1_r10_no_shell_or_out_of_reach_stays_hidden() {
@@ -3074,7 +3085,7 @@ mod tests {
     let show = travel.zip(presence).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z));
     for (_, mut vis) in slabs.iter_mut().filter(|(s, _)| s.0 == crate::hud_anchor_registry::ID_ABILITY_TIP) { vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden }); }
 }"#;
-    fn sh_want() -> String { format!("{SH_STRIKE}\n{ATS_PLATE}") }
+    fn sh_want() -> String { format!("{SH_STRIKE}\n{ATS_PLATE}\n{ATS_WALL}") }
     fn sh_shown(app: &mut App) -> bool { ats_tips(app) == [(Visibility::Visible, vec![sh_want()])] && !ats_yielded(app) }
     fn sh_at(app: &mut App, place: PlaceId, at: [f32; 2]) { app.world_mut().resource_mut::<HexTravelState>().current = place; app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(at[0], 0.9, at[1]); tick(app, 0.0); }
     fn sh_hidden(app: &mut App) -> bool { ats_all(app, Visibility::Hidden) && !ats_tips(app).is_empty() }
@@ -3333,7 +3344,7 @@ mod tests {
             assert_eq!(app.world().resource::<CombatState>().player_taken - before, plate_hit(LUNGE_HIT), "key 2 in the tell");
             let tips = ats_tips(app);
             assert_eq!(tips.len(), 1, "one tip");
-            assert_eq!((tips[0].0, tips[0].1.as_slice()), (Visibility::Visible, [format!("{}\n{}", slot_tooltip(0).unwrap(), slot_tooltip(1).unwrap())].as_slice()), "Plate tip through HudLayoutPlugin");
+            assert_eq!((tips[0].0, tips[0].1.as_slice()), (Visibility::Visible, [format!("{}\n{}\n{}", slot_tooltip(0).unwrap(), slot_tooltip(1).unwrap(), slot_tooltip(2).unwrap())].as_slice()), "Plate tip through HudLayoutPlugin");
         });
     }
     #[test]
