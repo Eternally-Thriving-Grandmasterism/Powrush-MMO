@@ -551,6 +551,20 @@ impl ClassChoice {
     }
 }
 
+/// Gear cut intent (CHAR-CREATE-CUT-1). Look only: no stats, no gate. Nothing renders it yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum GearCut {
+    #[default]
+    FollowBuild,
+    Fitted,
+    Straight,
+}
+impl GearCut {
+    pub fn as_str(self) -> &'static str {
+        match self { Self::FollowBuild => "FollowBuild", Self::Fitted => "Fitted", Self::Straight => "Straight" }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClassKit {
     Bulwark,
@@ -765,6 +779,8 @@ pub struct Presentation {
     pub people: PeopleChoice,
     #[serde(default)]
     pub class: ClassChoice,
+    #[serde(default)]
+    pub gear_cut: GearCut,
     pub phenotype: Phenotype,
     pub story: StoryDraft,
     /// F dress card later; store intent string only until then.
@@ -778,6 +794,7 @@ impl Default for Presentation {
             pronouns: String::new(),
             people: PeopleChoice::Unset,
             class: ClassChoice::Unset,
+            gear_cut: GearCut::FollowBuild,
             phenotype: Phenotype::default(),
             story: StoryDraft::default(),
             dress_intent: None,
@@ -1305,6 +1322,32 @@ mod tests {
             assert_eq!(serde_json::to_string(&class).expect("name"), format!("\"{}\"", class.as_str()));
             assert!(persona_copy_is_honest(class.as_str()));
         }
+    }
+
+    #[test]
+    fn gear_cut_defaults_to_follow_build_and_old_files_load() {
+        let p = Persona::nameless_steward();
+        assert_eq!(p.presentation.gear_cut, GearCut::FollowBuild);
+        let commit = PersonaCommit::from_soft_draft(&p).expect("commit");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&commit.to_json().expect("json")).expect("value");
+        assert_eq!(value["persona"]["presentation"]["gear_cut"], "FollowBuild");
+        // An existing powrush_persona.json has no gear_cut key: it still loads, as FollowBuild.
+        value["persona"]["presentation"].as_object_mut().expect("presentation").remove("gear_cut");
+        let old = PersonaCommit::from_json(&value.to_string()).expect("old file loads");
+        assert_eq!(old.persona.presentation.gear_cut, GearCut::FollowBuild);
+        assert_eq!(old.schema, PERSONA_SCHEMA);
+        for cut in [GearCut::Fitted, GearCut::Straight] {
+            let mut q = Persona::nameless_steward();
+            q.presentation.gear_cut = cut;
+            let json = PersonaCommit::from_soft_draft(&q).expect("commit").to_json().expect("json");
+            let back = PersonaCommit::from_json(&json).expect("round trip");
+            assert_eq!(back.persona.presentation.gear_cut, cut);
+            assert_eq!(back.persona.mechanical_race, MechanicalRace::Human);
+            assert_eq!(back.persona.body_kit, BodyKit::default());
+            assert_eq!(serde_json::to_string(&cut).expect("name"), format!("\"{}\"", cut.as_str()));
+        }
+        for cut in [GearCut::FollowBuild, GearCut::Fitted, GearCut::Straight] { assert!(persona_copy_is_honest(cut.as_str())); }
     }
 
     #[test]
