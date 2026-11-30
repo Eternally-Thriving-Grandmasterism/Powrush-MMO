@@ -142,6 +142,7 @@ use shared::persona::{
     PeoplePreset, Persona, PersonaCommit, Phenotype, StoryProvider, StoryShare,
     GIVEN_NAME_MAX, ONLINE_PICKER_ENABLED, PERSONA_CREATOR_ENABLED, PERSONA_PATH,
     STEWARD_ONLINE_YES, STORY_TEXT_MAX,
+    GearCut,
 };
 
 use crate::embassy::EmbassyYard;
@@ -904,6 +905,8 @@ struct PersonaStoryShareLabel;
 struct PersonaClassBtn;
 #[derive(Component)]
 struct PersonaClassLabel;
+#[derive(Component)] struct PersonaGearCutBtn;
+#[derive(Component)] struct PersonaGearCutLabel;
 #[derive(Component)]
 struct PersonaStoryAiStubBtn;
 #[derive(Component)]
@@ -1229,6 +1232,22 @@ pub fn class_choice_btn_label(class: ClassChoice) -> String {
     }
 }
 
+pub fn cycle_gear_cut(c: GearCut) -> GearCut {
+    match c {
+        GearCut::FollowBuild => GearCut::Fitted,
+        GearCut::Fitted => GearCut::Straight,
+        GearCut::Straight => GearCut::FollowBuild,
+    }
+}
+
+pub fn gear_cut_btn_label(c: GearCut) -> String {
+    match c {
+        GearCut::FollowBuild => "Gear cut · follows build · look only".into(),
+        GearCut::Fitted => "Gear cut · fitted · look only".into(),
+        GearCut::Straight => "Gear cut · straight · look only".into(),
+    }
+}
+
 /// Nudge a few phenotype knobs; clamps via soft caps later. No stats.
 pub fn nudge_phenotype_paint(ph: &mut Phenotype) {
     ph.skin_melanin = (ph.skin_melanin + 0.1) % 1.0001;
@@ -1514,6 +1533,7 @@ impl Plugin for TitleScreenPlugin {
                     persona_creator_buttons,
                     refresh_persona_creator_labels,
                     refresh_persona_class_label,
+                    refresh_persona_gear_cut_label,
                     sync_persona_creator_visibility,
                 ),
             )
@@ -2492,6 +2512,7 @@ TextColor(TITLE_TEXT_PRIMARY),
                     PersonaClassBtn,
                     PersonaClassLabel,
                 );
+                spawn_persona_cycle_btn(p, "Gear cut · follows build · look only", PersonaGearCutBtn, PersonaGearCutLabel);
                 spawn_menu_btn(p, "Back", PersonaBackBtn, true);
                 spawn_menu_btn(p, "Next", PersonaNextBtn, true);
                 spawn_menu_btn(p, "Keep draft · local only", PersonaKeepDraftBtn, true);
@@ -5353,6 +5374,19 @@ fn refresh_persona_class_label(
     }
 }
 
+fn refresh_persona_gear_cut_label(
+    persona: Res<PersonaCreatorState>,
+    mut gear_cut: Query<&mut Text, With<PersonaGearCutLabel>>,
+) {
+    if !persona.open || !PERSONA_CREATOR_ENABLED {
+        return;
+    }
+    let label = gear_cut_btn_label(persona.draft.presentation.gear_cut);
+    for mut text in &mut gear_cut {
+        set_btn_section_text(&mut text, &label);
+    }
+}
+
 fn persona_creator_text_input(
     mut persona: ResMut<PersonaCreatorState>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -5404,6 +5438,7 @@ fn persona_creator_buttons(
     pheno: Query<&Interaction, (Changed<Interaction>, With<PersonaPhenotypeBtn>)>,
     share: Query<&Interaction, (Changed<Interaction>, With<PersonaStoryShareBtn>)>,
     class: Query<&Interaction, (Changed<Interaction>, With<PersonaClassBtn>)>,
+    gear_cut: Query<&Interaction, (Changed<Interaction>, With<PersonaGearCutBtn>)>,
     picker: Query<&Interaction, (Changed<Interaction>, With<PersonaOnlinePickerBtn>)>,
     next: Query<&Interaction, (Changed<Interaction>, With<PersonaNextBtn>)>,
     back: Query<&Interaction, (Changed<Interaction>, With<PersonaBackBtn>)>,
@@ -5439,6 +5474,11 @@ fn persona_creator_buttons(
     for i in &class {
         if *i == Interaction::Pressed {
             persona.draft.presentation.class = cycle_class_choice(persona.draft.presentation.class);
+        }
+    }
+    for i in &gear_cut {
+        if *i == Interaction::Pressed {
+            persona.draft.presentation.gear_cut = cycle_gear_cut(persona.draft.presentation.gear_cut);
         }
     }
     for i in &picker {
@@ -9165,6 +9205,29 @@ mod tests {
         assert_eq!(unpicked, Persona::nameless_steward());
         assert!(persona_copy_is_honest(PersonaCreatorStep::Class.as_label()));
         assert!(persona_copy_is_honest(&class_choice_btn_label(ClassChoice::Wayfarer)));
+    }
+
+    #[test]
+    fn gear_cut_row_cycles_three_and_moves_nothing_else() {
+        let mut cut = GearCut::FollowBuild;
+        let mut labels = Vec::new();
+        for _ in 0..3 {
+            cut = cycle_gear_cut(cut);
+            labels.push(gear_cut_btn_label(cut));
+        }
+        assert_eq!(cut, GearCut::FollowBuild, "three presses wrap back to follows build");
+        assert_eq!(labels, ["Gear cut · fitted · look only", "Gear cut · straight · look only", "Gear cut · follows build · look only"]);
+        for label in &labels { assert!(persona_copy_is_honest(label)); }
+        // A pick is a look intent on the draft: nothing else on the persona moves.
+        let mut state = PersonaCreatorState::default();
+        let before = state.draft.presentation.phenotype.clone();
+        state.draft.presentation.gear_cut = cycle_gear_cut(state.draft.presentation.gear_cut);
+        assert_eq!(state.draft.presentation.gear_cut, GearCut::Fitted);
+        assert_eq!(state.draft.presentation.phenotype, before);
+        assert_eq!(state.draft.presentation.phenotype.build_within_band, before.build_within_band);
+        let mut unpicked = state.draft.clone();
+        unpicked.presentation.gear_cut = GearCut::FollowBuild;
+        assert_eq!(unpicked, Persona::nameless_steward());
     }
 
     #[test]
