@@ -1037,9 +1037,9 @@ fn spawn_ability_tip(mut commands: Commands) {
     });
 }
 /// ABILITY-TOOLTIP-SHOW-1 A2 — the tip's own Visibility, set each frame after `combat_fire` (`set_if_neq`, TIP-NEQ-1):
-/// Visible in reach at this place, Shell or not. The Plate line itself is unchanged.
-fn ability_tip_show(combat: Res<CombatState>, (travel, presence): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>), mut slabs: Query<(&crate::hud_anchor_registry::HudSlab, &mut Visibility)>) {
-    let show = travel.zip(presence).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z));
+/// Visible in predator reach at this place, or in a living droid's reach (ABILITY-TIP-DROID-1), Shell or not. The lines are unchanged.
+fn ability_tip_show(combat: Res<CombatState>, (travel, presence, droid): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>, Option<Res<crate::droid::DroidState>>), mut slabs: Query<(&crate::hud_anchor_registry::HudSlab, &mut Visibility)>) {
+    let show = travel.zip(presence).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z) || droid.as_deref().is_some_and(|d| crate::droid::droid_alive(d) && crate::droid::droid_in_reach(t.current, d, p.position.x, p.position.z)));
     for (_, mut vis) in slabs.iter_mut().filter(|(s, _)| s.0 == crate::hud_anchor_registry::ID_ABILITY_TIP) { vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden }); }
 }
 
@@ -3081,8 +3081,8 @@ mod tests {
 
     // STRIKE-HINT-1 SH1-F1..F9 — CUT 7156717529: one tip Text, strike line first, Plate second (T-A); AbilityTip ranks above Guidance (H2-b).
     const SH_STRIKE: &str = "Strike: left click, right trigger or 1";
-    const SH_TIP_SHOW: &str = r#"fn ability_tip_show(combat: Res<CombatState>, (travel, presence): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>), mut slabs: Query<(&crate::hud_anchor_registry::HudSlab, &mut Visibility)>) {
-    let show = travel.zip(presence).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z));
+    const SH_TIP_SHOW: &str = r#"fn ability_tip_show(combat: Res<CombatState>, (travel, presence, droid): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>, Option<Res<crate::droid::DroidState>>), mut slabs: Query<(&crate::hud_anchor_registry::HudSlab, &mut Visibility)>) {
+    let show = travel.zip(presence).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z) || droid.as_deref().is_some_and(|d| crate::droid::droid_alive(d) && crate::droid::droid_in_reach(t.current, d, p.position.x, p.position.z)));
     for (_, mut vis) in slabs.iter_mut().filter(|(s, _)| s.0 == crate::hud_anchor_registry::ID_ABILITY_TIP) { vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden }); }
 }"#;
     fn sh_want() -> String { format!("{SH_STRIKE}\n{ATS_PLATE}\n{ATS_WALL}") }
@@ -3146,7 +3146,7 @@ mod tests {
         assert!(prod.contains(SH_TIP_SHOW), "ability_tip_show stays byte-identical");
     }
     #[test]
-    fn sh1_f8_droid_reach_alone_does_not_show_it() { ats("sh1f8", false, |app| { sh_at(app, PlaceId::Heartwood, crate::droid::DROID_HOME); assert!(sh_hidden(app), "droid reach"); }); }
+    fn sh1_f8_droid_reach_shows_it_while_the_droid_stands() { ats("sh1f8", false, |app| { sh_at(app, PlaceId::Heartwood, crate::droid::DROID_HOME); assert!(sh_hidden(app), "no droid: hidden"); app.init_resource::<crate::droid::DroidState>(); tick(app, 0.0); assert!(sh_shown(app), "droid reach: {:?}", ats_tips(app)); app.world_mut().resource_mut::<crate::droid::DroidState>().taken = HEALTH; tick(app, 0.0); assert!(sh_hidden(app), "droid down"); }); }
     #[test]
     fn sh1_f9_pad_present_same_text() { ats("sh1f9", false, |app| { app.world_mut().spawn(Gamepad::default()); tick(app, 0.0); tick(app, 0.0); assert!(sh_shown(app), "{:?}", ats_tips(app)); }); }
 
