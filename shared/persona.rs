@@ -539,6 +539,35 @@ impl ClassChoice {
             Self::Hearthkeeper => "Hearthkeeper",
         }
     }
+
+    pub fn kit(self) -> Option<ClassKit> {
+        match self {
+            Self::Legionnaire => Some(ClassKit::Bulwark),
+            Self::Striker => Some(ClassKit::Striker),
+            Self::Wayfarer => Some(ClassKit::Runner),
+            Self::Hearthkeeper => Some(ClassKit::Sapper),
+            Self::Unset | Self::Arcblade | Self::Resonator => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClassKit {
+    Bulwark,
+    Striker,
+    Runner,
+    Sapper,
+}
+
+impl ClassKit {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bulwark => "Bulwark",
+            Self::Striker => "Striker",
+            Self::Runner => "Runner",
+            Self::Sapper => "Sapper",
+        }
+    }
 }
 
 /// Consent for sharing story text in-world (display later; P1 data only).
@@ -2104,5 +2133,22 @@ mod tests {
         assert!(!PERSONA_PATH.contains("double_agent"));
         assert!(!F4_DRESS_SWAP);
         assert!(!online_human_double_serve_implemented());
+    }
+
+    #[test]
+    fn char_create_1d_class_kit_follows_the_kit_table() {
+        assert_eq!(ClassChoice::Legionnaire.kit(), Some(ClassKit::Bulwark));
+        assert_eq!(ClassChoice::Striker.kit(), Some(ClassKit::Striker));
+        assert_eq!(ClassChoice::Wayfarer.kit(), Some(ClassKit::Runner));
+        assert_eq!(ClassChoice::Hearthkeeper.kit(), Some(ClassKit::Sapper));
+        assert_eq!(ClassChoice::Arcblade.kit(), None);
+        assert_eq!(ClassChoice::Resonator.kit(), None);
+        assert_eq!(ClassChoice::Unset.kit(), None);
+        let combat = include_str!("../docs/design/COMBAT_AND_PVP.md");
+        for (kit, n) in [(ClassKit::Striker, 455), (ClassKit::Bulwark, 456), (ClassKit::Runner, 458), (ClassKit::Sapper, 459)] {
+            let row = combat.lines().nth(n - 1).unwrap_or_default();
+            assert!(row.contains(&format!("| **{}** |", kit.as_str())), "COMBAT_AND_PVP.md:{n} lacks the {} row", kit.as_str());
+            assert_ne!(kit.as_str(), "Mender");
+        }
     }
 }
