@@ -37,12 +37,14 @@ pub const CEILING_MAX_PM: u16 = 990; // §4.5 :280 "up to 0.99"
 pub const YIELD_EPS_MAX_PM: u16 = 150; // §4.5 :271 "ε is bounded (target ±15%)"
 const NODE_ROLL: u64 = 1 << 32; // COUNCIL CHOICE: node, yield and route rolls take separate `grove_seed` inputs
 const YIELD_ROLL: u64 = 2 << 32;
+pub const RATING_UP_PM: u16 = 10; // RELIABILITY-1c, COUNCIL CHOICE: a route's rating gained each step it runs (§4.5 :281)
+pub const RATING_DOWN_PM: u16 = 10; // COUNCIL CHOICE: lost each step it is broken or blocked
 
 /// RELIABILITY-1b — ε's bound narrows as the ceiling rises (§4.5 :280 "its output variance narrows"):
 /// ±15% at the start ceiling, ±1.5% at 0.99. COUNCIL CHOICE: linear in `1000 - ceiling`.
 pub fn yield_bound_pm(ceiling: u16) -> u16 {
     let span = u32::from(1000u16.saturating_sub(RELIABILITY_START_PM));
-    (u32::from(YIELD_EPS_MAX_PM) * u32::from(1000u16.saturating_sub(ceiling)) / span) as u16
+    (u32::from(YIELD_EPS_MAX_PM) * u32::from(1000u16.saturating_sub(ceiling)) / span).min(u32::from(YIELD_EPS_MAX_PM)) as u16 // N3: never past ±15%, whatever the ceiling
 }
 
 /// A route `from` → `to`: at most `cap_mt_s` milli-tons per second, `upkeep` charged every step.
@@ -64,6 +66,8 @@ pub struct FlowEdge {
     /// and `service_cost` is added to the upkeep paid (§4.5 :279 "at an upkeep cost").
     pub service_every: u64,
     pub service_cost: u64,
+    /// RELIABILITY-1c — TTD station rating, per-mille, starts full: served often keeps it high (§4.5 :281).
+    pub rating: u16,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +81,8 @@ pub struct FlowGraph {
     pub steps: u64,
     /// RELIABILITY-1b — stock lost to spoilage so far (a sink, §4.5 :272).
     pub spoiled_mt: u64,
+    /// RELIABILITY-1c — output lost because its routes rate low (a sink, §4.5 :281 "lets some output go to waste").
+    pub wasted_mt: u64,
 }
 
 impl FlowGraph {
@@ -87,13 +93,16 @@ impl FlowGraph {
     }
 
     pub fn edge(&mut self, from: usize, to: usize, cap_mt_s: u64, upkeep: u64) {
-        self.edges.push(FlowEdge { from, to, cap_mt_s, upkeep, reliability: RELIABILITY_START_PM, ceiling: RELIABILITY_START_PM, broken: false, serviced: false, service_every: 0, service_cost: 0 });
+        self.edges.push(FlowEdge { from, to, cap_mt_s, upkeep, reliability: RELIABILITY_START_PM, ceiling: RELIABILITY_START_PM, broken: false, serviced: false, service_every: 0, service_cost: 0, rating: 1000 });
     }
 
     /// One logistics step of `dt_ms`: edges move stock in index order, upkeep is charged,
     /// then each producer fills its own buffer up to its cap or sleeps when full and stuck.
     pub fn step(&mut self, dt_ms: u64) {
         let mut moved = vec![false; self.nodes.len()];
+        let start: Vec<u64> = self.nodes.iter().map(|n| n.buffer_mt).collect(); // RELIABILITY-1c: shares split the opening stock
+        let mut pool = vec![(0u64, 0u32); self.nodes.len()]; // (rating sum, route count) of each node's running routes
+        for e in self.edges.iter().filter(|e| !e.broken) { pool[e.from] = (pool[e.from].0 + u64::from(e.rating), pool[e.from].1 + 1); }
         for (i, e) in self.edges.iter_mut().enumerate() {
             if e.service_every > 0 && (self.steps + 1) % e.service_every == 0 { // RELIABILITY-1b: the interval services it
                 (e.reliability, e.broken, e.serviced) = (e.ceiling, false, true);
@@ -101,13 +110,19 @@ impl FlowGraph {
             }
             e.reliability = e.reliability.saturating_sub(RELIABILITY_DECAY_PM); // RELIABILITY-1
             e.broken |= grove_seed(self.seed, i as u64, self.steps) % 1_000_000 < u64::from(1000u16.saturating_sub(e.reliability)); // COUNCIL CHOICE: (1000 - reliability) per million per step
-            if e.broken || self.nodes[e.from].broken || self.nodes[e.to].broken { continue; } // RELIABILITY-1b: a broken node stalls its routes
+            let (sum, routes) = pool[e.from]; // RELIABILITY-1c, COUNCIL CHOICE: with 2+ running routes, the opening stock splits by rating
+            let share = if routes < 2 { u64::MAX } else if sum == 0 { 0 } else { start[e.from] * u64::from(e.rating) / sum };
+            let up = !(e.broken || self.nodes[e.from].broken || self.nodes[e.to].broken); // RELIABILITY-1b: a broken node stalls its routes
+            e.rating = if up { (e.rating + RATING_UP_PM).min(1000) } else { e.rating.saturating_sub(RATING_DOWN_PM) };
+            if !up { continue; }
             let room = self.nodes[e.to].cap_mt.saturating_sub(self.nodes[e.to].buffer_mt);
-            let n = (e.cap_mt_s * dt_ms / 1000).min(self.nodes[e.from].buffer_mt).min(room);
+            let n = (e.cap_mt_s * dt_ms / 1000).min(self.nodes[e.from].buffer_mt).min(room).min(share);
             self.nodes[e.from].buffer_mt -= n;
             self.nodes[e.to].buffer_mt += n;
             moved[e.from] |= n > 0;
         }
+        let mut best: Vec<Option<u16>> = vec![None; self.nodes.len()]; // RELIABILITY-1c: each source's best-rated route
+        for e in &self.edges { best[e.from] = Some(best[e.from].map_or(e.rating, |b| b.max(e.rating))); }
         self.upkeep_paid += self.edges.iter().map(|e| e.upkeep).sum::<u64>();
         self.steps += 1; // RELIABILITY-1: the rolls' clock
         for (i, n) in self.nodes.iter_mut().enumerate() {
@@ -115,7 +130,9 @@ impl FlowGraph {
             n.broken |= grove_seed(self.seed, NODE_ROLL | i as u64, self.steps) % 1_000_000 < u64::from(1000u16.saturating_sub(n.reliability));
             let room = n.cap_mt.saturating_sub(n.buffer_mt);
             n.asleep = n.rate_mt_s > 0 && room == 0 && !moved[i];
-            if !n.asleep && !n.broken { n.buffer_mt += (n.rate_mt_s * dt_ms / 1000 * u64::from(n.yield_pm) / 1000).min(room); }
+            let made = n.rate_mt_s * dt_ms / 1000 * u64::from(n.yield_pm) / 1000;
+            let kept = best[i].map_or(made, |r| made * u64::from(r) / 1000); // RELIABILITY-1c: a rarely served source wastes output
+            if !n.asleep && !n.broken { n.buffer_mt += kept.min(room); self.wasted_mt += made - kept; }
         }
     }
 
@@ -155,7 +172,7 @@ impl FlowGraph {
         for (i, n) in self.nodes.iter_mut().enumerate() {
             let b = u64::from(yield_bound_pm(n.ceiling));
             n.yield_pm = (1000 - b + grove_seed(self.seed, YIELD_ROLL | i as u64, day) % (2 * b + 1)) as u16;
-            let lost = n.buffer_mt * u64::from(n.spoil_pm) / 1000;
+            let lost = n.buffer_mt * u64::from(n.spoil_pm.min(1000)) / 1000; // N3: at most the whole buffer
             (n.buffer_mt, self.spoiled_mt) = (n.buffer_mt - lost, self.spoiled_mt + lost);
         }
     }
@@ -230,11 +247,11 @@ mod tests {
             let mut g = FlowGraph { seed, ..FlowGraph::default() };
             let (ex, depot) = (g.node(1000, 1_000_000), g.node(0, 1_000_000));
             for _ in 0..8 { g.edge(ex, depot, 1000, 0); }
-            (0..2000).map(|_| { g.step(1000); g.edges.iter().filter(|e| e.broken).count() }).collect::<Vec<_>>()
+            (0..2000).map(|_| { g.step(1000); (g.edges.iter().filter(|e| e.broken).count(), g.nodes.iter().filter(|n| n.broken).count()) }).collect::<Vec<_>>()
         };
         assert_eq!(run(7), run(7), "a replay breaks the same routes on the same steps");
         assert_ne!(run(7), run(8), "the seed moves the rolls");
-        assert!(run(7).last().is_some_and(|n| *n > 0), "a neglected fleet breaks down");
+        assert!(run(7).last().is_some_and(|(e, n)| *e > 0 && *n > 0), "a neglected fleet breaks down, routes and nodes (N1)");
     }
 
     #[test]
@@ -326,5 +343,58 @@ mod tests {
         (g.nodes[fresh].buffer_mt, g.nodes[fresh].spoil_pm, g.nodes[cold].buffer_mt) = (1000, 100, 1000);
         g.close_day(0);
         assert_eq!((g.nodes[fresh].buffer_mt, g.nodes[cold].buffer_mt, g.spoiled_mt), (900, 1000, 100), "spoilage is a sink");
+    }
+
+    #[test]
+    fn reliability_1b_a_broken_depot_stalls_inbound_routes() {
+        let mut g = FlowGraph::default();
+        let (ex, depot) = (g.node(0, 1_000_000), g.node(0, 1_000_000));
+        g.edge(ex, depot, 1000, 0);
+        (g.nodes[ex].buffer_mt, g.nodes[depot].broken) = (5000, true);
+        for _ in 0..3 { g.step(1000); }
+        assert_eq!((g.nodes[ex].buffer_mt, g.nodes[depot].buffer_mt), (5000, 0), "a broken depot takes nothing in (N2)");
+        g.service_node(depot);
+        g.step(1000);
+        assert_eq!(g.nodes[depot].buffer_mt, 1000, "serviced: the route delivers again");
+    }
+
+    #[test]
+    fn reliability_1c_a_source_splits_its_stock_by_station_rating() {
+        let mut g = FlowGraph::default();
+        let (ex, a, b) = (g.node(0, 1_000_000), g.node(0, 1_000_000), g.node(0, 1_000_000));
+        g.edge(ex, a, 1_000_000, 0);
+        g.edge(ex, b, 1_000_000, 0);
+        (g.nodes[ex].buffer_mt, g.edges[1].rating) = (3000, 500);
+        g.step(1000);
+        assert_eq!((g.nodes[a].buffer_mt, g.nodes[b].buffer_mt), (2000, 1000), "the better-served route gets the larger share");
+        assert_eq!((g.edges[0].rating, g.edges[1].rating), (1000, 500 + RATING_UP_PM), "running routes rate up");
+    }
+
+    #[test]
+    fn reliability_1c_a_rarely_served_source_wastes_output() {
+        let mut g = FlowGraph::default();
+        let (ex, depot) = (g.node(1000, 1_000_000), g.node(0, 1_000_000));
+        g.edge(ex, depot, 1000, 0);
+        g.step(1000);
+        assert_eq!(g.wasted_mt, 0, "a well-served route wastes nothing");
+        g.edges[0].broken = true;
+        for _ in 0..50 { g.step(1000); }
+        assert_eq!(g.edges[0].rating, 1000 - 50 * RATING_DOWN_PM, "a broken route rates down");
+        assert!(g.wasted_mt > 0, "a rarely served source lets output go to waste");
+        let (w, r) = (g.wasted_mt, g.edges[0].rating);
+        g.service(0);
+        g.step(1000);
+        assert_eq!(g.edges[0].rating, r + RATING_UP_PM, "served again, it climbs back");
+        assert!(g.wasted_mt > w, "until it climbs back, it still wastes");
+    }
+
+    #[test]
+    fn n3_spoil_and_bound_clamps_hold() {
+        let mut g = FlowGraph::default();
+        let x = g.node(0, 10_000);
+        (g.nodes[x].buffer_mt, g.nodes[x].spoil_pm, g.nodes[x].ceiling) = (1000, 5000, 0);
+        g.close_day(0);
+        assert_eq!((g.nodes[x].buffer_mt, g.spoiled_mt), (0, 1000), "spoilage takes at most the whole buffer");
+        assert!(yield_bound_pm(0) == YIELD_EPS_MAX_PM && (1000 - YIELD_EPS_MAX_PM..=1000 + YIELD_EPS_MAX_PM).contains(&g.nodes[x].yield_pm), "a low ceiling never widens ε past ±15%");
     }
 }
