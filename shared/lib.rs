@@ -37,6 +37,7 @@ pub mod space_law;
 pub mod hour_two;
 pub mod vertical_factory;
 pub mod flow_graph; // FLOW-GRAPH-1 (docs/LAYERED_GAMES_AND_SERVER.md §10 card 3)
+pub mod transport_tier; // TRANSPORT-TIER-1 (COUNCIL CHOICE PATHS; t2595u route tiers and grades on flow_graph)
 pub mod coop_voice;
 pub mod infra_spill;
 pub mod ledger_bind;
