@@ -94,6 +94,8 @@ pub const PLATE_SECS: f32 = 3.0;
 pub fn plate_hit(hit: u32) -> u32 { (hit * 70 + 50) / 100 }
 /// COMBAT-CORE-2a — the equipped owned find carries the Shell ward.
 pub fn shell_equipped(finds: Option<&FoundFinds>) -> bool { finds.and_then(FoundFinds::equipped_find).is_some_and(|f| f.ward == Some(shared::temper::WardKind::Shell)) }
+/// CLASS-KIT-EQUIP-1 — the kit a carried find equips (COMBAT_AND_PVP.md:451). Only Shell → Bulwark (:456) exists; COUNCIL CHOICE (t2570u).
+pub fn equipped_kit(finds: Option<&FoundFinds>) -> Option<shared::persona::ClassKit> { shell_equipped(finds).then_some(shared::persona::ClassKit::Bulwark) }
 /// COMBAT-CORE-2a — key 2 raises Plate only inside the visible tell, once per lunge, never while it is up. True when it armed.
 pub fn plate_arm(combat: &mut CombatState, reach: bool, shell: bool) -> bool {
     let arm = shell && tell_visible(combat.lunge_timer, reach) && !combat.plate_armed && combat.plate_secs <= 0.0;
@@ -2996,6 +2998,15 @@ mod tests {
     fn ats1_r8_slot_one_text_is_the_canon_plate_line() {
         assert_eq!(slot_tooltip(1), Some(ATS_PLATE.to_string()));
         assert!(docs_combat_456().contains(&format!("| **Bulwark** | {ATS_PLATE} ")));
+    }
+    #[test]
+    fn class_kit_equip_1_only_shell_equips_bulwark() {
+        use shared::{persona::ClassKit, temper::NAMED_FINDS};
+        assert_eq!((equipped_kit(None), equipped_kit(Some(&FoundFinds::default()))), (None, None));
+        let all = FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), ..Default::default() };
+        let kits: Vec<_> = NAMED_FINDS.iter().map(|f| { let geared = FoundFinds { equipped: Some(f.name), ..all.clone() };
+            assert_eq!(equipped_kit(Some(&geared)), shell_equipped(Some(&geared)).then_some(ClassKit::Bulwark), "{}", f.name); equipped_kit(Some(&geared)) }).collect();
+        assert!(kits.contains(&Some(ClassKit::Bulwark)) && kits.contains(&None));
     }
     fn docs_combat_456() -> String { include_str!("../../docs/design/COMBAT_AND_PVP.md").lines().nth(455).unwrap_or_default().to_string() }
     #[test]
