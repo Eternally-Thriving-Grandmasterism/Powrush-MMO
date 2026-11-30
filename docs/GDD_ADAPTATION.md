@@ -32,7 +32,7 @@ Five practices only (not Hour-1 classes): Human · Quellorian · Draek · Cydrui
 
 | GDD 1.5–2.0 idea | Become |
 |---|---|
-| Race / class select at boot | **Refuse at door** as a Title or power select. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator; no kit, no stats, no matchmaking. Practices appear as speech + post-book places |
+| Race / class select at boot | **Refuse at door** as a Title or power select. CHAR-CREATE-1b may offer the six names in the first-run Persona creator; no kit, no stats, no matchmaking. Practices appear as speech + post-book places |
 | Heritage / ancestry unlock tree | **Heritage after House only** (never before Play / first E) |
 | Druid grove kit | Cydruid grove / Offer (Sylvaris) — mythic read-first, not DPS |
 | Quelorian choir / heal | Quellorian resonance flavor; well restore already teaches it |

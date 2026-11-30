@@ -919,8 +919,6 @@ struct PersonaKeepDraftBtn;
 #[derive(Component)]
 struct PersonaCommitBtn;
 #[derive(Component)]
-struct PersonaSkipNamelessBtn;
-#[derive(Component)]
 struct PersonaHideGuidanceBtn;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1123,7 +1121,7 @@ pub fn persona_step_guidance(step: PersonaCreatorStep) -> &'static str {
             "Class is a name on this plate. Not a Title lobby. No kit. No stats. No matchmaking."
         }
         PersonaCreatorStep::Preview => {
-            "Keep draft = soft-caps local. Commit validates + persists PersonaCommit. Skip = nameless Steward."
+            "Keep draft = soft-caps local. Commit validates + persists PersonaCommit."
         }
     }
 }
@@ -1220,7 +1218,7 @@ pub fn cycle_class_choice(class: ClassChoice) -> ClassChoice {
         ClassChoice::Striker => ClassChoice::Resonator,
         ClassChoice::Resonator => ClassChoice::Wayfarer,
         ClassChoice::Wayfarer => ClassChoice::Hearthkeeper,
-        ClassChoice::Hearthkeeper => ClassChoice::Unset,
+        ClassChoice::Hearthkeeper => ClassChoice::Legionnaire,
     }
 }
 
@@ -1314,6 +1312,9 @@ pub fn keep_persona_local_draft(state: &mut PersonaCreatorState) {
         state.draft.presentation.story.model_id = None;
     }
     state.draft.apply_soft_caps();
+    if matches!(state.draft.presentation.class, ClassChoice::Unset) {
+        return;
+    }
     state.kept_local = true;
     state.committed = false;
     state.open = false;
@@ -1335,7 +1336,11 @@ pub fn commit_persona_from_soft_draft(
         }
     }
     state.draft.apply_soft_caps();
-    let committed = PersonaCommit::commit_and_persist(&state.draft)?;
+    let committed = PersonaCommit::from_soft_draft(&state.draft)?;
+    if matches!(committed.persona.presentation.class, ClassChoice::Unset) {
+        return Err(CommitError::ClassUnset);
+    }
+    committed.persist()?;
     state.draft = committed.persona.clone();
     state.kept_local = true;
     state.committed = true;
@@ -1364,6 +1369,39 @@ pub fn try_open_persona_creator(state: &mut PersonaCreatorState, flag: bool) -> 
         && matches!(state.draft.presentation.people, PeopleChoice::Unset)
     {
         state.draft = Persona::nameless_steward();
+    }
+    true
+}
+
+pub fn effective_class(state: &PersonaCreatorState) -> ClassChoice {
+    if state.kept_local || state.committed {
+        return state.draft.presentation.class;
+    }
+    PersonaCommit::load_or_none().map_or(ClassChoice::Unset, |c| c.persona.presentation.class)
+}
+
+/// The first-run open's exceptions
+/// (`launch_menu.rs` `FirstRunCreatorPlugin` / `open_creator_on_first_run`) are not blocked.
+fn play_waits_on_class(state: &PersonaCreatorState, script: bool, capture: bool) -> bool {
+    PERSONA_CREATOR_ENABLED
+        && std::env::var_os("POWRUSH_Q2_FRAME").is_none()
+        && !script
+        && !capture
+        && effective_class(state) == ClassChoice::Unset
+}
+
+fn class_gate_holds_play(
+    state: &mut PersonaCreatorState,
+    label: &mut HouseLabel,
+    script: bool,
+    capture: bool,
+) -> bool {
+    if !play_waits_on_class(state, script, capture) {
+        return false;
+    }
+    if try_open_persona_creator(state, PERSONA_CREATOR_ENABLED) {
+        state.step = PersonaCreatorStep::Class;
+        label.settings_open = false;
     }
     true
 }
@@ -1472,7 +1510,7 @@ impl Plugin for TitleScreenPlugin {
             .add_systems(
                 Update,
                 (
-                    persona_creator_text_input.before(name_house_text_input),
+                    persona_creator_text_input.before(name_house_text_input).before(title_keyboard_shortcuts),
                     persona_creator_buttons,
                     refresh_persona_creator_labels,
                     refresh_persona_class_label,
@@ -2458,7 +2496,6 @@ TextColor(TITLE_TEXT_PRIMARY),
                 spawn_menu_btn(p, "Next", PersonaNextBtn, true);
                 spawn_menu_btn(p, "Keep draft · local only", PersonaKeepDraftBtn, true);
                 spawn_menu_btn(p, "Commit · validate + persist", PersonaCommitBtn, true);
-                spawn_menu_btn(p, "Skip · nameless Steward", PersonaSkipNamelessBtn, true);
                 spawn_menu_btn(p, "H · hide guidance", PersonaHideGuidanceBtn, true);
                 p.spawn((
 Text::new("Title Online stays grey · no matchmaking power · presentation only"),
@@ -2723,6 +2760,8 @@ pub(crate) fn title_button_clicks(
     cont: Query<&Interaction, (Changed<Interaction>, With<TitleContinueBtn>)>,
     settings: Query<&Interaction, (Changed<Interaction>, With<TitleSettingsBtn>)>,
     persona_btn: Query<&Interaction, (Changed<Interaction>, With<TitlePersonaBtn>)>,
+    script: Option<Res<ScriptTimeline>>,
+    no_ui: Option<Res<crate::ui_above_world::CaptureNoUi>>,
 ) {
     if *door != LaunchDoor::Title {
         return;
@@ -2730,8 +2769,12 @@ pub(crate) fn title_button_clicks(
     if persona.open {
         return;
     }
+    let (script, capture) = (script.is_some(), no_ui.is_some_and(|n| n.0));
     for i in &play {
         if *i == Interaction::Pressed {
+            if class_gate_holds_play(&mut persona, &mut label, script, capture) {
+                return;
+            }
             play_and_enter_yard(
                 &mut door,
                 &mut label,
@@ -2745,7 +2788,7 @@ pub(crate) fn title_button_clicks(
     }
     for i in &cont {
         if *i == Interaction::Pressed {
-            if label.persist_present {
+            if label.persist_present && !class_gate_holds_play(&mut persona, &mut label, script, capture) {
                 if let (Some(travel), Some(bind), Some(hour)) =
                     (travel.as_mut(), bind.as_mut(), hour.as_ref())
                 {
@@ -2784,13 +2827,15 @@ fn title_keyboard_shortcuts(
     rebind: Res<PeaceRebindState>,
     mut door: ResMut<LaunchDoor>,
     mut label: ResMut<HouseLabel>,
-    persona: Res<PersonaCreatorState>,
+    mut persona: ResMut<PersonaCreatorState>,
     mut travel: Option<ResMut<HexTravelState>>,
     mut bind: Option<ResMut<LivedHourBind>>,
     hour: Option<Res<HourSacred>>,
     mut embassy: Option<ResMut<EmbassyYard>>,
     mut places: Option<ResMut<PlacesPlate>>,
     mut licences: Option<ResMut<crate::licences_screen::LicencesScreen>>,
+    script: Option<Res<ScriptTimeline>>,
+    no_ui: Option<Res<crate::ui_above_world::CaptureNoUi>>,
 ) {
     if rebind.waiting.is_some() || rebind.suppress_shortcuts {
         return;
@@ -2807,17 +2852,20 @@ fn title_keyboard_shortcuts(
                 }
                 return;
             }
+            let (script, capture) = (script.is_some(), no_ui.is_some_and(|n| n.0));
             if keyboard.just_pressed(KeyCode::Digit1) || keyboard.just_pressed(KeyCode::Enter) {
-                play_and_enter_yard(
-                    &mut door,
-                    &mut label,
-                    travel.as_deref_mut(),
-                    bind.as_deref_mut(),
-                    hour.as_deref(),
-                    embassy.as_deref_mut(),
-                );
+                if !class_gate_holds_play(&mut persona, &mut label, script, capture) {
+                    play_and_enter_yard(
+                        &mut door,
+                        &mut label,
+                        travel.as_deref_mut(),
+                        bind.as_deref_mut(),
+                        hour.as_deref(),
+                        embassy.as_deref_mut(),
+                    );
+                }
             } else if keyboard.just_pressed(KeyCode::Digit2) {
-                if label.persist_present {
+                if label.persist_present && !class_gate_holds_play(&mut persona, &mut label, script, capture) {
                     if let (Some(travel), Some(bind), Some(hour)) =
                         (travel.as_mut(), bind.as_mut(), hour.as_ref())
                     {
@@ -5311,6 +5359,7 @@ fn persona_creator_text_input(
     mut chars: MessageReader<KeyboardInput>,
 ) {
     if !persona.open || !PERSONA_CREATOR_ENABLED {
+        chars.clear();
         return;
     }
     // Type into name on early steps; story text on Story/Preview.
@@ -5360,7 +5409,6 @@ fn persona_creator_buttons(
     back: Query<&Interaction, (Changed<Interaction>, With<PersonaBackBtn>)>,
     keep: Query<&Interaction, (Changed<Interaction>, With<PersonaKeepDraftBtn>)>,
     commit_btn: Query<&Interaction, (Changed<Interaction>, With<PersonaCommitBtn>)>,
-    skip_btn: Query<&Interaction, (Changed<Interaction>, With<PersonaSkipNamelessBtn>)>,
     hide: Query<&Interaction, (Changed<Interaction>, With<PersonaHideGuidanceBtn>)>,
 ) {
     if !persona.open || !PERSONA_CREATOR_ENABLED {
@@ -5422,7 +5470,6 @@ fn persona_creator_buttons(
     let mut do_back = false;
     let mut do_keep = false;
     let mut do_commit = false;
-    let mut do_skip = keyboard.just_pressed(KeyCode::Escape);
     for i in &next {
         if *i == Interaction::Pressed {
             do_next = true;
@@ -5443,11 +5490,6 @@ fn persona_creator_buttons(
             do_commit = true;
         }
     }
-    for i in &skip_btn {
-        if *i == Interaction::Pressed {
-            do_skip = true;
-        }
-    }
     // Preview Enter = Commit (P4). Keep draft remains a separate soft path.
     if keyboard.just_pressed(KeyCode::Enter) && persona.step == PersonaCreatorStep::Preview {
         do_commit = true;
@@ -5455,19 +5497,23 @@ fn persona_creator_buttons(
         do_next = true;
     }
 
-    if do_skip {
-        skip_persona_to_nameless(&mut persona);
-        return;
-    }
+    let class_unset = persona.draft.presentation.class == ClassChoice::Unset;
     if do_commit {
-        let _ = commit_persona_from_soft_draft(&mut persona);
+        if !class_unset {
+            let _ = commit_persona_from_soft_draft(&mut persona);
+        }
         return;
     }
     if do_keep {
-        keep_persona_local_draft(&mut persona);
+        if !class_unset {
+            keep_persona_local_draft(&mut persona);
+        }
         return;
     }
     if do_next {
+        if persona.step == PersonaCreatorStep::Class && class_unset {
+            return;
+        }
         // Sync typed buffers into draft before leaving Story.
         if !persona.name_draft.is_empty() {
             let mut n = persona.name_draft.clone();
@@ -8605,6 +8651,7 @@ mod tests {
         state.name_draft = "Mira".into();
         state.draft.mechanical_race = MechanicalRace::Cydruid;
         bump_people_paint(&mut state);
+        state.draft.presentation.class = ClassChoice::Legionnaire;
         keep_persona_local_draft(&mut state);
         assert!(state.kept_local);
         assert!(!state.open);
@@ -8679,6 +8726,7 @@ mod tests {
         state.story_draft = "I tend wells gently.".into();
         state.draft.mechanical_race = MechanicalRace::Quellorian;
         bump_people_paint(&mut state);
+        state.draft.presentation.class = ClassChoice::Legionnaire;
         let commit = commit_persona_from_soft_draft(&mut state).expect("commit");
         assert!(state.committed);
         assert!(state.kept_local);
@@ -8691,6 +8739,7 @@ mod tests {
         // Soft Keep still available and does not claim Online.
         let mut keep_state = PersonaCreatorState::default();
         keep_state.name_draft = "Soft".into();
+        keep_state.draft.presentation.class = ClassChoice::Legionnaire;
         keep_persona_local_draft(&mut keep_state);
         assert!(keep_state.kept_local);
         assert!(!keep_state.committed);
@@ -8848,6 +8897,34 @@ mod tests {
         assert!(persona_creator_ui_copy_is_honest());
         assert!(persona_copy_is_honest("Commit · validate + persist"));
         assert!(!persona_copy_is_honest("Grok Online required"));
+    }
+
+    #[test]
+    fn mercy_persona_p4_commit_refuses_unset_class_and_stays_open() {
+        let _user_dir = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!(
+            "powrush-p4-unset-class-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp user dir");
+        let prev_dir = std::env::var(shared::user_persist::USER_DIR_OVERRIDE_ENV).ok();
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &dir);
+        let _restore = RestoreUserDir(prev_dir);
+        let mut state = PersonaCreatorState::default();
+        assert!(try_open_persona_creator(&mut state, true));
+        assert_eq!(commit_persona_from_soft_draft(&mut state).unwrap_err().as_str(), "class_unset");
+        assert!(state.open);
+        assert!(!state.committed);
+        assert!(!state.kept_local);
+        assert!(!dir.join(shared::persona::PERSONA_FILE_NAME).exists());
+        keep_persona_local_draft(&mut state);
+        assert!(state.open);
+        assert!(!state.kept_local);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // --- MERCY_PERSONA P5 online picker (default off) -----------------------
@@ -9016,20 +9093,20 @@ mod tests {
         let phys = include_str!("../../docs/PHYSICS_GRAPHICS_CANON.md");
         let blizz = include_str!("../../docs/BLIZZARD_CRAFT_UX.md");
         let pins = [
-            (levels, 66, "The playable class still unlocks after House, in play. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the skippable first-run Persona creator before Play. That step is not a Title lobby and grants no kit, no stats and no matchmaking."),
-            (combat, 451, " A class step in the skippable first-run Persona creator (CHAR-CREATE-1b) does not choose a kit and is not that Title class lobby."),
-            (combat, 463, "The playable class still unlocks after House, in play. A class lobby on the Title screen stays refused. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the skippable first-run Persona creator before Play. That step is not a Title lobby and grants no kit, no stats and no matchmaking."),
+            (levels, 66, "The playable class still unlocks after House, in play. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the first-run Persona creator before Play. That step is not a Title lobby and grants no kit, no stats and no matchmaking."),
+            (combat, 451, " A class step in the first-run Persona creator (CHAR-CREATE-1b) does not choose a kit and is not that Title class lobby."),
+            (combat, 463, "The playable class still unlocks after House, in play. A class lobby on the Title screen stays refused. CHAR-CREATE-1b (AMEND-3 7250501045) may offer the six names as a step in the first-run Persona creator before Play. That step is not a Title lobby and grants no kit, no stats and no matchmaking."),
             (combat, 463, "a class step inside it, CHAR-CREATE-1b (AMEND-3 7250501045), offers all six names and does not choose a kit, so the kit line above the table stays true."),
-            (pillars, 39, "Six classes, plus Confluence. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator; the playable class still unlocks after House, in play"),
+            (pillars, 39, "Six classes, plus Confluence. CHAR-CREATE-1b may offer the six names in the first-run Persona creator; the playable class still unlocks after House, in play"),
             (pillars, 83, " AMEND-4: the Title-door refusal still binds. CHAR-CREATE-1b is not that Title door."),
             (launch, 12, " A class step in that creator (CHAR-CREATE-1b) offers the six names only; it is not a lobby or a power pick, and it grants no kit."),
             (launch, 51, "; a class step in that creator (CHAR-CREATE-1b) is also neither, and grants no kit"),
-            (launch, 71, "No race · no class · no DPS as a Title or power picker. CHAR-CREATE-1b may offer the six names in the skippable first-run creator; no kit, no stats, no matchmaking."),
+            (launch, 71, "No race · no class · no DPS as a Title or power picker. CHAR-CREATE-1b may offer the six names in the first-run creator; no kit, no stats, no matchmaking."),
             (immersion, 83, " A class step in that creator (CHAR-CREATE-1b) may offer the six names. It is not a lobby or a power pick and grants no kit, no stats and no matchmaking. The playable class still unlocks after House, in play."),
-            (immersion, 182, "Peoples are post-House dress. A Title class select stays refused. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator before Play; it is not a Title class select and grants no kit, no stats and no matchmaking."),
-            (adapt, 35, "**Refuse at door** as a Title or power select. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator; no kit, no stats, no matchmaking. Practices appear as speech + post-book places"),
-            (phys, 56, "No race / class select in Hour 1 as a Title or power select. CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator before Play; no kit, no stats, no matchmaking."),
-            (blizz, 48, " CHAR-CREATE-1b may offer the six names in the skippable first-run Persona creator; it is not a Title picker and grants no kit, no stats and no matchmaking."),
+            (immersion, 182, "Peoples are post-House dress. A Title class select stays refused. CHAR-CREATE-1b may offer the six names in the first-run Persona creator before Play; it is not a Title class select and grants no kit, no stats and no matchmaking."),
+            (adapt, 35, "**Refuse at door** as a Title or power select. CHAR-CREATE-1b may offer the six names in the first-run Persona creator; no kit, no stats, no matchmaking. Practices appear as speech + post-book places"),
+            (phys, 56, "No race / class select in Hour 1 as a Title or power select. CHAR-CREATE-1b may offer the six names in the first-run Persona creator before Play; no kit, no stats, no matchmaking."),
+            (blizz, 48, " CHAR-CREATE-1b may offer the six names in the first-run Persona creator; it is not a Title picker and grants no kit, no stats and no matchmaking."),
         ];
         for (src, n, want) in pins {
             assert!(nth(src, n).contains(want), "docs line {n} lacks: {want}");
@@ -9071,15 +9148,14 @@ mod tests {
         }
         assert_eq!(labels[0], "Class · Legionnaire · no kit · no matchmaking");
         assert_eq!(labels[5], "Class · Hearthkeeper · no kit · no matchmaking");
-        assert_eq!(labels[6], "Class · unset");
+        assert_eq!(labels[6], labels[0], "Hearthkeeper wraps to Legionnaire, never back to Unset");
+        assert!(!labels.contains(&class_choice_btn_label(ClassChoice::Unset)));
         // A pick is a label on the draft: nothing else on the persona moves.
         let mut state = PersonaCreatorState::default();
         state.draft.presentation.class = ClassChoice::Arcblade;
         let mut unpicked = state.draft.clone();
         unpicked.presentation.class = ClassChoice::Unset;
         assert_eq!(unpicked, Persona::nameless_steward());
-        skip_persona_to_nameless(&mut state);
-        assert_eq!(state.draft, Persona::nameless_steward());
         assert!(persona_copy_is_honest(PersonaCreatorStep::Class.as_label()));
         assert!(persona_copy_is_honest(&class_choice_btn_label(ClassChoice::Wayfarer)));
     }
@@ -10243,7 +10319,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .insert_resource(LaunchDoor::Title)
             .init_resource::<HouseLabel>()
-            .init_resource::<PersonaCreatorState>()
+            .insert_resource({ let mut p = PersonaCreatorState::default(); p.draft.presentation.class = ClassChoice::Legionnaire; p.kept_local = true; p })
             .init_resource::<PeaceRebindState>()
             .insert_resource(ButtonInput::<KeyCode>::default())
             .add_systems(Update, super::title_keyboard_shortcuts);
@@ -10252,6 +10328,40 @@ mod tests {
         app.insert_resource(keys);
         app.update();
         assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::InYard);
+    }
+
+    #[test]
+    fn title_play_digit1_unset_class_opens_the_class_step() {
+        let _user_dir = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!(
+            "powrush-digit1-unset-class-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp user dir");
+        let prev_dir = std::env::var(shared::user_persist::USER_DIR_OVERRIDE_ENV).ok();
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &dir);
+        let _restore = RestoreUserDir(prev_dir);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(LaunchDoor::Title)
+            .init_resource::<HouseLabel>()
+            .init_resource::<PersonaCreatorState>()
+            .init_resource::<PeaceRebindState>()
+            .insert_resource(ButtonInput::<KeyCode>::default())
+            .add_systems(Update, super::title_keyboard_shortcuts);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Digit1);
+        app.insert_resource(keys);
+        app.update();
+        assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title);
+        let persona = app.world().resource::<PersonaCreatorState>();
+        assert!(persona.open);
+        assert_eq!(persona.step, PersonaCreatorStep::Class);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Persona open, rebind wait, and rebind suppress block scripted Play.

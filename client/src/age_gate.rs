@@ -216,6 +216,7 @@ mod tests {
             tap(&mut app, KeyCode::Tab, Key::Tab); tap(&mut app, KeyCode::ArrowUp, Key::ArrowUp); tap(&mut app, KeyCode::Enter, Key::Enter);
             assert!(app.world().resource::<LocalSettingsState>().inner.age_confirmed && !app.world().resource::<AgeGate>().open);
             assert!(saved(&fresh.0).contains("\"age_confirmed\": true"));
+            { let mut p = app.world_mut().resource_mut::<crate::title_screen::PersonaCreatorState>(); p.draft.presentation.class = shared::persona::ClassChoice::Legionnaire; p.kept_local = true; }
             tap(&mut app, KeyCode::Enter, Key::Enter);
             assert_eq!(door(&app), LaunchDoor::InYard);
             drop(app);
@@ -242,6 +243,7 @@ mod tests {
             std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &open.0);
             let mut app = boot(false); app.update();
             assert!(app.world().get_resource::<AgeGate>().is_none());
+            { let mut p = app.world_mut().resource_mut::<crate::title_screen::PersonaCreatorState>(); p.draft.presentation.class = shared::persona::ClassChoice::Legionnaire; p.kept_local = true; }
             tap(&mut app, KeyCode::Enter, Key::Enter);
             assert_eq!(door(&app), LaunchDoor::InYard);
         }));
@@ -271,6 +273,7 @@ mod tests {
             app.add_plugins(crate::boot_splash::BootSplashPlugin).insert_resource(step());
             app.update();
             assert!(app.world().resource::<crate::boot_splash::BootSplash>().open && door(&app) == LaunchDoor::Title, "fixture: splash over Title");
+            { let mut p = app.world_mut().resource_mut::<crate::title_screen::PersonaCreatorState>(); p.draft.presentation.class = shared::persona::ClassChoice::Legionnaire; p.kept_local = true; }
             tap(&mut app, KeyCode::Enter, Key::Enter);
             assert_eq!(door(&app), LaunchDoor::Title, "the Enter that skips does not also play");
             tap(&mut app, KeyCode::Enter, Key::Enter);
@@ -300,6 +303,7 @@ mod tests {
             for b in [GamepadButton::DPadUp, GamepadButton::DPadRight, GamepadButton::DPadUp, GamepadButton::South] { press(&mut app, b); }
             assert!(app.world().resource::<LocalSettingsState>().inner.age_confirmed && !app.world().resource::<AgeGate>().open);
             assert_eq!(door(&app), LaunchDoor::Title, "the A that clears the gate does not also play");
+            { let mut p = app.world_mut().resource_mut::<crate::title_screen::PersonaCreatorState>(); p.draft.presentation.class = shared::persona::ClassChoice::Legionnaire; p.kept_local = true; }
             press(&mut app, GamepadButton::South);
             assert_eq!(door(&app), LaunchDoor::InYard);
         }));

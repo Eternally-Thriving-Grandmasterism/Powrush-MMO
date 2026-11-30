@@ -9,7 +9,7 @@ Law for the cold open: the yard before the account wall. House before peer count
 
 - **First run offline.** No account wall before the yard.
 - **Default binary:** `cargo run -p powrush-client`.
-- **No fake players online.** No race / class / DPS lobby or power pick. The skippable Persona creator may open before Play on a first run (CHAR-CREATE-1): no stats, no matchmaking. A class step in that creator (CHAR-CREATE-1b) offers the six names only; it is not a lobby or a power pick, and it grants no kit.
+- **No fake players online.** No race / class / DPS lobby or power pick. The Persona creator may open before Play on a first run (CHAR-CREATE-1): no stats, no matchmaking. A class step in that creator (CHAR-CREATE-1b) offers the six names only; it is not a lobby or a power pick, and it grants no kit.
 - **Lethal is opt-in after the book.** Never default E. Peace hour silent.
 - **Appearance / name may exist** — must not replace climate, standing, or book.
 - **Online login is a mode** after / beside a working offline House — never the door to play.
@@ -48,7 +48,7 @@ Stub + honest copy (*Online — off (no listen)*). Feature-flagged **off** by de
 ## Veto list
 
 - Login before first E
-- Race / class select as a lobby or a power pick (the skippable Persona creator is neither: no stats, no matchmaking; Skip = nameless Steward); a class step in that creator (CHAR-CREATE-1b) is also neither, and grants no kit
+- Race / class select as a lobby or a power pick (the Persona creator is neither: no stats, no matchmaking); a class step in that creator (CHAR-CREATE-1b) is also neither, and grants no kit
 - Player counts on title / Peace hour
 - Paid skins as default
 - Deleting Unnamed House progress on skip / quit
@@ -68,7 +68,7 @@ Score new chrome against these before it ships. Soft cues only when a beat is mu
 | Traditional MMO | Powrush steward record |
 | --- | --- |
 | Account wall before play | First run offline; yard first |
-| Race / class / DPS picker | No race · no class · no DPS as a Title or power picker. CHAR-CREATE-1b may offer the six names in the skippable first-run creator; no kit, no stats, no matchmaking. |
+| Race / class / DPS picker | No race · no class · no DPS as a Title or power picker. CHAR-CREATE-1b may offer the six names in the first-run creator; no kit, no stats, no matchmaking. |
 | Fake / inflated player counts | No peer count on title; Online grey until net |
 | Lethal / PvP default or early | Lethal opt-in after book (Ledger 3) |
 | Character skin / shop as identity | Appearance/name optional; climate · standing · book are the record |
