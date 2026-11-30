@@ -979,7 +979,7 @@ impl PersonaCreatorStep {
             Self::Phenotype => "3 · Phenotype (appearance sliders)",
             // Keyboard text only. No model runs, so this heading does not say one records it.
             Self::Story => "4 · Story (your own words)",
-            Self::Class => "5 · Class (no kit · no stats · no matchmaking)",
+            Self::Class => "5 · Class (no stats · no matchmaking)",
             Self::Preview => "6 · Preview (Keep draft soft · Commit persists)",
         }
     }
@@ -1122,7 +1122,7 @@ pub fn persona_step_guidance(step: PersonaCreatorStep) -> &'static str {
             "Write your own tale. Provider picker default-off · offline LocalTemplate/records-only · Online grey."
         }
         PersonaCreatorStep::Class => {
-            "Class is a name on this plate. Not a Title lobby. No kit. No stats. No matchmaking."
+            "Class is a name on this plate. Not a Title lobby. No stats. No matchmaking."
         }
         PersonaCreatorStep::Preview => {
             "Keep draft = soft-caps local. Commit validates + persists PersonaCommit."
@@ -9190,11 +9190,11 @@ mod tests {
         assert_eq!(PersonaCreatorStep::Preview.back(), PersonaCreatorStep::Class);
         assert_eq!(
             PersonaCreatorStep::Class.as_label(),
-            "5 · Class (no kit · no stats · no matchmaking)"
+            "5 · Class (no stats · no matchmaking)"
         );
         assert_eq!(
             persona_step_guidance(PersonaCreatorStep::Class),
-            "Class is a name on this plate. Not a Title lobby. No kit. No stats. No matchmaking."
+            "Class is a name on this plate. Not a Title lobby. No stats. No matchmaking."
         );
         assert_eq!(class_choice_btn_label(ClassChoice::Unset), "Class · unset");
         let mut class = ClassChoice::Unset;
