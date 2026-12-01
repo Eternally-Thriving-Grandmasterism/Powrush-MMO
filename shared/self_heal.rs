@@ -54,20 +54,24 @@ pub fn held(g: &Gated, shard: u64) -> bool {
     g.holder(Action::PauseWrites, Action::ResumeWrites, shard).is_some() || g.holder(Action::Quarantine, Action::Unquarantine, shard).is_some()
 }
 
-/// A write: `steps` on a copy of `live`, refused while the shard is held. Reads are never refused.
+/// A write: `steps` on a copy of `live`, refused under a standing kill or freeze, then while the shard is held.
+/// Reads are never refused.
 pub fn write(g: &Gated, shard: u64, live: &Shard, steps: &[Step]) -> Result<Shard, Failed> {
+    let stop = g.gate();
+    if stop.kill.is_some() { return Err(Failed::Gate(Denied::Killed)); }
+    if stop.freeze.is_some() { return Err(Failed::Gate(Denied::Frozen)); }
     if held(g, shard) { return Err(Failed::Held); }
     Ok(play(live, steps))
 }
 
 /// Pauses writes on, or quarantines, `shard` for incident `why` of `kind`. The state doesn't change, so before and
 /// after are both `live`'s digest. A ledger imbalance sets `HUMAN_ONLY`, so only Sherif's seat clears it.
-pub fn hold(g: &mut Gated, actor: Actor, action: Action, kind: Kind, shard: u64, why: u64, live: &Shard) -> Result<u64, Failed> {
+pub(crate) fn hold(g: &mut Gated, actor: Actor, action: Action, kind: Kind, shard: u64, why: u64, live: &Shard) -> Result<u64, Failed> {
     if !matches!(action, Action::PauseWrites | Action::Quarantine) { return Err(Failed::NotAHold); }
     if why & HUMAN_ONLY != 0 { return Err(Failed::WhyTooWide); }
     let why = if kind == Kind::LedgerImbalance { why | HUMAN_ONLY } else { why };
     let d = live.digest();
-    g.append(actor, action, shard, why, d, d).map_err(Failed::Gate)
+    g.append_derived(actor, action, shard, why, d, d).map_err(Failed::Gate)
 }
 
 /// Checks `live` against a replica: `steps` replayed on a copy of `from`, the last good snapshot, never on `live`.
@@ -103,7 +107,7 @@ pub fn confirm(g: &mut Gated, actor: Actor, seq: u64, now: &Shard) -> Result<(),
     let e = usize::try_from(seq).ok().and_then(|i| g.entries().get(i)).copied().ok_or(Failed::Gate(Denied::Journal(Refused::NoEntry)))?;
     let d = now.digest();
     if e.after == d { return Ok(()); }
-    g.append(actor, Action::VerifyReplay, e.shard, e.why, e.after, d).map_err(Failed::Gate)?;
+    g.append(actor, Action::VerifyReplay, e.shard, e.why & !HUMAN_ONLY, e.after, d).map_err(Failed::Gate)?;
     Err(Failed::Unreached)
 }
 
@@ -138,6 +142,22 @@ mod tests {
     }
 
     #[test]
+    fn remedy_1_a_kill_or_freeze_refuses_every_shard_write() {
+        let (live, mut g) = (start(), Gated::default());
+        let d = live.digest();
+        for (stop, lift, want) in [(Action::Kill, Action::Revive, Denied::Killed), (Action::Freeze, Action::Unfreeze, Denied::Frozen)] {
+            assert!(g.append(S, stop, 0, 0, d, d).is_ok());
+            for shard in [0, 4, u64::MAX] { assert_eq!((write(&g, shard, &live, &STEPS), write(&g, shard, &live, &[])), (Err(Failed::Gate(want)), Err(Failed::Gate(want))), "{stop:?} {shard}"); }
+            assert!(g.append(S, lift, 0, 0, d, d).is_ok());
+            assert_eq!(write(&g, 4, &live, &[]), Ok(live.clone()), "lifted, it writes again");
+        }
+        assert_eq!((g.append(S, Action::Freeze, 0, 0, d, d), g.append(H, Action::Kill, 0, 0, d, d), write(&g, 4, &live, &[])), (Ok(4), Ok(5), Err(Failed::Gate(Denied::Killed))), "a kill answers before a freeze");
+        assert_eq!((g.append(H, Action::Revive, 0, 0, d, d), write(&g, 4, &live, &[])), (Ok(6), Err(Failed::Gate(Denied::Frozen))));
+        assert!(hold(&mut g, S, Action::PauseWrites, Kind::Stall, 4, 9, &live).is_ok());
+        assert_eq!((write(&g, 4, &live, &[]), g.append(S, Action::Unfreeze, 0, 0, d, d), write(&g, 4, &live, &[])), (Err(Failed::Gate(Denied::Frozen)), Ok(8), Err(Failed::Held)), "then the hold");
+    }
+    #[test] fn remedy_1_only_self_heal_calls_the_derived_append() { let (mut dirs, mut named) = (vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))], Vec::new()); while let Some(d) = dirs.pop() { for ent in std::fs::read_dir(&d).unwrap().map(Result::unwrap) { let (p, name) = (ent.path(), ent.file_name().to_string_lossy().into_owned()); if p.is_dir() { if name != "target" && !name.starts_with('.') { dirs.push(p); } } else if name.ends_with(".rs") && std::fs::read_to_string(&p).unwrap_or_default().contains("append_derived") { named.push(name); } } } named.sort(); assert_eq!(named, ["override_gate.rs", "self_heal.rs"], "only self_heal.rs calls the derived append"); }
+    #[test]
     fn remedy_1_holds_digest_the_state_and_flag_an_imbalance() {
         let live = play(&start(), &STEPS);
         for (kind, flagged) in [(Kind::LedgerImbalance, true), (Kind::DigestDivergence, false), (Kind::Stall, false)] {
@@ -145,9 +165,10 @@ mod tests {
             assert_eq!(hold(&mut g, A, Action::PauseWrites, kind, 4, 9, &live), Ok(0));
             let e = g.entries()[0];
             assert_eq!((e.actor, e.action, e.shard, e.why, e.before, e.after), (A, Action::PauseWrites, 4, if flagged { 9 | HUMAN_ONLY } else { 9 }, live.digest(), live.digest()));
-            let steward = g.append(S, Action::ResumeWrites, 4, e.why, e.after, e.after);
+            let steward = g.append(S, Action::ResumeWrites, 4, 9, e.after, e.after);
             assert_eq!(steward.is_ok(), !flagged, "{kind:?}");
             if flagged { assert_eq!((steward, g.append(H, Action::ResumeWrites, 4, 9, e.after, e.after), hold(&mut g, A, Action::PauseWrites, kind, 4, 9, &live), hold(&mut g, A, Action::PauseWrites, Kind::Stall, 4, 9, &live), g.entries().len(), held(&g, 4)), (Err(Denied::Outranked), Ok(1), Err(Failed::Gate(Denied::Retry)), Err(Failed::Gate(Denied::Retry)), 2, false), "only Sherif's seat clears an imbalance pause; a plain-id clear stops its retry like a stall's"); }
+            if flagged { assert_eq!((confirm(&mut g, A, 0, &start()), g.entries().last().map(|e| e.why)), (Err(Failed::Unreached), Some(9)), "a miss names the incident by its plain id, so the public append takes it"); }
         }
         let mut g = Gated::default();
         for a in [Action::ResumeWrites, Action::Unquarantine, Action::Rollback, Action::Restore, Action::Freeze, Action::Unfreeze, Action::Kill, Action::Revive, Action::VerifyReplay] {
@@ -231,6 +252,6 @@ mod tests {
         for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "ledger_tx", "static mut", concat!("provenance", "_journal"), "Journal {", "&mut Shard", "&mut self", "as u", "capacity", "shard_id"] {
             assert!(!code.contains(wire), "{wire}");
         }
-        assert_eq!((code.matches("mut").count(), code.matches("&mut Gated").count(), code.matches("g.append(").count(), code.matches("g.undo(").count(), code.matches("clone()").count(), code.matches(".digest()").count(), code.matches("pub fn").count()), (10, 5, 4, 1, 3, 8, 9), "write-count fingerprint");
+        assert_eq!((code.matches("mut").count(), code.matches("&mut Gated").count(), code.matches("g.append(").count(), code.matches("g.undo(").count(), code.matches("clone()").count(), code.matches(".digest()").count(), code.matches("pub fn").count(), code.matches("pub(crate) fn").count(), code.matches("g.append_derived(").count(), code.matches("g.gate()").count()), (10, 5, 3, 1, 3, 8, 8, 1, 1, 1), "write-count fingerprint");
     }
 }

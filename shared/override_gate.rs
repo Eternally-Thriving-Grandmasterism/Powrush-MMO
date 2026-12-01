@@ -30,11 +30,12 @@ pub struct Gate {
     pub freeze: Option<u8>,
 }
 
-/// Why the gate wrote nothing, in the order it is checked. `Outranked`: a higher seat wrote the step to undo, or
+/// Why the gate wrote nothing, in the order it is checked. `Flagged`: a `why` carrying `HUMAN_ONLY` reached the
+/// public `append`; only the crate's own hold sets the bit. `Outranked`: a higher seat wrote the step to undo, or
 /// set the pause or quarantine to clear (a `HUMAN_ONLY` one counts as Sherif's). `Retry`: a seat undid or cleared
 /// this action for this incident. `Broken(at)`: the chain fails `verify` at `at`, so nothing is undone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Denied { Killed, Frozen, AutomationMayNot, Outranked, Retry, Broken(u64), Journal(Refused) }
+pub enum Denied { Flagged, Killed, Frozen, AutomationMayNot, Outranked, Retry, Broken(u64), Journal(Refused) }
 
 /// A journal that only the gate writes. Read it with `entries()` and `head()`, which hand out no `Journal`, so
 /// nothing can clone one and write it ungated (Core, #1287). Build one with `default` or `adopt`.
@@ -92,8 +93,15 @@ impl Gated {
     /// Writes one step if the gate allows it. Returns its seq. A resume or unquarantine is checked against the
     /// highest seat whose pause or quarantine stands on that shard; a revive or unfreeze, by the kill and freeze
     /// checks. Automation never writes an action a seat undid, or cleared forward, for the same incident (`why`), on
-    /// any shard (CUT 7301597738 N1).
+    /// any shard (CUT 7301597738 N1). A `why` carrying `HUMAN_ONLY` is `Flagged`: outside the crate nothing sets
+    /// the bit, and so `adopt` refuses any entry that carries it (AMEND-37).
     pub fn append(&mut self, actor: Actor, action: Action, shard: u64, why: u64, before: u64, after: u64) -> Result<u64, Denied> {
+        if why & HUMAN_ONLY != 0 { return Err(Denied::Flagged); }
+        self.append_derived(actor, action, shard, why, before, after)
+    }
+
+    /// `append` without the `Flagged` check, for the crate's own hold, which derives the bit from an incident.
+    pub(crate) fn append_derived(&mut self, actor: Actor, action: Action, shard: u64, why: u64, before: u64, after: u64) -> Result<u64, Denied> {
         self.check(actor, action, shard, why)?;
         self.journal.append(actor, action, shard, why, before, after).map_err(Denied::Journal)
     }
@@ -237,7 +245,20 @@ mod tests {
         assert_eq!(put(&mut g, H, Action::VerifyReplay), Ok(5));
         assert_eq!(g.undo(5, A, 11), Err(Denied::Journal(Refused::NoInverse)));
         assert_eq!((rank(H), rank(S), rank(A), rank(Actor::Automation(u64::MAX))), (2, 1, 0, 0));
-        assert!(Denied::Killed < Denied::Frozen && Denied::Frozen < Denied::AutomationMayNot && Denied::AutomationMayNot < Denied::Outranked && Denied::Outranked < Denied::Retry && Denied::Retry < Denied::Broken(u64::MAX) && Denied::Broken(u64::MAX) < Denied::Journal(Refused::Full));
+        assert!(Denied::Flagged < Denied::Killed && Denied::Killed < Denied::Frozen && Denied::Frozen < Denied::AutomationMayNot && Denied::AutomationMayNot < Denied::Outranked && Denied::Outranked < Denied::Retry && Denied::Retry < Denied::Broken(u64::MAX) && Denied::Broken(u64::MAX) < Denied::Journal(Refused::Full));
+    }
+
+    #[test]
+    fn override_1_the_public_append_never_sets_human_only() {
+        let mut g = Gated::default();
+        assert_eq!((put(&mut g, H, Action::Kill), put(&mut g, H, Action::Freeze)), (Ok(0), Ok(1)));
+        for (actor, a, why) in [H, S, A].into_iter().flat_map(|x| ALL.map(|a| (x, a))).flat_map(|(x, a)| [HUMAN_ONLY, 9 | HUMAN_ONLY, u64::MAX].map(|w| (x, a, w))) {
+            refused(&mut g, |g| g.append(actor, a, 4, why, 10, 11), Denied::Flagged);
+        }
+        assert_eq!((put(&mut g, H, Action::Unfreeze), put(&mut g, H, Action::Revive), put(&mut g, S, Action::Kill), put(&mut g, S, Action::Revive), put(&mut g, S, Action::Freeze), put(&mut g, S, Action::Unfreeze)), (Ok(2), Ok(3), Ok(4), Ok(5), Ok(6), Ok(7)), "seats still write a kill, a freeze and a clear");
+        assert_eq!((g.append_derived(A, Action::PauseWrites, 4, 9 | HUMAN_ONLY, 10, 11), g.append(S, Action::ResumeWrites, 4, 9, 11, 11), g.append(H, Action::ResumeWrites, 4, 9, 11, 11)), (Ok(8), Err(Denied::Outranked), Ok(9)), "Sherif clears a derived hold with the plain id");
+        let raw = |why: u64| { let mut j = Journal::default(); for w in [9, why, 9] { assert!(j.append(A, Action::VerifyReplay, 4, w, 10, 11).is_ok()); } j };
+        assert_eq!((Gated::adopt(&raw(9)).map(|g| g.entries().len()), Gated::adopt(&raw(9 | HUMAN_ONLY)), Gated::adopt(&raw(u64::MAX)), Gated::adopt(&g.journal)), (Ok(3), Err(1), Err(1), Err(8)), "adopt replays no flag, not even a derived one");
     }
 
     #[test]
@@ -269,7 +290,7 @@ mod tests {
         for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "Ledger", "ledger_", "incident_watch", "static mut", "-> &Journal", "-> Journal", ".pop(", ".remove(", ".truncate(", ".clear(", "retain", "swap", "drain", "entries_mut", "as u8"] {
             assert!(!code.contains(wire), "{wire}");
         }
-        assert_eq!((code.matches("mut").count(), code.matches("&mut self,").count(), code.matches("self.journal.append(").count(), code.matches("self.journal.undo(").count(), code.matches(".journal").count(), code.matches("journal").count(), code.matches("Gated {").count(), code.matches("Journal").count(), code.matches("pub fn").count(), code.matches("verify().map_err(Denied::Broken)?;\n        self.journal.undo(").count()), (3, 2, 1, 1, 9, 18, 2, 9, 7, 1), "write-count fingerprint; no other way in, and no Journal out");
+        assert_eq!((code.matches("mut").count(), code.matches("&mut self,").count(), code.matches("self.journal.append(").count(), code.matches("self.journal.undo(").count(), code.matches(".journal").count(), code.matches("journal").count(), code.matches("Gated {").count(), code.matches("Journal").count(), code.matches("pub fn").count(), code.matches("verify().map_err(Denied::Broken)?;\n        self.journal.undo(").count(), code.matches("pub(crate) fn").count()), (4, 3, 1, 1, 9, 18, 2, 9, 7, 1, 2), "write-count fingerprint; no other way in, and no Journal out");
     }
 
     #[test]
@@ -287,10 +308,10 @@ mod tests {
             assert_eq!((put(&mut g, H, set), put(&mut g, S, set), put(&mut g, S, clear)), (Ok(11), Ok(12), Err(Denied::Outranked)), "the highest seat holds, not the last");
             assert_eq!(put(&mut g, A, clear), Err(Denied::AutomationMayNot), "the automation list comes before the holder");
             let mut q = Gated::default();
-            assert_eq!((q.append(A, set, 4, 9 | HUMAN_ONLY, 10, 11), q.holder(set, clear, 4)), (Ok(0), Some(2)), "an imbalance hold is Sherif's");
-            refused(&mut q, |q| q.append(S, clear, 4, 9 | HUMAN_ONLY, 11, 11), Denied::Outranked);
+            assert_eq!((q.append_derived(A, set, 4, 9 | HUMAN_ONLY, 10, 11), q.holder(set, clear, 4)), (Ok(0), Some(2)), "an imbalance hold is Sherif's");
+            refused(&mut q, |q| q.append_derived(S, clear, 4, 9 | HUMAN_ONLY, 11, 11), Denied::Outranked);
             refused(&mut q, |q| q.undo(0, S, 11), Denied::Outranked);
-            assert_eq!((q.append(H, clear, 4, 9, 11, 11), q.holder(set, clear, 4), q.append(A, set, 4, 9 | HUMAN_ONLY, 11, 11), q.append(H, set, 4, 8 | HUMAN_ONLY, 11, 11), q.undo(2, H, 11), q.append(A, set, 4, 8, 11, 11), q.holder(set, clear, 4)), (Ok(1), None, Err(Denied::Retry), Ok(2), Ok(3), Err(Denied::Retry), None), "the HUMAN_ONLY bit never splits an incident");
+            assert_eq!((q.append(H, clear, 4, 9, 11, 11), q.holder(set, clear, 4), q.append_derived(A, set, 4, 9 | HUMAN_ONLY, 11, 11), q.append_derived(H, set, 4, 8 | HUMAN_ONLY, 11, 11), q.undo(2, H, 11), q.append(A, set, 4, 8, 11, 11), q.holder(set, clear, 4)), (Ok(1), None, Err(Denied::Retry), Ok(2), Ok(3), Err(Denied::Retry), None), "the HUMAN_ONLY bit never splits an incident");
         }
         let mut g = Gated::default();
         assert_eq!((put(&mut g, H, Action::Freeze), put(&mut g, S, Action::Unfreeze)), (Ok(0), Err(Denied::Frozen)));
