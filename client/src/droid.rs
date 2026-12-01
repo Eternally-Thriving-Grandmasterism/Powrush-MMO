@@ -89,10 +89,14 @@ pub fn walled_shot_step(state: &mut DroidState, combat: &mut CombatState, at: Op
 /// One frame of the strike rise. The baseline always refreshes; a line comes back only on a
 /// rise with the gate on and the player in reach. Never touches `SkillXp` or `predator_taken`.
 pub fn strike_step(state: &mut DroidState, last: &mut u32, strikes: u32, gate: bool, reach: bool) -> Option<String> {
+    geared_strike_step(state, last, strikes, (gate, reach), 0)
+}
+/// GEAR-STRIKE-DROID-1 — `strike_step` plus the equipped find's added strike (`equipped_strike_bonus`), as `land_hit_paid` adds it on the predator.
+pub fn geared_strike_step(state: &mut DroidState, last: &mut u32, strikes: u32, (gate, reach): (bool, bool), bonus: u32) -> Option<String> {
     let rise = std::mem::replace(last, strikes) != strikes;
     let true = (rise && gate && reach) else { return None };
     let true = droid_alive(state) else { return Some(format!("Missed {DROID_NAME}")) };
-    state.taken = state.taken.saturating_add(HIT).min(HEALTH);
+    state.taken = state.taken.saturating_add(HIT + bonus).min(HEALTH);
     let left = HEALTH - state.taken;
     Some(if left > 0 { format!("{DROID_NAME} {left} / {HEALTH}") } else { format!("{DROID_NAME} is down") })
 }
@@ -172,6 +176,7 @@ fn droid_tick(
     (mut cmd, assets, diff, mut was): (Commands, Option<Res<AssetServer>>, Option<Res<AreaDifficulty>>, Local<bool>),
     mute: Option<Res<crate::local_settings::MasterMuteGain>>,
     mut settings: Option<ResMut<crate::local_settings::LocalSettingsState>>,
+    finds: Option<Res<crate::loot_drops::FoundFinds>>, // GEAR-STRIKE-DROID-1
 ) {
     let place = travel.as_deref().map(|t| t.current);
     let tier = place.zip(diff.as_deref()).map_or(DifficultyTier::Sheltered, |(pl, d)| d.tier(pl));
@@ -179,7 +184,7 @@ fn droid_tick(
     let at = presence.as_deref().map(|p| p.position);
     let reach = gate && place.zip(at).is_some_and(|(pl, p)| droid_in_reach(pl, &state, p.x, p.z));
     let strike_b = state.taken;
-    let line = strike_step(&mut state, &mut last, combat.strikes, gate, reach);
+    let line = geared_strike_step(&mut state, &mut last, combat.strikes, (gate, reach), crate::combat_core::equipped_strike_bonus(finds.as_deref())); // GEAR-STRIKE-DROID-1
     if line.as_ref().is_some_and(|l| !l.starts_with("Missed")) {
         play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), true);
     }
@@ -772,6 +777,42 @@ mod tests {
             assert_eq!(app.world().resource::<CombatState>().plate_secs, PLATE_SECS, "key 2 raised Plate at the droid");
             tick(app, DROID_SHOT_TELL_SECS);
             assert_eq!(app.world().resource::<CombatState>().player_taken, plate_hit(enemy_hit(DifficultyTier::Sworn, DROID_HIT)), "the shot lands under Plate");
+        });
+    }
+    #[test]
+    fn gear_strike_droid_1_the_equipped_find_adds_to_a_droid_strike_as_to_the_predator() {
+        use crate::{combat_core::{equipped_strike_bonus, land_hit_paid}, loot_drops::FoundFinds};
+        use shared::temper::NAMED_FINDS;
+        let owned = FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), ..Default::default() };
+        let gear = std::iter::once(None).chain(NAMED_FINDS.iter().map(|f| Some(f.name)));
+        let got: Vec<u32> = gear.map(|eq| {
+            let finds = FoundFinds { equipped: eq, ..owned.clone() };
+            let bonus = equipped_strike_bonus(Some(&finds));
+            let (mut s, mut c) = (DroidState::default(), CombatState::default());
+            let line = geared_strike_step(&mut s, &mut 0, 1, (true, true), bonus);
+            land_hit_paid(&mut c, &mut SkillXp::default(), true, DifficultyTier::Sheltered, None, Some(&finds));
+            assert_eq!((s.taken, line), (c.predator_taken, Some(format!("{DROID_NAME} {} / {HEALTH}", HEALTH - HIT - bonus))), "{eq:?}: same strike on both enemies");
+            s.taken
+        }).collect();
+        assert_eq!(got, [HIT, HIT + 1, HIT + 1, HIT + 2, HIT + 2, HIT + 3, HIT + 3], "none, then NAMED_FINDS in table order");
+        let mut k = DroidState { taken: HEALTH - HIT, ..Default::default() };
+        assert_eq!((geared_strike_step(&mut k, &mut 0, 1, (true, true), 3), k.taken), (Some(format!("{DROID_NAME} is down")), HEALTH), "clamped at the pool");
+        assert_eq!(geared_strike_step(&mut k, &mut 1, 2, (true, true), 3), Some(format!("Missed {DROID_NAME}")), "a down droid still reads Missed");
+    }
+    #[test]
+    fn gear_strike_droid_1_key_1_with_a_find_equipped_lands_the_bonus_on_the_droid() {
+        use crate::{combat_core::equipped_strike_bonus, loot_drops::FoundFinds};
+        use shared::temper::NAMED_FINDS;
+        yard("gsd1", crate::hud_presets::HudPresetId::Classic, DifficultyTier::Sheltered, |app| {
+            app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().dismiss();
+            app.init_resource::<SkillXp>(); // combat_fire reads it, as the combat_core yard has
+            let finds = FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), equipped: Some(NAMED_FINDS[5].name), ..Default::default() };
+            let bonus = equipped_strike_bonus(Some(&finds));
+            app.insert_resource(finds);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit1);
+            tick(app, 0.0);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::Digit1);
+            assert_eq!((bonus, app.world().resource::<DroidState>().taken), (3, HIT + 3), "a Storied find adds +3 at the droid");
         });
     }
 }
