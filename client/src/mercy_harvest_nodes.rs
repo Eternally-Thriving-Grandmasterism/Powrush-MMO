@@ -1667,4 +1667,104 @@ mod tests {
         let shut = (Some(CareCycleChoice::Dismiss), false);
         assert_eq!(seen, [(shut, false), (shut, true), (shut, false)], "Esc 1 closes the strip only; Esc 2 opens pause; with the plate open, Esc still closes it");
     }
+
+    fn esc_pin_edge(app: &mut App, state: bevy::input::ButtonState, repeat: bool) {
+        app.world_mut().write_message(bevy::input::keyboard::KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: bevy::input::keyboard::Key::Escape,
+            state,
+            repeat,
+            text: None,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+    }
+
+    /// ESC-PIN-TESTS-1 — pins `care_strip_owns_escape`'s `clear_just_pressed(Escape)`.
+    /// The dismiss press leaves Esc held, so a repeat press the next frame is not a new edge
+    /// and the pause plate stays shut. Releasing and pressing again the frame after that opens it.
+    /// `keyboard.reset(Escape)` drops the hold, so that repeat is a new edge and opens the plate.
+    /// Deleting the clear leaves this same press for `esc_yard_pause`, so the plate opens on the dismiss frame.
+    #[test]
+    fn esc_pin_tests_1_held_esc_after_dismiss_stays_off_pause_and_a_fresh_press_opens_it() {
+        use crate::title_screen::{HouseLabel, LaunchDoor};
+        use bevy::input::ButtonState;
+        let env = crate::test_env::lock();
+        let mut house = shared::house_name::HouseName::default();
+        house.skip();
+        house.skip_seals();
+        house.skip_heritage();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(crate::hex_travel::HexTravelState {
+                current: shared::hex_travel::PlaceId::Sanctuary,
+            })
+            .insert_resource(crate::hour_sacred::HourSacred {
+                session: Default::default(),
+                complete: true,
+                hour_three_complete: true,
+            })
+            .insert_resource(LaunchDoor::InYard)
+            .insert_resource(crate::hex_travel::PlacesPlate::default())
+            .insert_resource(HouseLabel {
+                house,
+                persist_present: true,
+                hour_two_held: true,
+                book_held: true,
+                settings_open: false,
+                draft: String::new(),
+                naming_offered: true,
+                seals_offered: true,
+            })
+            .insert_resource(FabricatorYard::default())
+            .init_resource::<SoftRbePool>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .add_plugins((
+                crate::net_mode::NetModePlugin,
+                crate::input::InputPlugin,
+                crate::title_screen::TitleScreenPlugin,
+                MercyHarvestNodesPlugin,
+            ));
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        drop(env);
+        app.insert_resource(CareCycleOffer {
+            active: true,
+            offer_shell: false,
+            ..Default::default()
+        });
+        let pause_open = |app: &App| app.world().resource::<HouseLabel>().settings_open;
+        let dismissed = |app: &App| {
+            let offer = app.world().resource::<CareCycleOffer>();
+            (offer.choice, offer.active)
+        };
+        let held = |app: &App| {
+            let keys = app.world().resource::<ButtonInput<KeyCode>>();
+            (keys.pressed(KeyCode::Escape), keys.just_pressed(KeyCode::Escape))
+        };
+
+        esc_pin_edge(&mut app, ButtonState::Pressed, false);
+        assert_eq!(dismissed(&app), (Some(CareCycleChoice::Dismiss), false), "Esc dismisses the care strip");
+        assert!(!pause_open(&app), "held Esc after dismissal does not open the pause plate");
+        assert_eq!(held(&app), (true, false), "Esc stays held, and the dismiss press is no longer just-pressed");
+
+        esc_pin_edge(&mut app, ButtonState::Pressed, true);
+        assert_eq!(
+            (dismissed(&app), pause_open(&app), held(&app)),
+            ((Some(CareCycleChoice::Dismiss), false), false, (true, false)),
+            "a held Esc repeat the next frame does not open the pause plate"
+        );
+
+        esc_pin_edge(&mut app, ButtonState::Released, false);
+        assert!(!pause_open(&app) && held(&app) == (false, false), "releasing the held Esc leaves the pause plate shut");
+
+        esc_pin_edge(&mut app, ButtonState::Pressed, false);
+        assert_eq!(
+            (dismissed(&app), pause_open(&app)),
+            ((Some(CareCycleChoice::Dismiss), false), true),
+            "a fresh Esc press the next frame opens the pause plate"
+        );
+    }
 }
