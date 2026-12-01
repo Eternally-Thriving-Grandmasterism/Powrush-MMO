@@ -11,6 +11,7 @@ use crate::incident_watch::{observe, Obs};
 use crate::ledger_tx::Ledger;
 use crate::override_gate::{Action, Actor, Gated, HUMAN_ONLY};
 use crate::override_gate::{Denied, Refused};
+use crate::override_gate::rank;
 use crate::self_heal::{self, Failed, Shard};
 
 /// COUNCIL CHOICE: this cycle's emission, in per-mille of its cap and rounded up, at or above this is near the cap.
@@ -105,8 +106,16 @@ impl Book {
     /// plain id, then a copy moves it to closed. Automation may not close, and after a close the gate refuses
     /// automation anything under that id, a kept copy of the incident included. With no open incident of that id it
     /// is `NoEntry`, also for one the journal already closed; any refusal leaves the book and the journal as they were.
+    /// Then a flagged (`HUMAN_ONLY`) incident needs Sherif's rank, else `Outranked`, even once its hold is cleared;
+    /// then a pause or quarantine still standing under its id on any shard, set and not cleared there since (as
+    /// `holder` folds it), is `Held`. Both come before the gate's own refusals.
     pub fn close(&self, g: &mut Gated, actor: Actor, why: u64, live: &Shard) -> Result<Book, Failed> {
         let n = self.open.iter().position(|i| i.id == id_of(why) && !g.entries().iter().any(|e| e.action == Action::CloseIncident && e.why == i.id)).ok_or(Failed::Gate(Denied::Journal(Refused::NoEntry)))?;
+        let (inc, es) = (self.open[n], g.entries());
+        if inc.why() & HUMAN_ONLY != 0 && rank(actor) < 2 { return Err(Failed::Gate(Denied::Outranked)); }
+        let pairs = [(Action::PauseWrites, Action::ResumeWrites), (Action::Quarantine, Action::Unquarantine)];
+        let stands = es.iter().enumerate().any(|(k, e)| e.why & !HUMAN_ONLY == inc.id && pairs.iter().any(|&(set, clear)| e.action == set && !es[k..].iter().any(|c| c.shard == e.shard && c.action == clear)));
+        if stands { return Err(Failed::Held); }
         let d = live.digest();
         g.append(actor, Action::CloseIncident, self.open[n].first.shard, self.open[n].id, d, d).map_err(Failed::Gate)?;
         let mut b = self.clone();
@@ -116,7 +125,7 @@ impl Book {
 }
 
 /// Pauses or quarantines the incident's shard under its id. `self_heal::hold` sets `HUMAN_ONLY` from the incident's
-/// own kind, so the bit comes from the record. A caller can still go round this file (see AMEND-36's notes).
+/// own kind, so the bit comes from the record; `self_heal::hold` is pub(crate), so no caller outside the crate goes round it.
 pub fn hold(g: &mut Gated, actor: Actor, action: Action, inc: &Incident, live: &Shard) -> Result<u64, Failed> {
     self_heal::hold(g, actor, action, inc.first.kind, inc.first.shard, inc.id, live)
 }
@@ -195,12 +204,12 @@ mod tests {
         let b = Book::default().fold(&[f]);
         let first = b.open()[0];
         assert_eq!((b.close(&mut g, S, first.id() ^ 1, &live), g.entries().len()), (Err(Failed::Gate(Denied::Journal(Refused::NoEntry))), 0), "no such incident, nothing journaled");
-        let shut = b.close(&mut g, S, first.why(), &live).unwrap();
+        let shut = b.close(&mut g, H, first.why(), &live).unwrap();
         assert_eq!((shut.closed(), shut.close(&mut g, S, first.id(), &live), g.entries().len()), (&[first][..], Err(Failed::Gate(Denied::Journal(Refused::NoEntry))), 1), "closed once");
         let again = shut.fold(&[f]).open()[0];
         assert_eq!((again.prior(), again.first(), again.looks()), (first.id(), f, 1), "the same finding, chained to the last");
         assert_ne!(again.id(), first.id(), "a why is never reused for a new incident");
-        let third = shut.fold(&[f]).close(&mut g, S, again.id(), &live).unwrap().fold(&[f]).open()[0];
+        let third = shut.fold(&[f]).close(&mut g, H, again.id(), &live).unwrap().fold(&[f]).open()[0];
         assert!(third.prior() == again.id() && third.id() != again.id() && third.id() != first.id());
         let other = shut.fold(&[found(Kind::Stall, 4, 9, 0)]).open()[0];
         assert_eq!(other.prior(), 0, "another key isn't chained");
@@ -215,7 +224,7 @@ mod tests {
         for i in [bad, stall] {
             assert_eq!((id_of(i.why()), id_of(i.id() | HUMAN_ONLY), id_of(i.id())), (i.id(), i.id(), i.id()));
             assert_eq!((b.find(i.why()), b.find(i.id() | HUMAN_ONLY), b.find(i.id())), (Some(&i), Some(&i), Some(&i)));
-            let close = |why: u64| { let mut g = Gated::default(); (b.close(&mut g, S, why, &live()), g) };
+            let close = |why: u64| { let mut g = Gated::default(); (b.close(&mut g, H, why, &live()), g) };
             assert_eq!(close(i.id() | HUMAN_ONLY), close(i.id()), "the same book and the same journal line");
         }
         assert_eq!(b.fold(&[found(Kind::LedgerImbalance, 4, 9, 0)]).open().len(), 2);
@@ -314,11 +323,37 @@ mod tests {
     }
 
     #[test]
+    fn incident_record_1_a_close_waits_for_its_holds_and_a_flag_for_sherif() {
+        let (live, mut g) = (live(), Gated::default());
+        let d = live.digest();
+        let b = Book::default().fold(&[found(Kind::Stall, 4, 9, 0), found(Kind::LedgerImbalance, 5, 9, 0), found(Kind::Unobserved, 6, 9, 0)]);
+        let (stall, bad, odd) = (b.open()[0], b.open()[1], b.open()[2]);
+        let refused = |g: &mut Gated, actor: Actor, i: &Incident, want: Failed| { for w in [i.id(), i.id() | HUMAN_ONLY] { let kept = g.clone(); assert_eq!(b.close(g, actor, w, &live), Err(want), "{actor:?} {w:#x}"); assert_eq!(*g, kept, "a refusal writes nothing"); } };
+        assert_eq!((hold(&mut g, A, Action::PauseWrites, &stall, &live), hold(&mut g, A, Action::Quarantine, &stall, &live)), (Ok(0), Ok(1)));
+        for actor in [H, S] { refused(&mut g, actor, &stall, Failed::Held); }
+        assert_eq!(g.append(S, Action::ResumeWrites, 4, stall.id(), d, d), Ok(2));
+        refused(&mut g, S, &stall, Failed::Held);
+        assert_eq!((g.append(S, Action::Unquarantine, 4, stall.id(), d, d), g.append(S, Action::ResumeWrites, 7, 77, d, d)), (Ok(3), Ok(4)));
+        assert_eq!((g.append(S, Action::PauseWrites, 7, stall.id(), d, d), g.append(S, Action::ResumeWrites, 8, stall.id(), d, d)), (Ok(5), Ok(6)));
+        refused(&mut g, S, &stall, Failed::Held);
+        assert_eq!((g.append(S, Action::ResumeWrites, 7, 77, d, d), g.append(S, Action::PauseWrites, 4, 77, d, d)), (Ok(7), Ok(8)), "only a later clear on that shard ends it, as holder folds; another id's hold doesn't count");
+        assert_eq!((b.close(&mut g, S, stall.id(), &live).map(|c| c.closed().len()), g.entries()[9].action), (Ok(1), Action::CloseIncident));
+        assert_eq!((g.append(A, Action::VerifyReplay, 9, stall.id(), d, d), g.append(A, Action::PauseWrites, 9, stall.id(), d, d), hold(&mut g, A, Action::PauseWrites, &bad, &live)), (Err(Denied::Retry), Err(Denied::Retry), Ok(10)), "after a close automation writes nothing under its id, on any shard (D6)");
+        for (actor, want) in [(A, Failed::Gate(Denied::Outranked)), (S, Failed::Gate(Denied::Outranked)), (H, Failed::Held)] { refused(&mut g, actor, &bad, want); }
+        assert_eq!(g.append(H, Action::ResumeWrites, 5, bad.id(), d, d), Ok(11));
+        refused(&mut g, S, &bad, Failed::Gate(Denied::Outranked));
+        assert_eq!((b.close(&mut g, H, bad.id(), &live).map(|c| c.open().len()), g.entries()[12].actor), (Ok(2), H), "only Sherif closes a flagged incident, even after his clear; the flagged pause counted as a hold");
+        assert_eq!((hold(&mut g, S, Action::Quarantine, &odd, &live), g.append(H, Action::Kill, 0, 0, d, d)), (Ok(13), Ok(14)));
+        for actor in [H, S] { refused(&mut g, actor, &odd, Failed::Held); }
+    }
+
+    #[test]
     fn incident_record_1_records_and_wires_nothing() {
         let code = include_str!("incident_record.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
         for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "static mut", concat!("provenance", "_journal"), "Journal::", "Journal {", ": Journal", "-> Journal", "&Journal", "g.undo(", ".check(", "&mut self", "&mut Ledger", " as u", "capacity", "len() as", "counter", "seq"] {
             assert!(!code.contains(wire), "{wire}");
         }
-        assert_eq!((code.matches("mut").count(), code.matches("clone()").count(), code.matches("pub fn").count(), code.matches("self_heal::hold(").count(), code.matches("HUMAN_ONLY").count(), code.matches("pub(crate) fn").count(), code.matches("observe(").count(), code.matches("g.append(").count(), code.matches("Action::CloseIncident").count(), code.matches("g.entries()").count()), (5, 2, 15, 1, 8, 1, 1, 1, 2, 2), "write-count fingerprint; the one gate write is the close");
+        assert!(code.contains("`self_heal::hold` is pub(crate), so no caller outside the crate goes round it.") && include_str!("override_gate.rs").contains("or anything after a close, for the same incident (`why`), on"), "the docs name the seal (D5) and the close (D6)");
+        assert_eq!((code.matches("mut").count(), code.matches("clone()").count(), code.matches("pub fn").count(), code.matches("self_heal::hold(").count(), code.matches("HUMAN_ONLY").count(), code.matches("pub(crate) fn").count(), code.matches("observe(").count(), code.matches("g.append(").count(), code.matches("Action::CloseIncident").count(), code.matches("g.entries()").count(), code.matches("rank(actor)").count(), code.matches("Failed::Held").count()), (5, 2, 15, 1, 11, 1, 1, 1, 2, 3, 1, 1), "write-count fingerprint; the one gate write is the close");
     }
 }

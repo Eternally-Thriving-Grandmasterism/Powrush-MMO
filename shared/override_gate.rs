@@ -92,7 +92,7 @@ impl Gated {
 
     /// Writes one step if the gate allows it. Returns its seq. A resume or unquarantine is checked against the
     /// highest seat whose pause or quarantine stands on that shard; a revive or unfreeze, by the kill and freeze
-    /// checks. Automation never writes an action a seat undid, or cleared forward, for the same incident (`why`), on
+    /// checks. Automation never writes an action a seat undid or cleared forward, or anything after a close, for the same incident (`why`), on
     /// any shard (CUT 7301597738 N1). A `why` carrying `HUMAN_ONLY` is `Flagged`: outside the crate nothing sets
     /// the bit, and so `adopt` refuses any entry that carries it (AMEND-37).
     pub fn append(&mut self, actor: Actor, action: Action, shard: u64, why: u64, before: u64, after: u64) -> Result<u64, Denied> {
