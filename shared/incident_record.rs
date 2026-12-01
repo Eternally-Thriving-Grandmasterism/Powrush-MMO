@@ -361,6 +361,21 @@ mod tests {
     }
 
     #[test]
+    fn incident_record_1_colliding_ids_fail_closed() {
+        let (w, fine, live, none) = ([Obs { tick: 3, digest: 8, replica: None, indicators: [Some(0); crate::incident_watch::INDICATORS] }], emitting(1000, 400), live(), Gated::default());
+        let (a, b, id) = (0x0d2a_792a_27ec_77f9, 0x03ca_5f16_c735_46f7, 0x3087_6ad1_8ce3_4fc2);
+        let one = Book::default().look(&none, a, &w, &fine).unwrap();
+        let x = one.open()[0];
+        assert_eq!((one.open().len(), x.first().kind, x.first().shard, x.id(), Book::default().look(&none, b, &w, &fine).map(|c| (c.open()[0].first().shard, c.open()[0].id()))), (1, Kind::DigestUnchecked, a, id, Ok((b, id))), "two shards, two keys, one id (the pair is from a rho search, an artifact)");
+        let (mut g, mut h) = (Gated::default(), Gated::default());
+        let shut = one.close(&mut g, S, x.id(), &live).unwrap();
+        assert_eq!((one.look(&none, b, &w, &fine), shut.look(&none, b, &w, &fine), Book::default().look(&g, b, &w, &fine)), (Err(id), Err(id), Err(id)), "an open or closed incident's id is taken whatever its key, and so is a journal line's");
+        assert_eq!((self_heal::hold(&mut h, A, Action::PauseWrites, Kind::LedgerImbalance, a, id, &live), h.entries()[0].why, Book::default().look(&h, b, &w, &fine)), (Ok(0), id | HUMAN_ONLY, Err(id)), "a flagged journal line on another shard names the same id: the flag never splits it");
+        let both = Book::default().fold(&observe(a, &w, &fine)).fold(&observe(b, &w, &fine));
+        assert_eq!((both.open().len(), both.open()[1].id(), Book::default().admit(&none, both.clone())), (2, id, Err(id)), "two colliding incidents in one admit are refused at the second");
+    }
+
+    #[test]
     fn incident_record_1_a_close_waits_for_its_holds_and_a_flag_for_sherif() {
         let (live, mut g) = (live(), Gated::default());
         let d = live.digest();
