@@ -1015,15 +1015,17 @@ mod tests {
     }
 
     #[test]
-    fn esc_and_key_three_agree_on_every_local_hex() {
+    fn esc_opens_pause_and_key_three_does_not_on_every_local_hex() { // WALL-KEY-PAUSE-1: key 3 is the Wall in the yard
         for place in LOCAL_HEXES {
             let mut app = yard_app(place);
             tap_key(&mut app, KeyCode::Digit3, Key::Character("3".into()));
-            assert!(pause_is_open(&app), "{place:?}: key 3 opens pause");
-            tap_key(&mut app, KeyCode::Digit3, Key::Character("3".into()));
-            assert!(!pause_is_open(&app), "{place:?}: key 3 closes pause");
+            assert!(!pause_is_open(&app), "{place:?}: key 3 leaves pause shut");
             tap_escape(&mut app);
-            assert!(pause_is_open(&app), "{place:?}: Esc opens the same plate");
+            assert!(pause_is_open(&app), "{place:?}: Esc opens the plate");
+            tap_key(&mut app, KeyCode::Digit3, Key::Character("3".into()));
+            assert!(pause_is_open(&app), "{place:?}: key 3 does not close it");
+            tap_escape(&mut app);
+            assert!(!pause_is_open(&app), "{place:?}: Esc closes it");
         }
     }
 

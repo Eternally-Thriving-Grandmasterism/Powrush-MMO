@@ -2862,7 +2862,6 @@ fn title_keyboard_shortcuts(
     mut bind: Option<ResMut<LivedHourBind>>,
     hour: Option<Res<HourSacred>>,
     mut embassy: Option<ResMut<EmbassyYard>>,
-    mut places: Option<ResMut<PlacesPlate>>,
     mut licences: Option<ResMut<crate::licences_screen::LicencesScreen>>,
     script: Option<Res<ScriptTimeline>>,
     no_ui: Option<Res<crate::ui_above_world::CaptureNoUi>>,
@@ -2920,10 +2919,7 @@ fn title_keyboard_shortcuts(
         }
         LaunchDoor::InYard => {
             // Esc opens/closes D1 pause (esc_yard_pause) — never Title / never quit.
-            // Digit3 walks the same verb, so both keys land the same plate.
-            if keyboard.just_pressed(KeyCode::Digit3) {
-                apply_yard_pause_press(LaunchDoor::InYard, &mut label, places.as_deref_mut());
-            }
+            // WALL-KEY-PAUSE-1: Digit3 here is ability slot 2, the Wall (combat_core.rs:621), so it no longer opens pause; Esc and pad Start still do.
         }
         LaunchDoor::NameHouse | LaunchDoor::HouseDress => {}
     }
@@ -3111,7 +3107,7 @@ fn esc_yard_pause(
     apply_yard_pause_press(*door, &mut label, places.as_deref_mut());
 }
 
-/// Run one yard pause press (Esc / Start / key 3 / touch chip) through the
+/// Run one yard pause press (Esc / Start / touch chip) through the
 /// single verb, so every entry point agrees on every local hex.
 pub(crate) fn apply_yard_pause_press(
     door: LaunchDoor,
@@ -3372,7 +3368,7 @@ fn pause_tab_keys(
     if !label.settings_open || rebind.waiting.is_some() || rebind.suppress_shortcuts {
         return;
     }
-    // Digits stay Title Play/Continue/Settings and InYard Digit3 pause — use Tab / [].
+    // Digits stay Title Play/Continue/Settings; in the yard they are skill keys (Digit3 is the Wall) — use Tab / [].
     let next = (keyboard.just_pressed(KeyCode::Tab)
         && !keyboard.pressed(KeyCode::ShiftLeft)
         && !keyboard.pressed(KeyCode::ShiftRight))
@@ -4789,7 +4785,7 @@ pub struct YardPause {
     pub places_open: bool,
 }
 
-/// One yard pause verb for Esc, pad Start, key 3, and the touch pause chip.
+/// One yard pause verb for Esc, pad Start, and the touch pause chip.
 ///
 /// The door decides, never the hex: Sanctuary, Heartwood, and any later local
 /// hex reach the same plate. Places is a leaf of that plate, so a press with
@@ -11810,5 +11806,37 @@ mod tests {
             let label = HouseLabel::default();
             assert_eq!((label.hour_two_held, label.book_held), (shown, shown), "{tag} title flags");
         }
+    }
+    #[test]
+    fn wall_key_pause_1_key_3_in_the_droid_tell_raises_the_wall_and_leaves_pause_shut() {
+        use crate::droid::{DroidPlugin, DroidState, DROID_HOME, DROID_SHOT_SECS, DROID_SHOT_TELL_SECS};
+        crate::loot_drops::tests::in_user_dir("wkp1", |_| {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), crate::input::InputPlugin, crate::first_session_guidance::FirstSessionGuidancePlugin, crate::first_harvest_epiphany::FirstHarvestEpiphanyPlugin, crate::hud_presets::HudLayoutPlugin, crate::ui_font::UiFontPlugin, crate::combat_core::CombatCorePlugin, DroidPlugin))
+                .init_asset::<Mesh>().init_asset::<StandardMaterial>()
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO))
+                .insert_resource(crate::hud_presets::ActiveHudPreset { id: Some(crate::hud_presets::HudPresetId::Classic) })
+                .insert_resource(LaunchDoor::InYard).insert_resource(HouseLabel::default()).insert_resource(PlacesPlate::default())
+                .insert_resource(crate::first_harvest_epiphany::CalmQueue::default()).insert_resource(HexTravelState { current: shared::hex_travel::PlaceId::Heartwood })
+                .insert_resource(ButtonInput::<KeyCode>::default()).insert_resource(SoftPresence { position: Vec3::new(DROID_HOME[0], 0.9, DROID_HOME[1]), grounded: true, ..default() })
+                .insert_resource(crate::difficulty::AreaDifficulty::default())
+                .insert_resource(crate::local_settings::LocalSettingsState { inner: shared::local_settings::LocalSettings::default(), dirty: false })
+                .init_resource::<HourSacred>().init_resource::<crate::thriving_moments::ThrivingMoments>().init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>()
+                .init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>().init_resource::<crate::harvest_feel::SoftRbePool>().init_resource::<crate::world_answer::WorldAnswer>()
+                .init_resource::<crate::skill_xp::SkillXp>().init_resource::<PersonaCreatorState>().init_resource::<PeaceRebindState>()
+                .add_message::<bevy::input::keyboard::KeyboardInput>().add_message::<bevy::input::mouse::MouseButtonInput>().add_message::<bevy::input::touch::TouchInput>().add_message::<bevy::input::gamepad::GamepadRumbleRequest>()
+                .add_systems(Update, title_keyboard_shortcuts);
+            app.world_mut().spawn((Window { focused: true, ..default() }, bevy::window::PrimaryWindow));
+            app.update();
+            app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().dismiss();
+            app.insert_resource(DroidState { shot_timer: DROID_SHOT_SECS - DROID_SHOT_TELL_SECS + 0.01, ..default() });
+            app.update();
+            assert!(app.world().resource::<crate::combat_core::CombatState>().droid_tell, "the droid tell is up");
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit3);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::Digit3);
+            let (open, wall) = (app.world().resource::<HouseLabel>().settings_open, app.world().resource::<crate::combat_core::CombatState>().wall_secs);
+            assert_eq!((open, wall > 0.0), (false, true), "key 3 raises the Wall and the fight goes on");
+        });
     }
 }
