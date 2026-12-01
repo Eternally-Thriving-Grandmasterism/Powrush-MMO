@@ -463,7 +463,7 @@ mod tests {
         assert!(j.append(S, Action::Freeze, 0, 0, 10, 11).is_ok() && j.append(A, Action::Quarantine, 4, 9 | HUMAN_ONLY, 10, 11).is_ok());
         let (mut behind, mut fresh) = (g.clone(), Gated { journal: j.clone(), memo: Memo::of(j.entries()) });
         behind.journal = j.clone();
-        assert!(behind.memo != fresh.memo && behind == fresh && behind != g, "equality is the journal's alone");
+        assert!(behind.memo != fresh.memo && behind == fresh && behind != g && { let one = |after| { let mut c = Gated::default(); (c.append(H, Action::VerifyReplay, 0, 0, 0, after), c) }; let ((x, c), (y, d)) = (one(0xe0df_365b_8490_d6d7), one(0x6a04_1920_80f8_2294)); (x, y, c.head(), d.head()) == (Ok(0), Ok(0), 0x79ee_8f5e_3e73_7b9f, 0x79ee_8f5e_3e73_7b9f) && c != d }, "equality is the journal's alone, even where two heads collide (K8; the pair is from a rho search, an artifact)");
         assert_eq!((format!("{behind:?}"), format!("{g:?}")), (format!("Gated {{ journal: {j:?} }}"), format!("Gated {{ journal: {:?} }}", g.journal)), "Debug shows no memo");
         for (a, who) in ALL.into_iter().flat_map(|a| [H, S, A].map(|w| (a, w))) { assert_eq!(read(&behind, who, 4, 9, a), folds(j.entries(), who, 4, 9, a), "{a:?} {who:?}"); }
         assert_eq!((behind.gate(), behind.holder(Action::PauseWrites, Action::ResumeWrites, 4), behind.holder(Action::Quarantine, Action::Unquarantine, 4)), (Gate { kill: None, freeze: Some(1) }, None, Some(2)), "the journal's answer, not the memo's");
