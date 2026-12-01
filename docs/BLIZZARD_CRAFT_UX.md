@@ -53,7 +53,7 @@ Vanilla / TBC cited as **craft only**: readable plates, ranked type, one thing a
 
 ## 3. Menu law
 
-**Settings stays one plate.** Reachable from Title (S0) and from pause / Digit3 (`LAUNCH_UX` D1–D2). No second settings door, no boot wizard, no second HUD.
+**Settings stays one plate.** Reachable from Title (S0) and from pause / Digit3 (`LAUNCH_UX` D1–D2). Since #1304 (WALL-KEY-PAUSE-1), Digit3 in the yard is the Wall and no longer opens pause. No second settings door, no boot wizard, no second HUD.
 
 **Frame the rows that already exist into three named panels.** Nothing is added; the two mono columns are grouped and headed.
 

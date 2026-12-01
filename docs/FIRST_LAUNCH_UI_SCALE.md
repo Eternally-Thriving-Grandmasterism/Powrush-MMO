@@ -23,7 +23,7 @@ Compare thoughtful AA chrome hygiene (Wildstar / WoW **readable plates**, contra
 
 ## 1. First-launch / early Settings — scale with recommended defaults
 
-**When:** Title **Settings** (S0) and the same opaque Settings plate from pause / Digit3 (`LAUNCH_UX` D1–D2, After-D3 comfort). First run is still **offline**. The stranger may open Settings from Title **before** Hands, enlarge chrome, then Play.
+**When:** Title **Settings** (S0) and the same opaque Settings plate from pause (`LAUNCH_UX` D1–D2, After-D3 comfort); Digit3 opened that pause until #1304 (WALL-KEY-PAUSE-1). First run is still **offline**. The stranger may open Settings from Title **before** Hands, enlarge chrome, then Play.
 
 **What:** One **Text scale** row on that existing plate — not a new HUD, not a boot wizard, not a second pause. It is live: the Settings row reads `Text scale · 1.00 · Standard` (`text_scale_btn_label`, `client/src/title_screen.rs:2893-2894`) and steps 0.85–1.35 by 0.05, default 1.0 (`shared/local_settings.rs:34-37`). 0.85 is Compact. 1.00 is Standard. 1.05 and above is Comfort (`text_scale_preset_name`, `shared/local_settings.rs:421-430`). Default stays 1.00. Brightness stays the sibling comfort row. The value persists as `text_scale` beside Grove in `powrush_settings.json` in the OS user-data folder (`shared/local_settings.rs:3-4`, field at `:338-340`); this file does not write that JSON.
 
