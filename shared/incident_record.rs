@@ -5,6 +5,8 @@
 //! give the same ids on every run. An id never carries `HUMAN_ONLY`; `why` adds it for a ledger imbalance, so a hold
 //! made through `hold` here takes its bit from the record, and no flag changes which incident a `why` names. Every
 //! fold and close returns a new book. No I/O, no clock, no storage. Online grey.
+//! The key, id and hold lookups are `BTree` indexes built from the book and the journal inside each call and never
+//! kept, so no index outlives the call that built it and none can go stale (SH-6).
 
 use crate::incident_watch::{Finding, Kind};
 use crate::incident_watch::{observe, Obs};
@@ -13,6 +15,7 @@ use crate::override_gate::{Action, Actor, Gated, HUMAN_ONLY};
 use crate::override_gate::{Denied, Refused};
 use crate::override_gate::rank;
 use crate::self_heal::{self, Failed, Shard};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// COUNCIL CHOICE: this cycle's emission, in per-mille of its cap and rounded up, at or above this is near the cap.
 pub const NEAR_CAP_PM: u128 = 900;
@@ -72,15 +75,19 @@ impl Book {
     /// updates it; any other opens one, chained to the newest closed incident with that key.
     pub(crate) fn fold(&self, findings: &[Finding]) -> Book {
         let mut b = self.clone();
+        let mut at: BTreeMap<(Kind, u64, usize), usize> = BTreeMap::new();
+        for (n, i) in b.open.iter().enumerate() { at.entry(key(&i.first)).or_insert(n); }
+        let newest: BTreeMap<(Kind, u64, usize), u64> = b.closed.iter().map(|i| (key(&i.first), i.id)).collect();
         for f in findings {
-            match b.open.iter().position(|i| key(&i.first) == key(f)) {
+            match at.get(&key(f)).copied() {
                 Some(n) => {
                     let i = &mut b.open[n];
                     i.latest = *f;
                     i.looks = i.looks.saturating_add(1);
                 }
                 None => {
-                    let prior = b.closed.iter().rev().find(|i| key(&i.first) == key(f)).map_or(0, |i| i.id);
+                    let prior = newest.get(&key(f)).copied().unwrap_or(0);
+                    at.insert(key(f), b.open.len());
                     b.open.push(Incident { id: hash(f, prior), prior, first: *f, latest: *f, looks: 1 });
                 }
             }
@@ -98,8 +105,8 @@ impl Book {
     /// an old journal finds every id that journal names taken, so restoring a book is the loader's.
     fn admit(&self, g: &Gated, b: Book) -> Result<Book, u64> {
         let fresh = b.open.get(self.open.len()..).unwrap_or(&[]);
-        let used = |n: usize, id: u64| self.find(id).is_some() || fresh[..n].iter().any(|i| i.id == id) || g.entries().iter().any(|e| e.why & !HUMAN_ONLY == id);
-        match fresh.iter().enumerate().find(|&(n, i)| used(n, i.id)) { Some((_, i)) => Err(i.id), None => Ok(b) }
+        let mut used: BTreeSet<u64> = self.open.iter().chain(&self.closed).map(|i| i.id).chain(g.entries().iter().map(|e| e.why & !HUMAN_ONLY)).collect();
+        match fresh.iter().find(|i| !used.insert(i.id)) { Some(i) => Err(i.id), None => Ok(b) }
     }
 
     /// Closes the open incident `why` names, flag ignored: the gate journals `CloseIncident` by `actor` under its
@@ -110,11 +117,16 @@ impl Book {
     /// then a pause or quarantine still standing under its id on any shard, set and not cleared there since (as
     /// `holder` folds it), is `Held`. Both come before the gate's own refusals.
     pub fn close(&self, g: &mut Gated, actor: Actor, why: u64, live: &Shard) -> Result<Book, Failed> {
-        let n = self.open.iter().position(|i| i.id == id_of(why) && !g.entries().iter().any(|e| e.action == Action::CloseIncident && e.why == i.id)).ok_or(Failed::Gate(Denied::Journal(Refused::NoEntry)))?;
+        let shut: BTreeSet<u64> = g.entries().iter().filter(|e| e.action == Action::CloseIncident).map(|e| e.why).collect();
+        let n = self.open.iter().position(|i| i.id == id_of(why) && !shut.contains(&i.id)).ok_or(Failed::Gate(Denied::Journal(Refused::NoEntry)))?;
         let (inc, es) = (self.open[n], g.entries());
         if inc.why() & HUMAN_ONLY != 0 && rank(actor) < 2 { return Err(Failed::Gate(Denied::Outranked)); }
         let pairs = [(Action::PauseWrites, Action::ResumeWrites), (Action::Quarantine, Action::Unquarantine)];
-        let stands = es.iter().enumerate().any(|(k, e)| e.why & !HUMAN_ONLY == inc.id && pairs.iter().any(|&(set, clear)| e.action == set && !es[k..].iter().any(|c| c.shard == e.shard && c.action == clear)));
+        let mut later: BTreeSet<(u64, Action)> = BTreeSet::new();
+        let stands = es.iter().rev().any(|e| {
+            if pairs.iter().any(|&(_, clear)| e.action == clear) { later.insert((e.shard, e.action)); }
+            e.why & !HUMAN_ONLY == inc.id && pairs.iter().any(|&(set, clear)| e.action == set && !later.contains(&(e.shard, clear)))
+        });
         if stands { return Err(Failed::Held); }
         let d = live.digest();
         g.append(actor, Action::CloseIncident, self.open[n].first.shard, self.open[n].id, d, d).map_err(Failed::Gate)?;
@@ -348,12 +360,29 @@ mod tests {
     }
 
     #[test]
+    fn incident_record_1_the_indexes_answer_as_the_scans_did() {
+        let (live, mut g) = (live(), Gated::default());
+        let (a, z) = (found(Kind::Stall, 4, 9, 0), found(Kind::Unobserved, 6, 9, 0));
+        let b = Book::default().fold(&[a, z, z, a, z]);
+        assert_eq!(b.open().iter().map(Incident::looks).collect::<Vec<_>>(), [2, 3], "a key opened in a look is found again in that look");
+        let stall = b.open()[0];
+        assert_eq!((hold(&mut g, A, Action::PauseWrites, &stall, &live), b.close(&mut g, S, stall.id(), &live)), (Ok(0), Err(Failed::Held)), "the oldest entry is read");
+        assert_eq!(g.append(S, Action::ResumeWrites, 4, 77, live.digest(), live.digest()), Ok(1));
+        let shut = b.close(&mut g, S, stall.id(), &live).unwrap();
+        assert_eq!((b.close(&mut g, S, stall.id(), &live), g.entries().len()), (Err(Failed::Gate(Denied::Journal(Refused::NoEntry))), 3), "the newest entry is read: a stale copy can't close it again");
+        let again = shut.fold(&[a]).fold(&[a]);
+        assert_eq!((again.open().len(), again.open()[1].prior(), again.open()[1].looks(), Book { open: vec![stall, stall], closed: Vec::new() }.fold(&[a]).open().iter().map(Incident::looks).collect::<Vec<_>>()), (2, stall.id(), 2, vec![3, 2]), "reopened once, chained to the newest close; a key open twice finds the first, as the scan did");
+    }
+
+    #[test]
     fn incident_record_1_records_and_wires_nothing() {
         let code = include_str!("incident_record.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
-        for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "static mut", concat!("provenance", "_journal"), "Journal::", "Journal {", ": Journal", "-> Journal", "&Journal", "g.undo(", ".check(", "&mut self", "&mut Ledger", " as u", "capacity", "len() as", "counter", "seq"] {
+        for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "static mut", concat!("provenance", "_journal"), "Journal::", "Journal {", ": Journal", "-> Journal", "&Journal", "g.undo(", ".check(", "&mut self", "&mut Ledger", " as u", "capacity", "len() as", "counter", "seq", "HashMap", "HashSet", "RandomState", "static", "thread_local", "Once", "RefCell"] {
             assert!(!code.contains(wire), "{wire}");
         }
+        assert!(code.contains("pub struct Book {\n    open: Vec<Incident>,\n    closed: Vec<Incident>,\n}"), "a book keeps no index between calls (SH-6)");
         assert!(code.contains("`self_heal::hold` is pub(crate), so no caller outside the crate goes round it.") && include_str!("override_gate.rs").contains("or anything after a close, for the same incident (`why`), on"), "the docs name the seal (D5) and the close (D6)");
-        assert_eq!((code.matches("mut").count(), code.matches("clone()").count(), code.matches("pub fn").count(), code.matches("self_heal::hold(").count(), code.matches("HUMAN_ONLY").count(), code.matches("pub(crate) fn").count(), code.matches("observe(").count(), code.matches("g.append(").count(), code.matches("Action::CloseIncident").count(), code.matches("g.entries()").count(), code.matches("rank(actor)").count(), code.matches("Failed::Held").count()), (5, 2, 15, 1, 11, 1, 1, 1, 2, 3, 1, 1), "write-count fingerprint; the one gate write is the close");
+        assert_eq!((code.matches("mut").count(), code.matches("clone()").count(), code.matches("pub fn").count(), code.matches("self_heal::hold(").count(), code.matches("HUMAN_ONLY").count(), code.matches("pub(crate) fn").count(), code.matches("observe(").count(), code.matches("g.append(").count(), code.matches("Action::CloseIncident").count(), code.matches("g.entries()").count(), code.matches("rank(actor)").count(), code.matches("Failed::Held").count()), (8, 2, 15, 1, 11, 1, 1, 1, 2, 3, 1, 1), "write-count fingerprint; the one gate write is the close");
+        assert_eq!((code.matches(".insert(").count(), code.matches("BTreeSet<").count(), code.matches("BTreeMap<").count(), code.matches(".rev()").count()), (3, 3, 2, 1), "the three index writes, each inside one call (SH-6)");
     }
 }
