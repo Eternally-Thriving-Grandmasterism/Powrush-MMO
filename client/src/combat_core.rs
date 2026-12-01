@@ -105,8 +105,9 @@ pub fn shell_equipped(finds: Option<&FoundFinds>) -> bool { finds.and_then(Found
 /// CLASS-KIT-EQUIP-1 — the kit a carried find equips (COMBAT_AND_PVP.md:451). Only Shell → Bulwark (:456) exists; COUNCIL CHOICE (t2570u).
 pub fn equipped_kit(finds: Option<&FoundFinds>) -> Option<shared::persona::ClassKit> { shell_equipped(finds).then_some(shared::persona::ClassKit::Bulwark) }
 /// COMBAT-CORE-2a — key 2 raises Plate only inside the visible tell, once per lunge, never while it is up. True when it armed.
+/// BULWARK-PLATE-DROID-1 — the droid's visible shot tell (`droid_tell`) arms it too, like `wall_raise`; the 3 s Plate outlasts the 0.5 s tell.
 pub fn plate_arm(combat: &mut CombatState, reach: bool, shell: bool) -> bool {
-    let arm = shell && tell_visible(combat.lunge_timer, reach) && !combat.plate_armed && combat.plate_secs <= 0.0;
+    let arm = shell && (tell_visible(combat.lunge_timer, reach) || combat.droid_tell) && !combat.plate_armed && combat.plate_secs <= 0.0;
     if arm { (combat.plate_secs, combat.plate_armed) = (PLATE_SECS, true); }
     arm
 }
