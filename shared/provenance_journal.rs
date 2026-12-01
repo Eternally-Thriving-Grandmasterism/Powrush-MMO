@@ -17,12 +17,13 @@ pub enum Actor {
     Automation(u64),
 }
 
-/// What was done, as an id. Carrying it out is SH-4's; the journal only writes it down.
+/// What was done, as an id. Carrying it out is SH-4's; the journal only writes it down. `CloseIncident` closes the
+/// incident its `why` names (SH-5c) and changes no shard state; it is last, so no earlier action's tag moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Action { PauseWrites, ResumeWrites, Quarantine, Unquarantine, Rollback, Restore, Freeze, Unfreeze, Kill, Revive, VerifyReplay }
+pub enum Action { PauseWrites, ResumeWrites, Quarantine, Unquarantine, Rollback, Restore, Freeze, Unfreeze, Kill, Revive, VerifyReplay, CloseIncident }
 
 impl Action {
-    /// The step that undoes this one. Every pair is its own inverse; a read-only replay check has none.
+    /// The step that undoes this one. Every pair is its own inverse; a read-only replay check and a close have none.
     pub fn inverse(self) -> Option<Action> {
         use Action::*;
         match self {
@@ -31,7 +32,7 @@ impl Action {
             Rollback => Some(Restore), Restore => Some(Rollback),
             Freeze => Some(Unfreeze), Unfreeze => Some(Freeze),
             Kill => Some(Revive), Revive => Some(Kill),
-            VerifyReplay => None,
+            VerifyReplay | CloseIncident => None,
         }
     }
 }
@@ -130,7 +131,7 @@ impl Journal {
 mod tests {
     use super::*;
 
-    const ALL: [Action; 11] = [Action::PauseWrites, Action::ResumeWrites, Action::Quarantine, Action::Unquarantine, Action::Rollback, Action::Restore, Action::Freeze, Action::Unfreeze, Action::Kill, Action::Revive, Action::VerifyReplay];
+    const ALL: [Action; 12] = [Action::PauseWrites, Action::ResumeWrites, Action::Quarantine, Action::Unquarantine, Action::Rollback, Action::Restore, Action::Freeze, Action::Unfreeze, Action::Kill, Action::Revive, Action::VerifyReplay, Action::CloseIncident];
 
     /// Three steps on shard 4 for incident 9: a pause, a quarantine, a replay check.
     fn three() -> Journal {
@@ -165,7 +166,7 @@ mod tests {
         assert_eq!((j.entries()[5].action, j.entries()[5].after, j.entries().len()), (Action::Quarantine, 12, 6));
         assert_eq!((j.undo(1, Actor::Human(2), 12), j.verify()), (Err(Refused::AlreadyUndone), Ok(j.head())), "a redo does not free the original for a second undo");
         assert!(ALL.iter().all(|a| a.inverse().is_none_or(|b| b != *a && b.inverse() == Some(*a))));
-        assert_eq!(ALL.iter().filter(|a| a.inverse().is_none()).collect::<Vec<_>>(), [&Action::VerifyReplay]);
+        assert_eq!(ALL.iter().filter(|a| a.inverse().is_none()).collect::<Vec<_>>(), [&Action::VerifyReplay, &Action::CloseIncident]);
     }
 
     #[test]
@@ -268,9 +269,9 @@ mod tests {
     fn provenance_1_records_every_actor_and_gates_none() {
         let mut j = Journal::default();
         for (n, actor) in [Actor::Automation(1), Actor::Steward(7), Actor::Human(2)].into_iter().enumerate() {
-            for (k, a) in ALL.into_iter().enumerate() { assert_eq!(j.append(actor, a, 0, 0, 0, 0), Ok((n * 11 + k) as u64), "SH-3 gates; the journal only records"); }
+            for (k, a) in ALL.into_iter().enumerate() { assert_eq!(j.append(actor, a, 0, 0, 0, 0), Ok((n * 12 + k) as u64), "SH-3 gates; the journal only records"); }
         }
-        assert_eq!(j.undo(8, Actor::Automation(1), 0), Ok(33), "automation undoing its own kill is recorded, not refused here");
+        assert_eq!(j.undo(8, Actor::Automation(1), 0), Ok(36), "automation undoing its own kill is recorded, not refused here");
         let e = j.entries()[0];
         let hashes = [Actor::Human(1), Actor::Steward(1), Actor::Automation(1)].map(|actor| Entry { actor, ..e }.digest());
         assert!(hashes[0] != hashes[1] && hashes[1] != hashes[2] && hashes[0] != hashes[2], "the same id in three seats hashes three ways");

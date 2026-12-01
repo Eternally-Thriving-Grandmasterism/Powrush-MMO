@@ -10,6 +10,7 @@ use crate::incident_watch::{Finding, Kind};
 use crate::incident_watch::{observe, Obs};
 use crate::ledger_tx::Ledger;
 use crate::override_gate::{Action, Actor, Gated, HUMAN_ONLY};
+use crate::override_gate::{Denied, Refused};
 use crate::self_heal::{self, Failed, Shard};
 
 /// COUNCIL CHOICE: this cycle's emission, in per-mille of its cap and rounded up, at or above this is near the cap.
@@ -37,13 +38,14 @@ impl Incident {
     pub fn why(&self) -> u64 { if self.first.kind == Kind::LedgerImbalance { self.id | HUMAN_ONLY } else { self.id } }
 }
 
-/// The incident id a `why` names, whatever flag rides on it.
-pub fn id_of(why: u64) -> u64 { why & !HUMAN_ONLY }
+/// The incident id a `why` names, whatever flag rides on it. Never 0, so a `prior` of 0 always means none: a hash
+/// of 0, and a `why` of 0 or of `HUMAN_ONLY` alone, read as 1 (Clerk N2).
+pub fn id_of(why: u64) -> u64 { (why & !HUMAN_ONLY).max(1) }
 
 /// FNV-1a 64 over the kind's name, its length, and the shard, indicator and tick of `first`, then `prior`; the top bit
 /// is cleared, so an id and a flagged `why` never meet.
 fn hash(first: &Finding, prior: u64) -> u64 {
-    let name = format!("{:?}", first.kind);
+    let name = match first.kind { Kind::LedgerImbalance => "LedgerImbalance", Kind::DigestDivergence => "DigestDivergence", Kind::TickRegress => "TickRegress", Kind::LedgerHalted => "LedgerHalted", Kind::Stall => "Stall", Kind::IndicatorJump => "IndicatorJump", Kind::IndicatorMissing => "IndicatorMissing", Kind::DigestUnchecked => "DigestUnchecked", Kind::Unobserved => "Unobserved" };
     let words = [u64::try_from(name.len()).unwrap_or(u64::MAX), first.shard, u64::try_from(first.index).unwrap_or(u64::MAX), first.tick, prior];
     let bytes = name.bytes().chain(words.iter().flat_map(|w| w.to_le_bytes()));
     id_of(bytes.fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)))
@@ -86,15 +88,30 @@ impl Book {
     }
 
     /// Folds what the watchdog sees in `window` and `ledger` into a copy. Outside the crate this is the only way a
-    /// finding reaches a book, so a caller can't hand in a ledger imbalance it built by hand.
-    pub fn look(&self, shard: u64, window: &[Obs], ledger: &Ledger) -> Book { self.fold(&observe(shard, window, ledger)) }
+    /// finding reaches a book, so a caller can't hand in a ledger imbalance it built by hand. `Err(id)`, with this
+    /// book unchanged, when an incident the look would open has an id already used (see `admit`).
+    pub fn look(&self, g: &Gated, shard: u64, window: &[Obs], ledger: &Ledger) -> Result<Book, u64> { self.admit(g, self.fold(&observe(shard, window, ledger))) }
 
-    /// A copy with the open incident `why` names moved to closed; `None` if no open incident has that id.
-    pub fn close(&self, why: u64) -> Option<Book> {
-        let n = self.open.iter().position(|i| i.id == id_of(why))?;
+    /// `b`, this book with one look folded in, unless an incident `b` opened has an id already in this book, earlier
+    /// in that look, or a `why` in `g`'s journal, flag ignored; then `Err` with the first such id. A new book beside
+    /// an old journal finds every id that journal names taken, so restoring a book is the loader's.
+    fn admit(&self, g: &Gated, b: Book) -> Result<Book, u64> {
+        let fresh = b.open.get(self.open.len()..).unwrap_or(&[]);
+        let used = |n: usize, id: u64| self.find(id).is_some() || fresh[..n].iter().any(|i| i.id == id) || g.entries().iter().any(|e| e.why & !HUMAN_ONLY == id);
+        match fresh.iter().enumerate().find(|&(n, i)| used(n, i.id)) { Some((_, i)) => Err(i.id), None => Ok(b) }
+    }
+
+    /// Closes the open incident `why` names, flag ignored: the gate journals `CloseIncident` by `actor` under its
+    /// plain id, then a copy moves it to closed. Automation may not close, and after a close the gate refuses
+    /// automation anything under that id, a kept copy of the incident included. With no open incident of that id it
+    /// is `NoEntry`, also for one the journal already closed; any refusal leaves the book and the journal as they were.
+    pub fn close(&self, g: &mut Gated, actor: Actor, why: u64, live: &Shard) -> Result<Book, Failed> {
+        let n = self.open.iter().position(|i| i.id == id_of(why) && !g.entries().iter().any(|e| e.action == Action::CloseIncident && e.why == i.id)).ok_or(Failed::Gate(Denied::Journal(Refused::NoEntry)))?;
+        let d = live.digest();
+        g.append(actor, Action::CloseIncident, self.open[n].first.shard, self.open[n].id, d, d).map_err(Failed::Gate)?;
         let mut b = self.clone();
         b.closed.push(b.open.remove(n));
-        Some(b)
+        Ok(b)
     }
 }
 
@@ -150,6 +167,8 @@ mod tests {
         let odd = Finding { now: -1, then: i128::MAX, ..f[0] };
         assert_eq!(Book::default().fold(&[odd]).open()[0].id(), ids[0], "evidence values don't move the id");
         assert!(ids.iter().all(|&i| i & HUMAN_ONLY == 0 && i != 0));
+        let kinds = [Kind::LedgerImbalance, Kind::DigestDivergence, Kind::TickRegress, Kind::LedgerHalted, Kind::Stall, Kind::IndicatorJump, Kind::IndicatorMissing, Kind::DigestUnchecked, Kind::Unobserved];
+        assert_eq!(kinds.map(|k| Book::default().fold(&[found(k, 4, 9, 0)]).open()[0].id()), [0x5aa5_8f13_68d0_96d8, 0x7f62_39f9_fc51_4db2, 0x2888_ba02_6b64_d637, 0x07e1_8be6_55ea_df6f, 0x7621_c4eb_fca8_61d1, 0x53ef_2dad_d6aa_a006, 0x1dc5_4269_8c60_a1bf, 0x1fe2_8fe2_4ceb_02b1, 0x655e_ccde_52a5_3b11], "every kind's name, byte-identical to its Debug name (the replica hashes Debug)");
     }
 
     #[test]
@@ -172,16 +191,16 @@ mod tests {
 
     #[test]
     fn incident_record_1_a_closed_incident_reopens_under_a_new_id() {
-        let f = found(Kind::LedgerImbalance, 4, 9, 0);
+        let (f, live, mut g) = (found(Kind::LedgerImbalance, 4, 9, 0), live(), Gated::default());
         let b = Book::default().fold(&[f]);
         let first = b.open()[0];
-        assert_eq!((b.close(first.id() ^ 1), b.close(first.why()).map(|c| c.open().len())), (None, Some(0)), "close by id or why");
-        let shut = b.close(first.id()).unwrap();
-        assert_eq!((shut.closed(), shut.close(first.id())), (&[first][..], None), "closed once");
+        assert_eq!((b.close(&mut g, S, first.id() ^ 1, &live), g.entries().len()), (Err(Failed::Gate(Denied::Journal(Refused::NoEntry))), 0), "no such incident, nothing journaled");
+        let shut = b.close(&mut g, S, first.why(), &live).unwrap();
+        assert_eq!((shut.closed(), shut.close(&mut g, S, first.id(), &live), g.entries().len()), (&[first][..], Err(Failed::Gate(Denied::Journal(Refused::NoEntry))), 1), "closed once");
         let again = shut.fold(&[f]).open()[0];
         assert_eq!((again.prior(), again.first(), again.looks()), (first.id(), f, 1), "the same finding, chained to the last");
         assert_ne!(again.id(), first.id(), "a why is never reused for a new incident");
-        let third = shut.fold(&[f]).close(again.id()).unwrap().fold(&[f]).open()[0];
+        let third = shut.fold(&[f]).close(&mut g, S, again.id(), &live).unwrap().fold(&[f]).open()[0];
         assert!(third.prior() == again.id() && third.id() != again.id() && third.id() != first.id());
         let other = shut.fold(&[found(Kind::Stall, 4, 9, 0)]).open()[0];
         assert_eq!(other.prior(), 0, "another key isn't chained");
@@ -196,7 +215,8 @@ mod tests {
         for i in [bad, stall] {
             assert_eq!((id_of(i.why()), id_of(i.id() | HUMAN_ONLY), id_of(i.id())), (i.id(), i.id(), i.id()));
             assert_eq!((b.find(i.why()), b.find(i.id() | HUMAN_ONLY), b.find(i.id())), (Some(&i), Some(&i), Some(&i)));
-            assert_eq!(b.close(i.id() | HUMAN_ONLY), b.close(i.id()));
+            let close = |why: u64| { let mut g = Gated::default(); (b.close(&mut g, S, why, &live()), g) };
+            assert_eq!(close(i.id() | HUMAN_ONLY), close(i.id()), "the same book and the same journal line");
         }
         assert_eq!(b.fold(&[found(Kind::LedgerImbalance, 4, 9, 0)]).open().len(), 2);
     }
@@ -212,9 +232,9 @@ mod tests {
         assert_eq!(((e[0].shard, e[0].why), (e[1].shard, e[1].why)), ((4, bad.why()), (5, stall.why())));
         assert_eq!((g.append(S, Action::ResumeWrites, 4, bad.id(), d, d), g.append(S, Action::Unquarantine, 5, stall.id(), d, d)), (Err(Denied::Outranked), Ok(2)));
         assert_eq!((g.append(H, Action::ResumeWrites, 4, bad.id(), d, d), hold(&mut g, A, Action::PauseWrites, &bad, &live), hold(&mut g, A, Action::Quarantine, &stall, &live)), (Ok(3), Err(Failed::Gate(Denied::Retry)), Err(Failed::Gate(Denied::Retry))), "a plain-id clear stops the retry");
-        let next = b.close(bad.why()).unwrap().fold(&[found(Kind::LedgerImbalance, 4, 9, 0)]);
+        let next = b.close(&mut g, H, bad.why(), &live).unwrap().fold(&[found(Kind::LedgerImbalance, 4, 9, 0)]);
         let reopened = *next.open().last().unwrap();
-        assert_eq!((hold(&mut g, A, Action::PauseWrites, &reopened, &live), g.holder(Action::PauseWrites, Action::ResumeWrites, 4)), (Ok(4), Some(2)), "a new incident is a new why");
+        assert_eq!((hold(&mut g, A, Action::PauseWrites, &reopened, &live), g.holder(Action::PauseWrites, Action::ResumeWrites, 4)), (Ok(5), Some(2)), "a new incident is a new why");
         assert_eq!(hold(&mut g, A, Action::Rollback, &stall, &live), Err(Failed::NotAHold));
     }
 
@@ -242,21 +262,63 @@ mod tests {
         let mut v = serde_json::to_value(&fine).unwrap();
         v["balances"]["7"] = serde_json::json!(401);
         let forged: Ledger = serde_json::from_value(v).unwrap();
-        for l in [&fine, &forged] { assert_eq!(Book::default().look(4, &w, l), Book::default().fold(&observe(4, &w, l))); }
-        let (a, b) = (Book::default().look(4, &w, &fine), Book::default().look(4, &w, &forged));
+        let g = Gated::default();
+        for l in [&fine, &forged] { assert_eq!(Book::default().look(&g, 4, &w, l), Ok(Book::default().fold(&observe(4, &w, l)))); }
+        let (a, b) = (Book::default().look(&g, 4, &w, &fine).unwrap(), Book::default().look(&g, 4, &w, &forged).unwrap());
         let flagged = |b: &Book| b.open().iter().filter(|i| i.why() & HUMAN_ONLY != 0).copied().collect::<Vec<_>>();
         let bad = flagged(&b);
         assert_eq!((flagged(&a).len(), bad.len(), bad[0].first().kind, b.open().len()), (0, 1, Kind::LedgerImbalance, a.open().len() + 2), "only a ledger the watchdog finds unbalanced flags (it reads halted too)");
-        let twice = b.look(4, &w, &forged);
+        let twice = b.look(&g, 4, &w, &forged).unwrap();
         assert_eq!((twice.open().len(), twice.find(bad[0].why()).map(Incident::looks), twice.find(bad[0].id()).map(Incident::looks)), (b.open().len(), Some(2), Some(2)), "a flag never splits a key");
+    }
+
+    #[test]
+    fn incident_record_1_a_close_needs_a_seat_and_ends_a_kept_copy() {
+        let (live, mut g) = (live(), Gated::default());
+        let d = live.digest();
+        let b = Book::default().fold(&[found(Kind::Stall, 4, 9, 0), found(Kind::LedgerImbalance, 5, 9, 0)]);
+        let (stall, bad) = (b.open()[0], b.open()[1]);
+        assert_eq!((b.close(&mut g, A, stall.id(), &live), g.entries().len()), (Err(Failed::Gate(Denied::AutomationMayNot)), 0), "automation can't close");
+        let shut = b.close(&mut g, S, stall.id(), &live).unwrap();
+        let e = g.entries()[0];
+        assert_eq!((e.actor, e.action, e.shard, e.why, e.before, e.after, shut.open(), shut.closed()), (S, Action::CloseIncident, 4, stall.id(), d, d, &[bad][..], &[stall][..]), "journaled under the plain id");
+        assert_eq!((hold(&mut g, A, Action::PauseWrites, &stall, &live), hold(&mut g, A, Action::Quarantine, &stall, &live), g.entries().len()), (Err(Failed::Gate(Denied::Retry)), Err(Failed::Gate(Denied::Retry)), 1), "a kept copy can't hold for automation");
+        let next = *shut.fold(&[found(Kind::Stall, 4, 9, 0)]).open().last().unwrap();
+        assert_eq!((next.prior(), hold(&mut g, A, Action::PauseWrites, &next, &live)), (stall.id(), Ok(1)), "the next incident holds under its own id");
+        let gone = shut.close(&mut g, H, bad.why(), &live).unwrap();
+        assert_eq!((g.entries()[2].why, hold(&mut g, A, Action::Quarantine, &bad, &live), gone.open().len()), (bad.id(), Err(Failed::Gate(Denied::Retry)), 0), "a flagged why closes under the plain id and still ends the copy");
+        assert_eq!((hold(&mut g, S, Action::Quarantine, &stall, &live), b.close(&mut g, S, stall.id(), &live), g.entries().len()), (Ok(3), Err(Failed::Gate(Denied::Journal(Refused::NoEntry))), 4), "a seat may still act under a closed id; a stale copy can't close it twice");
+        let k = b.fold(&[found(Kind::Unobserved, 6, 9, 0)]);
+        assert_eq!((g.append(H, Action::Kill, 0, 0, d, d), k.close(&mut g, S, k.open()[2].id(), &live), g.entries().len()), (Ok(4), Err(Failed::Gate(Denied::Killed)), 5), "a close waits under a kill");
+    }
+
+    #[test]
+    fn incident_record_1_an_id_already_used_is_refused() {
+        assert_eq!((id_of(0), id_of(HUMAN_ONLY), id_of(1), id_of(u64::MAX)), (1, 1, 1, HUMAN_ONLY - 1), "an id is never 0");
+        let (live, mut g) = (live(), Gated::default());
+        let w = [Obs { tick: 3, digest: 8, replica: Some(8), ..Default::default() }];
+        let mut v = serde_json::to_value(emitting(1000, 400)).unwrap();
+        v["balances"]["7"] = serde_json::json!(401);
+        let forged: Ledger = serde_json::from_value(v).unwrap();
+        let b = Book::default().look(&g, 4, &w, &forged).unwrap();
+        let bad = b.open()[0];
+        assert_eq!((bad.first().kind, g.append(H, Action::Kill, 0, 0, 0, 0), g.append(H, Action::Revive, 0, 0, 0, 0)), (Kind::LedgerImbalance, Ok(0), Ok(1)));
+        assert_eq!(Book::default().look(&g, 4, &w, &forged), Ok(b.clone()), "a why of 0 names no incident");
+        assert_eq!(hold(&mut g, S, Action::PauseWrites, &bad, &live), Ok(2));
+        assert_eq!((g.entries()[2].why, Book::default().look(&g, 4, &w, &forged), b.look(&g, 4, &w, &forged).map(|c| c.open().len())), (bad.why(), Err(bad.id()), Ok(b.open().len())), "a flagged journal line still names its id; the book that holds it looks on");
+        let (mut twice, mut dup, mut reused, none) = (b.clone(), Book::default(), Book { open: Vec::new(), closed: vec![bad] }, Gated::default());
+        twice.open.push(bad);
+        dup.open.extend([bad, bad, b.open()[1], b.open()[1]]);
+        reused.open.push(bad);
+        assert_eq!((b.admit(&none, twice), Book::default().admit(&none, dup), Book { open: Vec::new(), closed: vec![bad] }.admit(&none, reused)), (Err(bad.id()), Err(bad.id()), Err(bad.id())), "already open, twice in one look (the first such id), or among the closed");
     }
 
     #[test]
     fn incident_record_1_records_and_wires_nothing() {
         let code = include_str!("incident_record.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
-        for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "static mut", concat!("provenance", "_journal"), "Journal", "g.append(", "g.undo(", ".check(", "&mut self", "&mut Ledger", " as u", "capacity", "len() as", "counter", "seq"] {
+        for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "static mut", concat!("provenance", "_journal"), "Journal::", "Journal {", ": Journal", "-> Journal", "&Journal", "g.undo(", ".check(", "&mut self", "&mut Ledger", " as u", "capacity", "len() as", "counter", "seq"] {
             assert!(!code.contains(wire), "{wire}");
         }
-        assert_eq!((code.matches("mut").count(), code.matches("clone()").count(), code.matches("pub fn").count(), code.matches("self_heal::hold(").count(), code.matches("HUMAN_ONLY").count(), code.matches("pub(crate) fn").count(), code.matches("observe(").count()), (4, 2, 15, 1, 6, 1, 1), "write-count fingerprint");
+        assert_eq!((code.matches("mut").count(), code.matches("clone()").count(), code.matches("pub fn").count(), code.matches("self_heal::hold(").count(), code.matches("HUMAN_ONLY").count(), code.matches("pub(crate) fn").count(), code.matches("observe(").count(), code.matches("g.append(").count(), code.matches("Action::CloseIncident").count(), code.matches("g.entries()").count()), (5, 2, 15, 1, 8, 1, 1, 1, 2, 2), "write-count fingerprint; the one gate write is the close");
     }
 }
