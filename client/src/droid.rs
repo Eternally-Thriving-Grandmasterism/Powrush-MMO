@@ -100,6 +100,11 @@ pub fn geared_strike_step(state: &mut DroidState, last: &mut u32, strikes: u32, 
     let left = HEALTH - state.taken;
     Some(if left > 0 { format!("{DROID_NAME} {left} / {HEALTH}") } else { format!("{DROID_NAME} is down") })
 }
+/// STRIKE-FACE-DROID-1 — the body yaw that faces `target` from `from`, the turn `combat_fire` makes toward the predator (combat_core.rs:655-658). None within 1 cm.
+pub fn face_yaw(from: Vec3, target: [f32; 2]) -> Option<Quat> {
+    let to = Vec2::new(target[0] - from.x, target[1] - from.z);
+    (to.length_squared() > 1e-4).then(|| Quat::from_rotation_y(to.x.atan2(to.y)))
+}
 
 /// One frame of the down clock via `respawn_step`; a respawn restores the full pool.
 pub fn down_step(state: &mut DroidState, dt: f32) {
@@ -177,6 +182,7 @@ fn droid_tick(
     mute: Option<Res<crate::local_settings::MasterMuteGain>>,
     mut settings: Option<ResMut<crate::local_settings::LocalSettingsState>>,
     finds: Option<Res<crate::loot_drops::FoundFinds>>, // GEAR-STRIKE-DROID-1
+    mut turn: Query<&mut Transform, With<crate::human_presence::HumanPresence>>, // STRIKE-FACE-DROID-1
 ) {
     let place = travel.as_deref().map(|t| t.current);
     let tier = place.zip(diff.as_deref()).map_or(DifficultyTier::Sheltered, |(pl, d)| d.tier(pl));
@@ -188,6 +194,7 @@ fn droid_tick(
     if line.as_ref().is_some_and(|l| !l.starts_with("Missed")) {
         play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), true);
     }
+    if let (true, Some(q)) = (line.is_some(), at.and_then(|p| face_yaw(p, DROID_HOME))) { turn.iter_mut().for_each(|mut t| t.rotation = q); } // STRIKE-FACE-DROID-1: a strike on the droid faces it (COMBAT_AND_PVP.md:435)
     let strike_miss = line.as_ref().is_some_and(|l| l.starts_with("Missed"));
     let line = line.map(|l| cue_line(tier, l, HEALTH - state.taken, HEALTH));
     if let (Some(line), Some(epi)) = (line, epi.as_mut()) {
@@ -814,5 +821,36 @@ mod tests {
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::Digit1);
             assert_eq!((bonus, app.world().resource::<DroidState>().taken), (3, HIT + 3), "a Storied find adds +3 at the droid");
         });
+    }
+    #[test]
+    fn strike_face_droid_1_face_yaw_points_the_body_at_the_target() {
+        let from = Vec3::new(0.0, 0.9, 0.0);
+        for (target, fwd) in [([0.0, 5.0], Vec3::Z), ([5.0, 0.0], Vec3::X), ([0.0, -5.0], -Vec3::Z), ([-3.0, -3.0], Vec3::new(-1.0, 0.0, -1.0).normalize())] {
+            let q = face_yaw(from, target).expect("away from the target");
+            assert!((q * Vec3::Z - fwd).length() < 1e-5 && crate::combat_core::facing_ok(Some(q * Vec3::Z), from, target), "{target:?}");
+        }
+        assert_eq!(face_yaw(from, [0.005, 0.0]), None, "within 1 cm keeps the body as it is");
+    }
+    #[test]
+    fn strike_face_droid_1_a_droid_strike_turns_the_body_to_the_droid_and_out_of_reach_does_not() {
+        use crate::{combat_core::facing_ok, human_presence::HumanPresence};
+        for (tag, back, turned) in [("sfd1", 2.0, true), ("sfd2", 2.0 * DROID_REACH, false)] {
+            yard(tag, crate::hud_presets::HudPresetId::Classic, DifficultyTier::Sheltered, |app| {
+                app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().dismiss();
+                app.init_resource::<SkillXp>(); // combat_fire reads it, as the combat_core yard has
+                let at = Vec3::new(DROID_HOME[0], 0.9, DROID_HOME[1] - back);
+                app.world_mut().resource_mut::<SoftPresence>().position = at;
+                let away = Quat::from_rotation_y(std::f32::consts::PI);
+                app.world_mut().spawn((HumanPresence, Transform::from_rotation(away)));
+                let fwd = |app: &mut App| app.world_mut().query_filtered::<&Transform, With<HumanPresence>>().single(app.world()).unwrap().rotation * Vec3::Z;
+                tick(app, 0.0);
+                assert!(!facing_ok(Some(fwd(app)), at, DROID_HOME), "{tag}: no strike, no turn");
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit1);
+                tick(app, 0.0);
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::Digit1);
+                let (taken, facing) = (app.world().resource::<DroidState>().taken, facing_ok(Some(fwd(app)), at, DROID_HOME));
+                assert_eq!((taken, facing), if turned { (HIT, true) } else { (0, false) }, "{tag}: the strike lands and the body faces the droid only in reach");
+            });
+        }
     }
 }
