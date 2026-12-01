@@ -184,7 +184,7 @@ Declared with no live reader: `FOUNDATION_LATTICE` L :22, `RESONANCE_CYCLE` G :2
 - **K2. E stays Use / Interact** (*council ruling, not Sherif's words*). All 16 live readers keep E.
 - **K3. R stays Allocate, Q stays the build / house face, I stays the satchel, L stays the ledger, Tab stays the chart** (*council ruling, not Sherif's words*). None collides with K1. Any later move needs its own card.
 - **K4. PeaceKey F stays free, with no default** (*council ruling, not Sherif's words*). A Use→F remap collides with nothing.
-- **K5. Record only, no code change** (*council ruling, not Sherif's words*): the L/G double constants (soft_play_bindings.rs:36,22 and :34,:23), T vs Shift+T (not a live clash), and the doc-vs-code drift Clerk listed. COMBAT-FEEL-1 traces the Digit3-in-yard triple meaning (title_screen.rs:2672; ledger_bind.rs:185; mercy_harvest_nodes.rs:559).
+- **K5. Record only, no code change** (*council ruling, not Sherif's words*): the L/G double constants (soft_play_bindings.rs:36,22 and :34,:23), T vs Shift+T (not a live clash), and the doc-vs-code drift Clerk listed. COMBAT-FEEL-1 traces the Digit3-in-yard triple meaning (title_screen.rs:2672; ledger_bind.rs:185; mercy_harvest_nodes.rs:559). At `387e035f` the yard-pause meaning is gone (#1304, WALL-KEY-PAUSE-1); the sash confirm is ledger_bind.rs:188, the care dismiss mercy_harvest_nodes.rs:565, and the Wall combat_core.rs:621.
 - Cooldowns stay data-driven, with no numbers here.
 
 Council decision under Sherif's delegation. Sherif may veto.

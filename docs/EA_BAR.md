@@ -55,7 +55,7 @@ Only these two. Each cites 6867796772 §5b or §5c and nothing else. Both are co
 DOCS-SYNC-1 (#1003) bannered these. This page lifts nothing for them.
 
 - **D2 · Levels and the XP bar.** Skill levels and a skills panel are canon; an always-on XP bar stays refused. Banners: `docs/GDD_IMMERSION_REVISION.md:71`, `docs/FUN_WITHOUT_WOW.md:95`. Canon: LEVELS_CANON R1–R5 (`docs/design/LEVELS_CANON.md:15-24`).
-- **D3 · Combat and the week.** Combat exists but never scores the week. Banner: `docs/GDD_IMMERSION_REVISION.md:88`. Code: the score legs are tons + restored only (`shared/week_audit.rs:44`).
+- **D3 · Combat and the week.** Combat exists but never scores the week. Banner: `docs/GDD_IMMERSION_REVISION.md:88`. Code: the score legs are tons + restored only (`shared/week_audit.rs:50-53` at `387e035f`).
 
 ## 5. Still refused for EA
 
@@ -65,7 +65,7 @@ DOCS-SYNC-1 (#1003) bannered these. This page lifts nothing for them.
 | Cash-shop power, mall, socket gambling | `docs/GDD_IMMERSION_REVISION.md:59`; §5b |
 | XP from kills | `docs/GDD_IMMERSION_REVISION.md:60`; `docs/design/LEVELS_CANON.md:15` |
 | An always-on XP bar | `docs/GDD_IMMERSION_REVISION.md:71`; `docs/FUN_WITHOUT_WOW.md:93`, `:95` |
-| Combat scoring the week | `docs/GDD_IMMERSION_REVISION.md:88`; `shared/week_audit.rs:44` |
+| Combat scoring the week | `docs/GDD_IMMERSION_REVISION.md:88`; `shared/week_audit.rs:50-53` at `387e035f` |
 | Gold, auction, price, or Market in the House sum | `docs/GDD_IMMERSION_REVISION.md:82`, `:100`, `:152` |
 | Carts, vehicles, fleets or timetables in EA | §5c; `docs/GDD_IMMERSION_REVISION.md:99` |
 | A fifth Place | `docs/GDD_IMMERSION_REVISION.md:98`; `client/src/hex_travel.rs:5` |
