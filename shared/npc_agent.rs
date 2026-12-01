@@ -1,7 +1,7 @@
 //! NPC-AGENT-1 — offline agent model (docs/LAYERED_GAMES_AND_SERVER.md §10 card 4 :760-764; §5.1 :328-340).
 //! Rung E law is docs/NPC_SCHEDULE_SPEC.md (LAYERED :326). Pure data: an agent keeps a schedule on the existing
 //! day's four periods, four needs, a 16-slot memory and a greeting tone, and picks a sacred-five verb at its post.
-//! It reads climate and standing by shared reference only and returns ids, never lines; applying a verb, any
+//! It reads a well mood by value and standing by shared reference only and returns ids, never lines; applying a verb, any
 //! client read and any save are later slices. Integer per-mille, no randomness, no clock. Online grey.
 
 use crate::climate_node::NodeState;
@@ -66,7 +66,6 @@ pub struct Agent {
     pub schedule: [Block; DAY_PERIODS],
     pub needs: Needs,
     memory: Vec<Fact>,
-    next: usize,
 }
 
 /// Utility pick (§5.1 :334): Tend scores the purpose gap, Mend a tired well, Take the supply gap on a Glowing well
@@ -83,7 +82,7 @@ pub fn pick(needs: &Needs, post: Post, well: NodeState) -> Verb {
 impl Agent {
     /// Starts with every need full and an empty memory.
     pub fn new(id: u64, post: Post, schedule: [Block; DAY_PERIODS]) -> Self {
-        Self { id, post, schedule, needs: Needs { rest: NEED_MAX, supply: NEED_MAX, belonging: NEED_MAX, purpose: NEED_MAX }, memory: Vec::new(), next: 0 }
+        Self { id, post, schedule, needs: Needs { rest: NEED_MAX, supply: NEED_MAX, belonging: NEED_MAX, purpose: NEED_MAX }, memory: Vec::new() }
     }
 
     /// The block for a day-period index; `None` past Night, never a wrap.
@@ -110,12 +109,18 @@ impl Agent {
         verb
     }
 
-    /// Stores a fact in the ring, overwriting the oldest once full. The same fact twice is stored once, so
-    /// repeating a deed in one week can't stack. Returns whether it was stored.
+    /// Stores a fact in the 16 slots. The same fact twice is stored once, so repeating a deed in one week can't stack.
+    /// Once full it overwrites, in order: a fact already out of its window at the new fact's week, then the oldest
+    /// restore, then the oldest take. A restore, or a take older than its victim, never overwrites a live take; it is dropped, so good deeds by
+    /// other Houses can't wash out a harm, though 16 live takes still can. `week` must be now: a later week expires older facts. Returns whether it was stored.
     pub fn remember(&mut self, fact: Fact) -> bool {
         if self.memory.contains(&fact) { return false; }
-        if self.memory.len() < MEMORY_SLOTS { self.memory.push(fact); } else { self.memory[self.next] = fact; }
-        self.next = (self.next + 1) % MEMORY_SLOTS;
+        if self.memory.len() < MEMORY_SLOTS { self.memory.push(fact); return true; }
+        let live = |f: &Fact| u64::from(f.week) + u64::from(FACT_WEEKS) > u64::from(fact.week);
+        let harm = |f: &Fact| f.kind == FactKind::TookFromStressed;
+        let Some((slot, old)) = self.memory.iter().copied().enumerate().min_by_key(|(i, f)| (live(f), harm(f), f.week, *i)) else { return false };
+        if live(&old) && harm(&old) && (!harm(&fact) || fact.week < old.week) { return false; }
+        self.memory[slot] = fact;
         true
     }
 
@@ -129,6 +134,80 @@ impl Agent {
         let tone = if net < 0 || peace < COOL_PM { Tone::Cool } else if net > 0 && peace >= WARM_PM { Tone::Warm } else { Tone::Even };
         Greet { post: self.post, mood: well, tone }
     }
+}
+
+/// §5.3 :348-353 level-of-detail tiers, nearest first. Declaration order is the tier id; a demotion moves to the next id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tier { Near, Place, Hex, Aggregate }
+
+impl Tier {
+    /// One tier further (§5.4 :370); `Aggregate` stays `Aggregate`.
+    pub fn demoted(self) -> Tier { match self { Tier::Near => Tier::Place, Tier::Place => Tier::Hex, _ => Tier::Aggregate } }
+}
+
+/// What the caller saw this tick: the tier an agent qualifies for by §5.3's Who column, and its distance rank
+/// (0 nearest). The caller owns both; this file reads no view, camera, position or client state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen { pub id: u64, pub house: u64, pub want: Tier, pub rank: u32 }
+
+/// §5.4 :361-367 count rows. The µs and ms rows are not modelled here and nothing claims them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Budget { Medium, Low }
+
+impl Budget {
+    /// Caps on L0, L1 and L2 agents and on L3 Houses (§5.4 :364-367).
+    pub fn caps(self) -> [usize; 4] { match self { Budget::Medium => [32, 256, 2000, 64], Budget::Low => [16, 128, 1000, 32] } }
+}
+
+/// One tier assignment. `slot` is the agent's place in its tier's (rank, id) order; L3 Houses get theirs in `houses`. `demoted` counts tier steps, not agents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan { pub tiers: Vec<(u64, Tier, usize)>, pub houses: Vec<u64>, pub demoted: usize, pub houses_over: bool }
+
+/// Deterministic promote and demote (§5.3 :355, §5.4 :370). Each id is kept once, at its furthest want and rank
+/// (then its lowest House), so a repeated entry can't buy a nearer tier and input order never matters. No agent is
+/// placed nearer than it wants. Each tier keeps its nearest `cap` by (rank, id) and demotes the rest one tier, so ties
+/// go to the lower entity id (§5.1 :334). Nobody is dropped: L3 holds every remaining agent, grouped by House, and
+/// `houses_over` says the House cap is passed.
+pub fn plan(seen: &[Seen], budget: Budget) -> Plan {
+    let mut v = seen.to_vec();
+    v.sort_by(|a, b| a.id.cmp(&b.id).then(b.want.cmp(&a.want)).then(b.rank.cmp(&a.rank)).then(a.house.cmp(&b.house)));
+    v.dedup_by_key(|s| s.id);
+    v.sort_by_key(|s| (s.rank, s.id));
+    let caps = budget.caps();
+    let mut demoted = 0;
+    for (t, tier) in [Tier::Near, Tier::Place, Tier::Hex].into_iter().enumerate() {
+        for s in v.iter_mut().filter(|s| s.want == tier).skip(caps[t]) { s.want = tier.demoted(); demoted += 1; }
+    }
+    let mut seen_at = [0usize; 4];
+    let tiers = v.iter().map(|s| { let k = &mut seen_at[s.want as usize]; *k += 1; (s.id, s.want, *k - 1) }).collect();
+    let houses: Vec<u64> = v.iter().filter(|s| s.want == Tier::Aggregate).map(|s| s.house)
+        .collect::<std::collections::BTreeSet<u64>>().into_iter().collect();
+    Plan { tiers, houses_over: houses.len() > caps[3], houses, demoted }
+}
+
+/// Update periods in sim ticks for L1, L2 and L3 (§5.3 :351-353). COUNCIL CHOICE, with no tick rate implied; L0
+/// runs every tick it is asked. A zero period reads as 1, which counts more work, never less.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cadence { pub place: u64, pub hex: u64, pub day: u64 }
+
+impl Cadence {
+    /// Slot `k` of a tier with period `p` runs when `tick % p == k % p`, so a tier of `n` spreads to at most
+    /// `ceil(n / p)` a tick, and while the plan holds each slot runs once in any `p` ticks in a row.
+    pub fn due(self, tier: Tier, slot: usize, tick: u64) -> bool {
+        let p = match tier { Tier::Near => 1, Tier::Place => self.place, Tier::Hex => self.hex, Tier::Aggregate => self.day }.max(1);
+        tick % p == slot as u64 % p
+    }
+}
+
+/// Updates due on one tick, per tier: agents for L0-L2, Houses for L3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Work { pub near: u64, pub place: u64, pub hex: u64, pub houses: u64 }
+
+/// The per-tick work counter (card :770): how many slots `Cadence::due` runs on `tick`. L3 counts Houses, not agents.
+pub fn work(plan: &Plan, cadence: Cadence, tick: u64) -> Work {
+    let due = |tier: Tier| plan.tiers.iter().filter(|t| t.1 == tier && cadence.due(tier, t.2, tick)).count() as u64;
+    let houses = (0..plan.houses.len()).filter(|&k| cadence.due(Tier::Aggregate, k, tick)).count() as u64;
+    Work { near: due(Tier::Near), place: due(Tier::Place), hex: due(Tier::Hex), houses }
 }
 
 #[cfg(test)]
@@ -241,8 +320,101 @@ mod tests {
     fn npc_agent_1_writes_no_line_no_book_and_no_client() {
         let code = include_str!("npc_agent.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
         assert!(!code.contains('"'), "no string literal: tones are ids, lines are for the client and Sherif");
-        for wire in ["hour_two", "HourTwoPack", "&mut Shard", "&mut crate", "WeekAudit", "embassy", "ledger_", "client::", "powrush", "serde", "std::fs"] {
+        for wire in ["hour_two", "HourTwoPack", "&mut Shard", "&mut crate", "WeekAudit", "embassy", "ledger_", "client::", "powrush", "serde", "std::fs", "std::time", "Instant"] {
             assert!(!code.contains(wire), "{wire}");
         }
+    }
+
+    #[test]
+    fn npc_agent_1_a_harm_outlasts_other_houses_good_deeds() {
+        let mut a = Agent::new(1, Post::SanctuaryWell, DAY);
+        let fact = |house, kind, week| Fact { house, kind, week };
+        assert!(a.remember(fact(9, FactKind::TookFromStressed, 0)));
+        for h in 100..140 { assert!(a.remember(fact(h, FactKind::Restored, 1)), "a restore overwrites the oldest restore"); }
+        assert!(a.memory().contains(&fact(9, FactKind::TookFromStressed, 0)), "40 good deeds by others can't evict House 9's take");
+        assert_eq!((a.memory().len(), a.greet(9, &standing(1.0), NodeState::Idle, 3).tone), (MEMORY_SLOTS, Tone::Cool));
+        let mut b = Agent::new(2, Post::SanctuaryWell, DAY);
+        for h in 200..216 { b.remember(fact(h, FactKind::TookFromStressed, 2)); }
+        assert!(!b.remember(fact(9, FactKind::Restored, 5)) && !b.remember(fact(9, FactKind::TookFromStressed, 1)), "a restore, or an older take, never overwrites a live take");
+        assert!(b.remember(fact(9, FactKind::TookFromStressed, 5)) && !b.memory().contains(&fact(200, FactKind::TookFromStressed, 2)), "a take overwrites the oldest take, lowest slot first");
+        assert!(b.remember(fact(9, FactKind::Restored, 6)) && !b.memory().contains(&fact(201, FactKind::TookFromStressed, 2)), "a take out of its window goes first");
+        let mut c = Agent::new(3, Post::SanctuaryWell, DAY);
+        c.remember(fact(9, FactKind::TookFromStressed, 2));
+        for h in 300..315 { c.remember(fact(h, FactKind::Restored, 8)); }
+        assert!(c.remember(fact(400, FactKind::Restored, 10)) && !c.memory().contains(&fact(9, FactKind::TookFromStressed, 2)) && c.remember(fact(401, FactKind::Restored, 11)) && c.memory().contains(&fact(400, FactKind::Restored, 10)), "an expired take goes first, then the oldest week, not the lowest slot");
+    }
+
+    fn flood(n: u64, want: Tier) -> Vec<Seen> { (0..n).map(|i| Seen { id: (i * 7919) % n, house: i % 100, want, rank: u32::try_from(i).unwrap() }).collect() }
+
+    #[test]
+    fn npc_lod_1_a_flood_fills_each_tier_to_its_cap_and_drops_nobody() {
+        for (budget, near, place, hex, demoted) in [(Budget::Medium, 32, 256, 2000, 6392), (Budget::Low, 16, 128, 1000, 7696)] {
+            let p = plan(&flood(3000, Tier::Near), budget);
+            let count = |t| p.tiers.iter().filter(|x| x.1 == t).count();
+            assert_eq!((count(Tier::Near), count(Tier::Place), count(Tier::Hex), count(Tier::Aggregate)), (near, place, hex, 3000 - near - place - hex));
+            let mut ids: Vec<u64> = p.tiers.iter().map(|x| x.0).collect();
+            ids.sort_unstable();
+            assert_eq!(ids, (0..3000).collect::<Vec<_>>(), "every agent is placed exactly once");
+            assert_eq!((p.demoted, p.houses.len(), p.houses_over), (demoted, 100, true), "100 far Houses pass the House cap; none is dropped");
+            assert!(p.tiers.iter().take(near).all(|x| x.1 == Tier::Near) && p.tiers[near].1 == Tier::Place, "the nearest keep L0");
+            for t in [Tier::Near, Tier::Place, Tier::Hex, Tier::Aggregate] {
+                assert!(p.tiers.iter().filter(|x| x.1 == t).map(|x| x.2).eq(0..count(t)), "slots run 0.. in each tier, in (rank, id) order");
+            }
+        }
+        let at_cap = plan(&flood(32, Tier::Near), Budget::Medium);
+        let over = plan(&flood(33, Tier::Near), Budget::Medium);
+        assert_eq!((at_cap.demoted, over.demoted, over.tiers[32].1, over.tiers[31].1), (0, 1, Tier::Place, Tier::Near), "exactly the cap stays; one more demotes the furthest");
+        let far = plan(&flood(64, Tier::Aggregate), Budget::Medium);
+        let low = |n| plan(&flood(n, Tier::Aggregate), Budget::Low).houses_over;
+        assert_eq!((far.houses.len(), far.houses_over, low(32), low(33)), (64, false, false, true), "the House caps are 64 and 32");
+        assert_eq!(plan(&[], Budget::Low), Plan { tiers: Vec::new(), houses: Vec::new(), demoted: 0, houses_over: false });
+    }
+
+    #[test]
+    fn npc_lod_1_never_promotes_and_ties_go_to_the_lower_id() {
+        let mut seen = flood(300, Tier::Place);
+        let p = plan(&seen, Budget::Medium);
+        assert!(p.tiers.iter().all(|x| x.1 >= Tier::Place), "no agent is placed nearer than it wants");
+        seen.reverse();
+        assert_eq!(plan(&seen, Budget::Medium), p, "input order changes nothing");
+        let tie: Vec<Seen> = (0..40).rev().map(|id| Seen { id, house: 1, want: Tier::Near, rank: 0 }).collect();
+        let t = plan(&tie, Budget::Medium);
+        assert!(t.tiers.iter().all(|x| (x.1 == Tier::Near) == (x.0 < 32)), "equal ranks: the lower entity id keeps L0");
+        let twice = [Seen { id: 5, house: 1, want: Tier::Hex, rank: 9 }, Seen { id: 5, house: 1, want: Tier::Near, rank: 0 }];
+        assert_eq!(plan(&twice, Budget::Medium).tiers, [(5, Tier::Hex, 0)], "a repeated id is kept once, at its furthest want");
+        let mut near: Vec<Seen> = (1..=32).map(|r| Seen { id: 100 + u64::from(r), house: 1, want: Tier::Near, rank: r }).collect();
+        near.extend([Seen { id: 5, house: 1, want: Tier::Near, rank: 40 }, Seen { id: 5, house: 1, want: Tier::Near, rank: 0 }]);
+        assert_eq!(plan(&near, Budget::Medium).tiers.last(), Some(&(5, Tier::Place, 0)), "a repeated id is kept at its furthest rank");
+        let split = [Seen { id: 5, house: 8, want: Tier::Aggregate, rank: 0 }, Seen { id: 5, house: 3, want: Tier::Aggregate, rank: 0 }];
+        assert_eq!((plan(&split, Budget::Low).houses, plan(&[split[1], split[0]], Budget::Low).houses), (vec![3], vec![3]), "one id, two Houses: the lower House, in either order");
+        let far = [Seen { id: 1, house: 1, want: Tier::Near, rank: u32::MAX }, Seen { id: u64::MAX, house: u64::MAX, want: Tier::Near, rank: 0 }];
+        assert_eq!(plan(&far, Budget::Low).tiers, [(u64::MAX, Tier::Near, 0), (1, Tier::Near, 1)]);
+        assert_eq!((Tier::Near.demoted(), Tier::Place.demoted(), Tier::Hex.demoted(), Tier::Aggregate.demoted()), (Tier::Place, Tier::Hex, Tier::Aggregate, Tier::Aggregate));
+    }
+
+    #[test]
+    fn npc_lod_1_work_counter_spreads_each_tier_and_runs_each_member_once() {
+        let p = plan(&flood(3000, Tier::Near), Budget::Medium);
+        let c = Cadence { place: 10, hex: 100, day: 2400 };
+        let mut sum = [0u128; 4];
+        for tick in 0..2400u64 {
+            let w = work(&p, c, tick);
+            assert!(w.near == 32 && w.place <= 26 && w.hex <= 20 && w.houses <= 1, "at most ceil(n / p) a tick");
+            for (s, x) in sum.iter_mut().zip([w.near, w.place, w.hex, w.houses]) { *s = s.saturating_add(u128::from(x)); }
+        }
+        assert_eq!(sum, [32 * 2400, 256 * 240, 2000 * 24, 100], "each member runs exactly once per period");
+        assert_eq!((work(&p, c, 0), work(&p, c, 9)), (Work { near: 32, place: 26, hex: 20, houses: 1 }, Work { near: 32, place: 25, hex: 20, houses: 1 }));
+        assert_eq!(work(&p, Cadence { place: 0, hex: 0, day: 0 }, u64::MAX), Work { near: 32, place: 256, hex: 2000, houses: 100 }, "a zero period counts every member every tick");
+        assert_eq!(work(&p, Cadence { place: u64::MAX, hex: u64::MAX, day: u64::MAX }, u64::MAX - 1).place, 0, "slot 255 is not due at tick u64::MAX - 1");
+        assert_eq!(work(&plan(&[], Budget::Low), c, 7), Work::default());
+        assert!((0..10).all(|t| c.due(Tier::Place, 13, t) == (t == 3)) && (0..5).all(|t| c.due(Tier::Near, 99, t)), "slot 13 of a 10-tick tier runs on tick 3");
+    }
+
+    #[test]
+    fn npc_lod_1_an_agent_fits_the_memory_row() {
+        let mut a = Agent::new(1, Post::SanctuaryWell, DAY);
+        for w in 0..40 { a.remember(Fact { house: u64::from(w), kind: FactKind::TookFromStressed, week: w }); }
+        let bytes = std::mem::size_of::<Agent>() + a.memory.capacity() * std::mem::size_of::<Fact>();
+        assert_eq!((a.memory.capacity(), bytes <= 1024), (MEMORY_SLOTS, true), "§5.4 :368: at most 1 KiB per agent");
     }
 }
