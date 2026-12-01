@@ -38,9 +38,9 @@ pub struct DroidTell;
 pub struct WallMark;
 
 /// The one reach formula for shot, tell and strike: Heartwood and xz ≤ `DROID_REACH` of `DROID_HOME`, inclusive.
-/// Alive is checked by the callers, so a press on a down droid still reads "Missed".
-pub fn droid_in_reach(place: PlaceId, _state: &DroidState, x: f32, z: f32) -> bool {
-    predator_present(place) && Vec2::new(x, z).distance(Vec2::from_array(DROID_HOME)) <= DROID_REACH
+/// HEALTH-GATE-DROID-REACH-1 — and the droid alive, as the predator's `in_reach` needs health left (combat_core.rs:311-313).
+pub fn droid_in_reach(place: PlaceId, state: &DroidState, x: f32, z: f32) -> bool {
+    predator_present(place) && droid_alive(state) && Vec2::new(x, z).distance(Vec2::from_array(DROID_HOME)) <= DROID_REACH
 }
 
 pub fn droid_alive(state: &DroidState) -> bool { state.taken < HEALTH }
@@ -852,5 +852,36 @@ mod tests {
                 assert_eq!((taken, facing), if turned { (HIT, true) } else { (0, false) }, "{tag}: the strike lands and the body faces the droid only in reach");
             });
         }
+    }
+    #[test]
+    fn health_gate_droid_reach_1_a_down_droid_is_out_of_reach_as_a_down_predator_is() {
+        let ([hx, hz], [px, pz]) = (DROID_HOME, PREDATOR_HOME);
+        let droid = |taken| DroidState { taken, ..Default::default() };
+        let pred = |predator_taken| CombatState { predator_taken, ..Default::default() };
+        assert!(droid_in_reach(PlaceId::Heartwood, &droid(HEALTH - 1), hx, hz) && !droid_in_reach(PlaceId::Heartwood, &droid(HEALTH), hx, hz), "the droid");
+        assert!(crate::combat_core::in_reach(PlaceId::Heartwood, &pred(HEALTH - 1), px, pz) && !crate::combat_core::in_reach(PlaceId::Heartwood, &pred(HEALTH), px, pz), "the predator, combat_core.rs:311-313");
+        let from = Vec3::new(0.0, 0.9, 0.0);
+        assert!(face_yaw(from, [0.02, 0.0]).is_some() && face_yaw(from, [0.0, -0.011]).is_some() && face_yaw(from, [0.0, 0.009]).is_none(), "the 1 cm guard, tight");
+    }
+    #[test]
+    fn health_gate_droid_reach_1_key_1_on_a_down_droid_reads_no_droid_line_and_keeps_the_body() {
+        use crate::{combat_core::facing_ok, combat_text::{CombatTextKind, CombatTextQueue}, human_presence::HumanPresence};
+        yard("hgd1", crate::hud_presets::HudPresetId::Classic, DifficultyTier::Sheltered, |app| {
+            app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().dismiss();
+            app.init_resource::<SkillXp>(); // combat_fire reads it, as the combat_core yard has
+            app.init_resource::<CombatTextQueue>();
+            let at = Vec3::new(DROID_HOME[0], 0.9, DROID_HOME[1] - 2.0);
+            app.world_mut().resource_mut::<SoftPresence>().position = at;
+            app.insert_resource(DroidState { taken: HEALTH, ..default() });
+            app.world_mut().spawn((HumanPresence, Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI))));
+            tick(app, 0.0);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit1);
+            tick(app, 0.0);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::Digit1);
+            let fwd = app.world_mut().query_filtered::<&Transform, With<HumanPresence>>().single(app.world()).unwrap().rotation * Vec3::Z;
+            let floats = app.world().resource::<CombatTextQueue>().events.iter().any(|e| e.kind == CombatTextKind::Missed && e.name == DROID_NAME);
+            let pulse = app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone();
+            assert_eq!((facing_ok(Some(fwd), at, DROID_HOME), floats, pulse.contains(DROID_NAME), app.world().resource::<DroidState>().taken), (false, false, false, HEALTH), "{pulse}");
+        });
     }
 }
