@@ -63,6 +63,7 @@ pub mod nevc_persistence;
 pub mod nevc_bridge;
 pub mod nevc_visibility;
 pub mod infra_place; // INFRA-PLACE-1 (COUNCIL CHOICE PATHS; t2595u ARK-style placement, Resting and ruins on flow_graph)
+pub mod economy_indicators; // ECON-INDICATORS-1 (LAYERED §10 card 2 PATHS :750; §4.4 reads, per-mille, None when nothing to measure)
 
 #[cfg(feature = "full_rbe")]
 #[path = "rbe_queries.rs"]
