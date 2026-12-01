@@ -280,6 +280,7 @@ impl Plugin for MercyHarvestNodesPlugin {
         app.init_resource::<NearbyMercyNode>()
             .init_resource::<CareCycleOffer>()
             .add_systems(Startup, (spawn_mercy_nodes, spawn_care_cycle_strip))
+            .add_systems(PreUpdate, care_strip_owns_escape.after(bevy::input::InputSystems).after(crate::input::PeaceRemapSet)) // CARE-ESC-1
             .add_systems(
                 Update,
                 (
@@ -559,7 +560,7 @@ fn handle_care_cycle_input(
     if !offer.active {
         return;
     }
-    let pad_live = door.is_none_or(|d| *d == crate::title_screen::LaunchDoor::InYard) && !label.is_some_and(|l| l.settings_open) && !licences.is_some_and(|l| l.open) && !places.is_some_and(|p| p.open) && !edit.is_some_and(|e| e.active);
+    let pad_live = care_keys_live(door.as_deref(), label.as_deref(), licences.as_deref(), places.as_deref(), edit.as_deref()); // CARE-ESC-1: one gate
     let pad = |b| pad_live && pads.iter().any(|g| g.just_pressed(b));
     if keyboard.just_pressed(KeyCode::Escape) || keyboard.just_pressed(KeyCode::Digit3) || pad(GamepadButton::East) {
         offer.dismiss();
@@ -622,6 +623,25 @@ fn handle_care_cycle_input(
             }
         }
         offer.choose(CareCycleChoice::DistillWard);
+    }
+}
+
+/// CARE-ESC-1 — the yard gate the care keys share: in the yard, with no pause plate, Licences, Places or HUD edit open.
+fn care_keys_live(door: Option<&crate::title_screen::LaunchDoor>, label: Option<&crate::title_screen::HouseLabel>, licences: Option<&crate::licences_screen::LicencesScreen>, places: Option<&crate::hex_travel::PlacesPlate>, edit: Option<&crate::hud_edit_mode::HudEditMode>) -> bool {
+    door.is_none_or(|d| *d == crate::title_screen::LaunchDoor::InYard) && !label.is_some_and(|l| l.settings_open) && !licences.is_some_and(|l| l.open) && !places.is_some_and(|p| p.open) && !edit.is_some_and(|e| e.active)
+}
+
+/// CARE-ESC-1 — the strip reads "Esc dismiss" (:176, :178). On that gate, Esc closes only the strip and is cleared,
+/// so `esc_yard_pause` does not also open pause on the same press (the `guard_edit_mode_keys` shape, hud_edit_mode.rs:166-199).
+fn care_strip_owns_escape(
+    keyboard: Option<ResMut<ButtonInput<KeyCode>>>,
+    mut offer: ResMut<CareCycleOffer>,
+    (door, label, licences, places, edit): (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>, Option<Res<crate::hud_edit_mode::HudEditMode>>),
+) {
+    let Some(mut keyboard) = keyboard else { return };
+    if offer.active && keyboard.just_pressed(KeyCode::Escape) && care_keys_live(door.as_deref(), label.as_deref(), licences.as_deref(), places.as_deref(), edit.as_deref()) {
+        offer.dismiss();
+        keyboard.clear_just_pressed(KeyCode::Escape);
     }
 }
 
@@ -1616,5 +1636,35 @@ mod tests {
         drop(env);
         let pad = app.world_mut().spawn_empty().id(); app.world_mut().write_message(GamepadConnectionEvent::new(pad, GamepadConnection::Connected { name: "pad".into(), vendor_id: None, product_id: None })); crate::test_env::single_thread(&mut app); app.update(); assert_eq!(cc_vis(&mut app), Visibility::Visible, "F10 active");
         app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, GamepadButton::East, 1.0))); app.update(); app.update(); assert_eq!(cc_vis(&mut app), Visibility::Hidden, "F10 east");
+    }
+    /// CARE-ESC-1 — the strip says "Esc dismiss": one Esc closes only the strip, and the next Esc opens pause.
+    #[test]
+    fn care_esc_1_esc_dismisses_the_care_strip_and_leaves_pause_shut() {
+        use crate::title_screen::{HouseLabel, LaunchDoor};
+        let env = crate::test_env::lock();
+        let mut house = shared::house_name::HouseName::default();
+        house.skip(); house.skip_seals(); house.skip_heritage();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, bevy::asset::AssetPlugin::default())).init_asset::<Mesh>().init_asset::<StandardMaterial>()
+            .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Sanctuary })
+            .insert_resource(crate::hour_sacred::HourSacred { session: Default::default(), complete: true, hour_three_complete: true })
+            .insert_resource(LaunchDoor::InYard).insert_resource(crate::hex_travel::PlacesPlate::default())
+            .insert_resource(HouseLabel { house, persist_present: true, hour_two_held: true, book_held: true, settings_open: false, draft: String::new(), naming_offered: true, seals_offered: true })
+            .insert_resource(FabricatorYard::default()).init_resource::<SoftRbePool>().init_resource::<FirstHarvestEpiphany>()
+            .add_plugins((crate::net_mode::NetModePlugin, crate::input::InputPlugin, crate::title_screen::TitleScreenPlugin, MercyHarvestNodesPlugin));
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        drop(env);
+        app.insert_resource(CareCycleOffer { active: true, offer_shell: false, ..Default::default() });
+        let mut seen = Vec::new();
+        for round in 0..3 {
+            if round == 2 { app.insert_resource(CareCycleOffer { active: true, offer_shell: false, ..Default::default() }); } // strip up under an open plate
+            cc_key(&mut app, KeyCode::Escape, bevy::input::keyboard::Key::Escape);
+            app.world_mut().write_message(bevy::input::keyboard::KeyboardInput { key_code: KeyCode::Escape, logical_key: bevy::input::keyboard::Key::Escape, state: bevy::input::ButtonState::Released, repeat: false, text: None, window: Entity::PLACEHOLDER });
+            app.update();
+            seen.push((cc_pair(&app), app.world().resource::<HouseLabel>().settings_open));
+        }
+        let shut = (Some(CareCycleChoice::Dismiss), false);
+        assert_eq!(seen, [(shut, false), (shut, true), (shut, false)], "Esc 1 closes the strip only; Esc 2 opens pause; with the plate open, Esc still closes it");
     }
 }
