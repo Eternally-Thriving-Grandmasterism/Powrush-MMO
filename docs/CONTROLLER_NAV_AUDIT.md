@@ -31,7 +31,7 @@ NameHouse and HouseDress share the pad gates: `yard_pause_step` returns `None` o
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Satchel | I toggles / none | — / — | — / — | I / none | NO PAD ROUTE | `client/src/human_inventory.rs:235-243`; `client/src/soft_play_bindings.rs:28`; `client/src/first_session_guidance.rs:686`, `:1277-1278` | SOURCE-ONLY | B6, C5 |
 | Allocate R/1/2 | R when eligible, or the auto offer / none | — / — | Digit1 flow, Digit2 reserve, pointer buttons / none | R or Esc / none | NO PAD ROUTE | `client/src/rbe_allocate_choice.rs:376-397`, `:487-507`; `client/src/soft_play_bindings.rs:30` | SOURCE-ONLY | B7, C6, C9 |
-| Care-cycle offer | raised after idle-after-tend / same | — / — | Digit1, Digit2 / none | Esc or Digit3 / none | NO PAD ROUTE | `client/src/mercy_harvest_nodes.rs:507-517`, `:551-621` | SOURCE-ONLY | — |
+| Care-cycle offer | raised after idle-after-tend / same | — / — | Digit1, Digit2 / none at the stamp; DPadLeft, DPadRight at `387e035f` | Esc or Digit3 / none at the stamp; East at `387e035f` | NO PAD ROUTE at the stamp | at `387e035f`: `client/src/mercy_harvest_nodes.rs:508-518`, `:552-627` (pad `:565`, `:577`, `:592`); Esc guard `:636-646` | SOURCE-ONLY | — |
 | G | KeyG when charter skin is live; Peace keeps the sash closed / none | — / — | E or Digit1 aye, Digit2 nay / none | KeyG / none | NO PAD ROUTE | `client/src/coop_voice.rs:83-112`; `client/src/soft_play_bindings.rs:34` | SOURCE-ONLY | — |
 | M/Z | M or F2, and Z or F3 / none | Digit1–5 while the realm panel is open / none | those digits / none | the same keys / none | NO PAD ROUTE | `client/src/human_soft_panels.rs:156-186`; `client/src/soft_play_bindings.rs:26-27`, `:45-46` | SOURCE-ONLY | — |
 | H | — / — | — / — | KeyH dismisses / none | — / — | NO PAD ROUTE | `client/src/first_session_guidance.rs:1191-1201` | SOURCE-ONLY | B8, C7 |
@@ -56,7 +56,7 @@ Record only. `shared/local_settings.rs:537-539` returns `"key"` as the sprint-mo
 
 Ledger inner keys, once the sash is open and charter skin is live, are Digit3, E, and Digit1 (`client/src/ledger_bind.rs:169-216`). The L / North branch returns before those keys (`:165-167`). Fabricator and factory Q / West are the step itself (`client/src/fabricator.rs:226-241`; `client/src/vertical_factory.rs:107-136`). Those handlers have no focus walk.
 
-The care-cycle offer stays up until `dismiss` (Esc or Digit3) or `choose` (Digit1 or Digit2) (`client/src/mercy_harvest_nodes.rs:158-166`, `:551-621`). Production code has no elapsed-time clear.
+The care-cycle offer stays up until `dismiss` (Esc or Digit3; pad East at `387e035f`) or `choose` (Digit1 or Digit2; pad DPadLeft or DPadRight at `387e035f`) (`client/src/mercy_harvest_nodes.rs:158-166`, `:552-627` at `387e035f`). Production code has no elapsed-time clear.
 
 ## Follow-up groups
 
