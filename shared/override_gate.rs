@@ -472,7 +472,7 @@ mod tests {
         let mut trusted = g.clone();
         trusted.memo.gate.kill = Some(0);
         assert_eq!((trusted.gate().kill, { let mut off = trusted.clone(); off.memo.len += 1; (off.memo.head == off.head(), off.gate().kill) }), (Some(0), (true, Some(2))), "a memo stamped for this journal is read, not refolded; one whose length is off is refolded even at the same head (S3)");
-        assert_eq!((trusted.append(H, Action::VerifyReplay, 4, 9, 10, 11), trusted.gate().kill), (Ok(2), Some(0)), "a write folds in the one new entry");
+        assert_eq!((trusted.append(H, Action::VerifyReplay, 4, 9, 10, 11), trusted.gate().kill, { let mut off = g.clone(); off.memo.gate.kill = Some(0); off.memo.len += 1; (off.append(H, Action::VerifyReplay, 4, 9, 10, 11), off.gate().kill) }), (Ok(2), Some(0), (Ok(2), Some(2))), "a write folds in the one new entry; one stamped at the right head but the wrong length is refolded, not stepped (K5)");
     }
 
     #[test]

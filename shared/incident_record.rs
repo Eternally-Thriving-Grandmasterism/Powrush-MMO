@@ -97,8 +97,14 @@ impl Book {
 
     /// Folds what the watchdog sees in `window` and `ledger` into a copy. Outside the crate this is the only way a
     /// finding reaches a book, so a caller can't hand in a ledger imbalance it built by hand. `Err(id)`, with this
-    /// book unchanged, when an incident the look would open has an id already used (see `admit`).
-    pub fn look(&self, g: &Gated, shard: u64, window: &[Obs], ledger: &Ledger) -> Result<Book, u64> { self.admit(g, self.fold(&observe(shard, window, ledger))) }
+    /// book unchanged, when an incident the look would open has an id already used (see `admit`). First, `Err(0)` (an
+    /// id is never 0) when `ledger` is halted, the ledger's own rule for refusing a write: a ledger read back from a
+    /// snapshot starts halted and stays halted until its own `check` passes, so a hand-edited, unbalanced snapshot
+    /// opens nothing (SH-7). Which ledger is the shard's is still the caller's word until a server owns one.
+    pub fn look(&self, g: &Gated, shard: u64, window: &[Obs], ledger: &Ledger) -> Result<Book, u64> {
+        if ledger.is_halted() { return Err(0); }
+        self.admit(g, self.fold(&observe(shard, window, ledger)))
+    }
 
     /// `b`, this book with one look folded in, unless an incident `b` opened has an id already in this book, earlier
     /// in that look, or a `why` in `g`'s journal, flag ignored; then `Err` with the first such id. A new book beside
@@ -284,13 +290,32 @@ mod tests {
         v["balances"]["7"] = serde_json::json!(401);
         let forged: Ledger = serde_json::from_value(v).unwrap();
         let g = Gated::default();
-        for l in [&fine, &forged] { assert_eq!(Book::default().look(&g, 4, &w, l), Ok(Book::default().fold(&observe(4, &w, l)))); }
-        let (a, b) = (Book::default().look(&g, 4, &w, &fine).unwrap(), Book::default().look(&g, 4, &w, &forged).unwrap());
+        assert_eq!((Book::default().look(&g, 4, &w, &fine), Book::default().look(&g, 4, &w, &forged)), (Ok(Book::default().fold(&observe(4, &w, &fine))), Err(0)), "a halted ledger is refused (SH-7)");
+        let (a, b) = (Book::default().look(&g, 4, &w, &fine).unwrap(), Book::default().fold(&observe(4, &w, &forged)));
         let flagged = |b: &Book| b.open().iter().filter(|i| i.why() & HUMAN_ONLY != 0).copied().collect::<Vec<_>>();
         let bad = flagged(&b);
         assert_eq!((flagged(&a).len(), bad.len(), bad[0].first().kind, b.open().len()), (0, 1, Kind::LedgerImbalance, a.open().len() + 2), "only a ledger the watchdog finds unbalanced flags (it reads halted too)");
-        let twice = b.look(&g, 4, &w, &forged).unwrap();
+        let twice = b.fold(&observe(4, &w, &forged));
         assert_eq!((twice.open().len(), twice.find(bad[0].why()).map(Incident::looks), twice.find(bad[0].id()).map(Incident::looks)), (b.open().len(), Some(2), Some(2)), "a flag never splits a key");
+    }
+
+    #[test]
+    fn incident_record_1_look_reads_only_a_ledger_that_takes_writes() {
+        let (w, g, fine) = ([Obs { tick: 3, digest: 8, replica: Some(8), ..Default::default() }], Gated::default(), emitting(1000, 400));
+        let back = |edits: &[(&str, &str, u64)]| { let mut v = serde_json::to_value(&fine).unwrap(); for &(a, b, n) in edits { if b.is_empty() { v[a] = serde_json::json!(n) } else { v[a][b] = serde_json::json!(n) } } serde_json::from_value::<Ledger>(v).unwrap() };
+        let (honest, forged, minted) = (back(&[]), back(&[("balances", "7", 401)]), back(&[("balances", "7", 401), ("minted", "", 401)]));
+        let (mut checked, mut tried, mut consistent) = (honest.clone(), forged.clone(), minted.clone());
+        assert_eq!((checked.check(), tried.check(), consistent.check(), tried.is_halted()), (true, false, true, true), "a failed check leaves it halted");
+        for l in [&honest, &forged, &minted, &tried] { assert_eq!(Book::default().look(&g, 4, &w, l), Err(0), "halted: read back and not yet checked, or checked and unbalanced"); }
+        let want = Book::default().look(&g, 4, &w, &fine);
+        assert_eq!((Book::default().look(&g, 4, &w, &checked), Book::default().look(&g, 4, &w, &consistent)), (want.clone(), want.clone()), "a snapshot that passed its own check reads as a balanced ledger does, edited or not (the caller's word, SH-7)");
+        assert!(want.is_ok_and(|b| b.open().iter().all(|i| !matches!(i.first().kind, Kind::LedgerImbalance | Kind::LedgerHalted))), "no ledger finding from a ledger look reads");
+        let lt = include_str!("ledger_tx.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(lt.contains("#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct Ledger {\n    balances: BTreeMap<AccountId, u64>,\n    applied: BTreeMap<u64, Tx>,\n    volume: BTreeMap<TxKind, u128>,\n    minted: u128,\n    burned: u128,\n    pool: AccountId,\n    emission_cap: u64,\n    cycle_emitted: u64,\n    /// Not saved: a ledger read back with serde starts halted.\n    #[serde(skip)]\n    writable: bool,\n}\n"), "every field private, no Default, and a read-back ledger starts halted");
+        assert_eq!((lt.matches("writable").count(), lt.matches("writable: true").count(), lt.matches("self.writable = ").count(), lt.matches("&mut self").count(), lt.matches("pub fn").count(), lt.matches("impl ").count(), lt.matches("Self {").count(), lt.matches("serde(").count(), lt.matches("Default").count()), (6, 1, 1, 3, 12, 2, 2, 1, 0), "only `new` opens a ledger, no `Default` on any line, and only `check` reopens one; nothing outside ledger_tx builds or edits one (SH-7)");
+        let code = include_str!("incident_record.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(code.contains("-> Result<Book, u64> {\n        if ledger.is_halted() { return Err(0); }\n        self.admit(g, self.fold(&observe(shard, window, ledger)))\n    }\n"), "the seal comes first, in `look`");
+        assert_eq!((code.matches("is_halted()").count(), code.matches("Err(0)").count(), code.matches("&Ledger").count(), code.matches("Ledger::").count()), (1, 2, 3, 0), "one seal, and the record builds no ledger");
     }
 
     #[test]
@@ -321,12 +346,13 @@ mod tests {
         let mut v = serde_json::to_value(emitting(1000, 400)).unwrap();
         v["balances"]["7"] = serde_json::json!(401);
         let forged: Ledger = serde_json::from_value(v).unwrap();
-        let b = Book::default().look(&g, 4, &w, &forged).unwrap();
+        let seen = |from: &Book, g: &Gated| from.admit(g, from.fold(&observe(4, &w, &forged)));
+        let b = seen(&Book::default(), &g).unwrap();
         let bad = b.open()[0];
         assert_eq!((bad.first().kind, g.append(H, Action::Kill, 0, 0, 0, 0), g.append(H, Action::Revive, 0, 0, 0, 0)), (Kind::LedgerImbalance, Ok(0), Ok(1)));
-        assert_eq!(Book::default().look(&g, 4, &w, &forged), Ok(b.clone()), "a why of 0 names no incident");
+        assert_eq!(seen(&Book::default(), &g), Ok(b.clone()), "a why of 0 names no incident");
         assert_eq!(hold(&mut g, S, Action::PauseWrites, &bad, &live), Ok(2));
-        assert_eq!((g.entries()[2].why, Book::default().look(&g, 4, &w, &forged), b.look(&g, 4, &w, &forged).map(|c| c.open().len())), (bad.why(), Err(bad.id()), Ok(b.open().len())), "a flagged journal line still names its id; the book that holds it looks on");
+        assert_eq!((g.entries()[2].why, seen(&Book::default(), &g), seen(&b, &g).map(|c| c.open().len()), Book::default().look(&g, 4, &w, &forged)), (bad.why(), Err(bad.id()), Ok(b.open().len()), Err(0)), "a flagged journal line still names its id; the book that holds it looks on; `look` refuses the halted ledger first");
         let (mut twice, mut dup, mut reused, none) = (b.clone(), Book::default(), Book { open: Vec::new(), closed: vec![bad] }, Gated::default());
         twice.open.push(bad);
         dup.open.extend([bad, bad, b.open()[1], b.open()[1]]);
