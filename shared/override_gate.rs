@@ -8,6 +8,7 @@
 
 pub use crate::provenance_journal::{Action, Actor, Entry, Refused};
 use crate::provenance_journal::Journal;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What automation may write: a pause, a quarantine and a replay check (DESIGN §3). Anything else, a new action
 /// included, is refused to it: no kill, freeze, unfreeze, revive, resume, unquarantine, rollback or restore.
@@ -38,10 +39,24 @@ pub struct Gate {
 pub enum Denied { Flagged, Killed, Frozen, AutomationMayNot, Outranked, Retry, Broken(u64), Journal(Refused) }
 
 /// A journal that only the gate writes. Read it with `entries()` and `head()`, which hand out no `Journal`, so
-/// nothing can clone one and write it ungated (Core, #1287). Build one with `default` or `adopt`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// nothing can clone one and write it ungated (Core, #1287). Build one with `default` or `adopt`. `memo` is the gate,
+/// holder and retry folds of the entries (SH-6b); equality and `Debug` leave it out.
+#[derive(Clone, Default)]
 pub struct Gated {
     journal: Journal,
+    memo: Memo,
+}
+
+/// Equal entries make equal gates, whatever either memo holds.
+impl PartialEq for Gated {
+    fn eq(&self, other: &Gated) -> bool { self.journal == other.journal }
+}
+
+impl Eq for Gated {}
+
+/// The output the derive gave before the memo, byte for byte, so the memo never shows.
+impl std::fmt::Debug for Gated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("Gated").field("journal", &self.journal).finish() }
 }
 
 impl Gated {
@@ -51,22 +66,12 @@ impl Gated {
 
     /// Folds the journal: a kill or freeze takes the rank that set it, a revive or unfreeze clears it, nothing else
     /// moves it. Only a seat at or above a standing kill or freeze may set another, so the last rank is the highest.
-    pub fn gate(&self) -> Gate {
-        self.journal.entries().iter().fold(Gate::default(), |g, e| {
-            let r = Some(rank(e.actor));
-            match e.action {
-                Action::Kill => Gate { kill: r, ..g },
-                Action::Revive => Gate { kill: None, ..g },
-                Action::Freeze => Gate { freeze: r, ..g },
-                Action::Unfreeze => Gate { freeze: None, ..g },
-                _ => g,
-            }
-        })
-    }
+    pub fn gate(&self) -> Gate { self.read(|m| m.gate) }
 
     /// The highest seat behind a standing `set` on `shard` since its last `clear` there, or `None`; a `set`
     /// whose `why` carries `HUMAN_ONLY` counts as Sherif's.
     pub fn holder(&self, set: Action, clear: Action, shard: u64) -> Option<u8> {
+        if PAIRS.contains(&(set, clear)) { return self.read(|m| m.held.get(&(shard, set)).copied().flatten()); }
         self.journal.entries().iter().filter(|e| e.shard == shard).fold(None, |h, e| {
             let r = if e.why & HUMAN_ONLY == 0 { rank(e.actor) } else { 2 };
             if e.action == set { h.max(Some(r)) } else if e.action == clear { None } else { h }
@@ -84,9 +89,8 @@ impl Gated {
             _ => None,
         };
         if held.is_some_and(|h| r < h) { return Err(Denied::Outranked); }
-        let es = self.journal.entries();
         // An undo writes the inverse with the same `why`, so this also covers every undo (CUT 7301597738 N1).
-        if r == 0 && es.iter().any(|u| (action.inverse() == Some(u.action) || u.action == Action::CloseIncident) && (u.why | HUMAN_ONLY) == (why | HUMAN_ONLY)) { return Err(Denied::Retry); }
+        if r == 0 && self.read(|m| action.inverse().is_some_and(|u| m.seen.contains(&(u, why | HUMAN_ONLY))) || m.seen.contains(&(Action::CloseIncident, why | HUMAN_ONLY))) { return Err(Denied::Retry); }
         Ok(())
     }
 
@@ -103,7 +107,9 @@ impl Gated {
     /// `append` without the `Flagged` check, for the crate's own hold, which derives the bit from an incident.
     pub(crate) fn append_derived(&mut self, actor: Actor, action: Action, shard: u64, why: u64, before: u64, after: u64) -> Result<u64, Denied> {
         self.check(actor, action, shard, why)?;
-        self.journal.append(actor, action, shard, why, before, after).map_err(Denied::Journal)
+        let at = self.journal.append(actor, action, shard, why, before, after).map_err(Denied::Journal)?;
+        self.advance();
+        Ok(at)
     }
 
     /// Undoes entry `seq` if the gate allows its inverse for `actor`, and no higher seat wrote the entry: automation
@@ -116,7 +122,7 @@ impl Gated {
         self.check(actor, t.action.inverse().ok_or(Denied::Journal(Refused::NoInverse))?, t.shard, t.why)?;
         if rank(t.actor) > rank(actor) { return Err(Denied::Outranked); }
         self.journal.verify().map_err(Denied::Broken)?;
-        self.journal.undo(seq, actor, now).map_err(Denied::Journal)
+        self.journal.undo(seq, actor, now).map_err(Denied::Journal).inspect(|_| self.advance())
     }
 
     /// Replays `j` through the gate from empty, and refuses at the first entry the gate would not have written. A
@@ -129,6 +135,67 @@ impl Gated {
             if r != Ok(at) { return Err(at); }
         }
         Ok(g)
+    }
+
+    /// `f` on the memo when its stamp is the current length and head, else on a fresh fold of the entries: a memo
+    /// stamped for another length or head is never read, so falling behind costs a re-read, not a wrong answer.
+    fn read<T>(&self, f: impl FnOnce(&Memo) -> T) -> T {
+        if self.memo.len == self.journal.entries().len() && self.memo.head == self.journal.head() { f(&self.memo) } else { f(&Memo::of(self.journal.entries())) }
+    }
+
+    /// After a write: folds the newest entry into the memo if it was stamped for the entries just before it, else
+    /// folds them all again; then stamps it.
+    fn advance(&mut self) {
+        let es = self.journal.entries();
+        let memo = std::mem::take(&mut self.memo);
+        self.memo = match es.split_last() {
+            Some((e, rest)) if memo.len == rest.len() && memo.head == rest.last().map_or(0, |x| x.hash) => memo.step(e),
+            _ => Memo::of(es),
+        };
+        (self.memo.len, self.memo.head) = (es.len(), self.journal.head());
+    }
+}
+
+/// The two set and clear pairs the memo folds for `holder`; any other pair is folded from the entries on each call.
+const PAIRS: [(Action, Action); 2] = [(Action::PauseWrites, Action::ResumeWrites), (Action::Quarantine, Action::Unquarantine)];
+
+/// The gate, holder and retry folds of one entry list, stamped with its length and head (SH-6b). Built only from
+/// entries, by `of` or one `step` per write.
+#[derive(Clone, Default, PartialEq)]
+struct Memo {
+    len: usize,
+    head: u64,
+    gate: Gate,
+    /// Per shard and set action in `PAIRS`, what `holder` folds for that pair.
+    held: BTreeMap<(u64, Action), Option<u8>>,
+    /// Every `(action, why | HUMAN_ONLY)` written, for the retry rule; the bit is always set, so it never splits a key.
+    seen: BTreeSet<(Action, u64)>,
+}
+
+impl Memo {
+    fn of(es: &[Entry]) -> Memo {
+        let mut m = es.iter().fold(Memo::default(), Memo::step);
+        (m.len, m.head) = (es.len(), es.last().map_or(0, |e| e.hash));
+        m
+    }
+
+    /// One entry, exactly as `gate`, `holder` and the retry rule fold it.
+    fn step(mut self, e: &Entry) -> Memo {
+        let r = rank(e.actor);
+        match e.action {
+            Action::Kill => self.gate.kill = Some(r),
+            Action::Revive => self.gate.kill = None,
+            Action::Freeze => self.gate.freeze = Some(r),
+            Action::Unfreeze => self.gate.freeze = None,
+            _ => {}
+        }
+        let h = if e.why & HUMAN_ONLY == 0 { r } else { 2 };
+        for (set, clear) in PAIRS {
+            if e.action == set { let s = self.held.entry((e.shard, set)).or_insert(None); *s = (*s).max(Some(h)); }
+            if e.action == clear { self.held.insert((e.shard, set), None); }
+        }
+        self.seen.insert((e.action, e.why | HUMAN_ONLY));
+        self
     }
 }
 
@@ -287,10 +354,11 @@ mod tests {
     #[test]
     fn override_1_gates_and_wires_nothing() {
         let code = include_str!("override_gate.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
-        for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "Ledger", "ledger_", "incident_watch", "static mut", "-> &Journal", "-> Journal", ".pop(", ".remove(", ".truncate(", ".clear(", "retain", "swap", "drain", "entries_mut", "as u8"] {
+        for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "Ledger", "ledger_", "incident_watch", "static mut", "-> &Journal", "-> Journal", ".pop(", ".remove(", ".truncate(", ".clear(", "retain", "swap", "drain", "entries_mut", "as u8", "HashMap", "HashSet", "RandomState", "static", "thread_local", "OnceCell", "OnceLock", "RefCell"] {
             assert!(!code.contains(wire), "{wire}");
         }
-        assert_eq!((code.matches("mut").count(), code.matches("&mut self,").count(), code.matches("self.journal.append(").count(), code.matches("self.journal.undo(").count(), code.matches(".journal").count(), code.matches("journal").count(), code.matches("Gated {").count(), code.matches("Journal").count(), code.matches("pub fn").count(), code.matches("verify().map_err(Denied::Broken)?;\n        self.journal.undo(").count(), code.matches("pub(crate) fn").count()), (4, 3, 1, 1, 9, 18, 2, 9, 7, 1, 2), "write-count fingerprint; no other way in, and no Journal out");
+        assert_eq!((code.matches("mut").count(), code.matches("&mut self,").count(), code.matches("self.journal.append(").count(), code.matches("self.journal.undo(").count(), code.matches(".journal").count(), code.matches("journal").count(), code.matches("Gated {").count(), code.matches("Journal").count(), code.matches("pub fn").count(), code.matches("verify().map_err(Denied::Broken)?;\n        self.journal.undo(").count(), code.matches("pub(crate) fn").count()), (9, 3, 1, 1, 15, 25, 5, 9, 7, 1, 2), "write-count fingerprint; no other way in, and no Journal out");
+        assert_eq!((code.matches("self.memo").count(), code.matches("self.memo = ").count(), code.matches("self.advance()").count(), code.matches("Memo::of(").count(), code.matches(".step(").count(), code.matches("Memo::step").count(), code.matches(".insert(").count(), code.matches("BTree").count()), (7, 1, 2, 2, 1, 1, 2, 4), "the memo is written in `advance` alone, once per journal write (SH-6b)");
     }
 
     #[test]
@@ -352,5 +420,66 @@ mod tests {
         hits.sort();
         let ends: Vec<bool> = hits.iter().map(|h| h.ends_with("shared/lib.rs") || h.ends_with("shared/provenance_journal.rs") || h.ends_with("shared/override_gate.rs")).collect();
         assert!(hits.len() == 3 && ends.iter().all(|&b| b), "only the gate may name the journal: {hits:?}");
+    }
+
+    /// The pre-memo `gate`, `holder` and `check` folds, verbatim over `es`, for `actor` (SH-6b's yardstick).
+    fn folds(es: &[Entry], actor: Actor, shard: u64, why: u64, action: Action) -> (Gate, [Option<u8>; 3], Result<(), Denied>) {
+        let gate = es.iter().fold(Gate::default(), |g, e| {
+            let r = Some(rank(e.actor));
+            match e.action { Action::Kill => Gate { kill: r, ..g }, Action::Revive => Gate { kill: None, ..g }, Action::Freeze => Gate { freeze: r, ..g }, Action::Unfreeze => Gate { freeze: None, ..g }, _ => g }
+        });
+        let holder = |set: Action, clear: Action| es.iter().filter(|e| e.shard == shard).fold(None, |h, e| { let r = if e.why & HUMAN_ONLY == 0 { rank(e.actor) } else { 2 }; if e.action == set { h.max(Some(r)) } else if e.action == clear { None } else { h } });
+        let r = rank(actor);
+        let check = if gate.kill.is_some_and(|k| r < k) { Err(Denied::Killed) } else if action != Action::VerifyReplay && gate.freeze.is_some_and(|f| r < f) { Err(Denied::Frozen) } else if r == 0 && !AUTOMATION_MAY.contains(&action) { Err(Denied::AutomationMayNot) } else if match action { Action::ResumeWrites => holder(Action::PauseWrites, Action::ResumeWrites), Action::Unquarantine => holder(Action::Quarantine, Action::Unquarantine), _ => None }.is_some_and(|h| r < h) { Err(Denied::Outranked) } else if r == 0 && es.iter().any(|u| (action.inverse() == Some(u.action) || u.action == Action::CloseIncident) && (u.why | HUMAN_ONLY) == (why | HUMAN_ONLY)) { Err(Denied::Retry) } else { Ok(()) };
+        (gate, [holder(Action::PauseWrites, Action::ResumeWrites), holder(Action::Quarantine, Action::Unquarantine), holder(Action::Freeze, Action::ResumeWrites)], check)
+    }
+
+    /// What `g` answers for the same reads, through the memo; the third pair isn't one the memo folds.
+    fn read(g: &Gated, actor: Actor, shard: u64, why: u64, action: Action) -> (Gate, [Option<u8>; 3], Result<(), Denied>) {
+        (g.gate(), [g.holder(Action::PauseWrites, Action::ResumeWrites, shard), g.holder(Action::Quarantine, Action::Unquarantine, shard), g.holder(Action::Freeze, Action::ResumeWrites, shard)], g.check(actor, action, shard, why))
+    }
+
+    #[test]
+    fn override_1_the_memo_is_the_journal_folded_after_every_call() {
+        let (mut g, mut x) = (Gated::default(), 40u64);
+        for _ in 0..600 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let (n, actor) = (x >> 11, [H, S, A][usize::try_from((x >> 20) % 3).unwrap_or(0)]);
+            let (a, shard, why) = (ALL[usize::try_from(n % 12).unwrap_or(0)], (n >> 4) % 3, 7 + (n >> 6) % 3);
+            let _ = match (n >> 8) % 4 { 0 => g.undo((n >> 10) % 40, actor, 11), 1 => g.append_derived(actor, a, shard, why | HUMAN_ONLY, 10, 11), _ => g.append(actor, a, shard, why, 10, 11) };
+            assert!(g.memo == Memo::of(g.entries()) && (g.memo.len, g.memo.head) == (g.entries().len(), g.head()), "in step after every write or refusal");
+            for (s, w, b) in [(shard, why, a), (0, 9, Action::PauseWrites), (2, 8, Action::Quarantine), (1, 7, Action::VerifyReplay)] {
+                for who in [H, S, A] { assert_eq!(read(&g, who, s, w, b), folds(g.entries(), who, s, w, b)); }
+            }
+        }
+        assert!(g.entries().len() > 100 && g.entries().iter().any(|e| e.undoes.is_some()) && g.entries().iter().any(|e| e.why & HUMAN_ONLY != 0));
+    }
+
+    #[test]
+    fn override_1_a_memo_that_fell_behind_is_refolded_and_never_compared() {
+        let mut g = Gated::default();
+        assert_eq!((put(&mut g, S, Action::PauseWrites), put(&mut g, H, Action::Kill)), (Ok(0), Ok(1)));
+        let mut j = Journal::default();
+        assert!(j.append(S, Action::Freeze, 0, 0, 10, 11).is_ok() && j.append(A, Action::Quarantine, 4, 9 | HUMAN_ONLY, 10, 11).is_ok());
+        let (mut behind, mut fresh) = (g.clone(), Gated { journal: j.clone(), memo: Memo::of(j.entries()) });
+        behind.journal = j.clone();
+        assert!(behind.memo != fresh.memo && behind == fresh && behind != g, "equality is the journal's alone");
+        assert_eq!((format!("{behind:?}"), format!("{g:?}")), (format!("Gated {{ journal: {j:?} }}"), format!("Gated {{ journal: {:?} }}", g.journal)), "Debug shows no memo");
+        for (a, who) in ALL.into_iter().flat_map(|a| [H, S, A].map(|w| (a, w))) { assert_eq!(read(&behind, who, 4, 9, a), folds(j.entries(), who, 4, 9, a), "{a:?} {who:?}"); }
+        assert_eq!((behind.gate(), behind.holder(Action::PauseWrites, Action::ResumeWrites, 4), behind.holder(Action::Quarantine, Action::Unquarantine, 4)), (Gate { kill: None, freeze: Some(1) }, None, Some(2)), "the journal's answer, not the memo's");
+        assert_eq!((behind.append(H, Action::VerifyReplay, 4, 9, 10, 11), fresh.append(H, Action::VerifyReplay, 4, 9, 10, 11)), (Ok(2), Ok(2)));
+        assert!(behind.memo == fresh.memo && behind.memo == Memo::of(behind.entries()), "a write refolds a memo that fell behind");
+        let mut trusted = g.clone();
+        trusted.memo.gate.kill = Some(0);
+        assert_eq!((trusted.gate().kill, { let mut off = trusted.clone(); off.memo.len += 1; (off.memo.head == off.head(), off.gate().kill) }), (Some(0), (true, Some(2))), "a memo stamped for this journal is read, not refolded; one whose length is off is refolded even at the same head (S3)");
+        assert_eq!((trusted.append(H, Action::VerifyReplay, 4, 9, 10, 11), trusted.gate().kill), (Ok(2), Some(0)), "a write folds in the one new entry");
+    }
+
+    #[test]
+    fn override_1_no_self_heal_file_hashes_with_a_seed() {
+        for (name, src) in [("incident_watch", include_str!("incident_watch.rs")), (concat!("provenance", "_journal"), include_str!("provenance_journal.rs")), ("override_gate", include_str!("override_gate.rs")), ("self_heal", include_str!("self_heal.rs")), ("incident_record", include_str!("incident_record.rs"))] {
+            let code = src.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(src);
+            for seeded in [concat!("Hash", "Map"), concat!("Hash", "Set"), concat!("Random", "State")] { assert!(!code.contains(seeded), "{name} {seeded}"); }
+        }
     }
 }
