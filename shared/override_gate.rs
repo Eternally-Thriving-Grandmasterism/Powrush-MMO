@@ -26,18 +26,23 @@ pub struct Gate {
     pub freeze: Option<u8>,
 }
 
-/// Why the gate wrote nothing, in the order it is checked.
+/// Why the gate wrote nothing, in the order it is checked. `Outranked`: a higher seat wrote the step to undo, or
+/// set the pause or quarantine to clear. `Retry`: a seat undid this action for this incident. `Broken(at)`: the
+/// chain fails `verify` at `at`, so nothing is undone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Denied { Killed, Frozen, AutomationMayNot, Outranked, Journal(Refused) }
+pub enum Denied { Killed, Frozen, AutomationMayNot, Outranked, Retry, Broken(u64), Journal(Refused) }
 
-/// A journal that only the gate writes. Read it with `journal()`; build one with `default` or `adopt`.
+/// A journal that only the gate writes. Read it with `entries()` and `head()`, which hand out no `Journal`, so
+/// nothing can clone one and write it ungated (Core, #1287). Build one with `default` or `adopt`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Gated {
     journal: Journal,
 }
 
 impl Gated {
-    pub fn journal(&self) -> &Journal { &self.journal }
+    pub fn entries(&self) -> &[Entry] { self.journal.entries() }
+
+    pub fn head(&self) -> u64 { self.journal.head() }
 
     /// Folds the journal: a kill or freeze takes the rank that set it, a revive or unfreeze clears it, nothing else
     /// moves it. Only a seat at or above a standing kill or freeze may set another, so the last rank is the highest.
@@ -54,28 +59,47 @@ impl Gated {
         })
     }
 
-    fn check(&self, actor: Actor, action: Action) -> Result<(), Denied> {
+    /// The highest seat behind a standing `set` on `shard` since its last `clear` there, or `None`.
+    fn holder(&self, set: Action, clear: Action, shard: u64) -> Option<u8> {
+        self.journal.entries().iter().filter(|e| e.shard == shard).fold(None, |h, e| {
+            if e.action == set { h.max(Some(rank(e.actor))) } else if e.action == clear { None } else { h }
+        })
+    }
+
+    fn check(&self, actor: Actor, action: Action, shard: u64, why: u64) -> Result<(), Denied> {
         let (g, r) = (self.gate(), rank(actor));
         if g.kill.is_some_and(|k| r < k) { return Err(Denied::Killed); }
         if action != Action::VerifyReplay && g.freeze.is_some_and(|f| r < f) { return Err(Denied::Frozen); }
         if r == 0 && !AUTOMATION_MAY.contains(&action) { return Err(Denied::AutomationMayNot); }
+        let held = match action {
+            Action::ResumeWrites => self.holder(Action::PauseWrites, Action::ResumeWrites, shard),
+            Action::Unquarantine => self.holder(Action::Quarantine, Action::Unquarantine, shard),
+            _ => None,
+        };
+        if held.is_some_and(|h| r < h) { return Err(Denied::Outranked); }
+        let es = self.journal.entries();
+        let undone = |u: &Entry| u.undoes.and_then(|k| es.get(usize::try_from(k).ok()?)).is_some_and(|t| (t.action, t.why) == (action, why));
+        if r == 0 && es.iter().any(undone) { return Err(Denied::Retry); }
         Ok(())
     }
 
-    /// Writes one step if the gate allows it. Returns its seq.
+    /// Writes one step if the gate allows it. Returns its seq. A resume or unquarantine is checked against the
+    /// highest seat whose pause or quarantine stands on that shard; a revive or unfreeze, by the kill and freeze
+    /// checks. Automation never writes an action a seat undid for the same incident (`why`), on any shard.
     pub fn append(&mut self, actor: Actor, action: Action, shard: u64, why: u64, before: u64, after: u64) -> Result<u64, Denied> {
-        self.check(actor, action)?;
+        self.check(actor, action, shard, why)?;
         self.journal.append(actor, action, shard, why, before, after).map_err(Denied::Journal)
     }
 
     /// Undoes entry `seq` if the gate allows its inverse for `actor`, and no higher seat wrote the entry: automation
-    /// never undoes a steward's or Sherif's step, and a steward never undoes Sherif's (a fresh append isn't rank-checked). Then the journal's own rules.
+    /// never undoes a steward's or Sherif's step, and a steward never undoes Sherif's. Then `verify`, then the journal's own rules.
     pub fn undo(&mut self, seq: u64, actor: Actor, now: u64) -> Result<u64, Denied> {
         if self.gate().kill.is_some_and(|k| rank(actor) < k) { return Err(Denied::Killed); }
         let target = usize::try_from(seq).ok().and_then(|i| self.journal.entries().get(i)).copied();
         let t = target.ok_or(Denied::Journal(Refused::NoEntry))?;
-        self.check(actor, t.action.inverse().ok_or(Denied::Journal(Refused::NoInverse))?)?;
+        self.check(actor, t.action.inverse().ok_or(Denied::Journal(Refused::NoInverse))?, t.shard, t.why)?;
         if rank(t.actor) > rank(actor) { return Err(Denied::Outranked); }
+        self.journal.verify().map_err(Denied::Broken)?;
         self.journal.undo(seq, actor, now).map_err(Denied::Journal)
     }
 
@@ -131,8 +155,8 @@ mod tests {
         refused(&mut g, |g| g.undo(3, A, 11), Denied::AutomationMayNot);
         refused(&mut g, |g| g.undo(4, A, 11), Denied::Journal(Refused::NoInverse));
         refused(&mut g, |g| g.undo(0, S, 11), Denied::Outranked);
-        assert_eq!((g.undo(2, H, 11), g.undo(3, S, 11)), (Ok(5), Ok(6)), "a higher or equal seat undoes");
-        assert_eq!((g.journal().entries()[6].actor, g.journal().entries()[6].action), (S, Action::ResumeWrites));
+        assert_eq!((g.undo(3, S, 11), g.undo(2, H, 11)), (Ok(5), Ok(6)), "a higher or equal seat undoes");
+        assert_eq!((g.entries()[5].actor, g.entries()[5].action), (S, Action::ResumeWrites));
         let mut k = Gated::default();
         assert_eq!(put(&mut k, H, Action::Kill), Ok(0));
         refused(&mut k, |k| k.undo(0, A, 11), Denied::Killed);
@@ -144,7 +168,7 @@ mod tests {
     fn override_1_the_kill_switch_stops_every_lower_seat_and_unpauses_nothing() {
         let mut g = Gated::default();
         assert_eq!((put(&mut g, A, Action::PauseWrites), put(&mut g, A, Action::Quarantine), put(&mut g, S, Action::Kill)), (Ok(0), Ok(1), Ok(2)));
-        assert_eq!((g.gate(), g.journal().entries().len()), (Gate { kill: Some(1), freeze: None }, 3), "one entry, and no resume or unquarantine");
+        assert_eq!((g.gate(), g.entries().len()), (Gate { kill: Some(1), freeze: None }, 3), "one entry, and no resume or unquarantine");
         for a in ALL { refused(&mut g, |g| put(g, A, a), Denied::Killed); }
         for seq in 0..4 { refused(&mut g, |g| g.undo(seq, A, 11), Denied::Killed); }
         assert_eq!((put(&mut g, S, Action::VerifyReplay), put(&mut g, H, Action::Kill)), (Ok(3), Ok(4)));
@@ -152,7 +176,7 @@ mod tests {
         for a in ALL { refused(&mut g, |g| put(g, S, a), Denied::Killed); }
         refused(&mut g, |g| g.undo(2, S, 11), Denied::Killed);
         assert_eq!((put(&mut g, H, Action::Revive), g.gate()), (Ok(5), Gate::default()));
-        assert!(g.journal().entries().iter().all(|e| !matches!(e.action, Action::ResumeWrites | Action::Unquarantine)), "nothing was unpaused");
+        assert!(g.entries().iter().all(|e| !matches!(e.action, Action::ResumeWrites | Action::Unquarantine)), "nothing was unpaused");
         assert_eq!(put(&mut g, A, Action::PauseWrites), Ok(6), "automation runs again once revived");
     }
 
@@ -181,11 +205,11 @@ mod tests {
         for steps in setups {
             let mut g = Gated::default();
             for &(actor, a) in steps { let _ = put(&mut g, actor, a); }
-            let (gate, len) = (g.gate(), g.journal().entries().len() as u64);
+            let (gate, len) = (g.gate(), g.entries().len() as u64);
             for a in ALL {
-                let before = g.journal().entries().len();
+                let before = g.entries().len();
                 let r = put(&mut g, A, a);
-                assert_eq!((g.gate(), g.journal().entries().len() - before), (gate, usize::from(r.is_ok())), "{steps:?} {a:?}");
+                assert_eq!((g.gate(), g.entries().len() - before), (gate, usize::from(r.is_ok())), "{steps:?} {a:?}");
             }
             for seq in 0..len + 2 { let _ = g.undo(seq, A, 11); assert_eq!(g.gate(), gate); }
         }
@@ -205,7 +229,7 @@ mod tests {
         assert_eq!(put(&mut g, H, Action::VerifyReplay), Ok(5));
         assert_eq!(g.undo(5, A, 11), Err(Denied::Journal(Refused::NoInverse)));
         assert_eq!((rank(H), rank(S), rank(A), rank(Actor::Automation(u64::MAX))), (2, 1, 0, 0));
-        assert!(Denied::Killed < Denied::Frozen && Denied::Frozen < Denied::AutomationMayNot && Denied::AutomationMayNot < Denied::Outranked && Denied::Outranked < Denied::Journal(Refused::Full));
+        assert!(Denied::Killed < Denied::Frozen && Denied::Frozen < Denied::AutomationMayNot && Denied::AutomationMayNot < Denied::Outranked && Denied::Outranked < Denied::Retry && Denied::Retry < Denied::Broken(u64::MAX) && Denied::Broken(u64::MAX) < Denied::Journal(Refused::Full));
     }
 
     #[test]
@@ -213,12 +237,14 @@ mod tests {
         let mut g = Gated::default();
         for (actor, a) in [(A, Action::PauseWrites), (S, Action::Freeze), (H, Action::Kill), (H, Action::Revive), (S, Action::Unfreeze)] { assert!(put(&mut g, actor, a).is_ok()); }
         assert_eq!(g.undo(0, H, 11), Ok(5));
-        assert_eq!((Gated::adopt(g.journal()), Gated::adopt(&Journal::default())), (Ok(g.clone()), Ok(Gated::default())));
         let around = |steps: &[(Actor, Action)]| {
             let mut j = Journal::default();
             for &(actor, a) in steps { assert!(j.append(actor, a, 4, 9, 10, 11).is_ok()); }
             j
         };
+        let mut same = around(&[(A, Action::PauseWrites), (S, Action::Freeze), (H, Action::Kill), (H, Action::Revive), (S, Action::Unfreeze)]);
+        assert_eq!(same.undo(0, H, 11), Ok(5));
+        assert_eq!((Gated::adopt(&same), Gated::adopt(&Journal::default())), (Ok(g.clone()), Ok(Gated::default())));
         assert_eq!(Gated::adopt(&around(&[(H, Action::Kill), (A, Action::Revive)])), Err(1), "automation reviving Sherif's kill, written around the gate");
         assert_eq!(Gated::adopt(&around(&[(A, Action::ResumeWrites)])), Err(0));
         assert_eq!(Gated::adopt(&around(&[(S, Action::Freeze), (A, Action::Quarantine)])), Err(1));
@@ -226,16 +252,55 @@ mod tests {
         assert_eq!(j.undo(0, A, 11), Ok(1));
         assert_eq!(Gated::adopt(&j), Err(1), "an automation undo of Sherif's step, written around the gate");
         let fine = around(&[(A, Action::PauseWrites), (H, Action::Rollback)]);
-        assert_eq!(Gated::adopt(&fine).map(|g| (g.journal() == &fine, g.gate())), Ok((true, Gate::default())));
+        assert_eq!(Gated::adopt(&fine).map(|g| (g.entries() == fine.entries() && g.head() == fine.head(), g.gate())), Ok((true, Gate::default())));
     }
 
     #[test]
     fn override_1_gates_and_wires_nothing() {
         let code = include_str!("override_gate.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
-        for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "Ledger", "ledger_", "incident_watch", "static mut", ".pop(", ".remove(", ".truncate(", ".clear(", "retain", "swap", "drain", "entries_mut", "as u8"] {
+        for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "Ledger", "ledger_", "incident_watch", "static mut", "-> &Journal", "-> Journal", ".pop(", ".remove(", ".truncate(", ".clear(", "retain", "swap", "drain", "entries_mut", "as u8"] {
             assert!(!code.contains(wire), "{wire}");
         }
-        assert_eq!((code.matches("mut").count(), code.matches("&mut self,").count(), code.matches("self.journal.append(").count(), code.matches("self.journal.undo(").count(), code.matches(".journal").count(), code.matches("journal").count(), code.matches("Gated {").count()), (3, 2, 1, 1, 5, 16, 2), "write-count fingerprint; no other way in");
+        assert_eq!((code.matches("mut").count(), code.matches("&mut self,").count(), code.matches("self.journal.append(").count(), code.matches("self.journal.undo(").count(), code.matches(".journal").count(), code.matches("journal").count(), code.matches("Gated {").count(), code.matches("Journal").count(), code.matches("pub fn").count(), code.matches("verify().map_err(Denied::Broken)?;\n        self.journal.undo(").count()), (3, 2, 1, 1, 9, 18, 2, 9, 7, 1), "write-count fingerprint; no other way in, and no Journal out");
+    }
+
+    #[test]
+    fn override_1_a_steward_cannot_clear_what_sherif_set() {
+        for (set, clear) in [(Action::PauseWrites, Action::ResumeWrites), (Action::Quarantine, Action::Unquarantine)] {
+            let mut g = Gated::default();
+            assert_eq!((put(&mut g, S, set), put(&mut g, S, clear), put(&mut g, S, set)), (Ok(0), Ok(1), Ok(2)), "a steward clears a steward's");
+            assert_eq!(put(&mut g, H, set), Ok(3));
+            refused(&mut g, |g| put(g, S, clear), Denied::Outranked);
+            refused(&mut g, |g| g.undo(2, S, 11), Denied::Outranked);
+            assert_eq!((g.append(S, clear, 5, 9, 10, 11), g.append(S, set, 5, 9, 10, 11)), (Ok(4), Ok(5)), "another shard is its own");
+            assert_eq!((g.holder(set, clear, 4), g.holder(set, clear, 5), g.holder(set, clear, 6)), (Some(2), Some(1), None));
+            assert_eq!((put(&mut g, H, clear), g.holder(set, clear, 4), put(&mut g, S, set), put(&mut g, S, clear)), (Ok(6), None, Ok(7), Ok(8)));
+            assert_eq!((put(&mut g, A, set), put(&mut g, S, clear)), (Ok(9), Ok(10)), "a steward clears automation's");
+            assert_eq!((put(&mut g, H, set), put(&mut g, S, set), put(&mut g, S, clear)), (Ok(11), Ok(12), Err(Denied::Outranked)), "the highest seat holds, not the last");
+            assert_eq!(put(&mut g, A, clear), Err(Denied::AutomationMayNot), "the automation list comes before the holder");
+        }
+        let mut g = Gated::default();
+        assert_eq!((put(&mut g, H, Action::Freeze), put(&mut g, S, Action::Unfreeze)), (Ok(0), Err(Denied::Frozen)));
+        assert_eq!((put(&mut g, H, Action::Unfreeze), put(&mut g, H, Action::Kill), put(&mut g, S, Action::Revive)), (Ok(1), Ok(2), Err(Denied::Killed)));
+        assert_eq!((put(&mut g, H, Action::Revive), put(&mut g, S, Action::Kill), put(&mut g, S, Action::Revive)), (Ok(3), Ok(4), Ok(5)), "a steward clears a steward's kill");
+        assert_eq!((put(&mut g, S, Action::Freeze), put(&mut g, S, Action::Unfreeze)), (Ok(6), Ok(7)));
+    }
+
+    #[test]
+    fn override_1_automation_never_retries_what_a_seat_undid() {
+        let mut g = Gated::default();
+        assert_eq!((put(&mut g, A, Action::PauseWrites), put(&mut g, A, Action::Quarantine)), (Ok(0), Ok(1)));
+        assert_eq!(g.undo(0, S, 11), Ok(2));
+        refused(&mut g, |g| put(g, A, Action::PauseWrites), Denied::Retry);
+        refused(&mut g, |g| g.append(A, Action::PauseWrites, 5, 9, 0, 1), Denied::Retry);
+        assert_eq!((g.append(A, Action::PauseWrites, 4, 8, 10, 11), put(&mut g, A, Action::VerifyReplay)), (Ok(3), Ok(4)), "another incident or action is free");
+        assert_eq!((put(&mut g, S, Action::PauseWrites), put(&mut g, H, Action::PauseWrites)), (Ok(5), Ok(6)), "a seat may still write it");
+        assert_eq!((g.undo(2, H, 10), put(&mut g, A, Action::PauseWrites)), (Ok(7), Err(Denied::Retry)), "a redo doesn't lift it");
+        assert_eq!(g.undo(1, H, 11), Ok(8));
+        assert_eq!(put(&mut g, A, Action::Quarantine), Err(Denied::Retry));
+        let mut h = Gated::default();
+        assert_eq!((put(&mut h, S, Action::PauseWrites), h.undo(0, S, 11), put(&mut h, A, Action::PauseWrites)), (Ok(0), Ok(1), Err(Denied::Retry)), "whoever wrote it");
+        assert_eq!(Gated::adopt(&{ let mut j = Journal::default(); for (a, u) in [(S, false), (S, true), (A, false)] { let _ = if u { j.undo(0, a, 11) } else { j.append(a, Action::PauseWrites, 4, 9, 10, 11) }; } j }), Err(2));
     }
 
     #[test]
