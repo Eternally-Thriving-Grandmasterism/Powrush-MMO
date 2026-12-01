@@ -7,6 +7,7 @@
 //! fold and close returns a new book. No I/O, no clock, no storage. Online grey.
 
 use crate::incident_watch::{Finding, Kind};
+use crate::incident_watch::{observe, Obs};
 use crate::ledger_tx::Ledger;
 use crate::override_gate::{Action, Actor, Gated, HUMAN_ONLY};
 use crate::self_heal::{self, Failed, Shard};
@@ -66,7 +67,7 @@ impl Book {
 
     /// Folds one look's findings into a copy. A finding whose kind, shard and indicator match an open incident
     /// updates it; any other opens one, chained to the newest closed incident with that key.
-    pub fn fold(&self, findings: &[Finding]) -> Book {
+    pub(crate) fn fold(&self, findings: &[Finding]) -> Book {
         let mut b = self.clone();
         for f in findings {
             match b.open.iter().position(|i| key(&i.first) == key(f)) {
@@ -83,6 +84,10 @@ impl Book {
         }
         b
     }
+
+    /// Folds what the watchdog sees in `window` and `ledger` into a copy. Outside the crate this is the only way a
+    /// finding reaches a book, so a caller can't hand in a ledger imbalance it built by hand.
+    pub fn look(&self, shard: u64, window: &[Obs], ledger: &Ledger) -> Book { self.fold(&observe(shard, window, ledger)) }
 
     /// A copy with the open incident `why` names moved to closed; `None` if no open incident has that id.
     pub fn close(&self, why: u64) -> Option<Book> {
@@ -231,11 +236,27 @@ mod tests {
     }
 
     #[test]
+    fn incident_record_1_outside_a_book_sees_only_what_the_watchdog_sees() {
+        let w = [Obs { tick: 3, digest: 8, replica: Some(8), ..Default::default() }];
+        let fine = emitting(1000, 400);
+        let mut v = serde_json::to_value(&fine).unwrap();
+        v["balances"]["7"] = serde_json::json!(401);
+        let forged: Ledger = serde_json::from_value(v).unwrap();
+        for l in [&fine, &forged] { assert_eq!(Book::default().look(4, &w, l), Book::default().fold(&observe(4, &w, l))); }
+        let (a, b) = (Book::default().look(4, &w, &fine), Book::default().look(4, &w, &forged));
+        let flagged = |b: &Book| b.open().iter().filter(|i| i.why() & HUMAN_ONLY != 0).copied().collect::<Vec<_>>();
+        let bad = flagged(&b);
+        assert_eq!((flagged(&a).len(), bad.len(), bad[0].first().kind, b.open().len()), (0, 1, Kind::LedgerImbalance, a.open().len() + 2), "only a ledger the watchdog finds unbalanced flags (it reads halted too)");
+        let twice = b.look(4, &w, &forged);
+        assert_eq!((twice.open().len(), twice.find(bad[0].why()).map(Incident::looks), twice.find(bad[0].id()).map(Incident::looks)), (b.open().len(), Some(2), Some(2)), "a flag never splits a key");
+    }
+
+    #[test]
     fn incident_record_1_records_and_wires_nothing() {
         let code = include_str!("incident_record.rs").split("\n#[cfg(test)]\nmod tests").next().unwrap();
         for wire in ["std::fs", "std::net", "std::time", "Instant", "client::", "serde", "tokio", "unsafe", "rand::", "std::io", "std::env", "std::process", "print", "Cell<", "sync::", "static mut", concat!("provenance", "_journal"), "Journal", "g.append(", "g.undo(", ".check(", "&mut self", "&mut Ledger", " as u", "capacity", "len() as", "counter", "seq"] {
             assert!(!code.contains(wire), "{wire}");
         }
-        assert_eq!((code.matches("mut").count(), code.matches("clone()").count(), code.matches("pub fn").count(), code.matches("self_heal::hold(").count(), code.matches("HUMAN_ONLY").count()), (4, 2, 15, 1, 6), "write-count fingerprint");
+        assert_eq!((code.matches("mut").count(), code.matches("clone()").count(), code.matches("pub fn").count(), code.matches("self_heal::hold(").count(), code.matches("HUMAN_ONLY").count(), code.matches("pub(crate) fn").count(), code.matches("observe(").count()), (4, 2, 15, 1, 6, 1, 1), "write-count fingerprint");
     }
 }
