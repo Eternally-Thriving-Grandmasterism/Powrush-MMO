@@ -31,6 +31,7 @@ pub mod lived_tick_ingest;
 pub mod powrush_gen;
 pub mod genshare;
 pub mod shard_sim;
+pub mod npc_agent; // NPC-AGENT-1 (LAYERED §10 card 4 PATHS :762; rung E data per NPC_SCHEDULE_SPEC, hour finishes with zero agents)
 pub mod net_mode;
 pub mod shard_slots;
 pub mod space_law;
