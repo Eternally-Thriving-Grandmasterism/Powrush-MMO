@@ -183,6 +183,7 @@ fn droid_tick(
     mut settings: Option<ResMut<crate::local_settings::LocalSettingsState>>,
     finds: Option<Res<crate::loot_drops::FoundFinds>>, // GEAR-STRIKE-DROID-1
     mut turn: Query<&mut Transform, With<crate::human_presence::HumanPresence>>, // STRIKE-FACE-DROID-1
+    (mut rumble, pads, mut pool): (Option<MessageWriter<bevy::input::gamepad::GamepadRumbleRequest>>, Query<Entity, With<Gamepad>>, Option<ResMut<crate::harvest_feel::SoftRbePool>>), // HIT-KICK-DROID-1
 ) {
     let place = travel.as_deref().map(|t| t.current);
     let tier = place.zip(diff.as_deref()).map_or(DifficultyTier::Sheltered, |(pl, d)| d.tier(pl));
@@ -193,6 +194,10 @@ fn droid_tick(
     let line = geared_strike_step(&mut state, &mut last, combat.strikes, (gate, reach), crate::combat_core::equipped_strike_bonus(finds.as_deref())); // GEAR-STRIKE-DROID-1
     if line.as_ref().is_some_and(|l| !l.starts_with("Missed")) {
         play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), true);
+    }
+    if state.taken > strike_b { // HIT-KICK-DROID-1: a landed strike kicks and rumbles as a predator hit does (combat_core.rs:966-969); no flash
+        if let Some(p) = pool.as_mut() { p.kick = p.kick.max(crate::combat_core::hit_kick(!droid_alive(&state))); }
+        if let Some(r) = rumble.as_mut() { crate::harvest_feel::rumble_harvest(r, pads.iter(), false); }
     }
     if let (true, Some(q)) = (line.is_some(), at.and_then(|p| face_yaw(p, DROID_HOME))) { turn.iter_mut().for_each(|mut t| t.rotation = q); } // STRIKE-FACE-DROID-1: a strike on the droid faces it (COMBAT_AND_PVP.md:435)
     let strike_miss = line.as_ref().is_some_and(|l| l.starts_with("Missed"));
@@ -883,5 +888,29 @@ mod tests {
             let pulse = app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone();
             assert_eq!((facing_ok(Some(fwd), at, DROID_HOME), floats, pulse.contains(DROID_NAME), app.world().resource::<DroidState>().taken), (false, false, false, HEALTH), "{pulse}");
         });
+    }
+    #[test]
+    fn hit_kick_droid_1_a_landed_droid_strike_kicks_and_rumbles_as_a_predator_hit_does() {
+        use crate::{combat_core::{HIT_KICK, KILL_KICK}, harvest_feel::SoftRbePool};
+        use bevy::input::gamepad::GamepadRumbleRequest;
+        let hit: &[u128] = &[90]; // rumble_harvest(_, _, false), the predator hit's own (combat_core.rs:969, harvest_feel.rs:129)
+        for (tag, taken, back, kick0, want) in [("hkd1", 0, 2.0, 0.0, (HIT_KICK, hit)), ("hkd2", HEALTH - HIT, 2.0, 0.0, (KILL_KICK, hit)), ("hkd3", 0, 2.0 * DROID_REACH, 0.0, (0.0, &[][..])), ("hkd4", 0, 2.0, KILL_KICK, (KILL_KICK, hit))] {
+            yard(tag, crate::hud_presets::HudPresetId::Classic, DifficultyTier::Sheltered, |app| {
+                app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().dismiss();
+                app.init_resource::<SkillXp>(); // combat_fire reads it, as the combat_core yard has
+                app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(DROID_HOME[0], 0.9, DROID_HOME[1] - back);
+                app.insert_resource(DroidState { taken, ..default() });
+                app.world_mut().spawn(Gamepad::default());
+                tick(app, 0.0);
+                app.world_mut().resource_mut::<SoftRbePool>().kick = kick0;
+                app.world_mut().resource_mut::<Messages<GamepadRumbleRequest>>().clear();
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit1);
+                tick(app, 0.0);
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::Digit1);
+                let rumbles: Vec<u128> = app.world_mut().resource_mut::<Messages<GamepadRumbleRequest>>().drain().map(|m| if let GamepadRumbleRequest::Add { duration, .. } = m { duration.as_millis() } else { 0 }).collect();
+                let got = (app.world().resource::<SoftRbePool>().kick, rumbles, app.world().resource::<DroidState>().taken > taken);
+                assert_eq!((got.0, got.1.as_slice(), got.2), (want.0, want.1, !want.1.is_empty()), "{tag}: kick, rumble ms, landed");
+            });
+        }
     }
 }
