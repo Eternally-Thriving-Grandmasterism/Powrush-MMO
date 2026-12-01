@@ -306,7 +306,7 @@ mod tests {
         let (honest, forged, minted) = (back(&[]), back(&[("balances", "7", 401)]), back(&[("balances", "7", 401), ("minted", "", 401)]));
         let (mut checked, mut tried, mut consistent) = (honest.clone(), forged.clone(), minted.clone());
         assert_eq!((checked.check(), tried.check(), consistent.check(), tried.is_halted()), (true, false, true, true), "a failed check leaves it halted");
-        for l in [&honest, &forged, &minted, &tried] { assert_eq!(Book::default().look(&g, 4, &w, l), Err(0), "halted: read back and not yet checked, or checked and unbalanced"); }
+        for l in [&honest, &forged, &minted, &tried] { assert_eq!((Book::default().look(&g, 4, &w, l), Book::default().look(&g, 4, &[], l)), (Err(0), Err(0)), "halted: read back and not yet checked, or checked and unbalanced, whatever the window"); }
         let want = Book::default().look(&g, 4, &w, &fine);
         assert_eq!((Book::default().look(&g, 4, &w, &checked), Book::default().look(&g, 4, &w, &consistent)), (want.clone(), want.clone()), "a snapshot that passed its own check reads as a balanced ledger does, edited or not (the caller's word, SH-7)");
         assert!(want.is_ok_and(|b| b.open().iter().all(|i| !matches!(i.first().kind, Kind::LedgerImbalance | Kind::LedgerHalted))), "no ledger finding from a ledger look reads");
