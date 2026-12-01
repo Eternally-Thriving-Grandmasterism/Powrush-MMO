@@ -33,7 +33,7 @@ pub struct Gate {
 /// Why the gate wrote nothing, in the order it is checked. `Flagged`: a `why` carrying `HUMAN_ONLY` reached the
 /// public `append`; only the crate's own hold sets the bit. `Outranked`: a higher seat wrote the step to undo, or
 /// set the pause or quarantine to clear (a `HUMAN_ONLY` one counts as Sherif's). `Retry`: a seat undid or cleared
-/// this action for this incident. `Broken(at)`: the chain fails `verify` at `at`, so nothing is undone.
+/// this action for this incident, or closed it. `Broken(at)`: the chain fails `verify` at `at`, so nothing is undone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Denied { Flagged, Killed, Frozen, AutomationMayNot, Outranked, Retry, Broken(u64), Journal(Refused) }
 
@@ -86,7 +86,7 @@ impl Gated {
         if held.is_some_and(|h| r < h) { return Err(Denied::Outranked); }
         let es = self.journal.entries();
         // An undo writes the inverse with the same `why`, so this also covers every undo (CUT 7301597738 N1).
-        if r == 0 && es.iter().any(|u| action.inverse() == Some(u.action) && (u.why | HUMAN_ONLY) == (why | HUMAN_ONLY)) { return Err(Denied::Retry); }
+        if r == 0 && es.iter().any(|u| (action.inverse() == Some(u.action) || u.action == Action::CloseIncident) && (u.why | HUMAN_ONLY) == (why | HUMAN_ONLY)) { return Err(Denied::Retry); }
         Ok(())
     }
 
@@ -136,7 +136,7 @@ impl Gated {
 mod tests {
     use super::*;
 
-    const ALL: [Action; 11] = [Action::PauseWrites, Action::ResumeWrites, Action::Quarantine, Action::Unquarantine, Action::Rollback, Action::Restore, Action::Freeze, Action::Unfreeze, Action::Kill, Action::Revive, Action::VerifyReplay];
+    const ALL: [Action; 12] = [Action::PauseWrites, Action::ResumeWrites, Action::Quarantine, Action::Unquarantine, Action::Rollback, Action::Restore, Action::Freeze, Action::Unfreeze, Action::Kill, Action::Revive, Action::VerifyReplay, Action::CloseIncident];
     const H: Actor = Actor::Human(1);
     const S: Actor = Actor::Steward(7);
     const A: Actor = Actor::Automation(3);
@@ -159,7 +159,7 @@ mod tests {
             for seat in [H, S] { assert!(put(&mut Gated::default(), seat, a).is_ok(), "an open gate lets a seat write {a:?}"); }
         }
         let refused_to_automation: Vec<Action> = ALL.into_iter().filter(|a| !AUTOMATION_MAY.contains(a)).collect();
-        assert_eq!(refused_to_automation, [Action::ResumeWrites, Action::Unquarantine, Action::Rollback, Action::Restore, Action::Freeze, Action::Unfreeze, Action::Kill, Action::Revive]);
+        assert_eq!(refused_to_automation, [Action::ResumeWrites, Action::Unquarantine, Action::Rollback, Action::Restore, Action::Freeze, Action::Unfreeze, Action::Kill, Action::Revive, Action::CloseIncident]);
     }
 
     #[test]
