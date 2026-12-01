@@ -167,7 +167,7 @@ Live bindings at `a7f21506`, copied from Clerk's PRE-PATH (6490612328). Live mea
 | 1 / 2 (sash open) · 1 (with E) · 3 | coop vote aye / nay · ledger go · ledger confirm | coop_voice.rs:107-108 · ledger_bind.rs:213 · ledger_bind.rs:185 |
 | 1 / 2 / 3, Esc | care offer: tend hook / shell ward / dismiss | mercy_harvest_nodes.rs:571,586,559 |
 | 1-3 (satchel open) · 1-5 (realm open) | satchel slot · realm pick | human_inventory.rs:260-264 · human_soft_panels.rs:175-183 |
-| 1/Enter, 2, 3, Esc · 3 (InYard) | Title: Play / Continue / Settings / back · yard pause, same as Esc | title_screen.rs:2636,2645,2661,2663 · title_screen.rs:2672 |
+| 1/Enter, 2, 3, Esc · 3 (InYard) | Title: Play / Continue / Settings / back · yard pause, same as Esc (until #1304 (WALL-KEY-PAUSE-1); at `7e8b12b5` InYard 3 is the Wall, title_screen.rs:2922, combat_core.rs:621) | title_screen.rs:2636,2645,2661,2663 · title_screen.rs:2672 |
 | Esc (+ pad Start) | pause toggle | title_screen.rs:2865; pad input.rs:427 |
 | Esc | HUD edit exit / climate persist / rebind cancel | hud_edit_mode.rs:186; shard_climate.rs:160; title_screen.rs:3851 |
 | Enter / Esc / Backspace | name/persona plates | title_screen.rs:4641,4667-4668,4856-4857,5033,5111,5138-5140 |
