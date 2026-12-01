@@ -70,6 +70,7 @@ pub mod incident_watch; // INCIDENT-WATCH-1 (COUNCIL CHOICE PATHS; t2614u self-h
 pub mod provenance_journal; // PROVENANCE-1 (COUNCIL CHOICE PATHS; t2614u self-heal journal, append-only, undo appends, records actors and gates none)
 pub mod override_gate; // OVERRIDE-1 (COUNCIL CHOICE PATHS; t2614u self-heal override gate, kill > freeze > seat rank > automation, wraps append and undo)
 pub mod self_heal; // REMEDY-1 (COUNCIL CHOICE PATHS; t2614u self-heal remedies, on copies, digests from state, writes through the override gate)
+pub mod incident_record; // INCIDENT-RECORD-1 (COUNCIL CHOICE PATHS; t2614u self-heal incident record, deterministic ids, folds findings, derives the human-only bit)
 
 #[cfg(feature = "full_rbe")]
 #[path = "rbe_queries.rs"]

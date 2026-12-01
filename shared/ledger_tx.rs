@@ -77,6 +77,22 @@ impl Ledger {
         ok
     }
 
+    /// `check`'s three inputs, read on `&self`, so reading them never halts or reopens the ledger: the balances
+    /// summed in `u128` (saturating, as `check` sums), minted, and burned.
+    pub fn totals(&self) -> (u128, u128, u128) {
+        (self.balances.values().fold(0u128, |s, &b| s.saturating_add(u128::from(b))), self.minted, self.burned)
+    }
+
+    /// The per-cycle `challenge_reward` cap (§4.6 :315).
+    pub fn emission_cap(&self) -> u64 { self.emission_cap }
+
+    /// This cycle's emission in per-mille of its cap, rounded up so it never reads lower than it is; `None` with a
+    /// zero cap, which has nothing to be near.
+    pub fn emitted_pm(&self) -> Option<u128> {
+        let cap = u128::from(self.emission_cap);
+        (cap > 0).then(|| (u128::from(self.cycle_emitted) * 1000).div_ceil(cap))
+    }
+
     /// Opens a new cycle for the `challenge_reward` cap. Nothing else resets.
     pub fn close_cycle(&mut self) { self.cycle_emitted = 0; }
 
