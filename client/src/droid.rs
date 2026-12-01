@@ -59,12 +59,17 @@ pub fn shot_armed(state: &DroidState, player_taken: u32, gate: bool, reach: bool
 /// Not armed resets the timer to 0. Defeat is left to `predator_lunge`.
 /// The arm, reset, and subtract advance either way; damage is the due wrap only while grounded.
 pub fn shot_step(state: &mut DroidState, player_taken: &mut u32, dt: f32, gate: bool, reach: bool, grounded: bool, tier: DifficultyTier) -> bool {
+    plated_shot_step(state, player_taken, dt, (gate, reach, grounded), tier, false)
+}
+/// BULWARK-PLATE-DROID-1 — `shot_step` with Plate: a due shot lands `plate_hit` while `plate` (COMBAT_AND_PVP.md:456), as `predator_tick_plated` does.
+pub fn plated_shot_step(state: &mut DroidState, player_taken: &mut u32, dt: f32, (gate, reach, grounded): (bool, bool, bool), tier: DifficultyTier, plate: bool) -> bool {
     let true = shot_armed(state, *player_taken, gate, reach) else { state.shot_timer = 0.0; return false };
     state.shot_timer += dt.max(0.0);
     if state.shot_timer >= DROID_SHOT_SECS {
         state.shot_timer -= DROID_SHOT_SECS;
         if ground_shot_connects(grounded) {
-            *player_taken = player_taken.saturating_add(enemy_hit(tier, DROID_HIT)).min(HEALTH);
+            let hit = enemy_hit(tier, DROID_HIT);
+            *player_taken = player_taken.saturating_add(if plate { crate::combat_core::plate_hit(hit) } else { hit }).min(HEALTH);
         }
     }
     shot_armed(state, *player_taken, gate, reach)
@@ -73,7 +78,7 @@ pub fn shot_step(state: &mut DroidState, player_taken: &mut u32, dt: f32, gate: 
 /// A shot wrap (or reset) re-allows the next Wall; the Wall decays here; the droid's tell is published for `wall_raise`.
 pub fn walled_shot_step(state: &mut DroidState, combat: &mut CombatState, at: Option<Vec3>, dt: f32, (gate, reach, grounded): (bool, bool, bool), tier: DifficultyTier) -> bool {
     let (t0, walled, mut taken) = (state.shot_timer, crate::combat_core::wall_blocks(combat, at), combat.player_taken);
-    let armed = shot_step(state, &mut taken, dt, gate, reach, grounded, tier);
+    let armed = plated_shot_step(state, &mut taken, dt, (gate, reach, grounded), tier, combat.plate_secs > 0.0); // BULWARK-PLATE-DROID-1
     let armed = if walled { shot_armed(state, combat.player_taken, gate, reach) } else { combat.player_taken = taken; armed };
     if state.shot_timer < t0 { combat.wall_armed = false; }
     combat.wall_secs = (combat.wall_secs - dt.max(0.0)).max(0.0);
@@ -731,6 +736,42 @@ mod tests {
             tick(app, 0.02);
             let kinds: Vec<CombatTextKind> = app.world().resource::<CombatTextQueue>().events.iter().map(|e| e.kind).collect();
             assert!(app.world().resource::<CombatState>().player_taken == 0 && kinds.contains(&CombatTextKind::EnemyMissed), "{kinds:?}");
+        });
+    }
+    #[test]
+    fn bulwark_plate_droid_1_the_droid_tell_arms_plate_and_plate_softens_the_shot() {
+        use crate::combat_core::{plate_arm, plate_hit, PLATE_SECS, WALL_SECS};
+        let mut c = CombatState::default();
+        assert!(!plate_arm(&mut c, false, true) && c.plate_secs == 0.0, "no tell, no Plate");
+        c.droid_tell = true;
+        assert!(plate_arm(&mut c, false, true) && c.plate_secs == PLATE_SECS && !plate_arm(&mut c, false, true), "the droid's tell arms it, never while it is up");
+        let at = Some(Vec3::new(DROID_HOME[0], 0.9, DROID_HOME[1]));
+        let shot = |plate: f32, wall: f32, grounded: bool, tier: DifficultyTier| {
+            let mut c = CombatState { plate_secs: plate, wall_secs: wall, wall_at: DROID_HOME, ..Default::default() };
+            walled_shot_step(&mut DroidState::default(), &mut c, at, DROID_SHOT_SECS + 0.01, (true, true, grounded), tier);
+            c.player_taken
+        };
+        for tier in crate::difficulty::TIERS {
+            let hit = enemy_hit(tier, DROID_HIT);
+            assert!(plate_hit(hit) < hit, "{tier:?}");
+            assert_eq!([shot(PLATE_SECS, 0.0, true, tier), shot(0.0, 0.0, true, tier), shot(PLATE_SECS, 0.0, false, tier), shot(PLATE_SECS, WALL_SECS, true, tier)], [plate_hit(hit), hit, 0, 0], "{tier:?}: Plate x0.7; bare; a jump; the Wall");
+        }
+    }
+    #[test]
+    fn bulwark_plate_droid_1_key_2_in_the_droid_tell_softens_the_next_shot() {
+        use crate::combat_core::{plate_hit, PLATE_SECS};
+        yard("bpd1", crate::hud_presets::HudPresetId::Classic, DifficultyTier::Sworn, |app| {
+            app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().dismiss();
+            app.init_resource::<crate::skill_xp::SkillXp>(); // combat_fire reads it, as the combat_core yard has
+            app.insert_resource(DroidState { shot_timer: DROID_SHOT_SECS - DROID_SHOT_TELL_SECS + 0.05, ..default() });
+            tick(app, 0.01);
+            assert!(app.world().resource::<CombatState>().droid_tell, "inside the droid's tell");
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit2);
+            tick(app, 0.0);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::Digit2);
+            assert_eq!(app.world().resource::<CombatState>().plate_secs, PLATE_SECS, "key 2 raised Plate at the droid");
+            tick(app, DROID_SHOT_TELL_SECS);
+            assert_eq!(app.world().resource::<CombatState>().player_taken, plate_hit(enemy_hit(DifficultyTier::Sworn, DROID_HIT)), "the shot lands under Plate");
         });
     }
 }
