@@ -62,6 +62,7 @@ pub mod nevc_game_loop;
 pub mod nevc_persistence;
 pub mod nevc_bridge;
 pub mod nevc_visibility;
+pub mod infra_place; // INFRA-PLACE-1 (COUNCIL CHOICE PATHS; t2595u ARK-style placement, Resting and ruins on flow_graph)
 
 #[cfg(feature = "full_rbe")]
 #[path = "rbe_queries.rs"]
