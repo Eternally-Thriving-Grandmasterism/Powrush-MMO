@@ -18,6 +18,10 @@ pub fn rank(actor: Actor) -> u8 {
     match actor { Actor::Human(_) => 2, Actor::Steward(_) => 1, Actor::Automation(_) => 0 }
 }
 
+/// A pause or quarantine whose `why` carries this bit is held at Sherif's rank, whoever wrote it: only `Human`
+/// clears it. SH-4b sets it for a ledger imbalance (DESIGN :65, CUT 7301597738 N2). The bit is a caller's claim.
+pub const HUMAN_ONLY: u64 = 1 << 63;
+
 /// The standing kill switch and freeze, each as the highest seat rank that set it since it was last cleared.
 /// Both cover every shard. A seat below a standing kill may write nothing; below a freeze, only a replay check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -27,8 +31,8 @@ pub struct Gate {
 }
 
 /// Why the gate wrote nothing, in the order it is checked. `Outranked`: a higher seat wrote the step to undo, or
-/// set the pause or quarantine to clear. `Retry`: a seat undid this action for this incident. `Broken(at)`: the
-/// chain fails `verify` at `at`, so nothing is undone.
+/// set the pause or quarantine to clear (a `HUMAN_ONLY` one counts as Sherif's). `Retry`: a seat undid or cleared
+/// this action for this incident. `Broken(at)`: the chain fails `verify` at `at`, so nothing is undone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Denied { Killed, Frozen, AutomationMayNot, Outranked, Retry, Broken(u64), Journal(Refused) }
 
@@ -59,10 +63,12 @@ impl Gated {
         })
     }
 
-    /// The highest seat behind a standing `set` on `shard` since its last `clear` there, or `None`.
-    fn holder(&self, set: Action, clear: Action, shard: u64) -> Option<u8> {
+    /// The highest seat behind a standing `set` on `shard` since its last `clear` there, or `None`; a `set`
+    /// whose `why` carries `HUMAN_ONLY` counts as Sherif's.
+    pub fn holder(&self, set: Action, clear: Action, shard: u64) -> Option<u8> {
         self.journal.entries().iter().filter(|e| e.shard == shard).fold(None, |h, e| {
-            if e.action == set { h.max(Some(rank(e.actor))) } else if e.action == clear { None } else { h }
+            let r = if e.why & HUMAN_ONLY == 0 { rank(e.actor) } else { 2 };
+            if e.action == set { h.max(Some(r)) } else if e.action == clear { None } else { h }
         })
     }
 
@@ -78,14 +84,15 @@ impl Gated {
         };
         if held.is_some_and(|h| r < h) { return Err(Denied::Outranked); }
         let es = self.journal.entries();
-        let undone = |u: &Entry| u.undoes.and_then(|k| es.get(usize::try_from(k).ok()?)).is_some_and(|t| (t.action, t.why) == (action, why));
-        if r == 0 && es.iter().any(undone) { return Err(Denied::Retry); }
+        // An undo writes the inverse with the same `why`, so this also covers every undo (CUT 7301597738 N1).
+        if r == 0 && es.iter().any(|u| action.inverse() == Some(u.action) && (u.why | HUMAN_ONLY) == (why | HUMAN_ONLY)) { return Err(Denied::Retry); }
         Ok(())
     }
 
     /// Writes one step if the gate allows it. Returns its seq. A resume or unquarantine is checked against the
     /// highest seat whose pause or quarantine stands on that shard; a revive or unfreeze, by the kill and freeze
-    /// checks. Automation never writes an action a seat undid for the same incident (`why`), on any shard.
+    /// checks. Automation never writes an action a seat undid, or cleared forward, for the same incident (`why`), on
+    /// any shard (CUT 7301597738 N1).
     pub fn append(&mut self, actor: Actor, action: Action, shard: u64, why: u64, before: u64, after: u64) -> Result<u64, Denied> {
         self.check(actor, action, shard, why)?;
         self.journal.append(actor, action, shard, why, before, after).map_err(Denied::Journal)
@@ -93,7 +100,8 @@ impl Gated {
 
     /// Undoes entry `seq` if the gate allows its inverse for `actor`, and no higher seat wrote the entry: automation
     /// never undoes a steward's or Sherif's step, and a steward never undoes Sherif's. Then `verify`, then the journal's own rules.
-    pub fn undo(&mut self, seq: u64, actor: Actor, now: u64) -> Result<u64, Denied> {
+    /// Crate-only, so outside the crate the way in is `self_heal::undo`, which reads `now` from shard state.
+    pub(crate) fn undo(&mut self, seq: u64, actor: Actor, now: u64) -> Result<u64, Denied> {
         if self.gate().kill.is_some_and(|k| rank(actor) < k) { return Err(Denied::Killed); }
         let target = usize::try_from(seq).ok().and_then(|i| self.journal.entries().get(i)).copied();
         let t = target.ok_or(Denied::Journal(Refused::NoEntry))?;
@@ -150,8 +158,8 @@ mod tests {
     fn override_1_automation_never_undoes_a_seat_or_frees_anything() {
         let mut g = Gated::default();
         assert_eq!((put(&mut g, H, Action::ResumeWrites), put(&mut g, H, Action::Unquarantine), put(&mut g, S, Action::ResumeWrites)), (Ok(0), Ok(1), Ok(2)));
-        assert_eq!((put(&mut g, A, Action::PauseWrites), put(&mut g, A, Action::VerifyReplay)), (Ok(3), Ok(4)));
-        for seq in [0, 1, 2] { refused(&mut g, |g| g.undo(seq, A, 11), Denied::Outranked); }
+        assert_eq!((put(&mut g, A, Action::PauseWrites), g.append(A, Action::PauseWrites, 4, 8, 10, 11), put(&mut g, A, Action::VerifyReplay)), (Err(Denied::Retry), Ok(3), Ok(4)), "a seat's forward clear counts as an undo");
+        for seq in [0, 1, 2] { refused(&mut g, |g| g.undo(seq, A, 11), Denied::Retry); }
         refused(&mut g, |g| g.undo(3, A, 11), Denied::AutomationMayNot);
         refused(&mut g, |g| g.undo(4, A, 11), Denied::Journal(Refused::NoInverse));
         refused(&mut g, |g| g.undo(0, S, 11), Denied::Outranked);
@@ -275,9 +283,14 @@ mod tests {
             assert_eq!((g.append(S, clear, 5, 9, 10, 11), g.append(S, set, 5, 9, 10, 11)), (Ok(4), Ok(5)), "another shard is its own");
             assert_eq!((g.holder(set, clear, 4), g.holder(set, clear, 5), g.holder(set, clear, 6)), (Some(2), Some(1), None));
             assert_eq!((put(&mut g, H, clear), g.holder(set, clear, 4), put(&mut g, S, set), put(&mut g, S, clear)), (Ok(6), None, Ok(7), Ok(8)));
-            assert_eq!((put(&mut g, A, set), put(&mut g, S, clear)), (Ok(9), Ok(10)), "a steward clears automation's");
+            assert_eq!((put(&mut g, A, set), g.append(A, set, 4, 8, 10, 11), put(&mut g, S, clear)), (Err(Denied::Retry), Ok(9), Ok(10)), "a steward clears automation's");
             assert_eq!((put(&mut g, H, set), put(&mut g, S, set), put(&mut g, S, clear)), (Ok(11), Ok(12), Err(Denied::Outranked)), "the highest seat holds, not the last");
             assert_eq!(put(&mut g, A, clear), Err(Denied::AutomationMayNot), "the automation list comes before the holder");
+            let mut q = Gated::default();
+            assert_eq!((q.append(A, set, 4, 9 | HUMAN_ONLY, 10, 11), q.holder(set, clear, 4)), (Ok(0), Some(2)), "an imbalance hold is Sherif's");
+            refused(&mut q, |q| q.append(S, clear, 4, 9 | HUMAN_ONLY, 11, 11), Denied::Outranked);
+            refused(&mut q, |q| q.undo(0, S, 11), Denied::Outranked);
+            assert_eq!((q.append(H, clear, 4, 9, 11, 11), q.holder(set, clear, 4), q.append(A, set, 4, 9 | HUMAN_ONLY, 11, 11), q.append(H, set, 4, 8 | HUMAN_ONLY, 11, 11), q.undo(2, H, 11), q.append(A, set, 4, 8, 11, 11), q.holder(set, clear, 4)), (Ok(1), None, Err(Denied::Retry), Ok(2), Ok(3), Err(Denied::Retry), None), "the HUMAN_ONLY bit never splits an incident");
         }
         let mut g = Gated::default();
         assert_eq!((put(&mut g, H, Action::Freeze), put(&mut g, S, Action::Unfreeze)), (Ok(0), Err(Denied::Frozen)));

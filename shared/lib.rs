@@ -69,6 +69,7 @@ pub mod ledger_tx; // LEDGER-TX-1 (LAYERED §10 card 8 PATHS :786; §8 P3 double
 pub mod incident_watch; // INCIDENT-WATCH-1 (COUNCIL CHOICE PATHS; t2614u self-heal watchdog, read-only findings, proposes never applies)
 pub mod provenance_journal; // PROVENANCE-1 (COUNCIL CHOICE PATHS; t2614u self-heal journal, append-only, undo appends, records actors and gates none)
 pub mod override_gate; // OVERRIDE-1 (COUNCIL CHOICE PATHS; t2614u self-heal override gate, kill > freeze > seat rank > automation, wraps append and undo)
+pub mod self_heal; // REMEDY-1 (COUNCIL CHOICE PATHS; t2614u self-heal remedies, on copies, digests from state, writes through the override gate)
 
 #[cfg(feature = "full_rbe")]
 #[path = "rbe_queries.rs"]
