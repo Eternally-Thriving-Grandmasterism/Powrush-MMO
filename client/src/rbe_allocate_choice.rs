@@ -209,6 +209,7 @@ impl Plugin for RbeAllocateChoicePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RbeAllocateChoice>()
             .add_systems(Startup, spawn_allocate_panel)
+            .add_systems(PreUpdate, allocate_panel_owns_escape.after(bevy::input::InputSystems).after(crate::input::PeaceRemapSet)) // ALLOCATE-ESC-1
             .add_systems(
                 Update,
                 (
@@ -386,13 +387,31 @@ fn soft_surplus_from_rbe_feedback(
     }
 }
 
+/// ALLOCATE-ESC-1 — yard gate from `toggle_allocate_panel`: in the yard, with no pause plate, Licences, Places or HUD edit open.
+fn allocate_keys_live(door: Option<&crate::title_screen::LaunchDoor>, label: Option<&crate::title_screen::HouseLabel>, licences: Option<&crate::licences_screen::LicencesScreen>, places: Option<&crate::hex_travel::PlacesPlate>, edit: Option<&crate::hud_edit_mode::HudEditMode>) -> bool {
+    door.is_none_or(|d| *d == crate::title_screen::LaunchDoor::InYard) && !label.is_some_and(|l| l.settings_open) && !licences.is_some_and(|l| l.open) && !places.is_some_and(|p| p.open) && !edit.is_some_and(|e| e.active)
+}
+
+/// ALLOCATE-ESC-1 — Esc closes only the allocate panel and is cleared, so `esc_yard_pause` does not also open pause on the same press.
+fn allocate_panel_owns_escape(
+    keyboard: Option<ResMut<ButtonInput<KeyCode>>>,
+    mut allocate: ResMut<RbeAllocateChoice>,
+    (door, label, licences, places, edit): (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>, Option<Res<crate::hud_edit_mode::HudEditMode>>),
+) {
+    let Some(mut keyboard) = keyboard else { return };
+    if allocate.panel_open && keyboard.just_pressed(KeyCode::Escape) && allocate_keys_live(door.as_deref(), label.as_deref(), licences.as_deref(), places.as_deref(), edit.as_deref()) {
+        allocate.panel_open = false;
+        keyboard.clear_just_pressed(KeyCode::Escape);
+    }
+}
+
 pub(crate) fn toggle_allocate_panel(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut allocate: ResMut<RbeAllocateChoice>,
     pads: Query<&Gamepad>,
     (door, label, licences, places, edit): (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>, Option<Res<crate::hud_edit_mode::HudEditMode>>),
 ) {
-    let pad_live = door.is_none_or(|d| *d == crate::title_screen::LaunchDoor::InYard) && !label.is_some_and(|l| l.settings_open) && !licences.is_some_and(|l| l.open) && !places.is_some_and(|p| p.open) && !edit.is_some_and(|e| e.active);
+    let pad_live = allocate_keys_live(door.as_deref(), label.as_deref(), licences.as_deref(), places.as_deref(), edit.as_deref());
     let pad = |b| pad_live && pads.iter().any(|g| g.just_pressed(b));
     if keyboard.just_pressed(soft_play_bindings::ALLOCATE) || pad(GamepadButton::DPadUp) {
         if allocate.panel_open {
@@ -979,5 +998,89 @@ mod tests {
         let line = g_legend(&mut app);
         assert_eq!(line, "D-pad Left Flow · D-pad Right Reserve · D-pad Up close · credit logistics");
         assert!(!line.contains('1') && !line.contains('2') && !line.contains("R close") && !line.contains("Upeserve") && !line.contains("Upight"), "{line}");
+    }
+
+    fn alloc_esc_edge(app: &mut App, state: bevy::input::ButtonState, repeat: bool) {
+        app.world_mut().write_message(bevy::input::keyboard::KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: bevy::input::keyboard::Key::Escape,
+            state,
+            repeat,
+            text: None,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+    }
+
+    /// ALLOCATE-ESC-1 — one Esc closes only the allocate panel. A held Esc stays off pause. The next fresh Esc opens it.
+    #[test]
+    fn allocate_esc_1_esc_closes_the_allocate_panel_and_leaves_pause_shut() {
+        use crate::title_screen::{HouseLabel, LaunchDoor};
+        use bevy::input::ButtonState;
+        let env = crate::test_env::lock();
+        let mut house = shared::house_name::HouseName::default();
+        house.skip();
+        house.skip_seals();
+        house.skip_heritage();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(crate::hex_travel::HexTravelState {
+                current: shared::hex_travel::PlaceId::Sanctuary,
+            })
+            .insert_resource(crate::hour_sacred::HourSacred {
+                session: Default::default(),
+                complete: true,
+                hour_three_complete: true,
+            })
+            .insert_resource(LaunchDoor::InYard)
+            .insert_resource(crate::hex_travel::PlacesPlate::default())
+            .insert_resource(HouseLabel {
+                house,
+                persist_present: true,
+                hour_two_held: true,
+                book_held: true,
+                settings_open: false,
+                draft: String::new(),
+                naming_offered: true,
+                seals_offered: true,
+            })
+            .insert_resource(test_bind())
+            .init_resource::<ThrivingMoments>()
+            .init_resource::<FirstSessionGuidance>()
+            .add_message::<GamepadRumbleRequest>()
+            .add_plugins((
+                crate::net_mode::NetModePlugin,
+                crate::input::InputPlugin,
+                crate::title_screen::TitleScreenPlugin,
+                RbeAllocateChoicePlugin,
+            ));
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        drop(env);
+        app.world_mut().resource_mut::<RbeAllocateChoice>().panel_open = true;
+        let panel_open = |app: &App| app.world().resource::<RbeAllocateChoice>().panel_open;
+        let pause_open = |app: &App| app.world().resource::<HouseLabel>().settings_open;
+        let held = |app: &App| {
+            let keys = app.world().resource::<ButtonInput<KeyCode>>();
+            (keys.pressed(KeyCode::Escape), keys.just_pressed(KeyCode::Escape))
+        };
+        assert!(panel_open(&app) && !pause_open(&app), "panel starts open and pause starts shut");
+
+        alloc_esc_edge(&mut app, ButtonState::Pressed, false);
+        assert!(!panel_open(&app), "press 1 closes the allocate panel");
+        assert!(!pause_open(&app), "press 1 leaves pause shut");
+        assert_eq!(held(&app), (true, false), "Esc stays held, and the close press is no longer just-pressed");
+
+        alloc_esc_edge(&mut app, ButtonState::Pressed, true);
+        assert!(!panel_open(&app) && !pause_open(&app), "a held Esc frame keeps pause shut");
+        assert_eq!(held(&app), (true, false), "a held Esc repeat is not a new edge");
+
+        alloc_esc_edge(&mut app, ButtonState::Released, false);
+        assert!(!panel_open(&app) && !pause_open(&app) && held(&app) == (false, false), "releasing the held Esc leaves pause shut");
+
+        alloc_esc_edge(&mut app, ButtonState::Pressed, false);
+        assert!(!panel_open(&app) && pause_open(&app), "press 2 opens pause");
     }
 }
