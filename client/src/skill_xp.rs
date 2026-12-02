@@ -414,6 +414,33 @@ mod tests {
         assert_eq!(world.resource::<SkillXp>().xp[WALK], 0);
     }
 
+    /// AMEND-63 WALK-THROUGH-SYSTEM-1. `rewards2_walk_…` applies `walk_factor` itself,
+    /// so dropping that scale from the walk arm of `award_skill_xp` would slip past it.
+    /// 4 m on Unbroken pays 6 (4 × 1.5); sprint stays 0.
+    #[test]
+    fn walk_through_system_1_walk_xp_scales_by_walk_factor_through_award_skill_xp_on_unbroken() {
+        let mut world = World::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(1.0));
+        world.insert_resource(time);
+        world.insert_resource(SkillXp::default());
+        world.insert_resource(FirstHarvestEpiphany::default());
+        world.insert_resource(HexTravelState { current: shared::hex_travel::PlaceId::Heartwood });
+        world.insert_resource(AreaDifficulty { default: DifficultyTier::Unbroken, ..Default::default() });
+        world.insert_resource(PlayerInput { movement: Vec2::Y, sprint: false, ..default() });
+        world.insert_resource(LivingBody::default());
+        world.insert_resource(SoftPresence { position: Vec3::ZERO, ..default() });
+        // Once, so Local last-xz persists. A fresh `run_system_once` would re-seed and pay 0.
+        let award = world.register_system(award_skill_xp);
+        world.run_system(award).unwrap();
+        assert_eq!(world.resource::<SkillXp>().xp[WALK], 0, "first tick seeds xz and pays 0");
+        assert_eq!(world.resource::<SkillXp>().xp[SPRINT], 0, "first tick seeds xz and pays 0");
+        world.resource_mut::<SoftPresence>().position.x = 4.0;
+        world.run_system(award).unwrap();
+        assert_eq!(world.resource::<SkillXp>().xp[WALK], 6);
+        assert_eq!(world.resource::<SkillXp>().xp[SPRINT], 0);
+    }
+
     fn tick(app: &mut App, dt: f32) { app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(dt))); app.update(); }
     fn root_vis(app: &mut App) -> (String, Visibility) {
         let text = app.world_mut().query_filtered::<&Text, With<crate::first_harvest_epiphany::HarvestPulseText>>().single(app.world()).unwrap().as_str().to_string();
