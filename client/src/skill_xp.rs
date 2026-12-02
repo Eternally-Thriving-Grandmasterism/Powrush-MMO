@@ -388,6 +388,32 @@ mod tests {
         assert_eq!(idle.xp[WALK], 0, "0 m on Unbroken pays 0");
     }
 
+    /// AMEND-62 SPRINT-THROUGH-SYSTEM-1. `rewards2_walk_…_sprint_at_base` calls `gain_metres`
+    /// directly, so a sprint scale inside `award_skill_xp` would slip past it.
+    #[test]
+    fn sprint_through_system_1_sprint_xp_stays_at_base_through_award_skill_xp_on_unbroken() {
+        let mut world = World::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(1.0));
+        world.insert_resource(time);
+        world.insert_resource(SkillXp::default());
+        world.insert_resource(FirstHarvestEpiphany::default());
+        world.insert_resource(HexTravelState { current: shared::hex_travel::PlaceId::Heartwood });
+        world.insert_resource(AreaDifficulty { default: DifficultyTier::Unbroken, ..Default::default() });
+        world.insert_resource(PlayerInput { sprint: true, movement: Vec2::Y, ..default() });
+        world.insert_resource(LivingBody::default());
+        world.insert_resource(SoftPresence { position: Vec3::ZERO, ..default() });
+        // Once, so Local last-xz persists. A fresh `run_system_once` would re-seed and pay 0.
+        let award = world.register_system(award_skill_xp);
+        world.run_system(award).unwrap();
+        assert_eq!(world.resource::<SkillXp>().xp[SPRINT], 0, "first tick seeds xz and pays 0");
+        assert_eq!(world.resource::<SkillXp>().xp[WALK], 0, "first tick seeds xz and pays 0");
+        world.resource_mut::<SoftPresence>().position.x = 4.0;
+        world.run_system(award).unwrap();
+        assert_eq!(world.resource::<SkillXp>().xp[SPRINT], 4);
+        assert_eq!(world.resource::<SkillXp>().xp[WALK], 0);
+    }
+
     fn tick(app: &mut App, dt: f32) { app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(dt))); app.update(); }
     fn root_vis(app: &mut App) -> (String, Visibility) {
         let text = app.world_mut().query_filtered::<&Text, With<crate::first_harvest_epiphany::HarvestPulseText>>().single(app.world()).unwrap().as_str().to_string();
