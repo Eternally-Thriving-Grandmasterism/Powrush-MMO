@@ -250,6 +250,7 @@ fn handle_fab_q(
         yard.bench_glow = 1.0;
         bind.climate.on_mend();
         bind.standing.on_mend();
+        let _ = bind.mend_spends_reserve();
         // P2: prefer week line after restored↑ — do not mute with standing-only clause.
         bind.refresh_climate_slab();
         bind.persist();
@@ -935,6 +936,65 @@ mod tests {
             assert_eq!((&now.climate, &now.standing, &now.week), (&expect.climate, &expect.standing, &expect.week));
             assert_eq!((shared::user_persist::read_named(crate::lived_hour_bind::SHARD_CLIMATE_PATH).unwrap(), shared::user_persist::read_named(crate::lived_hour_bind::SHARD_STANDING_PATH).unwrap(), shared::user_persist::read_named(crate::lived_hour_bind::WEEK_AUDIT_PATH).unwrap()), (now.climate.to_json().unwrap(), now.standing.to_json().unwrap(), now.week.to_json().unwrap()));
         });
+    }
+
+    /// AMEND-70 — one Mend landing spends one Reserve. Three Q presses stay at flow 1, reserve 1, and the tick overlay records it.
+    #[test]
+    fn loop_gate_mend_spends_reserve_once_per_landing() {
+        let (hour, factory) = house_not_held(true);
+        with_gate("lg-mend", hour, factory, |app| {
+            {
+                let mut bind = app.world_mut().resource_mut::<LivedHourBind>();
+                bind.hour.allocation.flow = 1;
+                bind.hour.allocation.reserve = 2;
+            }
+            let prev = std::env::var("POWRUSH_INGEST").ok();
+            std::env::set_var("POWRUSH_INGEST", "on");
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for _ in 0..3 {
+                    press_q(app);
+                }
+                let bind = app.world().resource::<LivedHourBind>();
+                assert_eq!(
+                    (bind.hour.allocation.flow, bind.hour.allocation.reserve),
+                    (1, 1)
+                );
+                let raw = shared::user_persist::read_named(crate::lived_hour_bind::LIVED_TICK_PATH)
+                    .expect("tick");
+                let tick = shared::lived_tick_ingest::LivedTickIngest::from_json(&raw)
+                    .expect("hour_flags overlay");
+                assert_eq!(tick.hour_flags.reserve, 1);
+                assert_eq!(tick.hour.as_ref().map(|h| h.allocation.reserve), Some(1));
+            }));
+            match prev {
+                Some(value) => std::env::set_var("POWRUSH_INGEST", value),
+                None => std::env::remove_var("POWRUSH_INGEST"),
+            }
+            if let Err(payload) = run {
+                std::panic::resume_unwind(payload);
+            }
+        });
+    }
+
+    /// AMEND-70 — source pin on `handle_fab_q` only. The test module is not in the window, so the needles cannot match this test.
+    #[test]
+    fn fab_q_mend_site_spends_before_persist() {
+        let src = include_str!("fabricator.rs");
+        let prod = src
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("prod");
+        let at = prod.find("fn handle_fab_q").expect("fn handle_fab_q");
+        let from = &prod[at..];
+        let end = from.find("\nfn ").unwrap_or(from.len());
+        let site = &from[..end];
+        let on_mend = site.find("on_mend").expect("on_mend");
+        let spend = site
+            .find("mend_spends_reserve")
+            .expect("mend_spends_reserve");
+        let persist = site.find("persist").expect("persist");
+        assert!(on_mend < spend && spend < persist);
+        assert_eq!(site.matches("mend_spends_reserve").count(), 1);
     }
 
     fn haul_gate(tag: &str, booked: bool, body: impl FnOnce(&mut App)) {

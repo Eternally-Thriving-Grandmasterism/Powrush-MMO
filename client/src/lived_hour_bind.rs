@@ -28,6 +28,7 @@ use shared::hex_travel::{
 use shared::lived_tick_ingest::{self, LivedTickIngest};
 use shared::shard_climate::ShardClimate;
 use shared::shard_standing::ShardStanding;
+use shared::space_law::SpaceSession;
 use shared::week_audit::WeekAudit;
 
 pub const LIVED_TICK_PATH: &str = "data/powrush_lived_tick.json";
@@ -360,6 +361,15 @@ impl LivedHourBind {
         }
         self.persist();
         ok
+    }
+
+    /// AMEND-70 RESERVE-MEND-1 — one stored Reserve on a Mend landing.
+    /// Allowed only while the door stays ready after the spend. Silent: no line.
+    pub fn mend_spends_reserve(&mut self) -> bool {
+        let a = &mut self.hour.allocation;
+        a.reserve > 0
+            && SpaceSession::hour_two_door_ready(a.flow, a.reserve - 1)
+            && a.spend_reserve()
     }
 
     /// Tend at a room's own node (the Threshold pipe). Leaves restored ink on
@@ -1442,5 +1452,108 @@ mod tests {
                 assert_eq!(std::fs::read_to_string(&bak).unwrap(), text, ".bak kept, ingest {ingest}");
             }
         });
+    }
+
+    fn with_reserve(flow: u32, reserve: u32) -> LivedHourBind {
+        let mut bind = fresh_bind();
+        bind.hour.allocation.flow = flow;
+        bind.hour.allocation.reserve = reserve;
+        bind
+    }
+
+    /// AMEND-70 — flow still held, so one stored Reserve is spent (1,2 → 1,1).
+    #[test]
+    fn mend_spends_one_reserve_when_flow_remains() {
+        let mut bind = with_reserve(1, 2);
+        assert!(bind.mend_spends_reserve());
+        assert_eq!(
+            (bind.hour.allocation.flow, bind.hour.allocation.reserve),
+            (1, 1)
+        );
+    }
+
+    /// AMEND-70 — Reserve-only player keeps the last unit (0,2 → 0,1).
+    #[test]
+    fn mend_spends_down_reserve_only_to_last_unit() {
+        let mut bind = with_reserve(0, 2);
+        assert!(bind.mend_spends_reserve());
+        assert_eq!(
+            (bind.hour.allocation.flow, bind.hour.allocation.reserve),
+            (0, 1)
+        );
+    }
+
+    /// AMEND-70 — the last Reserve of a Reserve-only player is not spent.
+    #[test]
+    fn mend_keeps_last_reserve_of_reserve_only_player() {
+        let mut bind = with_reserve(0, 1);
+        assert!(!bind.mend_spends_reserve());
+        assert_eq!(
+            (bind.hour.allocation.flow, bind.hour.allocation.reserve),
+            (0, 1)
+        );
+        assert!(SpaceSession::hour_two_door_ready(0, 1));
+    }
+
+    /// AMEND-70 — Reserve 0 is today's Mend: no spend, door stays open.
+    #[test]
+    fn mend_without_reserve_is_noop_and_never_gates() {
+        let mut bind = with_reserve(1, 0);
+        let (line, climate, standing, week) = (
+            bind.last_line.clone(),
+            bind.climate.clone(),
+            bind.standing.clone(),
+            bind.week.clone(),
+        );
+        assert!(!bind.mend_spends_reserve());
+        assert_eq!(
+            (bind.hour.allocation.flow, bind.hour.allocation.reserve),
+            (1, 0)
+        );
+        assert!(SpaceSession::hour_two_door_ready(
+            bind.hour.allocation.flow,
+            bind.hour.allocation.reserve
+        ));
+        assert_eq!(
+            (bind.last_line, bind.climate, bind.standing, bind.week),
+            (line, climate, standing, week)
+        );
+    }
+
+    /// AMEND-70 — every flow,reserve in 0..4 stays as door-ready after the spend as before.
+    #[test]
+    fn mend_spend_never_closes_door() {
+        for flow in 0..4 {
+            for reserve in 0..4 {
+                let before = SpaceSession::hour_two_door_ready(flow, reserve);
+                let mut bind = with_reserve(flow, reserve);
+                let _ = bind.mend_spends_reserve();
+                let after = SpaceSession::hour_two_door_ready(
+                    bind.hour.allocation.flow,
+                    bind.hour.allocation.reserve,
+                );
+                assert_eq!(before, after, "flow {flow} reserve {reserve}");
+                assert_eq!(bind.hour.allocation.flow, flow);
+            }
+        }
+    }
+
+    /// AMEND-70 — the spend touches Allocation.reserve only. Pool, bench credit, climate, standing, week match on_mend alone.
+    #[test]
+    fn mend_spend_leaves_pool_fab_and_week_alone() {
+        let mut bind = with_reserve(1, 2);
+        let mut only = bind.clone();
+        only.climate.on_mend();
+        only.standing.on_mend();
+        bind.climate.on_mend();
+        bind.standing.on_mend();
+        let fab = shared::fabricator::Fabricator::default();
+        assert!(bind.mend_spends_reserve());
+        assert_eq!(bind.hour.allocation.reserve, 1);
+        assert_eq!(bind.climate.reserve_pool, only.climate.reserve_pool);
+        assert_eq!(bind.climate, only.climate);
+        assert_eq!(bind.standing, only.standing);
+        assert_eq!(bind.week, only.week);
+        assert_eq!(fab.reserve, 2.0);
     }
 }
