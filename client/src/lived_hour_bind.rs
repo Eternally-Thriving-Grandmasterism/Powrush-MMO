@@ -364,7 +364,7 @@ impl LivedHourBind {
     }
 
     /// AMEND-70 RESERVE-MEND-1 — one stored Reserve on a Mend landing.
-    /// Allowed only while the door stays ready after the spend. Silent: no line.
+    /// Allowed only while the door stays ready after the spend. The Fab slab names the spend (AMEND-72).
     pub fn mend_spends_reserve(&mut self) -> bool {
         let a = &mut self.hour.allocation;
         a.reserve > 0
