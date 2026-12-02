@@ -17,7 +17,7 @@ pub fn step_volume(mute: Option<&MasterMuteGain>) -> Option<f32> {
     let gain = mute.map_or(1.0, |m| if m.muted { 0.0 } else { m.gain }) * STEP_GAIN;
     (gain > 0.0).then_some(gain)
 }
-fn play_step(cmd: &mut Commands, assets: Option<&AssetServer>, mute: Option<&MasterMuteGain>) {
+pub(crate) fn play_step(cmd: &mut Commands, assets: Option<&AssetServer>, mute: Option<&MasterMuteGain>) {
     if let (true, Some(gain), Some(assets)) = (audio_output_safe(), step_volume(mute), assets) {
         cmd.spawn((AudioPlayer::<AudioSource>(assets.load(STEP_ASSET)), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain))));
     }
