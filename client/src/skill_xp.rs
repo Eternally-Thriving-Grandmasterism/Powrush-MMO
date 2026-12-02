@@ -179,7 +179,7 @@ fn award_skill_xp(
     let tend = success_gain(last.1, t, XP_PER_TEND);
     let mut ups = vec![
         (GATHER, skills.gain(GATHER, combat_xp(tier, gather))),
-        (TEND, skills.gain(TEND, tend)),
+        (TEND, skills.gain(TEND, combat_xp(tier, tend))),
     ];
     (last.0, last.1) = (h, t);
     if let Some(p) = presence {
@@ -347,6 +347,24 @@ mod tests {
         });
         assert_eq!(got, [10, 12, 13, 15]);
         assert_eq!(TIERS.map(|t| combat_xp(t, XP_PER_GATHER)), [10, 12, 13, 15]);
+    }
+
+    #[test]
+    fn rewards3_tend_scales_per_tier_through_the_system() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::difficulty::TIERS;
+        let got = TIERS.map(|t| {
+            let mut world = World::new();
+            world.insert_resource(Time::<()>::default());
+            world.insert_resource(SkillXp::default());
+            world.insert_resource(FirstHarvestEpiphany { tends_this_session: 1, ..Default::default() });
+            world.insert_resource(HexTravelState { current: shared::hex_travel::PlaceId::Heartwood });
+            world.insert_resource(AreaDifficulty { default: t, ..Default::default() });
+            world.run_system_once(award_skill_xp).unwrap();
+            world.resource::<SkillXp>().xp[TEND]
+        });
+        assert_eq!(got, [12, 14, 16, 18]);
+        assert_eq!(TIERS.map(|t| combat_xp(t, XP_PER_TEND)), [12, 14, 16, 18]);
     }
 
     #[test]

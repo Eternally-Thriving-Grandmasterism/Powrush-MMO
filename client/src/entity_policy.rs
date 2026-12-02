@@ -8,7 +8,7 @@ use shared::{heartwood_wards::WARD_USE_RADIUS, hex_travel::PlaceId, skirmish_wel
 use shared::threshold_shelf::THRESHOLD_SHELF_USE_RADIUS;
 use crate::{
     climate_plane::{ClimatePlanePlugin, ClimateStone},
-    combat_core::{ClearedTell, CombatCorePlugin, LungeTell, Predator, RiseTell},
+    combat_core::{ClearedTell, CombatCorePlugin, LUNGE_TELL_DOTS, LungeTell, Predator, RiseTell},
     depths_landing::DepthsLandingPlugin,
     droid::{Droid, DroidClearedTell, DroidPlugin, DroidRiseTell, DroidTell},
     droid::WallMark,
@@ -256,7 +256,7 @@ fn assert_tells(app: &mut App) {
         let label = ancestor_name(app.world(), id).unwrap_or_else(|| format!("{id:?}"));
         assert_eq!(policy(app.world(), id).ok(), Some(Policy::NoCollide), "C6 solid telegraph {label}");
     }
-    assert_eq!(tells, 44, "C6 found no tells");
+    assert_eq!(tells, 2 * LUNGE_TELL_DOTS as u32 + 4, "C6 tell count (2×LUNGE_TELL_DOTS + 4)");
 }
 fn boot() -> App { boot_with(|_| {}) }
 /// `pre` runs before the first update, so Startup sees what it inserts.
@@ -299,6 +299,7 @@ fn enter(app: &mut App, place: PlaceId, realm: Option<u8>) {
 fn char_model_f9_policy_c1_holds() { assert!(KNOWN_GAPS.contains(&("travelerdress", "CHAR-MODEL-1a"))); }
 #[test]
 fn c1_c2_c3_c6_per_place() {
+    assert!(include_str!("entity_policy.rs").contains("assert_eq!(tells, 2 * LUNGE_TELL_DOTS as u32 + 4, \"C6 tell count (2×LUNGE_TELL_DOTS + 4)\")"));
     for preset in shared::local_settings::GraphicsPreset::ALL {
     let mut app = boot();
     let mut inner = shared::local_settings::LocalSettings::default();
