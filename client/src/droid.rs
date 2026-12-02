@@ -3,6 +3,7 @@
 
 use {bevy::prelude::*, shared::hex_travel::PlaceId};
 use crate::combat_core::{combat_fire, predator_present, respawn_step, set_pulse, CombatState, HEALTH, HIT, REACH};
+use crate::combat_core::{flash_strength, hit_pulse_scale, FLASH_COLOR};
 use crate::combat_core::{LUNGE_TELL_DOTS, LUNGE_TELL_DOT_HEIGHT, LUNGE_TELL_DOT_RADIUS, LUNGE_TELL_LIFT};
 use crate::{first_harvest_epiphany::FirstHarvestEpiphany, hex_travel::HexTravelState};
 use crate::{human_presence::SoftPresence, title_screen::LaunchDoor};
@@ -20,6 +21,8 @@ pub const DROID_HIT: u32 = 25;
 pub const DROID_NAME: &str = "Threshold Sentry";
 const DROID_CUE_SECS: f64 = 4.2; // same hold as the private `CUE_SECS` at combat_core.rs:66
 pub const DROID_TELL_TEXT: &str = "Look out, the droid is about to fire";
+/// HIT-FLASH-DROID-1 — the sentry's spawn grey. A flash restores to this exactly.
+const DROID_COLOR: Color = Color::srgb(0.42, 0.46, 0.52);
 
 /// The droid's pool and clocks. Client-local, never saved.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
@@ -135,6 +138,7 @@ impl Plugin for DroidPlugin {
     fn build(&self, app: &mut App) {
         let app = app.init_resource::<DroidState>().add_systems(Startup, spawn_droid);
         app.add_systems(Update, droid_tick.after(combat_fire));
+        app.add_systems(Update, droid_flash.after(droid_tick)); // HIT-FLASH-DROID-1
         app.add_systems(Update, wall_mark.after(droid_tick)); // BULWARK-WALL-MARK-1
     }
 }
@@ -142,7 +146,7 @@ impl Plugin for DroidPlugin {
 fn spawn_droid(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     cmd.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.7, 0.9, 0.7))),
-        MeshMaterial3d(mats.add(Color::srgb(0.42, 0.46, 0.52))),
+        MeshMaterial3d(mats.add(DROID_COLOR)),
         Transform::from_xyz(DROID_HOME[0], 0.45, DROID_HOME[1]),
         (Visibility::Hidden, Droid, Name::new(DROID_NAME)),
     ));
@@ -237,6 +241,35 @@ fn droid_tick(
     }
     let tell = tell && !hides_cues(tier); // tiers 3-4: the ring stays hidden
     dots.iter_mut().for_each(|mut v| _ = v.set_if_neq(show(tell)));
+}
+
+/// The sentry colour at flash `strength`; 0 is `DROID_COLOR` exactly. Same mix as `flash_color`.
+fn droid_flash_color(strength: f32) -> Color {
+    if strength <= 0.0 { DROID_COLOR } else { DROID_COLOR.mix(&FLASH_COLOR, strength.min(1.0)) }
+}
+
+/// HIT-FLASH-DROID-1 — after `droid_tick`. A rise in `taken` while the sentry is still up tints and
+/// pulses for `FLASH_SECS`, then restores once. A kill never tints. Kick and rumble stay in `droid_tick`.
+fn droid_flash(
+    time: Res<Time>,
+    (mut last, mut since): (Local<u32>, Local<Option<f64>>),
+    state: Option<Res<DroidState>>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut body: Query<(&MeshMaterial3d<StandardMaterial>, Option<&mut Transform>), With<Droid>>,
+) {
+    let (Some(state), Some(mut materials)) = (state, materials) else { return };
+    let (taken, now, live) = (state.taken, time.elapsed_secs_f64(), since.is_some());
+    let rise = taken > std::mem::replace(&mut *last, taken);
+    if rise { *since = (taken < HEALTH).then_some(now); }
+    let strength = since.map_or(0.0, |at| flash_strength((now - at) as f32));
+    if strength <= 0.0 {
+        *since = None;
+        if !live { return; }
+    }
+    for (handle, transform) in &mut body {
+        if let Some(mut mat) = materials.get_mut(&handle.0) { mat.base_color = droid_flash_color(strength); }
+        if let Some(mut transform) = transform { transform.scale = Vec3::splat(hit_pulse_scale(strength)); }
+    }
 }
 
 #[cfg(test)]
@@ -912,5 +945,55 @@ mod tests {
                 assert_eq!((got.0, got.1.as_slice(), got.2), (want.0, want.1, !want.1.is_empty()), "{tag}: kick, rumble ms, landed");
             });
         }
+    }
+
+    /// Bare App: no plugins, one sentry body. Same shape as combat_core's `flash_app`.
+    fn flash_app() -> (App, Handle<StandardMaterial>, Entity) {
+        use bevy::input::gamepad::GamepadRumbleRequest;
+        let mut app = App::new();
+        app.add_message::<GamepadRumbleRequest>()
+            .insert_resource(Time::<()>::default())
+            .init_resource::<DroidState>()
+            .init_resource::<crate::harvest_feel::SoftRbePool>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Update, droid_flash);
+        let handle = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(DROID_COLOR);
+        let body = app.world_mut().spawn((MeshMaterial3d(handle.clone()), Transform::from_xyz(DROID_HOME[0], 0.45, DROID_HOME[1]), Droid)).id();
+        app.world_mut().spawn(Gamepad::default());
+        (app, handle, body)
+    }
+    fn flash_step(app: &mut App, dt: f32) {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(dt));
+        app.update();
+    }
+    fn seen(app: &App, handle: &Handle<StandardMaterial>, body: Entity) -> (Color, Vec3) {
+        (app.world().resource::<Assets<StandardMaterial>>().get(handle).unwrap().base_color, app.world().get::<Transform>(body).unwrap().scale)
+    }
+    #[test]
+    fn hit_flash_droid_1_a_landed_hit_flashes_and_restores_a_kill_and_a_miss_do_not() {
+        use crate::combat_core::FLASH_SECS;
+        use crate::harvest_feel::SoftRbePool;
+        use bevy::input::gamepad::GamepadRumbleRequest;
+        assert_eq!(droid_flash_color(0.0), DROID_COLOR);
+        assert_eq!(droid_flash_color(1.0), DROID_COLOR.mix(&FLASH_COLOR, 1.0));
+        let (mut app, handle, body) = flash_app();
+        app.world_mut().resource_mut::<SoftRbePool>().kick = 0.2;
+        flash_step(&mut app, 0.0);
+        flash_step(&mut app, 0.0);
+        assert_eq!(seen(&app, &handle, body), (DROID_COLOR, Vec3::ONE), "no rise leaves colour and scale unchanged");
+        app.world_mut().resource_mut::<DroidState>().taken += HIT;
+        flash_step(&mut app, 0.0);
+        let rumbles = app.world_mut().resource_mut::<Messages<GamepadRumbleRequest>>().drain().count();
+        assert_eq!((seen(&app, &handle, body), app.world().resource::<SoftRbePool>().kick, rumbles), ((droid_flash_color(1.0), Vec3::splat(hit_pulse_scale(1.0))), 0.2, 0), "t = 0; kick is not written by this system");
+        flash_step(&mut app, FLASH_SECS);
+        assert_eq!(seen(&app, &handle, body), (DROID_COLOR, Vec3::splat(1.0)), "restored after FLASH_SECS");
+        flash_step(&mut app, 0.05);
+        assert_eq!(seen(&app, &handle, body), (DROID_COLOR, Vec3::ONE), "a miss");
+        let (mut dead, handle, body) = flash_app();
+        dead.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+        dead.world_mut().resource_mut::<SoftRbePool>().kick = 0.2;
+        flash_step(&mut dead, 0.0);
+        let rumbles = dead.world_mut().resource_mut::<Messages<GamepadRumbleRequest>>().drain().count();
+        assert_eq!((seen(&dead, &handle, body), dead.world().resource::<SoftRbePool>().kick, rumbles), ((DROID_COLOR, Vec3::ONE), 0.2, 0), "a rise to HEALTH never tints");
     }
 }
