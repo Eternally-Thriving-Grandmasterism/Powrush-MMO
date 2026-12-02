@@ -8,7 +8,7 @@ use crate::combat_core::{LUNGE_TELL_DOTS, LUNGE_TELL_DOT_HEIGHT, LUNGE_TELL_DOT_
 use crate::combat_core::{PREDATOR_HOME, PREDATOR_RESPAWN_SECS, PREDATOR_TELL_SECS, RISE_TELL_HEIGHT, RISE_TELL_RADIUS};
 use crate::{first_harvest_epiphany::FirstHarvestEpiphany, hex_travel::HexTravelState};
 use crate::{human_presence::SoftPresence, title_screen::LaunchDoor};
-use crate::combat_core::{ground_shot_connects, hurt_edge, hurt_pulse, play_hit, play_hurt, play_tell, tell_arm};
+use crate::combat_core::{ground_shot_connects, hurt_edge, hurt_pulse, play_defeat, play_hit, play_hurt, play_tell, tell_arm};
 use crate::difficulty::{cue_line, enemy_hit, hides_cues, AreaDifficulty, DifficultyTier};
 
 /// North of the Threshold shelf (0,6): clear of the node, lamp, pond, Wards, both enemies and the wake point.
@@ -233,9 +233,11 @@ fn droid_tick(
     let reach = gate && place.zip(at).is_some_and(|(pl, p)| droid_in_reach(pl, &state, p.x, p.z));
     let strike_b = state.taken;
     let line = geared_strike_step(&mut state, &mut last, combat.strikes, (gate, reach), crate::combat_core::equipped_strike_bonus(finds.as_deref())); // GEAR-STRIKE-DROID-1
+    let down = state.taken > strike_b && !droid_alive(&state);
     if line.as_ref().is_some_and(|l| !l.starts_with("Missed")) {
-        play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), true);
+        play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), !down);
     }
+    play_defeat(&mut cmd, assets.as_deref(), mute.as_deref(), down);
     if state.taken > strike_b { // HIT-KICK-DROID-1: a landed strike kicks and rumbles as a predator hit does (combat_core.rs:966-969); no flash
         if let Some(p) = pool.as_mut() { p.kick = p.kick.max(crate::combat_core::hit_kick(!droid_alive(&state))); }
         if let Some(r) = rumble.as_mut() { crate::harvest_feel::rumble_harvest(r, pads.iter(), false); }
@@ -731,6 +733,55 @@ mod tests {
         app.add_systems(Update, droid_tick);
         app.update();
         assert_eq!(app.world_mut().query::<&AudioPlayer>().iter(app.world_mut()).count(), n);
+    }
+
+    /// DROID-DEFEAT-SFX-1 — `droid_tick` plays the slow thud in place of the hit on the downing blow.
+    #[test]
+    fn droid_sfx_defeat_pins() {
+        let src = include_str!("droid.rs");
+        let tick = &src[src.find("fn droid_tick(").unwrap()..];
+        let tick = &tick[..tick.find("\n}\n").unwrap()];
+        assert_eq!(tick.matches(concat!("play_defeat", "(&mut cmd, assets.as_deref(), mute.as_deref(), down)")).count(), 1);
+        assert_eq!(tick.matches(concat!("play_hit", "(&mut cmd, assets.as_deref(), mute.as_deref(), !down)")).count(), 1);
+        assert!(tick.contains("let down = state.taken > strike_b && !droid_alive(&state);"));
+    }
+
+    /// DROID-DEFEAT-SFX-1 — one slow thud on the blow that downs the sentry; an ordinary hit and an already-down miss spawn none at `DEFEAT_SPEED`.
+    #[test]
+    fn droid_final_blow_spawns_one_slow_thud() {
+        let n = shared::peace_audio::audio_output_safe() as usize;
+        let frame = |taken: u32| {
+            let mut app = App::new();
+            // `assets.load` panics unless AudioSource is initialized; same as combat_core.rs:2399.
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<AudioSource>();
+            app.insert_resource(Time::<()>::default());
+            app.insert_resource(HexTravelState { current: PlaceId::Heartwood });
+            app.insert_resource(LaunchDoor::InYard);
+            app.insert_resource(SoftPresence { position: Vec3::new(DROID_HOME[0], 0.0, DROID_HOME[1]), grounded: true, ..Default::default() });
+            app.insert_resource(CombatState { strikes: 1, ..Default::default() });
+            app.insert_resource(DroidState { taken, ..Default::default() });
+            app.insert_resource(FirstHarvestEpiphany::default());
+            app.insert_resource(crate::local_settings::MasterMuteGain { gain: 1.0, muted: false });
+            app.insert_resource(AreaDifficulty::default());
+            app.add_systems(Update, droid_tick);
+            app.update();
+            app
+        };
+        let speeds = |app: &mut App| {
+            let (mut slow, mut hit_full) = (0usize, 0usize);
+            for play in app.world_mut().query::<&PlaybackSettings>().iter(app.world()) {
+                if play.speed == crate::combat_core::DEFEAT_SPEED { slow += 1; }
+                if play.volume.to_linear() == crate::combat_core::HIT_GAIN && play.speed == 1.0 { hit_full += 1; }
+            }
+            (slow, hit_full)
+        };
+        let mut blow = frame(HEALTH - HIT);
+        assert_eq!(blow.world().resource::<DroidState>().taken, HEALTH);
+        assert_eq!(speeds(&mut blow), (n, 0));
+        let mut ordinary = frame(0);
+        assert_eq!(speeds(&mut ordinary).0, 0);
+        let mut downed = frame(HEALTH);
+        assert_eq!(speeds(&mut downed), (0, 0));
     }
 
     #[test]
