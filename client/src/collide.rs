@@ -564,5 +564,6 @@ mod tests {
         let col = include_str!("collide.rs").split("\n#[cfg(test)]\nmod tests {").next().unwrap();
         let sys = &col[col.find("fn rumble_static_contact(").unwrap()..col.find("pub(crate) struct BodyCollider").unwrap()];
         assert_eq!((sys.matches("play_step(").count(), sys.matches("rumble_harvest(").count()), (1, 1));
+        assert!(sys.contains("if fire { crate::move_sfx::play_step("), "CONTACT-SFX-PIN-1: the step plays on `fire` alone, outside the rumble gate");
     }
 }
