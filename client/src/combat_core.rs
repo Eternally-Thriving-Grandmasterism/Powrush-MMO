@@ -596,7 +596,7 @@ pub fn combat_fire(
         Option<Res<HumanInventory>>,
         Option<Res<HumanSoftPanels>>,
     ),
-    (buffer, fixed, diff, runs, mut cmd, assets, mute, mut finds, mut body): (
+    (buffer, fixed, diff, runs, mut cmd, assets, mute, mut finds, mut body, droid): (
         Option<ResMut<StrikeBuffer>>,
         Option<Res<Time<Fixed>>>,
         Option<ResMut<crate::difficulty::AreaDifficulty>>,
@@ -606,6 +606,7 @@ pub fn combat_fire(
         Option<Res<crate::local_settings::MasterMuteGain>>,
         Option<ResMut<FoundFinds>>,
         Query<&mut Transform, With<crate::human_presence::HumanPresence>>,
+        Option<Res<crate::droid::DroidState>>,
     ),
 ) {
     let fire = buttons.is_some_and(|b| b.just_pressed(FIRE))
@@ -661,8 +662,10 @@ pub fn combat_fire(
     if !(pressed || buffer.as_ref().is_some_and(|b| b.fire)) { return; }
     // COMBAT-FEEL-1: the hit lands here in Update; only expiry and reach run on the fixed tick.
     let now_fixed = fixed.map_or(0.0, |t| t.elapsed_secs_f64());
+    // DROID-STRIKE-BUFFER-1: the buffer accepts the sentry's reach. `land_hit_paid` below stays on predator `reach`.
+    let droid_reach = droid.as_deref().is_some_and(|s| crate::droid::droid_in_reach(travel.current, s, presence.position.x, presence.position.z));
     let run = match buffer {
-        Some(mut buf) => strike_buffer_step(&mut buf, &[], (pressed, allowed, gate, reach), now_fixed),
+        Some(mut buf) => strike_buffer_step(&mut buf, &[], (pressed, allowed, gate, reach || droid_reach), now_fixed),
         None => pressed && allowed,
     };
     let tier = diff.as_deref().map_or(DifficultyTier::Sheltered, |d| d.tier(travel.current));
@@ -704,14 +707,23 @@ fn show_find(time: Res<Time>, finds: Option<ResMut<FoundFinds>>, mut epi: Option
 fn hold_strike_buffer(
     time: Option<Res<Time>>,
     buffer: Option<ResMut<StrikeBuffer>>,
-    (travel, presence, combat): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>, Option<Res<CombatState>>),
+    (travel, presence, combat, droid): (
+        Option<Res<HexTravelState>>,
+        Option<Res<SoftPresence>>,
+        Option<Res<CombatState>>,
+        Option<Res<crate::droid::DroidState>>,
+    ),
     body: Query<&Transform, With<crate::human_presence::HumanPresence>>,
 ) {
     let (Some(time), Some(mut buf)) = (time, buffer.filter(|b| b.until.is_some())) else {
         return;
     };
     let reach = match (travel, presence, combat) {
-        (Some(t), Some(p), Some(c)) => in_reach(t.current, &c, p.position.x, p.position.z) && facing_ok(body.iter().next().map(|b| b.rotation * Vec3::Z), p.position, fight_home(t.current)),
+        (Some(t), Some(p), Some(c)) => {
+            let predator_reach = in_reach(t.current, &c, p.position.x, p.position.z) && facing_ok(body.iter().next().map(|b| b.rotation * Vec3::Z), p.position, fight_home(t.current));
+            // DROID-STRIKE-BUFFER-1: same args as `droid_tick` (`droid_in_reach` already requires the sentry alive).
+            predator_reach || droid.as_deref().is_some_and(|s| crate::droid::droid_in_reach(t.current, s, p.position.x, p.position.z))
+        }
         _ => false,
     };
     strike_buffer_tick(&mut buf, time.elapsed_secs_f64(), reach);
@@ -2943,6 +2955,55 @@ mod tests {
     #[test] fn sf1_f11_buffered_press_lands_once_on_a_turn_inside_the_window_and_never_after() {
         sf1("sf1f11a", [0.0, -2.0], 180.0, |app| { app.init_resource::<StrikeBuffer>(); cc2a_keys(app, &[KeyCode::Digit1]); sf1_steps(app, 3); sf1_yaw(app, 0.0); assert_eq!(sf1_steps(app, 3), 8, "turned at 0.05 s"); assert_eq!(sf1_steps(app, 30), 8, "one hit"); });
         sf1("sf1f11b", [0.0, -2.0], 180.0, |app| { app.init_resource::<StrikeBuffer>(); cc2a_keys(app, &[KeyCode::Digit1]); let late = sf1_steps(app, 12); sf1_yaw(app, 0.0); assert_eq!(sf1_steps(app, 30), late, "turned at 0.2 s"); });
+    }
+    /// DROID-STRIKE-BUFFER-1 — a press at `DROID_REACH + 0.2`, then a step inside 0.12 s, lands once on the sentry. Later than that, or on a down sentry, it does not. Predator damage and XP stay at default.
+    #[test]
+    fn droid_strike_buffer_1_press_just_out_of_reach_lands_once_inside_the_window_and_never_after() {
+        use crate::droid::{droid_in_reach, DroidPlugin, DroidState, DROID_HOME, DROID_REACH};
+        let out = [DROID_HOME[0], DROID_HOME[1] - (DROID_REACH + 0.2)];
+        let xp_default = |app: &App| format!("{:?}", app.world().resource::<SkillXp>()) == format!("{:?}", SkillXp::default());
+        let prep = |app: &mut App, down: bool| {
+            cf1_thread(app);
+            app.add_plugins(DroidPlugin);
+            cf1_thread(app);
+            tick(app, 0.0);
+            cf1_arm(app);
+            app.init_resource::<StrikeBuffer>();
+            if down { app.world_mut().resource_mut::<DroidState>().taken = HEALTH; }
+            let (place, at, droid) = (app.world().resource::<HexTravelState>().current, app.world().resource::<SoftPresence>().position, app.world().resource::<DroidState>().clone());
+            assert!(!droid_in_reach(place, &droid, at.x, at.z), "the press is outside the sentry");
+            cc2a_keys(app, &[KeyCode::Digit1]);
+        };
+        let step_in = |app: &mut App| { app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(DROID_HOME[0], 0.9, DROID_HOME[1]); };
+        yard("dsb1in", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, out, |app| {
+            prep(app, false);
+            assert_eq!(app.world().resource::<DroidState>().taken, 0, "the press itself is out of reach");
+            (0..3).for_each(|_| tick(app, 1.0 / 60.0));
+            step_in(app);
+            (0..3).for_each(|_| tick(app, 1.0 / 60.0));
+            assert_eq!(app.world().resource::<DroidState>().taken, HIT, "stepped in at 0.05 s");
+            (0..30).for_each(|_| tick(app, 1.0 / 60.0));
+            assert_eq!((app.world().resource::<DroidState>().taken, app.world().resource::<CombatState>().predator_taken), (HIT, 0), "landed once");
+            assert!(xp_default(app), "SkillXp stays default");
+        });
+        yard("dsb1late", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, out, |app| {
+            prep(app, false);
+            (0..12).for_each(|_| tick(app, 1.0 / 60.0));
+            step_in(app);
+            (0..30).for_each(|_| tick(app, 1.0 / 60.0));
+            assert_eq!((app.world().resource::<DroidState>().taken, app.world().resource::<CombatState>().predator_taken), (0, 0), "stepped in at 0.2 s");
+            assert!(xp_default(app), "SkillXp stays default");
+        });
+        yard("dsb1down", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, out, |app| {
+            prep(app, true);
+            let strikes = app.world().resource::<CombatState>().strikes;
+            (0..3).for_each(|_| tick(app, 1.0 / 60.0));
+            step_in(app);
+            (0..30).for_each(|_| tick(app, 1.0 / 60.0));
+            let combat = app.world().resource::<CombatState>();
+            assert_eq!((app.world().resource::<DroidState>().taken, combat.predator_taken, combat.strikes), (HEALTH, 0, strikes), "a down droid takes nothing");
+            assert!(xp_default(app), "SkillXp stays default");
+        });
     }
     #[test] fn sf1_f12_plate_arms_the_same_facing_away() {
         sf1("sf1f12", [0.0, -2.0], 180.0, |app| {
