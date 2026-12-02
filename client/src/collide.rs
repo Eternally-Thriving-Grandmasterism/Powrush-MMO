@@ -90,8 +90,9 @@ fn static_within(pos: Vec3, realm: Option<u8>, discs: &[(Vec2, f32)], eps: f32) 
 }
 /// CARD CONTACT-RUMBLE-1 — one existing harvest-light rumble on the fixed tick the body reaches a static solid,
 /// grounded or airborne. A move outside the fixed tick (teleport, respawn) or a place change re-seats without firing.
-#[allow(clippy::type_complexity)]
-fn rumble_static_contact(presence: Res<crate::human_presence::SoftPresence>, feel: Option<Res<crate::local_settings::LocalFeedbackFeel>>, pads: Query<Entity, With<Gamepad>>, mut rumble: MessageWriter<bevy::input::gamepad::GamepadRumbleRequest>, trees: (Option<Res<crate::living_practice_loop::SoftPlayerRealm>>, Option<Res<crate::vegetation::FieldTrunks>>, Option<Res<crate::wood_expedition::WoodHub>>, Option<Res<crate::hex_travel::HexTravelState>>), mut seat: Local<Option<(bool, Vec3, Option<shared::hex_travel::PlaceId>, Option<u8>)>>) {
+/// CARD CONTACT-SFX-1 — that same fire plays the existing footstep, with rumble off and with no pad.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn rumble_static_contact(presence: Res<crate::human_presence::SoftPresence>, feel: Option<Res<crate::local_settings::LocalFeedbackFeel>>, pads: Query<Entity, With<Gamepad>>, mut rumble: MessageWriter<bevy::input::gamepad::GamepadRumbleRequest>, trees: (Option<Res<crate::living_practice_loop::SoftPlayerRealm>>, Option<Res<crate::vegetation::FieldTrunks>>, Option<Res<crate::wood_expedition::WoodHub>>, Option<Res<crate::hex_travel::HexTravelState>>), mut seat: Local<Option<(bool, Vec3, Option<shared::hex_travel::PlaceId>, Option<u8>)>>, mut cmd: Commands, assets: Option<Res<AssetServer>>, mute: Option<Res<crate::local_settings::MasterMuteGain>>) {
     use crate::living_ecology::{yard_trees_shown, YARD_TREE_SPOTS, YARD_TRUNK_R};
     let (realm, place, at) = (trees.0.as_ref().and_then(|r| r.current), trees.3.as_ref().map(|t| t.current), presence.position);
     let yard = yard_trees_shown(realm).then_some(YARD_TREE_SPOTS).into_iter().flatten().map(|s| (s.xz(), YARD_TRUNK_R));
@@ -101,6 +102,7 @@ fn rumble_static_contact(presence: Res<crate::human_presence::SoftPresence>, fee
     let armed = match *seat { Some((armed, last, p, r)) if (p, r) == (place, realm) && presence.prev_tick.is_some_and(|t| t.xz().distance(last.xz()) <= CONTACT_IN) => armed, _ => !near(CONTACT_IN) };
     let fire = armed && near(CONTACT_IN);
     *seat = Some((!fire && (armed || !near(CONTACT_OUT)), at, place, realm));
+    if fire { crate::move_sfx::play_step(&mut cmd, assets.as_deref(), mute.as_deref()); }
     if fire && feel.is_some_and(|f| f.rumble_enabled) { crate::harvest_feel::rumble_harvest(&mut rumble, pads.iter(), false); }
 }
 
@@ -507,5 +509,60 @@ mod tests {
         assert!(col.matches("rumble_harvest(").count() == usize::from(!sys.is_empty()) && !col.contains("GamepadRumbleIntensity") && !col.contains("from_millis"));
         let feel = include_str!("harvest_feel.rs").split("\n#[cfg(test)]").next().unwrap();
         assert!(feel.contains("(0.28, 0.52, 160)") && feel.contains("(0.12, 0.28, 90)") && feel.matches("GamepadRumbleRequest::Add").count() == 1);
+    }
+
+    fn cs_app(rumble: bool, pad: bool, mute: crate::local_settings::MasterMuteGain) -> App {
+        let mut app = cr_app(CR_POST.0, CR_POST.1, Some(LocalSettings { rumble, ..LocalSettings::peace_defaults() }), pad);
+        app.add_plugins(bevy::asset::AssetPlugin::default()).init_asset::<AudioSource>().insert_resource(mute);
+        crate::test_env::single_thread(&mut app);
+        app
+    }
+    fn cs_n(app: &mut App) -> usize {
+        let mut q = app.world_mut().query::<&AudioPlayer>();
+        q.iter(app.world()).count()
+    }
+    /// CARD CONTACT-SFX-1 — f1 post walk with rumble off and no pad. The fire tick goes 0 → 1 when
+    /// `audio_output_safe` (else the gate stays 0). A held slide does not add a second. Mute and zero gain stay 0.
+    #[test]
+    fn contact_sfx_1_fire_spawns_one_step_rumble_off_or_no_pad_still_hears() {
+        let n = shared::peace_audio::audio_output_safe() as usize;
+        let mut app = cs_app(false, false, crate::local_settings::MasterMuteGain { gain: 1.0, muted: false });
+        cr_seat(&mut app, CR_POST.2);
+        assert_eq!(cs_n(&mut app), 0, "silent before the walk");
+        let mut fired = false;
+        for _ in 0..40 {
+            let before = cs_n(&mut app);
+            cr_walk(&mut app, CR_POST.3, 1);
+            let after = cs_n(&mut app);
+            if cr_gap(&app) {
+                assert_eq!((before, after), (0, n), "fire tick spawns one step when audio_output_safe, else 0");
+                fired = true;
+                break;
+            }
+            assert_eq!(after, 0, "approach stays silent");
+        }
+        assert!(fired && cr_gap(&app), "f1 post walk reaches the post");
+        let one = cs_n(&mut app);
+        let x0 = app.world().resource::<crate::human_presence::SoftPresence>().position.x;
+        cr_walk(&mut app, Vec2::NEG_Y, 30);
+        cr_walk(&mut app, Vec2::new(0.15, -1.0), 20);
+        let slid = app.world().resource::<crate::human_presence::SoftPresence>().position.x - x0;
+        assert!(cr_gap(&app) && slid > 0.4, "slid along the post, still in contact");
+        assert_eq!(cs_n(&mut app), one, "slide-along does not add a second");
+        for mute in [crate::local_settings::MasterMuteGain { gain: 1.0, muted: true }, crate::local_settings::MasterMuteGain { gain: 0.0, muted: false }] {
+            let mut quiet = cs_app(false, false, mute);
+            cr_seat(&mut quiet, CR_POST.2);
+            cr_walk(&mut quiet, CR_POST.3, 40);
+            cr_walk(&mut quiet, Vec2::NEG_Y, 30);
+            cr_walk(&mut quiet, Vec2::new(0.15, -1.0), 20);
+            assert_eq!(cs_n(&mut quiet), 0, "mute or zero gain spawns 0");
+        }
+    }
+    #[test]
+    fn contact_sfx_1_licence_and_one_play_step() {
+        assert!(include_str!("../../assets/asset-licenses.csv").contains("footstep.ogg"));
+        let col = include_str!("collide.rs").split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        let sys = &col[col.find("fn rumble_static_contact(").unwrap()..col.find("pub(crate) struct BodyCollider").unwrap()];
+        assert_eq!((sys.matches("play_step(").count(), sys.matches("rumble_harvest(").count()), (1, 1));
     }
 }
