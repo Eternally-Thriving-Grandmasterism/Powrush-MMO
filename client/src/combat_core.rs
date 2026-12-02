@@ -676,9 +676,10 @@ pub fn combat_fire(
         let pred_before = combat.predator_taken;
         let (hit, level) = land_hit_paid(&mut combat, &mut skills, reach, tier, row, finds.as_deref());
         crate::combat_text::hook_after_fire(&mut cmd, travel.current, pred_before, combat.predator_taken, hit, presence.position);
-        play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), hit); // COMBAT-FEEL-SFX-1: a landed hit only
-        play_swing(&mut cmd, assets.as_deref(), mute.as_deref());
         let down = hit && combat.predator_taken >= HEALTH;
+        play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), hit && !down); // COMBAT-FEEL-SFX-1: a landed hit only
+        play_swing(&mut cmd, assets.as_deref(), mute.as_deref());
+        play_defeat(&mut cmd, assets.as_deref(), mute.as_deref(), down);
         let defeat = down && clears_area(travel.current);
         if let (true, Some(mut diff)) = (defeat, diff) {
             diff.record_clear(travel.current); // DIFFICULTY-TIERS-1: the predator defeat clears this area
@@ -843,6 +844,15 @@ pub fn hurt_edge(before: u32, after: u32) -> bool { after > before }
 pub fn play_hurt(cmd: &mut Commands, assets: Option<&AssetServer>, mute: Option<&crate::local_settings::MasterMuteGain>) {
     if let (true, Some(gain), Some(assets)) = (audio_output_safe(), hit_volume(true, mute), assets) {
         let play = PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(gain)).with_speed(HURT_SPEED);
+        cmd.spawn((AudioPlayer::<AudioSource>(assets.load(HIT_ASSET)), play));
+    }
+}
+/// COMBAT-SFX-3 — the killing blow: the same thud, slower than a hit and a hurt, in place of the hit.
+pub const DEFEAT_SPEED: f32 = 0.6;
+const _: () = assert!(DEFEAT_SPEED < HURT_SPEED);
+pub fn play_defeat(cmd: &mut Commands, assets: Option<&AssetServer>, mute: Option<&crate::local_settings::MasterMuteGain>, down: bool) {
+    if let (true, Some(gain), Some(assets)) = (audio_output_safe(), hit_volume(down, mute), assets) {
+        let play = PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(gain)).with_speed(DEFEAT_SPEED);
         cmd.spawn((AudioPlayer::<AudioSource>(assets.load(HIT_ASSET)), play));
     }
 }
@@ -2355,6 +2365,60 @@ mod tests {
         app.world_mut().run_system_once(combat_fire).unwrap();
         let (strikes, taken) = { let c = app.world().resource::<CombatState>(); (c.strikes, c.predator_taken) };
         assert_eq!((strikes, taken, app.world_mut().query::<&AudioPlayer>().iter(app.world_mut()).count()), (1, 0, n));
+    }
+
+    /// COMBAT-SFX-3 — the killing blow is the hit file at `DEFEAT_SPEED`, once, and the call site says so on every host.
+    #[test]
+    fn combat_sfx_3_defeat_is_the_slow_hit_once() {
+        assert!(0.0 < DEFEAT_SPEED && DEFEAT_SPEED < HURT_SPEED);
+        let (full, muted, zero) = (
+            crate::local_settings::MasterMuteGain { gain: 1.0, muted: false },
+            crate::local_settings::MasterMuteGain { gain: 1.0, muted: true },
+            crate::local_settings::MasterMuteGain { gain: 0.0, muted: false },
+        );
+        assert_eq!((hit_volume(false, None), hit_volume(false, Some(&full)), hit_volume(false, Some(&muted)), hit_volume(false, Some(&zero))), (None, None, None, None));
+        let src = include_str!("combat_core.rs");
+        let fire = &src[src.find("pub fn combat_fire(").unwrap()..];
+        let fire = &fire[..fire.find("\n}\n").unwrap()];
+        assert_eq!(fire.matches(concat!("play_defeat", "(&mut cmd, assets.as_deref(), mute.as_deref(), down)")).count(), 1);
+        assert_eq!(fire.matches(concat!("play_hit", "(&mut cmd, assets.as_deref(), mute.as_deref(), hit && !down)")).count(), 1);
+        let start = src.find(concat!("pub fn play", "_defeat(")).unwrap();
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        assert!(body.contains("HIT_ASSET") && body.contains("with_speed(DEFEAT_SPEED)") && !body.contains("STING_ASSET"));
+        assert!(include_str!("../../assets/asset-licenses.csv").contains("combat_hit.ogg"));
+    }
+
+    /// COMBAT-SFX-3 — one slow thud on the blow that downs the Prowler; an ordinary hit spawns none at `DEFEAT_SPEED`.
+    /// The swing on that same press stays speed 1.0, so the speed-1.0 count is the hit-asset players only.
+    #[test]
+    fn combat_sfx_3_final_blow_spawns_one_slow_thud() {
+        use bevy::ecs::system::RunSystemOnce;
+        let n = audio_output_safe() as usize;
+        let strike = |taken: u32| {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<AudioSource>();
+            let mut lmb = ButtonInput::<MouseButton>::default();
+            lmb.press(FIRE);
+            let [x, z] = fight_home(PlaceId::Heartwood);
+            app.insert_resource(lmb).insert_resource(LaunchDoor::InYard).insert_resource(HexTravelState { current: PlaceId::Heartwood }).insert_resource(SoftPresence { position: Vec3::new(x, STAND_HEIGHT, z), ..Default::default() }).insert_resource(CombatState { predator_taken: taken, ..Default::default() }).insert_resource(SkillXp::default()).insert_resource(crate::local_settings::MasterMuteGain { gain: 1.0, muted: false });
+            app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow));
+            app.world_mut().run_system_once(combat_fire).unwrap();
+            app
+        };
+        let speeds = |app: &mut App| {
+            let (mut slow, mut hit_full) = (0usize, 0usize);
+            for play in app.world_mut().query::<&PlaybackSettings>().iter(app.world()) {
+                if play.speed == DEFEAT_SPEED { slow += 1; }
+                if play.volume.to_linear() == HIT_GAIN && play.speed == 1.0 { hit_full += 1; }
+            }
+            (slow, hit_full)
+        };
+        let mut blow = strike(HEALTH - HIT);
+        assert_eq!(blow.world().resource::<CombatState>().predator_taken, HEALTH);
+        assert_eq!(speeds(&mut blow), (n, 0));
+        let mut ordinary = strike(0);
+        assert_eq!(ordinary.world().resource::<CombatState>().predator_taken, HIT);
+        assert_eq!(speeds(&mut ordinary).0, 0);
     }
 
     #[test]
