@@ -2,9 +2,10 @@
 //! Client-local, never saved. Struck by the existing fire path via `CombatState::strikes`; pays 0 XP.
 
 use {bevy::prelude::*, shared::hex_travel::PlaceId};
-use crate::combat_core::{combat_fire, predator_present, respawn_step, set_pulse, CombatState, HEALTH, HIT, REACH};
+use crate::combat_core::{combat_fire, predator_present, respawn_step, rise_tell_transform, set_pulse, CombatState, HEALTH, HIT, REACH};
 use crate::combat_core::{flash_strength, hit_pulse_scale, FLASH_COLOR};
 use crate::combat_core::{LUNGE_TELL_DOTS, LUNGE_TELL_DOT_HEIGHT, LUNGE_TELL_DOT_RADIUS, LUNGE_TELL_LIFT};
+use crate::combat_core::{PREDATOR_HOME, PREDATOR_RESPAWN_SECS, PREDATOR_TELL_SECS, RISE_TELL_HEIGHT, RISE_TELL_RADIUS};
 use crate::{first_harvest_epiphany::FirstHarvestEpiphany, hex_travel::HexTravelState};
 use crate::{human_presence::SoftPresence, title_screen::LaunchDoor};
 use crate::combat_core::{ground_shot_connects, hurt_edge, hurt_pulse, play_hit, play_hurt, play_tell, tell_arm};
@@ -39,6 +40,8 @@ pub struct Droid;
 pub struct DroidTell;
 #[derive(Component)] // BULWARK-WALL-MARK-1: one ground dot of the standing Wall's shelter ring
 pub struct WallMark;
+#[derive(Component)] // RESPAWN-TELL-DROID-1 — the ground pillar for the last tell of the down clock
+struct DroidRiseTell;
 
 /// The one reach formula for shot, tell and strike: Heartwood and xz ≤ `DROID_REACH` of `DROID_HOME`, inclusive.
 /// HEALTH-GATE-DROID-REACH-1 — and the droid alive, as the predator's `in_reach` needs health left (combat_core.rs:311-313).
@@ -116,6 +119,20 @@ pub fn down_step(state: &mut DroidState, dt: f32) {
     if fire { (state.taken, state.shot_timer) = (0, 0.0) }
 }
 
+/// RESPAWN-TELL-DROID-1 — rise fraction while the tell shows: Heartwood (`predator_present`), sentry down, last `PREDATOR_TELL_SECS`.
+pub fn droid_rise_tell(place: PlaceId, taken: u32, down_secs: f32) -> Option<f32> {
+    let onset = PREDATOR_RESPAWN_SECS - PREDATOR_TELL_SECS;
+    (predator_present(place) && taken >= HEALTH && down_secs >= onset)
+        .then(|| ((down_secs - onset) / PREDATOR_TELL_SECS).clamp(0.0, 1.0))
+}
+/// `rise_tell_transform` shifted from `PREDATOR_HOME` to `DROID_HOME`: same height, base on the ground.
+fn droid_rise_tell_transform(rise: f32) -> Transform {
+    let mut at = rise_tell_transform(rise);
+    let ([dx, dz], [px, pz]) = (DROID_HOME, PREDATOR_HOME);
+    at.translation += Vec3::new(dx - px, 0.0, dz - pz);
+    at
+}
+
 /// Dot i sits at angle TAU*i/N, radius `DROID_REACH`, around `home`, at the ground lift.
 pub fn droid_tell_ring(home: [f32; 2]) -> [Vec3; LUNGE_TELL_DOTS] {
     std::array::from_fn(|i| {
@@ -140,6 +157,7 @@ impl Plugin for DroidPlugin {
         app.add_systems(Update, droid_tick.after(combat_fire));
         app.add_systems(Update, droid_flash.after(droid_tick)); // HIT-FLASH-DROID-1
         app.add_systems(Update, wall_mark.after(droid_tick)); // BULWARK-WALL-MARK-1
+        app.add_systems(Update, droid_rise_tell_show.after(droid_tick)); // RESPAWN-TELL-DROID-1
     }
 }
 
@@ -160,6 +178,12 @@ fn spawn_droid(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Re
     for at in wall_mark_ring(DROID_HOME) {
         cmd.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(wall.clone()), Transform::from_translation(at))).insert((Visibility::Hidden, WallMark));
     }
+    cmd.spawn((
+        Mesh3d::from(meshes.add(Cylinder::new(RISE_TELL_RADIUS, RISE_TELL_HEIGHT))),
+        MeshMaterial3d(mats.add(StandardMaterial { base_color: DROID_COLOR, unlit: true, ..default() })),
+        droid_rise_tell_transform(0.0),
+        (Visibility::Hidden, DroidRiseTell, Name::new("VP-DroidRiseTell")), // VP- is the existing NoCollide name rule
+    ));
 }
 
 fn show(on: bool) -> Visibility { if on { Visibility::Visible } else { Visibility::Hidden } }
@@ -272,10 +296,28 @@ fn droid_flash(
     }
 }
 
+/// RESPAWN-TELL-DROID-1 — after `droid_tick`, so the frame the sentry returns already reads hidden.
+fn droid_rise_tell_show(
+    travel: Option<Res<HexTravelState>>,
+    state: Option<Res<DroidState>>,
+    mut pillar: Query<(&mut Visibility, &mut Transform), With<DroidRiseTell>>,
+) {
+    let rise = match (travel, state) {
+        (Some(t), Some(s)) => droid_rise_tell(t.current, s.taken, s.down_secs),
+        _ => None,
+    };
+    for (mut vis, mut at) in &mut pillar {
+        _ = vis.set_if_neq(show(rise.is_some()));
+        if let Some(r) = rise {
+            _ = at.set_if_neq(droid_rise_tell_transform(r));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat_core::{HEARTWOOD_ENTRANCE, PREDATOR_HOME, PREDATOR_RESPAWN_SECS};
+    use crate::combat_core::{HEARTWOOD_ENTRANCE, PREDATOR_HOME, PREDATOR_RESPAWN_SECS, PREDATOR_TELL_SECS, RISE_TELL_HEIGHT};
     use crate::difficulty::tell_onset;
     use crate::grazer::{FLEE_RADIUS, GRAZER_HOME};
     use crate::{skill_xp::SkillXp, terrain::PLAY_HALF};
@@ -995,5 +1037,50 @@ mod tests {
         flash_step(&mut dead, 0.0);
         let rumbles = dead.world_mut().resource_mut::<Messages<GamepadRumbleRequest>>().drain().count();
         assert_eq!((seen(&dead, &handle, body), dead.world().resource::<SoftRbePool>().kick, rumbles), ((DROID_COLOR, Vec3::ONE), 0.2, 0), "a rise to HEALTH never tints");
+    }
+
+    #[test]
+    fn respawn_tell_droid_1_pillar_rises_in_the_last_tell_secs_and_hides_on_respawn() {
+        let (hw, onset) = (PlaceId::Heartwood, PREDATOR_RESPAWN_SECS - PREDATOR_TELL_SECS);
+        assert_eq!(droid_rise_tell(hw, HEALTH, onset), Some(0.0), "onset at 28.5 s");
+        assert_eq!(droid_rise_tell(hw, HEALTH, onset - 0.1), None, "hidden at 28.4 s");
+        assert_eq!(droid_rise_tell(hw, HEALTH - HIT, onset + 1.0), None, "hidden while alive");
+        assert_eq!(droid_rise_tell(PlaceId::Depths, HEALTH, onset + 1.0), None, "never in Depths");
+        assert_eq!(droid_rise_tell(PlaceId::Sanctuary, HEALTH, onset + 1.0), None, "never in Sanctuary");
+        let (low, high) = (droid_rise_tell_transform(0.2), droid_rise_tell_transform(0.8));
+        assert!(high.scale.y > low.scale.y && high.translation.y > low.translation.y, "it rises");
+        let base = |t: Transform| t.translation.y - RISE_TELL_HEIGHT * t.scale.y * 0.5;
+        assert!(base(low).abs() < 1e-5 && base(high).abs() < 1e-5, "grows from the ground");
+        assert_eq!((high.translation.x, high.translation.z), (DROID_HOME[0], DROID_HOME[1]));
+
+        fn step_down(time: Res<Time>, mut state: ResMut<DroidState>) { down_step(&mut state, time.delta_secs()); }
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(HexTravelState { current: PlaceId::Heartwood })
+            .init_resource::<DroidState>()
+            .add_systems(Update, (step_down, droid_rise_tell_show).chain());
+        let pillar = app.world_mut().spawn((Transform::default(), Visibility::Hidden, DroidRiseTell)).id();
+        let mut tick = |app: &mut App, secs: f32| {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(secs));
+            app.update();
+            *app.world().get::<Visibility>(pillar).unwrap()
+        };
+        assert_eq!(tick(&mut app, 40.0), Visibility::Hidden, "hidden while up");
+        app.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+        assert_eq!(tick(&mut app, PREDATOR_RESPAWN_SECS - PREDATOR_TELL_SECS - 0.1), Visibility::Hidden, "hidden mid-down");
+        assert_eq!(tick(&mut app, 0.5), Visibility::Visible, "visible in Heartwood after onset");
+        let at = *app.world().get::<Transform>(pillar).unwrap();
+        let rise = { let s = app.world().resource::<DroidState>(); droid_rise_tell(hw, s.taken, s.down_secs).unwrap() };
+        let want = droid_rise_tell_transform(rise);
+        assert!((at.translation.x - DROID_HOME[0]).abs() < 1e-4 && (at.translation.z - DROID_HOME[1]).abs() < 1e-4, "xz is DROID_HOME");
+        assert!((at.scale.y - want.scale.y).abs() < 1e-4 && (at.translation.y - want.translation.y).abs() < 1e-4, "scale and height follow the rise");
+        assert!((at.translation.y - RISE_TELL_HEIGHT * at.scale.y * 0.5).abs() < 1e-4, "grows from the ground");
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Depths;
+        assert_eq!(tick(&mut app, 0.1), Visibility::Hidden, "hidden in Depths");
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+        assert_eq!(tick(&mut app, 0.1), Visibility::Visible);
+        assert_eq!(tick(&mut app, 1.0), Visibility::Hidden, "hidden on the fire frame");
+        let s = app.world().resource::<DroidState>();
+        assert!(s.taken == 0 && s.down_secs == 0.0);
     }
 }
