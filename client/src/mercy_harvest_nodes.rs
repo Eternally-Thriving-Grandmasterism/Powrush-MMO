@@ -548,7 +548,7 @@ fn craft_hands_tend_hook(
     fab.craft_tend_hook(id, "hands")
 }
 
-/// Esc / 3 dismiss always. 1 Temper · 2 Ward. Never reads WASD or E.
+/// Esc / 3 / pad East dismiss always. 1 / pad DPadLeft Temper · 2 / pad DPadRight Ward. Never reads WASD or E.
 fn handle_care_cycle_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut offer: ResMut<CareCycleOffer>,

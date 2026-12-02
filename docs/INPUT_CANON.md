@@ -152,7 +152,7 @@ Live bindings at `a7f21506`, copied from Clerk's PRE-PATH (6490612328). Live mea
 | W/A/S/D (+arrows, Space) | camera "moving" check | first_hour_camera.rs:69-77; local_sovereign_session.rs:139-142 |
 | Space | JUMP | soft_play_bindings.rs:12; input.rs:412 |
 | Shift L/R | sprint (raw, not via PeaceKey) | soft_play_bindings.rs:14-15; input.rs:418 |
-| E | INTERACT / Use | soft_play_bindings.rs:13; input.rs:393,397; companion_bond.rs:136; coop_voice.rs:106 (aye); crownstone.rs:106; embassy.rs:180; first_harvest_epiphany.rs:529; heartwood_plaque.rs:66; human_presence.rs:1307 (hold); hybrid_matrix.rs:109; ledger_bind.rs:212; living_practice_loop.rs:381; shard_climate.rs:67,73; skirmish_well.rs:222; species_redemption.rs:109 |
+| E | INTERACT / Use | soft_play_bindings.rs:13; input.rs:393,397; companion_bond.rs:136; coop_voice.rs:106 (aye); crownstone.rs:106; embassy.rs:183; first_harvest_epiphany.rs:529; heartwood_plaque.rs:66; human_presence.rs:1307 (hold); hybrid_matrix.rs:109; ledger_bind.rs:212; living_practice_loop.rs:381; shard_climate.rs:67,73; skirmish_well.rs:222; species_redemption.rs:109 |
 | R · 1 / 2 · Esc (Allocate) | ALLOCATE toggle · flow / reserve · close | soft_play_bindings.rs:30; rbe_allocate_choice.rs:384 · :488,490 · :392 |
 | Q | BUILD_WHEEL: fabricator / house face | soft_play_bindings.rs:38; fabricator.rs:217; vertical_factory.rs:116 |
 | I · I (raw KeyI) | INVENTORY satchel · guidance flag / thriving moment | soft_play_bindings.rs:28; human_inventory.rs:238 · first_session_guidance.rs:1108; thriving_moments.rs:211 |
