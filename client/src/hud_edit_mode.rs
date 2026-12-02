@@ -194,7 +194,7 @@ fn guard_edit_mode_keys(
     cancel_edit(&mut edit, &mut session, &mut active);
     edit.esc_consumed = true;
     if let Some(keys) = keyboard.as_mut() {
-        keys.reset(KeyCode::Escape);
+        keys.clear_just_pressed(KeyCode::Escape);
     }
 }
 
@@ -1869,6 +1869,31 @@ mod tests {
         });
     }
 
+    fn esc_edge(app: &mut App, state: ButtonState, repeat: bool) {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state,
+            repeat,
+            text: None,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+    }
+
+    /// Esc arm of `esc_yard_pause` (`title_screen.rs`), on that system's
+    /// `Update` after `InputMapSet` schedule. Rebind and Licences are idle here,
+    /// so a just-pressed Esc is the yard pause toggle.
+    fn yard_pause_on_escape(
+        keyboard: Res<ButtonInput<KeyCode>>,
+        door: Res<crate::title_screen::LaunchDoor>,
+        mut label: ResMut<HouseLabel>,
+    ) {
+        if keyboard.just_pressed(KeyCode::Escape) {
+            crate::title_screen::apply_yard_pause_press(*door, &mut label, None);
+        }
+    }
+
     #[test]
     fn edit_mode_ignores_bare_eq_and_keeps_wasd_jump_and_sprint() {
         let (_dir, mut app) = input_app(true);
@@ -1946,6 +1971,71 @@ mod tests {
         assert!(!input.pause_toggle);
         assert_eq!(app.world().resource::<DoorTape>().reached, 0);
         assert!(app.world().resource::<DoorTape>().crossed.is_none());
+    }
+
+    /// HUD-EDIT-ESC-1 — pins `guard_edit_mode_keys`'s `clear_just_pressed(Escape)`.
+    /// The cancel press leaves Esc held, so a repeat the next frame is not a new edge
+    /// and the pause plate stays shut. Releasing and pressing again the frame after that opens it.
+    /// `keyboard.reset(Escape)` drops the hold, so that repeat is a new edge and opens the plate.
+    /// Deleting the clear leaves this same press for the yard pause read, so the plate opens on the cancel frame.
+    #[test]
+    fn hud_edit_esc_1_held_esc_after_cancel_stays_off_pause_and_a_fresh_press_opens_it() {
+        use crate::title_screen::LaunchDoor;
+
+        let (_dir, mut app) = input_app(true);
+        app.insert_resource(LaunchDoor::InYard)
+            .insert_resource(quiet_house(false))
+            .add_systems(
+                Update,
+                yard_pause_on_escape.after(crate::input::InputMapSet),
+            );
+        app.update();
+        let editing = |app: &App| app.world().resource::<HudEditMode>().active;
+        let pause_open = |app: &App| app.world().resource::<HouseLabel>().settings_open;
+        let held = |app: &App| {
+            let keys = app.world().resource::<ButtonInput<KeyCode>>();
+            (
+                keys.pressed(KeyCode::Escape),
+                keys.just_pressed(KeyCode::Escape),
+            )
+        };
+
+        assert!(
+            editing(&app) && !pause_open(&app),
+            "edit mode starts open and the pause plate starts shut"
+        );
+
+        esc_edge(&mut app, ButtonState::Pressed, false);
+        assert!(!editing(&app), "Esc leaves edit mode");
+        assert!(
+            !pause_open(&app),
+            "held Esc after leaving edit mode does not open the pause plate"
+        );
+        assert_eq!(
+            held(&app),
+            (true, false),
+            "Esc stays held, and the cancel press is no longer just-pressed"
+        );
+
+        esc_edge(&mut app, ButtonState::Pressed, true);
+        assert_eq!(
+            (editing(&app), pause_open(&app), held(&app)),
+            (false, false, (true, false)),
+            "a held Esc repeat the next frame does not open the pause plate or re-enter edit mode"
+        );
+
+        esc_edge(&mut app, ButtonState::Released, false);
+        assert!(
+            !pause_open(&app) && !editing(&app) && held(&app) == (false, false),
+            "releasing the held Esc leaves the pause plate shut"
+        );
+
+        esc_edge(&mut app, ButtonState::Pressed, false);
+        assert_eq!(
+            (editing(&app), pause_open(&app)),
+            (false, true),
+            "a fresh Esc press the next frame opens the pause plate"
+        );
     }
 
     #[test]
