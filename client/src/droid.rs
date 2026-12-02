@@ -41,7 +41,9 @@ pub struct DroidTell;
 #[derive(Component)] // BULWARK-WALL-MARK-1: one ground dot of the standing Wall's shelter ring
 pub struct WallMark;
 #[derive(Component)] // RESPAWN-TELL-DROID-1 — the ground pillar for the last tell of the down clock
-struct DroidRiseTell;
+pub(crate) struct DroidRiseTell;
+#[derive(Component)] // CLEARED-STATE-DROID-1 — steady disc at `DROID_HOME` while the sentry is down, until the rise tell
+pub(crate) struct DroidClearedTell;
 
 /// The one reach formula for shot, tell and strike: Heartwood and xz ≤ `DROID_REACH` of `DROID_HOME`, inclusive.
 /// HEALTH-GATE-DROID-REACH-1 — and the droid alive, as the predator's `in_reach` needs health left (combat_core.rs:311-313).
@@ -125,6 +127,10 @@ pub fn droid_rise_tell(place: PlaceId, taken: u32, down_secs: f32) -> Option<f32
     (predator_present(place) && taken >= HEALTH && down_secs >= onset)
         .then(|| ((down_secs - onset) / PREDATOR_TELL_SECS).clamp(0.0, 1.0))
 }
+/// CLEARED-STATE-DROID-1 — Heartwood reads cleared while the sentry is down, until the rise tell takes over.
+pub fn droid_cleared(place: PlaceId, taken: u32, down_secs: f32) -> bool {
+    predator_present(place) && taken >= HEALTH && down_secs < PREDATOR_RESPAWN_SECS - PREDATOR_TELL_SECS
+}
 /// `rise_tell_transform` shifted from `PREDATOR_HOME` to `DROID_HOME`: same height, base on the ground.
 fn droid_rise_tell_transform(rise: f32) -> Transform {
     let mut at = rise_tell_transform(rise);
@@ -158,6 +164,7 @@ impl Plugin for DroidPlugin {
         app.add_systems(Update, droid_flash.after(droid_tick)); // HIT-FLASH-DROID-1
         app.add_systems(Update, wall_mark.after(droid_tick)); // BULWARK-WALL-MARK-1
         app.add_systems(Update, droid_rise_tell_show.after(droid_tick)); // RESPAWN-TELL-DROID-1
+        app.add_systems(Update, droid_cleared_show.after(droid_tick)); // CLEARED-STATE-DROID-1
     }
 }
 
@@ -183,6 +190,12 @@ fn spawn_droid(mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Re
         MeshMaterial3d(mats.add(StandardMaterial { base_color: DROID_COLOR, unlit: true, ..default() })),
         droid_rise_tell_transform(0.0),
         (Visibility::Hidden, DroidRiseTell, Name::new("VP-DroidRiseTell")), // VP- is the existing NoCollide name rule
+    ));
+    cmd.spawn((
+        Mesh3d::from(meshes.add(Cylinder::new(RISE_TELL_RADIUS, LUNGE_TELL_DOT_HEIGHT))),
+        MeshMaterial3d(mats.add(StandardMaterial { base_color: crate::climate_plane::HEARTWOOD_AMBER_LAMP, unlit: true, ..default() })),
+        Transform::from_xyz(DROID_HOME[0], LUNGE_TELL_LIFT, DROID_HOME[1]),
+        (Visibility::Hidden, DroidClearedTell, Name::new("VP-DroidClearedTell")), // VP- is the existing NoCollide name rule
     ));
 }
 
@@ -312,6 +325,12 @@ fn droid_rise_tell_show(
             _ = at.set_if_neq(droid_rise_tell_transform(r));
         }
     }
+}
+
+/// CLEARED-STATE-DROID-1 — after `droid_tick`, like `droid_rise_tell_show`; toggles Visibility only.
+fn droid_cleared_show(travel: Option<Res<HexTravelState>>, state: Option<Res<DroidState>>, mut disc: Query<&mut Visibility, With<DroidClearedTell>>) {
+    let on = matches!((travel, state), (Some(t), Some(s)) if droid_cleared(t.current, s.taken, s.down_secs));
+    disc.iter_mut().for_each(|mut vis| { _ = vis.set_if_neq(show(on)); });
 }
 
 #[cfg(test)]
@@ -1080,6 +1099,53 @@ mod tests {
         app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
         assert_eq!(tick(&mut app, 0.1), Visibility::Visible);
         assert_eq!(tick(&mut app, 1.0), Visibility::Hidden, "hidden on the fire frame");
+        let s = app.world().resource::<DroidState>();
+        assert!(s.taken == 0 && s.down_secs == 0.0);
+    }
+
+    #[test]
+    fn cleared_state_droid_1_disc_shows_while_down_and_hands_off_to_the_rise_tell() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (hw, onset) = (PlaceId::Heartwood, PREDATOR_RESPAWN_SECS - PREDATOR_TELL_SECS);
+        assert!(!droid_cleared(hw, 0, 5.0) && !droid_cleared(hw, HEALTH - HIT, 5.0), "false while the sentry is alive");
+        assert!(droid_cleared(hw, HEALTH, 0.0) && droid_cleared(hw, HEALTH, 10.0) && droid_cleared(hw, HEALTH, onset - 0.01), "true mid-down in Heartwood");
+        assert!(!droid_cleared(hw, HEALTH, onset) && droid_rise_tell(hw, HEALTH, onset).is_some(), "at onset the rise tell takes over");
+        for place in [hw, PlaceId::Depths, PlaceId::Sanctuary] {
+            for (d, taken) in (0..=640).flat_map(|i| [(i as f32 * 0.05, HEALTH - HIT), (i as f32 * 0.05, HEALTH)]) {
+                assert!(!(droid_cleared(place, taken, d) && droid_rise_tell(place, taken, d).is_some()), "{place:?} overlap at {d} s");
+            }
+        }
+        assert!(!droid_cleared(PlaceId::Depths, HEALTH, 1.0) && !droid_cleared(PlaceId::Sanctuary, HEALTH, 1.0), "never in Depths or Sanctuary");
+        assert!(!droid_cleared(hw, 0, 0.0), "false on the fire frame");
+
+        fn step_down(time: Res<Time>, mut state: ResMut<DroidState>) { down_step(&mut state, time.delta_secs()); }
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(HexTravelState { current: PlaceId::Heartwood })
+            .init_resource::<DroidState>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Update, (step_down, droid_cleared_show).chain());
+        app.world_mut().run_system_once(spawn_droid).unwrap();
+        let disc = app.world_mut().query_filtered::<Entity, With<DroidClearedTell>>().iter(app.world()).next().unwrap();
+        let at = *app.world().get::<Transform>(disc).unwrap();
+        assert!((at.translation.x - DROID_HOME[0]).abs() < 1e-4 && (at.translation.z - DROID_HOME[1]).abs() < 1e-4, "xz is DROID_HOME");
+        let mut tick = |app: &mut App, secs: f32| {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(secs));
+            app.update();
+            *app.world().get::<Visibility>(disc).unwrap()
+        };
+        assert_eq!(tick(&mut app, 40.0), Visibility::Hidden, "hidden while up");
+        app.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+        assert_eq!(tick(&mut app, 10.0), Visibility::Visible, "visible mid-down");
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        assert_eq!(tick(&mut app, 0.0), Visibility::Hidden, "hidden in Sanctuary");
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Depths;
+        assert_eq!(tick(&mut app, 0.0), Visibility::Hidden, "hidden in Depths");
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+        assert_eq!(tick(&mut app, 0.0), Visibility::Visible, "visible again in Heartwood");
+        assert_eq!(tick(&mut app, onset - 10.0), Visibility::Hidden, "hidden at onset");
+        assert_eq!(tick(&mut app, PREDATOR_TELL_SECS), Visibility::Hidden, "hidden after respawn");
         let s = app.world().resource::<DroidState>();
         assert!(s.taken == 0 && s.down_secs == 0.0);
     }

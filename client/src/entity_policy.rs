@@ -10,7 +10,7 @@ use crate::{
     climate_plane::{ClimatePlanePlugin, ClimateStone},
     combat_core::{ClearedTell, CombatCorePlugin, LungeTell, Predator, RiseTell},
     depths_landing::DepthsLandingPlugin,
-    droid::{Droid, DroidPlugin, DroidTell},
+    droid::{Droid, DroidClearedTell, DroidPlugin, DroidRiseTell, DroidTell},
     droid::WallMark,
     grazer::{Grazer, GrazerPlugin},
     heartwood_lip::HeartwoodLipPlugin,
@@ -97,7 +97,8 @@ fn policy(world: &World, id: Entity) -> Result<Policy, String> {
     let has = |id: Entity| {
         world.get::<ClimateStone>(id).is_some() || world.get::<LungeTell>(id).is_some()
             || world.get::<RiseTell>(id).is_some() || world.get::<DroidTell>(id).is_some()
-            || world.get::<ClearedTell>(id).is_some() || world.get::<BathMark>(id).is_some()
+            || world.get::<ClearedTell>(id).is_some() || world.get::<DroidClearedTell>(id).is_some()
+            || world.get::<DroidRiseTell>(id).is_some() || world.get::<BathMark>(id).is_some()
             || world.get::<WallMark>(id).is_some() // BULWARK-WALL-MARK-1: telegraph dots, NoCollide
             || world.get::<HumanPresence>(id).is_some()
     };
@@ -248,13 +249,14 @@ fn assert_tells(app: &mut App) {
     let mut tells = 0u32;
     for id in mesh_ids(app) {
         let tell = app.world().get::<LungeTell>(id).is_some() || app.world().get::<RiseTell>(id).is_some()
-            || app.world().get::<DroidTell>(id).is_some() || app.world().get::<ClearedTell>(id).is_some();
+            || app.world().get::<DroidTell>(id).is_some() || app.world().get::<ClearedTell>(id).is_some()
+            || app.world().get::<DroidRiseTell>(id).is_some() || app.world().get::<DroidClearedTell>(id).is_some();
         if !tell { continue; }
         tells += 1;
         let label = ancestor_name(app.world(), id).unwrap_or_else(|| format!("{id:?}"));
         assert_eq!(policy(app.world(), id).ok(), Some(Policy::NoCollide), "C6 solid telegraph {label}");
     }
-    assert!(tells > 0, "C6 found no tells");
+    assert_eq!(tells, 44, "C6 found no tells");
 }
 fn boot() -> App { boot_with(|_| {}) }
 /// `pre` runs before the first update, so Startup sees what it inserts.
