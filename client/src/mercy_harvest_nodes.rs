@@ -575,7 +575,14 @@ fn handle_care_cycle_input(
         return;
     }
     if keyboard.just_pressed(KeyCode::Digit1) || pad(GamepadButton::DPadLeft) {
-        match craft_hands_tend_hook(&mut yard.fab) {
+        let had_hook = yard.fab.last_tempered.is_some();
+        match care_digit1_on_fab(&mut yard.fab, offer.offer_shell) {
+            Ok(item) if had_hook => info!(
+                target: "powrush::temper",
+                "Tend Hook tempered +{} · id {}",
+                item.temper,
+                item.id
+            ),
             Ok(item) => info!(
                 target: "powrush::temper",
                 "Tend Hook crafted · id {}",
@@ -1767,4 +1774,158 @@ mod tests {
             "a fresh Esc press the next frame opens the pause plate"
         );
     }
+
+    fn planted_hook_at_zero() -> shared::fabricator::Fabricator {
+        let mut fab = shared::fabricator::Fabricator::default();
+        assert_eq!(fab.plant(), "planted");
+        assert_eq!(fab.craft(shared::fabricator::Recipe::MendSpool), "crafted");
+        let item = fab.craft_tend_hook(1, "hands").expect("hook");
+        assert_eq!(item.temper, 0);
+        assert!(item.lumens.is_empty());
+        assert_eq!(fab.spool_stock, 0);
+        assert_eq!(fab.last_tempered.as_ref().map(|i| i.id), Some(item.id));
+        fab
+    }
+
+    fn last_line_is_honest(fab: &shared::fabricator::Fabricator) {
+        assert!(
+            shared::fabricator::manufacture_copy_is_honest(&fab.last_line),
+            "{}",
+            fab.last_line
+        );
+        assert!(temper_copy_is_honest(&fab.last_line), "{}", fab.last_line);
+    }
+
+    #[test]
+    fn digit1_tempers_existing_hook_when_not_stressed() {
+        let mut fab = planted_hook_at_zero();
+        let stock = fab.spool_stock;
+        let item = care_digit1_on_fab(&mut fab, false).expect("temper");
+        assert_eq!(item.temper, 1);
+        assert_eq!(fab.last_tempered.as_ref().map(|i| i.temper), Some(1));
+        assert_eq!(fab.spool_stock, stock);
+        assert!(item.lumens.is_empty());
+        assert!(fab.last_tempered.as_ref().unwrap().lumens.is_empty());
+        last_line_is_honest(&fab);
+    }
+
+    #[test]
+    fn digit1_temper_refuses_on_stressed_offer() {
+        let mut fab = planted_hook_at_zero();
+        let stock = fab.spool_stock;
+        assert_eq!(
+            care_digit1_on_fab(&mut fab, true),
+            Err(TemperErrorOrHook::Temper(TemperError::WellStressed))
+        );
+        assert_eq!(fab.last_tempered.as_ref().map(|i| i.temper), Some(0));
+        assert!(!fab.last_tempered.as_ref().unwrap().resting);
+        assert_eq!(fab.spool_stock, stock);
+    }
+
+    #[test]
+    fn digit1_temper_does_not_spend_a_second_spool() {
+        let mut fab = planted_hook_at_zero();
+        let id = fab.last_tempered.as_ref().unwrap().id;
+        fab.spool_stock = 1;
+        let item = care_digit1_on_fab(&mut fab, false).expect("temper");
+        assert_eq!(item.temper, 1);
+        assert_eq!(item.id, id);
+        assert_eq!(fab.spool_stock, 1);
+        assert_eq!(
+            fab.last_tempered.as_ref().map(|i| (i.id, i.temper)),
+            Some((id, 1))
+        );
+    }
+
+    #[test]
+    fn digit1_three_tempers_open_a_lumen_and_shell_ward_can_seat() {
+        let mut fab = planted_hook_at_zero();
+        for expected in 1..=3 {
+            let item = care_digit1_on_fab(&mut fab, false).expect("temper");
+            assert_eq!(item.temper, expected);
+            last_line_is_honest(&fab);
+        }
+        let mut item = fab.last_tempered.clone().expect("hook");
+        assert_eq!(item.temper, 3);
+        assert_eq!(shared::temper::lumen_slots(item.temper), 1);
+        assert!(item_has_empty_lumen(&item));
+        distill_shell_ward(&mut item).expect("seat");
+        assert!(item_has_shell_ward(&item));
+    }
+
+    /// Planted bench, +0 Tend Hook already in hand, care offer up and not stressed.
+    fn cc_app_with_untempered_hook() -> (App, Entity, u8) {
+        let (mut app, pad) = cc_app(true, None);
+        let mut fab = shared::fabricator::Fabricator::default();
+        assert_eq!(fab.plant(), "planted");
+        assert_eq!(fab.craft(shared::fabricator::Recipe::MendSpool), "crafted");
+        let hook = fab.craft_tend_hook(1, "hands").expect("hook");
+        assert_eq!(hook.temper, 0);
+        let stock = fab.spool_stock;
+        app.world_mut().resource_mut::<FabricatorYard>().fab = fab;
+        let offer = app.world().resource::<CareCycleOffer>();
+        assert!(offer.active);
+        assert!(!offer.offer_shell);
+        (app, pad, stock)
+    }
+
+    fn cc_hook_tempered_and_offer_closed(app: &App, stock: u8) {
+        let fab = &app.world().resource::<FabricatorYard>().fab;
+        assert_eq!(fab.last_tempered.as_ref().map(|item| item.temper), Some(1));
+        assert_eq!(fab.spool_stock, stock);
+        assert_eq!(cc_pair(app), (Some(CareCycleChoice::TemperTool), false));
+    }
+
+    #[test]
+    fn cc_app_digit1_tempers_existing_hook_via_handler() {
+        use bevy::input::keyboard::Key;
+        let (mut app, _, stock) = cc_app_with_untempered_hook();
+        cc_key(&mut app, KeyCode::Digit1, Key::Character("1".into()));
+        cc_hook_tempered_and_offer_closed(&app, stock);
+    }
+
+    #[test]
+    fn cc_app_dpad_left_tempers_existing_hook_via_handler() {
+        let (mut app, pad, stock) = cc_app_with_untempered_hook();
+        cc_tap(&mut app, pad, GamepadButton::DPadLeft);
+        cc_hook_tempered_and_offer_closed(&app, stock);
+    }
+}
+
+/// AMEND-74 CARE-TEMPER-1 — Digit1 / pad Left tempers the hook already in hand.
+/// `success` stays true. A stressed offer refuses and does not spend. No hook yet
+/// keeps [`craft_hands_tend_hook`]. No new player string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TemperErrorOrHook {
+    Temper(TemperError),
+    Hook(&'static str),
+}
+
+impl std::fmt::Display for TemperErrorOrHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Temper(err) => write!(f, "{err:?}"),
+            Self::Hook(reason) => f.write_str(reason),
+        }
+    }
+}
+
+fn care_digit1_on_fab(
+    fab: &mut shared::fabricator::Fabricator,
+    well_stressed: bool,
+) -> Result<TemperedItem, TemperErrorOrHook> {
+    if fab.last_tempered.is_none() {
+        return craft_hands_tend_hook(fab).map_err(TemperErrorOrHook::Hook);
+    }
+    let outcome = {
+        let item = fab.last_tempered.as_mut().expect("hook");
+        match shared::fabricator::temper_care(item, well_stressed, true) {
+            Ok(()) => Ok(item.clone()),
+            Err(err) => Err(TemperErrorOrHook::Temper(err)),
+        }
+    };
+    if let Ok(item) = &outcome {
+        fab.last_line = format!("Temper +{}", item.temper);
+    }
+    outcome
 }
