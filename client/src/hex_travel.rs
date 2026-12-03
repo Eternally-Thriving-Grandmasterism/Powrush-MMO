@@ -2381,7 +2381,7 @@ mod tests {
             app.update();
             let fab = app.world().resource::<FabricatorYard>().fab.clone();
             let text = slab(&mut app);
-            assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary"))));
+            assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary"), false)));
             assert_eq!(text.matches(LOOP_HAUL_CUE).count(), 1);
             assert!(!text.contains('\n'));
             leave_to(&mut app, PlacesRoom::Heartwood);
@@ -2393,7 +2393,7 @@ mod tests {
             let back = slab(&mut app);
             if again {
                 let fab = app.world().resource::<FabricatorYard>().fab.clone();
-                assert_eq!((fab.crate_stock, back.clone()), (1, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary")))));
+                assert_eq!((fab.crate_stock, back.clone()), (1, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary"), false))));
                 assert_eq!(back.matches(LOOP_HAUL_CUE).count(), 1);
             } else {
                 assert_eq!((app.world().resource::<FabricatorYard>().fab.crate_stock, back.contains(LOOP_HAUL_CUE)), (0, false));

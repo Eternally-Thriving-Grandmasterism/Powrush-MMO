@@ -9,7 +9,8 @@
 //! `None` keeps the exact slab. Civic proof of place, not gear. No gold.
 //! No Market. One string, one slab. Online grey. Bevy pin 0.20.
 //!
-//! CARD TEMPER-VISIBLE-1 — a stocked MendSpool names Digit1 on this slab.
+//! CARD TEMPER-VISIBLE-1 — a stocked MendSpool names Digit1 on this slab
+//! only while the care-cycle offer is up and the joined line fits 70 characters.
 //! Empty spool does not name a craft. No new recipe. No gold.
 //!
 //! CARD WOOD-USE-1 — once Q is idle after Proof Pack, Q refines the carried wood
@@ -29,6 +30,7 @@ use crate::hud_anchor_registry::{HudSlab, FAB};
 use crate::hour_sacred::{read_hour_two_json, HourSacred};
 use crate::human_presence::SoftPresence;
 use crate::lived_hour_bind::LivedHourBind;
+use crate::mercy_harvest_nodes::CareCycleOffer;
 use crate::soft_play_bindings;
 use crate::input::{InputMapSet, PlayerInput};
 use crate::thriving_moments::{fire_thriving, ThrivingKind, ThrivingMoments};
@@ -213,21 +215,36 @@ pub fn fabricator_line_at_place(line: &str, place: Option<&str>) -> String {
     }
 }
 
-pub fn fabricator_slab_at_place(fab: &Fabricator, place: Option<&str>) -> String {
+pub fn fabricator_slab_at_place(
+    fab: &Fabricator,
+    place: Option<&str>,
+    offer_active: bool,
+) -> String {
     let body = fabricator_spoken_body(fab, place);
     let line = fabricator_line_at_place(&body, place);
-    append_digit1_when_mend_spool_stocked(fab, line)
+    append_digit1_when_mend_spool_stocked(fab, line, offer_active)
 }
 
 /// CARD TEMPER-VISIBLE-1 — Digit1 is the Tend Hook key already on the bench.
-/// Name it only while a MendSpool is stocked and the temper recipe is visible.
+/// Name it only while a MendSpool is stocked, the temper recipe is visible,
+/// and the care-cycle offer is up. Skip the suffix when the joined line
+/// would exceed 70 characters.
 /// Empty spool keeps the civic sentence and does not name a craft.
-fn append_digit1_when_mend_spool_stocked(fab: &Fabricator, line: String) -> String {
+fn append_digit1_when_mend_spool_stocked(
+    fab: &Fabricator,
+    line: String,
+    offer_active: bool,
+) -> String {
     let suffix = format!(" · Press {}", PeaceKey::Digit1.display_label());
-    if !mend_spool_names_digit1(fab) || line.ends_with(&suffix) {
+    if !mend_spool_names_digit1(fab) || !offer_active || line.ends_with(&suffix) {
         return line;
     }
-    format!("{line} · Press {}", PeaceKey::Digit1.display_label())
+    let joined = format!("{line}{suffix}");
+    if joined.chars().count() <= 70 {
+        joined
+    } else {
+        line
+    }
 }
 
 fn mend_spool_names_digit1(fab: &Fabricator) -> bool {
@@ -315,6 +332,7 @@ fn update_fab_slab(
     travel: Option<Res<HexTravelState>>,
     presence: Option<Res<SoftPresence>>,
     door: Option<Res<LaunchDoor>>,
+    offer: Option<Res<CareCycleOffer>>,
     mut root: Query<(&mut Visibility, &mut BorderColor, &mut BackgroundColor), With<FabSlabRoot>>,
     mut text_q: Query<&mut Text, With<FabSlabText>>,
 ) {
@@ -347,7 +365,7 @@ fn update_fab_slab(
         return;
     }
     let place = fabricator_stood_place_label(travel.as_deref(), presence.as_deref());
-    let mut line = fabricator_slab_at_place(&yard.fab, place);
+    let mut line = fabricator_slab_at_place(&yard.fab, place, offer.map(|o| o.active).unwrap_or(false));
     if haul_cue_live(yard.fab.crate_stock, hour.complete, hour.hour_three_complete, travel.as_deref().map(|t| t.current), door.as_deref().copied()) { line = format!("{line} · {LOOP_HAUL_CUE}"); }
     else if haul_later_cue_live(yard.fab.crate_stock, hour.complete, hour.hour_three_complete, travel.as_deref().map(|t| t.current), door.as_deref().copied()) { line = format!("{line} · {LOOP_HAUL_LATER_CUE}"); }
     for mut text in &mut text_q {
@@ -567,7 +585,7 @@ mod tests {
         let plant_prompt = fab.slab_line();
         assert!(plant_prompt.contains("plant a fabricator"));
         assert!(fabricator_stood_place_label(None, None).is_none());
-        assert_eq!(fabricator_slab_at_place(&fab, None), plant_prompt);
+        assert_eq!(fabricator_slab_at_place(&fab, None, false), plant_prompt);
         assert_eq!(fabricator_line_at_place(&plant_prompt, None), plant_prompt);
 
         assert_eq!(fab.craft_next(), "planted");
@@ -575,18 +593,15 @@ mod tests {
         assert!(planted.contains("Fabricator live"));
         assert!(planted.contains("MendSpool"));
         assert!(planted.contains("LaneCrate"));
-        assert_eq!(fabricator_slab_at_place(&fab, None), fab.slab_line());
-        let named_plant = fabricator_slab_at_place(&fab, Some("Sanctuary"));
+        assert_eq!(fabricator_slab_at_place(&fab, None, false), fab.slab_line());
+        let named_plant = fabricator_slab_at_place(&fab, Some("Sanctuary"), false);
         assert_eq!(named_plant, format!("Sanctuary · {planted}"));
         assert_eq!(named_plant.matches('\n').count(), 0);
 
         assert_eq!(fab.craft_next(), "crafted");
         let mend = fab.last_line.clone();
         assert!(mend.contains("MendSpool ran"));
-        assert_eq!(
-            fabricator_slab_at_place(&fab, None),
-            format!("{} · Press 1", fab.slab_line())
-        );
+        assert_eq!(fabricator_slab_at_place(&fab, None, true), fab.slab_line());
         let named_mend = fabricator_line_at_place(&mend, Some("Heartwood"));
         assert_eq!(named_mend, format!("Heartwood · {mend}"));
 
@@ -594,11 +609,8 @@ mod tests {
         let proof = fab.last_line.clone();
         assert!(proof.contains("Proof Pack"));
         assert!(fab.pack.unlocked());
-        assert_eq!(
-            fabricator_slab_at_place(&fab, None),
-            format!("{} · Press 1", fab.slab_line())
-        );
-        let named_proof = fabricator_slab_at_place(&fab, Some("Depths"));
+        assert_eq!(fabricator_slab_at_place(&fab, None, true), fab.slab_line());
+        let named_proof = fabricator_slab_at_place(&fab, Some("Depths"), true);
         assert_eq!(named_proof, format!("Depths · {proof} · Press 1"));
 
         let lane = "LaneCrate ran — the lane holds a crate";
@@ -668,7 +680,7 @@ mod tests {
         assert!(!STEWARD_ONLINE_YES);
     }
 
-    /// CARD TEMPER-VISIBLE-1 — stocked MendSpool names Digit1.
+    /// CARD TEMPER-VISIBLE-1 — stocked MendSpool names Digit1 on a fitting line while the offer is up.
     /// Empty spool does not name a craft. Digit1 still refuses without a spool.
     #[test]
     fn temper_visible_digit1_names_stocked_spool_and_refuses_empty() {
@@ -676,32 +688,33 @@ mod tests {
         use shared::temper::ToolTier;
 
         let mut fab = Fabricator::default();
-        let empty = fabricator_slab_at_place(&fab, None);
+        let empty = fabricator_slab_at_place(&fab, None, false);
         assert!(!slab_names_a_craft(&empty), "{empty}");
         assert_eq!(fab.craft_tend_hook(1, "hands"), Err("unplanted"));
 
         assert_eq!(fab.plant(), "planted");
-        let planted_empty = fabricator_slab_at_place(&fab, Some("Sanctuary"));
+        let planted_empty = fabricator_slab_at_place(&fab, Some("Sanctuary"), false);
         assert!(planted_empty.starts_with("Sanctuary · "));
         assert!(!slab_names_a_craft(&planted_empty), "{planted_empty}");
         assert_eq!(fab.craft_tend_hook(1, "hands"), Err("missing_spool"));
         assert!(fab.last_tempered.is_none());
         assert_eq!(fab.spool_stock, 0);
-        let still_empty = fabricator_slab_at_place(&fab, None);
+        let still_empty = fabricator_slab_at_place(&fab, None, false);
         assert!(!slab_names_a_craft(&still_empty), "{still_empty}");
 
         assert_eq!(fab.craft(Recipe::MendSpool), "crafted");
         assert_eq!(fab.spool_stock, 1);
-        let stocked = fabricator_slab_at_place(&fab, None);
+        let stocked = fabricator_slab_at_place(&fab, None, true);
         assert_eq!(shared::local_settings::PeaceKey::Digit1.display_label(), "1");
-        let body = stocked.strip_suffix(" · Press 1").unwrap_or_else(|| panic!("{stocked}"));
-        assert!(!stocked.contains("Digit") && body.chars().any(|c| c.is_ascii_digit()), "{stocked}");
-        assert_eq!(stocked.matches(" · Press 1").count(), 1);
-        assert!(stocked.starts_with(&fab.slab_line()));
+        assert!(!stocked.contains(" · Press 1"), "{stocked}");
+        assert_eq!(stocked, fab.slab_line());
+        assert!(stocked.chars().count() > 70, "{stocked}");
+        assert!(!stocked.contains("Digit") && stocked.chars().any(|c| c.is_ascii_digit()), "{stocked}");
         assert!(manufacture_copy_is_honest(&stocked), "{stocked}");
         assert!(!stocked.to_lowercase().contains("gold"));
-        let named = fabricator_slab_at_place(&fab, Some("Heartwood"));
+        let named = fabricator_slab_at_place(&fab, Some("Heartwood"), true);
         assert_eq!(named, format!("Heartwood · {} · Press 1", fab.last_line));
+        assert!(named.chars().count() <= 70, "{named}");
         assert_eq!(named.matches('\n').count(), 0);
         assert!(!named.contains("Digit") && named.matches(" · Press 1").count() == 1, "{named}");
         assert!(manufacture_copy_is_honest(&named), "{named}");
@@ -709,7 +722,7 @@ mod tests {
         let item = fab.craft_tend_hook(1, "hands").expect("hook");
         assert_eq!(item.tier, ToolTier::TendHook);
         assert_eq!(fab.spool_stock, 0);
-        let spent = fabricator_slab_at_place(&fab, Some("Heartwood"));
+        let spent = fabricator_slab_at_place(&fab, Some("Heartwood"), false);
         assert!(!slab_names_a_craft(&spent), "{spent}");
         assert_eq!(fab.craft_tend_hook(2, "hands"), Err("missing_spool"));
     }
@@ -720,6 +733,80 @@ mod tests {
             || line
                 .split(|c: char| !c.is_ascii_alphanumeric())
                 .any(|word| word.eq_ignore_ascii_case("craft"))
+    }
+
+    /// AMEND-75 — stocked spool, offer down: a fitting Sanctuary Mend line does not name Press 1.
+    #[test]
+    fn press1_absent_on_stocked_slab_when_offer_is_down() {
+        let mut fab = Fabricator::default();
+        assert_eq!(fab.craft_next(), "planted");
+        assert_eq!(fab.craft_next(), "crafted");
+        assert!(fab.planted && fab.spool_stock == 1);
+        let line = fabricator_slab_at_place(&fab, Some("Sanctuary"), false);
+        assert!(!line.contains(" · Press 1"), "{line}");
+        assert_eq!(line, format!("Sanctuary · {}", fab.last_line));
+    }
+
+    /// AMEND-75 — offer up: the Sanctuary Proof Pack sibling keeps one Press 1 at 70 characters.
+    #[test]
+    fn press1_present_on_short_stocked_slab_when_offer_is_up() {
+        let mut fab = Fabricator::default();
+        assert_eq!(fab.craft_next(), "planted");
+        assert_eq!(fab.craft_next(), "crafted");
+        assert_eq!(fab.craft_next(), "unlocked");
+        assert_eq!(fab.spool_stock, 1);
+        let line = fabricator_slab_at_place(&fab, Some("Sanctuary"), true);
+        assert_eq!(line, format!("Sanctuary · {} · Press {}", fab.last_line, PeaceKey::Digit1.display_label()));
+        assert_eq!((line.matches(" · Press 1").count(), line.chars().count()), (1, 70));
+    }
+
+    /// AMEND-75 — offer up: the Sanctuary Reserve-spent line stays 65 characters, with no Press 1.
+    #[test]
+    fn press1_omitted_on_sanctuary_spend_line_even_when_offer_is_up() {
+        let mut fab = Fabricator::default();
+        assert_eq!(fab.craft_next(), "planted");
+        assert_eq!(fab.craft_next(), "crafted");
+        assert_eq!(fab.spool_stock, 1);
+        note_mend_reserve_spent(&mut fab);
+        let line = fabricator_slab_at_place(&fab, Some("Sanctuary"), true);
+        let spent = format!("Sanctuary · {} · {MEND_RESERVE_SPENT_CUE}", mend_sentence());
+        assert!(!line.contains(" · Press 1"), "{line}");
+        assert_eq!((line.clone(), line.chars().count()), (spent, 65));
+    }
+
+    /// AMEND-75b — `update_fab_slab` reads `CareCycleOffer.active`. Offer up names Press 1 on the
+    /// 70-character Proof Pack sibling. Offer down drops it. The haul cue stays off.
+    #[test]
+    fn press1_live_slab_follows_care_cycle_offer_active() {
+        use crate::mercy_harvest_nodes::CareCycleOffer;
+        let (hour, factory) = house_not_held(true);
+        with_gate("a75b", hour, factory, |app| {
+            {
+                let fab = &mut app.world_mut().resource_mut::<FabricatorYard>().fab;
+                assert_eq!(fab.craft_next(), "planted");
+                assert_eq!(fab.craft_next(), "crafted");
+                assert_eq!(fab.craft_next(), "unlocked");
+                assert_eq!((fab.planted, fab.spool_stock, fab.crate_stock), (true, 1, 0));
+            }
+            let sibling = {
+                let fab = &app.world().resource::<FabricatorYard>().fab;
+                let line = format!("Sanctuary · {} · Press {}", fab.last_line, PeaceKey::Digit1.display_label());
+                assert_eq!((line.matches(" · Press 1").count(), line.chars().count()), (1, 70));
+                line
+            };
+            let mut offer = CareCycleOffer::default();
+            offer.active = true;
+            app.insert_resource(offer);
+            app.update();
+            let up = fab_text(app);
+            assert_eq!(up, sibling);
+            assert_eq!((up.matches(" · Press 1").count(), up.chars().count()), (1, 70));
+            assert!(!up.contains(LOOP_HAUL_CUE) && !up.contains(LOOP_HAUL_LATER_CUE), "{up}");
+            app.world_mut().resource_mut::<CareCycleOffer>().active = false;
+            app.update();
+            let down = fab_text(app);
+            assert!(!down.contains(" · Press 1"), "{down}");
+        });
     }
 
     use crate::wood_expedition::{tests::carried_hub, WoodHub};
@@ -775,7 +862,7 @@ mod tests {
         let yard = &app.world().resource::<FabricatorYard>().fab;
         assert_eq!((crate_stock(yard), yard.last_line.as_str()), (1, "LaneCrate ran — the lane holds a crate"));
         assert_eq!((yard.pack.clone(), yard.spool_stock, yard.reserve), (fab.pack.clone(), fab.spool_stock, fab.reserve));
-        assert!(fabricator_slab_at_place(yard, None).ends_with(" · Press 1"));
+        assert_eq!(fabricator_slab_at_place(yard, None, true), yard.slab_line());
         let pack = HourTwoPack { fabricator: yard.clone(), ..Default::default() };
         assert_eq!(crate_stock(&HourTwoPack::from_json(&serde_json::to_string(&pack).unwrap()).fabricator), 1);
         assert_eq!(app.world().resource::<WoodHub>().memory_unit(), Some(0));
@@ -886,7 +973,7 @@ mod tests {
             app.update();
             let vis = *app.world_mut().query_filtered::<&Visibility, With<FabSlabRoot>>().single(app.world()).unwrap();
             let text = app.world_mut().query_filtered::<&Text, With<FabSlabText>>().single(app.world()).unwrap().as_str().to_string();
-            assert_eq!((vis, text), (Visibility::Visible, fabricator_slab_at_place(&app.world().resource::<FabricatorYard>().fab, Some("Sanctuary"))));
+            assert_eq!((vis, text), (Visibility::Visible, fabricator_slab_at_place(&app.world().resource::<FabricatorYard>().fab, Some("Sanctuary"), false)));
         });
     }
     #[test]
@@ -1042,7 +1129,7 @@ mod tests {
         let mut fab = Fabricator::default();
         fab.last_line = mend_sentence();
         note_mend_reserve_spent(&mut fab);
-        let line = fabricator_slab_at_place(&fab, Some("Sanctuary"));
+        let line = fabricator_slab_at_place(&fab, Some("Sanctuary"), false);
         assert_eq!((line.clone(), line.chars().count()), (format!("Sanctuary · {} · Reserve spent", mend_sentence()), 65));
     }
 
@@ -1055,7 +1142,9 @@ mod tests {
             press_q(app); press_q(app);
             let text = fab_text(app);
             let bind = app.world().resource::<LivedHourBind>();
-            assert_eq!(((bind.hour.allocation.flow, bind.hour.allocation.reserve), text), ((1, 1), format!("Sanctuary · {} · Reserve spent · Press {}", mend_sentence(), PeaceKey::Digit1.display_label())));
+            let spent = format!("Sanctuary · {} · Reserve spent", mend_sentence());
+            assert_eq!(spent.chars().count(), 65);
+            assert_eq!(((bind.hour.allocation.flow, bind.hour.allocation.reserve), text), ((1, 1), spent));
             press_q(app);
             assert!(!fab_text(app).contains("Reserve spent"));
         });
@@ -1068,7 +1157,7 @@ mod tests {
         stocked.last_line = mend_sentence();
         stocked.planted = true;
         stocked.spool_stock = 1;
-        let plain = fabricator_slab_at_place(&stocked, Some("Sanctuary"));
+        let plain = fabricator_slab_at_place(&stocked, Some("Sanctuary"), false);
         assert!(!plain.contains("Reserve spent"), "{plain}");
         for (tag, flow, reserve) in [("a72-10", 1u32, 0u32), ("a72-01", 0, 1)] {
             let (hour, factory) = house_not_held(true);
@@ -1116,14 +1205,14 @@ mod tests {
         app.update();
         let fab = app.world().resource::<FabricatorYard>().fab.clone();
         let travel = app.world().resource::<HexTravelState>().clone();
-        assert_eq!(fab_text(app), fabricator_slab_at_place(&fab, fabricator_stood_place_label(Some(&travel), None)));
+        assert_eq!(fab_text(app), fabricator_slab_at_place(&fab, fabricator_stood_place_label(Some(&travel), None), false));
     }
     fn q4(app: &mut App) { for _ in 0..4 { q_edge(app); } }
     fn assert_later(app: &mut App) {
         app.update(); app.update();
         let fab = app.world().resource::<FabricatorYard>().fab.clone();
         let travel = app.world().resource::<HexTravelState>().clone();
-        assert_eq!(fab_text(app), format!("{} · {LOOP_HAUL_LATER_CUE}", fabricator_slab_at_place(&fab, fabricator_stood_place_label(Some(&travel), None))));
+        assert_eq!(fab_text(app), format!("{} · {LOOP_HAUL_LATER_CUE}", fabricator_slab_at_place(&fab, fabricator_stood_place_label(Some(&travel), None), false)));
     }
 
     /// HB1 — charter booked, real Q x4, the haul cue once on one line.
@@ -1134,7 +1223,7 @@ mod tests {
             let fab = app.world().resource::<FabricatorYard>().fab.clone();
             assert_eq!((crate_stock(&fab), fab.last_line.as_str()), (1, "LaneCrate ran — the lane holds a crate"));
             let text = fab_text(app);
-            assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary"))));
+            assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary"), false)));
             assert_eq!(text.matches(LOOP_HAUL_CUE).count(), 1);
             assert!(!text.contains('\n'));
         });
@@ -1173,7 +1262,7 @@ mod tests {
         });
     }
 
-    /// HB4 — Digit1 stays before the haul cue, each once, civic copy.
+    /// HB4 — offer down, so Digit1 stays off the haul line. The cue is once, civic copy.
     #[test]
     fn loop_teach_hb4_digit1_order() {
         haul_gate("hb4", true, |app| {
@@ -1181,10 +1270,10 @@ mod tests {
             let fab = app.world().resource::<FabricatorYard>().fab.clone();
             assert!(fab.spool_stock > 0 && fab.crate_stock > 0);
             let text = fab_text(app);
-            let want = format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary")));
+            let want = format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary"), false));
             assert_eq!(text, want);
-            assert!(want.contains(&format!(" · Press 1 · {LOOP_HAUL_CUE}")));
-            assert_eq!((text.matches(" · Press 1").count(), text.matches(LOOP_HAUL_CUE).count(), text.contains("Digit")), (1, 1, false));
+            assert!(!want.contains(" · Press 1"), "{want}");
+            assert_eq!((text.matches(" · Press 1").count(), text.matches(LOOP_HAUL_CUE).count(), text.contains("Digit")), (0, 1, false));
             assert!(shared::fabricator::manufacture_copy_is_honest(&text) && shared::fabricator::manufacture_copy_is_honest(LOOP_HAUL_CUE));
             assert!(!text.contains('\n'));
         });
@@ -1243,10 +1332,10 @@ mod tests {
     fn assert_haul_on_screen(app: &mut App) {
         let text = fab_text(app);
         let vis = hud_vis(app, crate::hud_anchor_registry::ID_FAB);
-        assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&app.world().resource::<FabricatorYard>().fab, Some("Sanctuary"))));
+        assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&app.world().resource::<FabricatorYard>().fab, Some("Sanctuary"), false)));
         assert_eq!(
             (vis, hud_vis(app, crate::hud_anchor_registry::ID_FACTORY), text.matches(" · Press 1").count(), text.matches(LOOP_HAUL_CUE).count(), text.contains("Digit"), text.contains('\n')),
-            (Visibility::Visible, Visibility::Hidden, 1, 1, false, false)
+            (Visibility::Visible, Visibility::Hidden, 0, 1, false, false)
         );
     }
     /// HBR1 — Classic, booked, real Q×4. Fab visible after layout; Factory hidden; cue once, no newline.
@@ -1265,7 +1354,7 @@ mod tests {
         haul_gate("hbr3", true, |app| {
             bare_preset(app, crate::hud_presets::HudPresetId::Classic); q4(app);
             let text = fab_text(app);
-            assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&app.world().resource::<FabricatorYard>().fab, Some("Sanctuary"))));
+            assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&app.world().resource::<FabricatorYard>().fab, Some("Sanctuary"), false)));
             app.insert_resource(crate::title_screen::HouseLabel { house: shared::house_name::HouseName::default(), persist_present: false, hour_two_held: false, book_held: false, settings_open: true, draft: String::new(), naming_offered: false, seals_offered: false });
             app.update();
             assert_eq!(hud_vis(app, crate::hud_anchor_registry::ID_FAB), Visibility::Hidden);
@@ -1282,7 +1371,7 @@ mod tests {
         let fab = app.world().resource::<FabricatorYard>().fab.clone();
         let (complete, booked) = { let hour = app.world().resource::<HourSacred>(); (hour.complete, hour.hour_three_complete) };
         let heavy = app.world().resource::<crate::living_body::LivingBody>().heavy;
-        let bare = fabricator_slab_at_place(&fab, Some("Sanctuary"));
+        let bare = fabricator_slab_at_place(&fab, Some("Sanctuary"), false);
         let text = fab_text(app);
         assert_eq!((crate_stock(&fab), heavy, complete, shared::hex_travel::places_eligible(complete, booked)), (1, true, false, false));
         assert_ne!(text, bare);
@@ -1305,7 +1394,7 @@ mod tests {
             app.world_mut().resource_mut::<HourSacred>().hour_three_complete = false;
             app.update();
             let fab = app.world().resource::<FabricatorYard>().fab.clone();
-            let bare = fabricator_slab_at_place(&fab, Some("Sanctuary"));
+            let bare = fabricator_slab_at_place(&fab, Some("Sanctuary"), false);
             assert_eq!(fab_text(app), format!("{bare} · {LOOP_HAUL_LATER_CUE}"));
             app.world_mut().resource_mut::<HourSacred>().hour_three_complete = true;
             app.update(); app.update();
@@ -1360,7 +1449,7 @@ mod tests {
             app.insert_resource(SlabWrites(0)).add_systems(Update, count.after(update_fab_slab));
             q4(app);
             let fab = app.world().resource::<FabricatorYard>().fab.clone();
-            let bare = fabricator_slab_at_place(&fab, Some("Sanctuary"));
+            let bare = fabricator_slab_at_place(&fab, Some("Sanctuary"), false);
             assert_eq!(fab_text(app), format!("{bare} · {LOOP_HAUL_LATER_CUE}"));
             app.world_mut().resource_mut::<SlabWrites>().0 = 0;
             app.update(); app.update();
@@ -1375,15 +1464,15 @@ mod tests {
         });
     }
 
-    /// HD5 — delivered cue takes no place prefix; None stays the legacy slab; a stocked spool names Press 1.
+    /// HD5 — delivered cue takes no place prefix; None stays the legacy slab; a stocked spool names Press 1 while the offer is up.
     #[test]
     fn haul_delivered_hd5_bare_line() {
         let mut fab = Fabricator { planted: true, last_line: HAUL_DELIVERED_CUE.into(), ..Fabricator::default() };
         assert!(!fabricator_line_may_name_place(HAUL_DELIVERED_CUE));
-        assert_eq!(fabricator_slab_at_place(&fab, Some("Heartwood")), HAUL_DELIVERED_CUE);
-        assert_eq!(fabricator_slab_at_place(&fab, None), fab.slab_line());
+        assert_eq!(fabricator_slab_at_place(&fab, Some("Heartwood"), false), HAUL_DELIVERED_CUE);
+        assert_eq!(fabricator_slab_at_place(&fab, None, false), fab.slab_line());
         fab.spool_stock = 1;
-        assert_eq!(fabricator_slab_at_place(&fab, Some("Heartwood")), format!("{HAUL_DELIVERED_CUE} · Press {}", PeaceKey::Digit1.display_label()));
+        assert_eq!(fabricator_slab_at_place(&fab, Some("Heartwood"), true), format!("{HAUL_DELIVERED_CUE} · Press {}", PeaceKey::Digit1.display_label()));
     }
 
     #[test]
