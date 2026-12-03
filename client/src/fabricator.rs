@@ -174,6 +174,17 @@ fn fabricator_line_may_name_place(line: &str) -> bool {
 
 /// Crate delivered. No place name and no ton count.
 pub const HAUL_DELIVERED_CUE: &str = "haul delivered";
+
+/// AMEND-72 — one fragment on the Mend line when a stored Reserve was spent.
+pub const MEND_RESERVE_SPENT_CUE: &str = "Reserve spent";
+
+fn note_mend_reserve_spent(fab: &mut Fabricator) {
+    if fab.last_line.ends_with(MEND_RESERVE_SPENT_CUE) {
+        return;
+    }
+    fab.last_line = format!("{} · {}", fab.last_line, MEND_RESERVE_SPENT_CUE);
+}
+
 fn fabricator_action_line(line: &str) -> bool {
     line.contains("Fabricator live")
         || line.contains("MendSpool ran")
@@ -250,7 +261,9 @@ fn handle_fab_q(
         yard.bench_glow = 1.0;
         bind.climate.on_mend();
         bind.standing.on_mend();
-        let _ = bind.mend_spends_reserve();
+        if bind.mend_spends_reserve() {
+            note_mend_reserve_spent(&mut yard.fab);
+        }
         // P2: prefer week line after restored↑ — do not mute with standing-only clause.
         bind.refresh_climate_slab();
         bind.persist();
@@ -995,6 +1008,95 @@ mod tests {
         let persist = site.find("persist").expect("persist");
         assert!(on_mend < spend && spend < persist);
         assert_eq!(site.matches("mend_spends_reserve").count(), 1);
+    }
+
+    fn mend_sentence() -> String {
+        let mut fab = Fabricator::default();
+        assert_eq!(fab.craft_next(), "planted");
+        assert_eq!(fab.craft_next(), "crafted");
+        fab.last_line
+    }
+
+    /// AMEND-72 — cue ≤ 40, no "gate", joined Mend line stays civic.
+    #[test]
+    fn mend_reserve_cue_is_short_and_honest() {
+        use shared::fabricator::manufacture_copy_is_honest;
+        let joined = format!("{} · {MEND_RESERVE_SPENT_CUE}", mend_sentence());
+        assert!(MEND_RESERVE_SPENT_CUE.chars().count() <= 40 && !MEND_RESERVE_SPENT_CUE.to_lowercase().contains("gate") && MEND_RESERVE_SPENT_CUE == "Reserve spent");
+        assert!(!joined.to_lowercase().contains("gate") && manufacture_copy_is_honest(&joined), "{joined}");
+    }
+
+    /// AMEND-72 — a second note does not stack the cue.
+    #[test]
+    fn mend_spend_cue_joins_last_line_once() {
+        let mut fab = Fabricator::default();
+        fab.last_line = mend_sentence();
+        note_mend_reserve_spent(&mut fab);
+        note_mend_reserve_spent(&mut fab);
+        assert_eq!((fab.last_line.clone(), fab.last_line.matches(MEND_RESERVE_SPENT_CUE).count()), (format!("{} · {MEND_RESERVE_SPENT_CUE}", mend_sentence()), 1));
+    }
+
+    /// AMEND-72 — Place-prefixed joined line. Digit1 stays off unless a spool is stocked.
+    #[test]
+    fn mend_spend_cue_names_place_on_fab_slab() {
+        let mut fab = Fabricator::default();
+        fab.last_line = mend_sentence();
+        note_mend_reserve_spent(&mut fab);
+        let line = fabricator_slab_at_place(&fab, Some("Sanctuary"));
+        assert_eq!((line.clone(), line.chars().count()), (format!("Sanctuary · {} · Reserve spent", mend_sentence()), 65));
+    }
+
+    /// AMEND-72 — flow 1, reserve 2: the MendSpool Q shows the cue; the LaneCrate Q replaces it.
+    #[test]
+    fn loop_gate_mend_spend_shows_cue_until_next_craft() {
+        let (hour, factory) = house_not_held(true);
+        with_gate("a72-spend", hour, factory, |app| {
+            { let mut bind = app.world_mut().resource_mut::<LivedHourBind>(); bind.hour.allocation.flow = 1; bind.hour.allocation.reserve = 2; }
+            press_q(app); press_q(app);
+            let text = fab_text(app);
+            let bind = app.world().resource::<LivedHourBind>();
+            assert_eq!(((bind.hour.allocation.flow, bind.hour.allocation.reserve), text), ((1, 1), format!("Sanctuary · {} · Reserve spent · Press {}", mend_sentence(), PeaceKey::Digit1.display_label())));
+            press_q(app);
+            assert!(!fab_text(app).contains("Reserve spent"));
+        });
+    }
+
+    /// AMEND-72 — (flow, reserve) (1, 0) and (0, 1) keep the plain Mend line.
+    #[test]
+    fn loop_gate_mend_without_spend_shows_no_cue() {
+        let mut stocked = Fabricator::default();
+        stocked.last_line = mend_sentence();
+        stocked.planted = true;
+        stocked.spool_stock = 1;
+        let plain = fabricator_slab_at_place(&stocked, Some("Sanctuary"));
+        assert!(!plain.contains("Reserve spent"), "{plain}");
+        for (tag, flow, reserve) in [("a72-10", 1u32, 0u32), ("a72-01", 0, 1)] {
+            let (hour, factory) = house_not_held(true);
+            with_gate(tag, hour, factory, |app| {
+                { let mut bind = app.world_mut().resource_mut::<LivedHourBind>(); bind.hour.allocation.flow = flow; bind.hour.allocation.reserve = reserve; }
+                press_q(app); press_q(app);
+                let bind = app.world().resource::<LivedHourBind>();
+                assert_eq!(((bind.hour.allocation.flow, bind.hour.allocation.reserve), fab_text(app)), ((flow, reserve), plain.clone()));
+            });
+        }
+    }
+
+    /// AMEND-72 — the one note call sits inside `if bind.mend_spends_reserve()`, after on_mend and before persist.
+    #[test]
+    fn fab_q_mend_site_marks_cue_only_on_spend() {
+        let src = include_str!("fabricator.rs");
+        let prod = src.split("\n#[cfg(test)]\nmod tests {").next().expect("prod");
+        let at = prod.find("fn handle_fab_q").expect("fn handle_fab_q");
+        let from = &prod[at..];
+        let site = &from[..from.find("\nfn ").unwrap_or(from.len())];
+        let on_mend = site.find("on_mend").expect("on_mend");
+        let spend = site.find("if bind.mend_spends_reserve()").expect("if bind.mend_spends_reserve()");
+        let note = site.find("note_mend_reserve_spent").expect("note_mend_reserve_spent");
+        let persist = site.find("persist").expect("persist");
+        assert!(on_mend < spend && spend < note && note < persist);
+        assert_eq!((site.matches("mend_spends_reserve").count(), site.matches("note_mend_reserve_spent").count()), (1, 1));
+        let arm = &site[spend..];
+        assert!(arm.find("note_mend_reserve_spent").expect("note in if") < arm.find('}').expect("if close"));
     }
 
     fn haul_gate(tag: &str, booked: bool, body: impl FnOnce(&mut App)) {
