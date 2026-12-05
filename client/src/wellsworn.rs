@@ -105,7 +105,7 @@ pub struct WellswornPlugin;
 impl Plugin for WellswornPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WellswornState>().add_systems(Startup, (load_state, spawn_slab)).add_systems(PreUpdate, mark_near)
-            .add_systems(Update, (track_draw, handle_use, update_slab).chain());
+            .add_systems(Update, (track_draw, handle_use, update_slab).chain().after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
     }
 }
 fn load_state(mut state: ResMut<WellswornState>) { state.rank = load_rank(); }
@@ -126,8 +126,15 @@ fn track_draw(epi: Option<Res<FirstHarvestEpiphany>>, node: Option<Res<NearbyMer
     state.observe((epi.harvests_this_session, epi.tends_this_session), node.in_range && node.name == Some(WELL_NAME));
     if state.rank != before { save_rank(state.rank); }
 }
-fn handle_use(keys: Res<ButtonInput<KeyCode>>, settings: Option<Res<LocalSettingsState>>, mut state: ResMut<WellswornState>) {
-    if !keys.just_pressed(peace_key_code(use_key(settings.as_deref()))) { return; }
+fn handle_use(
+    keys: Res<ButtonInput<KeyCode>>,
+    input: Option<Res<crate::input::PlayerInput>>,
+    settings: Option<Res<LocalSettingsState>>,
+    mut state: ResMut<WellswornState>,
+    (door, label, licences, places, edit): (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>, Option<Res<crate::hud_edit_mode::HudEditMode>>),
+) {
+    let pad_live = door.is_none_or(|d| *d == crate::title_screen::LaunchDoor::InYard) && !label.is_some_and(|l| l.settings_open) && !licences.is_some_and(|l| l.open) && !places.is_some_and(|p| p.open) && !edit.is_some_and(|e| e.active);
+    if !(keys.just_pressed(peace_key_code(use_key(settings.as_deref()))) || (pad_live && input.as_ref().is_some_and(|i| i.interact))) { return; }
     let before = state.rank;
     state.press();
     if state.rank != before { save_rank(state.rank); }
@@ -339,5 +346,99 @@ mod tests {
         save_rank(s.rank);
         assert_eq!(std::fs::read_to_string(&live).unwrap(), newer, "live kept");
         assert_eq!(std::fs::read_to_string(&bak).unwrap(), "\"Drawn\"", ".bak kept");
+    }
+    fn pad_app(settle: bool) -> (App, Entity) {
+        use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
+        let mut app = App::new();
+        app.insert_resource(HexTravelState { current: PlaceId::Sanctuary })
+            .insert_resource(SoftPresence { position: Vec3::new(STAVEHOLD_GATE_SPOT[0], 0.9, STAVEHOLD_GATE_SPOT[1]), ..Default::default() })
+            .insert_resource(crate::title_screen::LaunchDoor::InYard)
+            .insert_resource(crate::local_settings::LocalSettingsState { inner: LocalSettings::default(), dirty: false })
+            .add_plugins((MinimalPlugins, bevy::input::InputPlugin, crate::input::InputPlugin, WellswornPlugin));
+        crate::test_env::single_thread(&mut app);
+        let id = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(GamepadConnectionEvent::new(id, GamepadConnection::Connected { name: "pad".into(), vendor_id: None, product_id: None }));
+        if settle {
+            app.update();
+            app.update();
+            let mut state = app.world_mut().resource_mut::<WellswornState>();
+            state.step = DrawStep::Flask;
+            state.rank = None;
+        }
+        (app, id)
+    }
+    fn pad_btn(app: &mut App, id: Entity, button: GamepadButton, value: f32) {
+        use bevy::input::gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent};
+        app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(id, button, value)));
+        app.update();
+        app.update();
+    }
+    fn south_tap(app: &mut App, id: Entity) { pad_btn(app, id, GamepadButton::South, 1.0); pad_btn(app, id, GamepadButton::South, 0.0); }
+    fn block(name: &str, set: impl FnOnce(&mut App), clear: impl FnOnce(&mut App)) {
+        let (mut app, id) = pad_app(true);
+        set(&mut app);
+        south_tap(&mut app, id);
+        {
+            let blocked = app.world().resource::<WellswornState>();
+            assert!(blocked.step == DrawStep::Flask && !blocked.open && blocked.rank.is_none(), "{name}");
+        }
+        clear(&mut app);
+        south_tap(&mut app, id);
+        let poured = app.world().resource::<WellswornState>();
+        assert!(poured.step == DrawStep::Poured && poured.open && poured.rank.is_none(), "clear {name}");
+    }
+    #[test]
+    fn wellsworn_pad_1_south_pours_then_swears() {
+        let dir = std::env::temp_dir().join(format!("powrush-wellsworn-pad-{}", std::process::id()));
+        let _guard = crate::test_env::lock();
+        let _user_dir = UserDirOverride::set(&dir);
+        let (mut app, id) = pad_app(true);
+        assert_eq!(app.world().resource::<WellswornState>().near, Some(Spot::Gate), "Sanctuary gate");
+        south_tap(&mut app, id);
+        {
+            let poured = app.world().resource::<WellswornState>();
+            assert_eq!((poured.step, poured.open, poured.rank), (DrawStep::Poured, true, None), "South pours");
+        }
+        south_tap(&mut app, id);
+        {
+            let sworn = app.world().resource::<WellswornState>();
+            assert_eq!((sworn.step, sworn.rank), (DrawStep::Empty, Some(WellswornRank::Sworn)), "next South swears");
+        }
+        assert_eq!(load_rank(), Some(WellswornRank::Sworn), "saved under the user-dir guard");
+    }
+    #[test]
+    fn wellsworn_pad_1_e_and_south_same_frame_once() {
+        use bevy::input::{gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent}, keyboard::{Key, KeyboardInput}, ButtonState};
+        let (mut app, id) = pad_app(true);
+        app.world_mut().write_message(KeyboardInput { key_code: peace_key_code(use_key(None)), logical_key: Key::Character("e".into()), state: ButtonState::Pressed, repeat: false, text: None, window: Entity::PLACEHOLDER });
+        app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(id, GamepadButton::South, 1.0)));
+        app.update();
+        app.update();
+        let s = app.world().resource::<WellswornState>();
+        assert_eq!((s.step, s.open, s.rank), (DrawStep::Poured, true, None), "one press: Poured, not Sworn");
+    }
+    #[test]
+    fn wellsworn_pad_1_pad_live_blockers() {
+        use crate::title_screen::LaunchDoor::*;
+        for door in [NameHouse, HouseDress, Title] {
+            let kept = door;
+            block(&format!("{door:?}"), move |a| { a.insert_resource(kept); }, |a| { a.insert_resource(InYard); });
+        }
+        block("settings", |a| { a.insert_resource(crate::title_screen::HouseLabel { house: shared::house_name::HouseName::default(), persist_present: false, hour_two_held: false, book_held: false, settings_open: true, draft: String::new(), naming_offered: false, seals_offered: false }); }, |a| { a.world_mut().resource_mut::<crate::title_screen::HouseLabel>().settings_open = false; });
+        block("places", |a| { let mut p = crate::hex_travel::PlacesPlate::default(); p.open = true; a.insert_resource(p); }, |a| { a.world_mut().resource_mut::<crate::hex_travel::PlacesPlate>().open = false; });
+        block("licences", |a| { let mut s = crate::licences_screen::LicencesScreen::default(); s.open = true; a.insert_resource(s); }, |a| { a.world_mut().resource_mut::<crate::licences_screen::LicencesScreen>().open = false; });
+        block("edit", |a| { let mut edit = crate::hud_edit_mode::HudEditMode::default(); edit.active = true; a.insert_resource(edit); }, |a| a.world_mut().resource_mut::<crate::hud_edit_mode::HudEditMode>().active = false);
+    }
+    #[test]
+    fn wellsworn_pad_1_after_input_before_raise() {
+        use bevy::ecs::schedule::{IntoSystemSet, NodeId, Schedules};
+        use bevy::ecs::system::{IntoSystem, System};
+        let (app, _) = pad_app(false);
+        let graph = app.world().resource::<Schedules>().get(Update).expect("Update").graph();
+        let key = graph.systems.iter().find_map(|(k, s, _)| (System::system_type(&**s) == IntoSystem::system_type_id(&handle_use)).then_some(k)).expect("handle_use");
+        let (map, raise) = (graph.system_sets.get_key(crate::input::InputMapSet.intern()), graph.system_sets.get_key(IntoSystemSet::into_system_set(crate::feel_move::raise_buffered_use).intern()));
+        let dep = graph.dependency().graph();
+        assert!(map.is_some_and(|set| dep.contains_edge(NodeId::Set(set), NodeId::System(key))), "E11 after");
+        assert!(raise.is_some_and(|set| dep.contains_edge(NodeId::System(key), NodeId::Set(set))), "E11 before");
     }
 }
