@@ -529,7 +529,7 @@ mod tests {
         let _env = crate::test_env::lock();
         let hour = HourSacred::default();
         assert_eq!(hour.hex(), HexFlag::Peace);
-        let yard = FabricatorYard::default();
+        let yard = FabricatorYard { fab: Fabricator::default(), bench_glow: 0.0 };
         assert!(!yard.fab.planted);
         let mut fab = yard.fab.clone();
         assert!(try_craft_proof_pack(&hour, true, &mut fab).is_none());

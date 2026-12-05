@@ -2699,7 +2699,10 @@ pub(crate) mod tests {
             .init_resource::<crate::world_answer::WorldAnswer>()
             .init_resource::<crate::hour_sacred::HourSacred>()
             .init_resource::<crate::local_settings::LocalSettingsState>()
-            .init_resource::<crate::fabricator::FabricatorYard>()
+            .insert_resource(crate::fabricator::FabricatorYard {
+                fab: shared::fabricator::Fabricator::default(),
+                bench_glow: 0.0,
+            })
             .init_resource::<crate::lived_hour_support::RbeUiSync>()
             .init_resource::<ButtonInput<KeyCode>>()
             .insert_resource(crate::hex_travel::HexTravelState {
