@@ -260,6 +260,7 @@ fn use_threshold_shelf(
     travel: Res<HexTravelState>,
     mut session: ResMut<ThresholdShelfSession>,
     mut bind: Option<ResMut<LivedHourBind>>,
+    ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
 ) {
     if !session.near {
         return;
@@ -269,7 +270,7 @@ fn use_threshold_shelf(
         session.last_line = session.node.speech();
         info!(target: "powrush::threshold", "{}", session.last_line);
     }
-    if !input.interact {
+    if !input.interact || crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) {
         return;
     }
     // At the pipe the Peace Use is a Tend, never a harvest Take.

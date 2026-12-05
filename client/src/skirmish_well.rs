@@ -209,6 +209,7 @@ pub(crate) fn handle_well(
     gamepads: Query<Entity, With<Gamepad>>,
     mut rumble: MessageWriter<GamepadRumbleRequest>,
     time: Res<Time>,
+    ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
 ) {
     if !near_first_well(&presence) {
         return;
@@ -219,8 +220,8 @@ pub(crate) fn handle_well(
     yard.well.reveal();
     // One Use edge: key E, or the pad South / 0.120 s buffer already folded
     // into `PlayerInput.interact`. Either source calls `act` once.
-    let use_edge = keyboard.just_pressed(soft_play_bindings::INTERACT)
-        || input.as_ref().is_some_and(|input| input.interact);
+    let use_edge = !crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref())
+        && (keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|input| input.interact));
     if !use_edge {
         return;
     }

@@ -99,6 +99,7 @@ pub(crate) fn handle_hybrid(
     mut yard: ResMut<HybridYard>,
     mut moments: ResMut<ThrivingMoments>,
     time: Res<Time>,
+    ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
 ) {
     if !hybrid_live(&hour, &red) {
         return;
@@ -107,7 +108,7 @@ pub(crate) fn handle_hybrid(
     if voice.sash_open || ledger.sash_open {
         return;
     }
-    if !(keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact)) {
+    if crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) || !(keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact)) {
         return;
     }
     let step = yard.matrix.attune();

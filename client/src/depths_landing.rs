@@ -121,8 +121,9 @@ fn use_depths_peace_node(
     input: Res<PlayerInput>,
     mut tend: ResMut<DepthsPeaceTend>,
     mut bind: Option<ResMut<LivedHourBind>>,
+    ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
 ) {
-    if !tend.near || !input.interact {
+    if !tend.near || !input.interact || crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) {
         return;
     }
     let Some(bind) = bind.as_deref_mut() else {

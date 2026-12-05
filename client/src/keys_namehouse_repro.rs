@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1. K1c-b is KEYS-CAPTURE-GATE-1. K1d-a is KEYS-CAPTURE-REPRO-2.
+//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1. K1c-b is KEYS-CAPTURE-GATE-1. K1d-a is KEYS-CAPTURE-REPRO-2. K1d-b is KEYS-CAPTURE-GATE-2.
 
 use bevy::prelude::*;
 
@@ -18,20 +18,11 @@ const CENSUS_ROWS: &[&str] = &[
     "e04_ledger_l", "e06_ledger_1", "e07_ledger_3", "e08_war_tab", "e11_mercy_t", "e13_hour_tab", "es01_lineage_c",
 ];
 
-/// Measured contexts where the row still fires, in `Ctx` order.
-const CTX_LEAKS: &[(&str, &[&str])] = &[
-    ("h01_harvest_take", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
-    ("h02_harvest_hold_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
-    ("h03_depths_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
-    ("h04_lip_shelf_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
-    ("h05_wards_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
-    ("h06_hybrid_attune", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
-    ("h07_redemption_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
-    ("h08_well_act", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
-];
+/// every measured cell is gated by K1d-b
+const CTX_LEAKS: &[(&str, &[&str])] = &[];
 
-/// Rows that still fire with `HudEditMode { active: true }` on an `InYard` yard.
-const EDIT_LEAKS: &[&str] = &["e04_ledger_l", "e06_ledger_1", "e07_ledger_3", "e08_war_tab", "e11_mercy_t", "e13_hour_tab"];
+/// every measured cell is gated by K1d-b
+const EDIT_LEAKS: &[&str] = &[];
 
 /// One `(fn name, call needle)` per `census(` / `census_ctx(` / `census_edit(` in this file. The needle's comma keeps the row key exact.
 const CENSUS_TESTS: &[(&str, &str)] = &[
@@ -212,6 +203,10 @@ fn arm_edit(app: &mut App) {
     let mut edit = crate::hud_edit_mode::HudEditMode::default();
     edit.active = true;
     app.insert_resource(edit);
+}
+
+fn disarm_edit(app: &mut App) {
+    app.world_mut().resource_mut::<crate::hud_edit_mode::HudEditMode>().active = false;
 }
 
 /// Put the yard back in control: door `InYard`, persona closed, pause / Places / Licences shut.
@@ -1011,6 +1006,35 @@ fn tended_harvest(app: &App) -> bool {
 fn k1d_h01_harvest_take() {
     census_ctx("h01_harvest_take", harvest, tap_interact, took_harvest);
 }
+/// A hold that starts in the yard must drop when the h01 door opens, and stay dropped until a fresh press.
+#[test]
+fn k1d_h01b_hold_started_in_yard_drops_when_menu_opens() {
+    let mut app = harvest(LaunchDoor::InYard);
+    {
+        let mut input = app.world_mut().resource_mut::<crate::input::PlayerInput>();
+        input.interact = false;
+        input.interact_held = true;
+    }
+    // Held frames in the yard, under `TEND_HOLD`, until the hold is up. No menu yet.
+    app.update();
+    assert!(!took_harvest(&app) && !tended_harvest(&app), "hold.holding");
+    arm(&mut app, Ctx::Title);
+    app.update();
+    assert!(!took_harvest(&app), "hold.holding");
+    assert!(!tended_harvest(&app), "tended");
+    disarm(&mut app, Ctx::Title);
+    {
+        let mut input = app.world_mut().resource_mut::<crate::input::PlayerInput>();
+        input.interact = false;
+        input.interact_held = false;
+    }
+    app.update();
+    assert!(!took_harvest(&app), "hold.holding");
+    assert!(!tended_harvest(&app), "tended");
+    tap_interact(&mut app);
+    app.update();
+    assert!(took_harvest(&app), "press");
+}
 #[test]
 fn k1d_h02_harvest_hold_tend() {
     census_ctx("h02_harvest_hold_tend", harvest, hold_harvest, tended_harvest);
@@ -1075,6 +1099,58 @@ fn k1d_x02_edit_is_armed() {
     let mut app = App::new();
     arm_edit(&mut app);
     assert!(app.world().resource::<crate::hud_edit_mode::HudEditMode>().active);
+}
+
+#[test]
+fn k1d_r03_readers_resume_when_each_context_closes() {
+    for ctx in CTXS {
+        let mut app = harvest(LaunchDoor::InYard);
+        app.init_resource::<ButtonInput<KeyCode>>();
+        arm(&mut app, ctx);
+        tap_interact(&mut app);
+        app.update();
+        assert!(!took_harvest(&app), "{}", ctx.name());
+        disarm(&mut app, ctx);
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(crate::soft_play_bindings::INTERACT);
+            keys.clear();
+        }
+        app.world_mut().resource_mut::<crate::input::PlayerInput>().interact = false;
+        tap_interact(&mut app);
+        app.update();
+        assert!(took_harvest(&app), "resumed {}", ctx.name());
+    }
+}
+
+#[test]
+fn k1d_r04_edit_readers_resume_when_edit_closes() {
+    crate::loot_drops::tests::in_user_dir("k1d-r04", |_| {
+        let rows: [(&str, fn(LaunchDoor) -> App, fn(&mut App), fn(&App) -> bool); 4] = [
+            ("e04_ledger_l", |door| ledger(door, frontier_visitor(), false), |app| press(app, crate::soft_play_bindings::LEDGER), |app| app.world().resource::<crate::ledger_bind::LedgerYard>().sash_open),
+            ("e08_war_tab", war, |app| press(app, crate::soft_play_bindings::CHART), |app| app.world().resource::<crate::war_week::WarYard>().sash_open),
+            ("e11_mercy_t", mercy, |app| press(app, crate::soft_play_bindings::MERCY_TRANSPORTERS), |app| !app.world().resource::<crate::mercy_transporters::MercyTransporters>().enabled),
+            ("e13_hour_tab", hour_tab, |app| press(app, crate::soft_play_bindings::CHART), |app| app.world().resource::<HourSacred>().hex() != shared::space_law::HexFlag::Peace),
+        ];
+        for (name, make, press_row, fired) in rows {
+            let mut app = make(LaunchDoor::InYard);
+            arm_edit(&mut app);
+            press_row(&mut app);
+            app.update();
+            assert!(!fired(&app), "{name}");
+            disarm_edit(&mut app);
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.release(crate::soft_play_bindings::LEDGER);
+                keys.release(crate::soft_play_bindings::CHART);
+                keys.release(crate::soft_play_bindings::MERCY_TRANSPORTERS);
+                keys.clear();
+            }
+            press_row(&mut app);
+            app.update();
+            assert!(fired(&app), "resumed {name}");
+        }
+    });
 }
 
 fn comment_open() -> String {

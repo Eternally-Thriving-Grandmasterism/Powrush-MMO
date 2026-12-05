@@ -74,12 +74,13 @@ fn handle_war_chart(
     mut moments: ResMut<ThrivingMoments>,
     ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
     time: Res<Time>,
+    edit: Option<Res<crate::hud_edit_mode::HudEditMode>>,
 ) {
     if hour.hex() == HexFlag::Peace || !hour.charter_skin_live() {
         yard.sash_open = false;
         return;
     }
-    if crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) || !keyboard.just_pressed(soft_play_bindings::CHART) {
+    if crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) || edit.as_deref().is_some_and(|e| e.active) || !keyboard.just_pressed(soft_play_bindings::CHART) {
         return;
     }
     yard.sash_open = !yard.sash_open;

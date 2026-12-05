@@ -78,10 +78,11 @@ fn toggle_transporters(
     mut transporters: ResMut<MercyTransporters>,
     mut echo: ResMut<AbundanceJourneyEcho>,
     ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
+    edit: Option<Res<crate::hud_edit_mode::HudEditMode>>,
 ) {
     // Plain T toggles transporters; Shift+T is reserved for force cloud flush.
     let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-    if crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) || !keyboard.just_pressed(soft_play_bindings::MERCY_TRANSPORTERS) || shift {
+    if crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) || edit.as_deref().is_some_and(|e| e.active) || !keyboard.just_pressed(soft_play_bindings::MERCY_TRANSPORTERS) || shift {
         return;
     }
     transporters.enabled = !transporters.enabled;
