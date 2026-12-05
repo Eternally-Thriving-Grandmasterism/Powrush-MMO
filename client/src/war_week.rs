@@ -72,13 +72,14 @@ fn handle_war_chart(
     hour: Res<HourSacred>,
     mut yard: ResMut<WarYard>,
     mut moments: ResMut<ThrivingMoments>,
+    door: Option<Res<crate::title_screen::LaunchDoor>>,
     time: Res<Time>,
 ) {
     if hour.hex() == HexFlag::Peace || !hour.charter_skin_live() {
         yard.sash_open = false;
         return;
     }
-    if !keyboard.just_pressed(soft_play_bindings::CHART) {
+    if crate::title_screen::name_plate_open(door.as_deref()) || !keyboard.just_pressed(soft_play_bindings::CHART) {
         return;
     }
     yard.sash_open = !yard.sash_open;

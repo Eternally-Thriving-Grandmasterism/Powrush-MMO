@@ -169,6 +169,7 @@ pub(crate) fn handle_embassy(
     time: Res<Time>,
     (door, label, licences, places, edit): (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>, Option<Res<crate::hud_edit_mode::HudEditMode>>),
 ) {
+    let plate = crate::title_screen::name_plate_open(door.as_deref());
     let pad_live = door.is_none_or(|d| *d == crate::title_screen::LaunchDoor::InYard) && !label.is_some_and(|l| l.settings_open) && !licences.is_some_and(|l| l.open) && !places.is_some_and(|p| p.open) && !edit.is_some_and(|e| e.active);
     // Heartwood stub: same Peace E (tend), not Embassy seat.
     if on_heartwood_stub(travel.as_deref()) {
@@ -180,7 +181,7 @@ pub(crate) fn handle_embassy(
     if voice.sash_open || ledger.sash_open {
         return;
     }
-    if !(keyboard.just_pressed(soft_play_bindings::INTERACT) || (pad_live && input.as_ref().is_some_and(|i| i.interact))) {
+    if plate || !(keyboard.just_pressed(soft_play_bindings::INTERACT) || (pad_live && input.as_ref().is_some_and(|i| i.interact))) {
         return;
     }
     let Some(step) = try_request_embassy_seat(&hour, &fab.fab.pack, &mut yard.embassy) else {
