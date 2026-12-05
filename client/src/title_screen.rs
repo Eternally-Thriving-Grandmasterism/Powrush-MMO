@@ -595,8 +595,8 @@ pub(crate) fn keys_captured(door: Option<&LaunchDoor>, label: Option<&HouseLabel
         || places.is_some_and(|p| p.open)
 }
 
-/// KEYS-CAPTURE-ORDER-1 — the press that closes a naming plate is consumed, so a yard reader does not also act on that same press.
-/// `handle_player_input` copies pad South into `PlayerInput.interact` from `Gamepad::just_pressed` (`pad_use_just_pressed`), after these handlers. Clearing that edge here is what the copy reads. East is the pad skip, the same shape as Escape.
+/// KEYS-CAPTURE-ORDER-1 / HOLD-1 — the closing press is consumed. `reset` removes `pressed`, `just_pressed` and `just_released` (hex_travel.rs:843), so a button still held reads as up until it is pressed again.
+/// `handle_player_input` rebuilds `interact` and `interact_held` from the pad after these handlers. Pad processing calls `press` only on a changed value, so a steady hold does not come back as down.
 fn consume_closing_press(input: Option<&mut PlayerInput>, keyboard: &mut ButtonInput<KeyCode>, pads: &mut Query<&mut Gamepad>) {
     if let Some(input) = input {
         input.interact = false;
@@ -605,8 +605,8 @@ fn consume_closing_press(input: Option<&mut PlayerInput>, keyboard: &mut ButtonI
     keyboard.clear_just_pressed(KeyCode::Escape);
     for mut pad in pads.iter_mut() {
         let buttons = pad.digital_mut();
-        buttons.clear_just_pressed(GamepadButton::South);
-        buttons.clear_just_pressed(GamepadButton::East);
+        buttons.reset(GamepadButton::South);
+        buttons.reset(GamepadButton::East);
     }
 }
 

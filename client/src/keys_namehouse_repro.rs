@@ -1581,3 +1581,202 @@ fn k1f_t01_helper_is_the_only_consumer() {
     assert!(code[dress_lo].contains("pub(crate) fn house_dress_buttons"));
 }
 
+enum HoldReader {
+    Harvest,
+    Climate,
+}
+
+fn clear_south(app: &mut App, pad: Entity) {
+    app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+}
+
+fn release_south(app: &mut App, pad: Entity) {
+    let mut gamepad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+    gamepad.digital_mut().clear();
+    gamepad.digital_mut().release(GamepadButton::South);
+}
+
+fn press_south_again(app: &mut App, pad: Entity) {
+    let mut gamepad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+    gamepad.digital_mut().clear();
+    gamepad.digital_mut().press(GamepadButton::South);
+}
+
+fn widen_and_step(app: &mut App, step_secs: f64) {
+    app.world_mut().resource_mut::<Time<bevy::time::Virtual>>().set_max_delta(std::time::Duration::from_secs(2));
+    *app.world_mut().resource_mut::<bevy::time::TimeUpdateStrategy>() =
+        bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(step_secs));
+}
+
+/// Hold South for `frames` updates, then one release frame. Frame 1 is `press(South)` (`kh_sync::south`). Later frames `clear` first, which drops just-pressed and leaves `pressed`. The release frame `clear`s, then `release(South)`.
+/// Harvest re-adds the reader after `mount_plate` wipes Update. Climate keeps the plugin's private `hold_e_care_tend` (already `.after(InputMapSet)`), so the handler is `.before(InputMapSet)`.
+fn held_through(dress: bool, frames: usize, step_secs: f64, reader: HoldReader) -> (App, Entity) {
+    let door = if dress { LaunchDoor::HouseDress } else { LaunchDoor::NameHouse };
+    let mut app = match reader {
+        HoldReader::Harvest => {
+            let mut app = harvest(door);
+            mount_plate(&mut app, door);
+            app.insert_resource(crate::local_settings::LocalSettingsState {
+                inner: shared::local_settings::LocalSettings::peace_defaults(),
+                dirty: false,
+            });
+            if dress {
+                app.add_systems(
+                    Update,
+                    (
+                        crate::title_screen::house_dress_buttons.before(crate::input::handle_player_input),
+                        crate::input::handle_player_input.before(crate::first_harvest_epiphany::handle_interact_harvest),
+                        crate::first_harvest_epiphany::handle_interact_harvest,
+                    ),
+                );
+            } else {
+                app.add_systems(
+                    Update,
+                    (
+                        crate::title_screen::name_house_buttons.before(crate::input::handle_player_input),
+                        crate::input::handle_player_input.before(crate::first_harvest_epiphany::handle_interact_harvest),
+                        crate::first_harvest_epiphany::handle_interact_harvest,
+                    ),
+                );
+            }
+            app
+        }
+        HoldReader::Climate => {
+            let mut app = climate(door);
+            app.insert_resource(house_label());
+            app.init_resource::<crate::title_screen::NameRiteLine>();
+            if dress {
+                app.add_systems(Update, crate::title_screen::house_dress_buttons.before(crate::input::InputMapSet));
+            } else {
+                app.add_systems(Update, crate::title_screen::name_house_buttons.before(crate::input::InputMapSet));
+            }
+            app
+        }
+    };
+    widen_and_step(&mut app, step_secs);
+    let pad = crate::heartwood_plaque::kh_sync::south(&mut app);
+    finish(&mut app);
+    app.update();
+    for _ in 1..frames {
+        clear_south(&mut app, pad);
+        app.update();
+    }
+    release_south(&mut app, pad);
+    app.update();
+    (app, pad)
+}
+
+fn harmony_of(app: &App) -> f32 {
+    app.world().resource::<crate::lived_hour_bind::LivedHourBind>().climate.harmony
+}
+
+fn tends_of(app: &App) -> u32 {
+    app.world().resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().tends_this_session
+}
+
+fn harvests_of(app: &App) -> u32 {
+    app.world().resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().harvests_this_session
+}
+
+#[test]
+fn k1g_g01_name_house_held_release_does_not_take() {
+    crate::loot_drops::tests::in_user_dir("k1g-g01", |_| {
+        let (app, _) = held_through(false, 3, 0.0, HoldReader::Harvest);
+        let took = took_harvest(&app);
+        let door = k1f_door(&app);
+        assert!(!took && door == LaunchDoor::InYard, "g01 took={took} door={door:?}");
+    });
+}
+
+#[test]
+fn k1g_g02_name_house_held_does_not_tend() {
+    crate::loot_drops::tests::in_user_dir("k1g-g02", |_| {
+        let (app, _) = held_through(false, 4, 0.15, HoldReader::Harvest);
+        let tends = tends_of(&app);
+        let took = took_harvest(&app);
+        let door = k1f_door(&app);
+        assert!(tends == 0 && door == LaunchDoor::InYard, "g02 tends={tends} took={took} door={door:?}");
+    });
+}
+
+#[test]
+fn k1g_g03_house_dress_held_release_does_not_take() {
+    crate::loot_drops::tests::in_user_dir("k1g-g03", |_| {
+        let (app, _) = held_through(true, 3, 0.0, HoldReader::Harvest);
+        let took = took_harvest(&app);
+        let door = k1f_door(&app);
+        assert!(!took && door == LaunchDoor::InYard, "g03 took={took} door={door:?}");
+    });
+}
+
+#[test]
+fn k1g_g04_name_house_held_does_not_care_tend() {
+    crate::loot_drops::tests::in_user_dir("k1g-g04", |_| {
+        let (app, _) = held_through(false, 4, 0.15, HoldReader::Climate);
+        let harmony = harmony_of(&app);
+        let door = k1f_door(&app);
+        assert!(harmony < 0.60 && door == LaunchDoor::InYard, "g04 harmony={harmony} door={door:?}");
+    });
+}
+
+#[test]
+fn k1g_g05_fresh_press_takes_once() {
+    crate::loot_drops::tests::in_user_dir("k1g-g05", |_| {
+        let (mut app, pad) = held_through(false, 3, 0.0, HoldReader::Harvest);
+        let after_close = harvests_of(&app);
+        press_south_again(&mut app, pad);
+        app.update();
+        release_south(&mut app, pad);
+        app.update();
+        let after_fresh = harvests_of(&app);
+        let door = k1f_door(&app);
+        assert!(
+            after_close == 0 && after_fresh == 1 && door == LaunchDoor::InYard,
+            "g05 close={after_close} fresh={after_fresh} door={door:?}"
+        );
+    });
+}
+
+#[test]
+fn k1g_g06_held_south_reads_up_from_frame_two() {
+    crate::loot_drops::tests::in_user_dir("k1g-g06", |_| {
+        let door = LaunchDoor::NameHouse;
+        let mut app = harvest(door);
+        mount_plate(&mut app, door);
+        app.insert_resource(crate::local_settings::LocalSettingsState {
+            inner: shared::local_settings::LocalSettings::peace_defaults(),
+            dirty: false,
+        });
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::name_house_buttons.before(crate::input::handle_player_input),
+                crate::input::handle_player_input,
+            ),
+        );
+        let pad = crate::heartwood_plaque::kh_sync::south(&mut app);
+        finish(&mut app);
+        let mut trace = Vec::new();
+        let mut leaked = Vec::new();
+        let sample = |app: &App, tag: &str, trace: &mut Vec<String>, leaked: &mut Vec<String>, check: bool| {
+            let input = app.world().resource::<crate::input::PlayerInput>();
+            trace.push(format!("{tag} interact={} held={}", input.interact, input.interact_held));
+            if check && (input.interact || input.interact_held) {
+                leaked.push(format!("{tag} interact={} held={}", input.interact, input.interact_held));
+            }
+        };
+        app.update();
+        sample(&app, "f1", &mut trace, &mut leaked, false);
+        for frame in 2..=5 {
+            clear_south(&mut app, pad);
+            app.update();
+            sample(&app, &format!("f{frame}"), &mut trace, &mut leaked, true);
+        }
+        release_south(&mut app, pad);
+        app.update();
+        sample(&app, "release", &mut trace, &mut leaked, true);
+        let door_now = k1f_door(&app);
+        assert!(leaked.is_empty() && door_now == LaunchDoor::InYard, "g06 leaked={leaked:?} trace={trace:?} door={door_now:?}");
+    });
+}
+
