@@ -156,7 +156,7 @@ pub fn try_request_embassy_seat(
     Some(embassy.request_seat())
 }
 
-fn handle_embassy(
+pub(crate) fn handle_embassy(
     keyboard: Res<ButtonInput<KeyCode>>,
     input: Option<Res<crate::input::PlayerInput>>,
     hour: Res<HourSacred>,

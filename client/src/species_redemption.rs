@@ -34,7 +34,7 @@ impl Plugin for SpeciesRedemptionPlugin {
         app.init_resource::<RedemptionYard>()
             .add_systems(Startup, spawn_redemption_slab)
             .add_systems(PreUpdate, mark_redemption_near)
-            .add_systems(Update, (handle_redemption, update_redemption_slab).after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
+            .add_systems(Update, (handle_redemption.before(crate::crownstone::handle_crownstone), update_redemption_slab).after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
     }
 }
 
@@ -89,7 +89,7 @@ fn mark_redemption_near(
         && !ledger.sash_open;
 }
 
-fn handle_redemption(
+pub(crate) fn handle_redemption(
     keyboard: Res<ButtonInput<KeyCode>>,
     input: Option<Res<crate::input::PlayerInput>>,
     hour: Res<HourSacred>,
@@ -338,5 +338,141 @@ mod tests {
         app.world_mut().resource_mut::<crate::feel_move::SimUsePulse>().fire = true;
         app.update();
         assert_eq!(grove_events(&app), 0, "G3 buffered Use fires no beat");
+    }
+
+    /// CROWNSTONE-ONE-PRESS-1. Client order: input, crownstone, grove, hybrid, then feel. Seat is already taken; the stone is not.
+    fn one_press_1_app(inner: shared::local_settings::LocalSettings) -> App {
+        use shared::embassy::Embassy;
+        use shared::ledger_bind::LedgerBoard;
+        use shared::space_law::{CharterKind, SpaceSession};
+        let hour = HourSacred {
+            session: SpaceSession { charter_id: Some("house-local".into()), hex: HexFlag::Frontier, kind: CharterKind::House, ..Default::default() },
+            complete: true,
+            hour_three_complete: true,
+        };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<bevy::input::keyboard::KeyboardInput>()
+            .add_message::<bevy::input::mouse::MouseButtonInput>()
+            .add_message::<bevy::input::touch::TouchInput>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(crate::local_settings::LocalSettingsState { inner, dirty: false })
+            .add_plugins(crate::input::InputPlugin)
+            .insert_resource(hour)
+            .insert_resource(crate::embassy::EmbassyYard { embassy: Embassy { seated: true, ..Default::default() } })
+            .insert_resource(CrownstoneYard::default())
+            .insert_resource(VoiceYard::default())
+            .insert_resource(LedgerYard { board: LedgerBoard::default(), sash_open: false })
+            .insert_resource(ThrivingMoments::default())
+            .insert_resource(FirstHarvestEpiphany::default())
+            .add_plugins(crate::crownstone::CrownstonePlugin)
+            .add_plugins(SpeciesRedemptionPlugin)
+            .add_plugins(crate::hybrid_matrix::HybridMatrixPlugin)
+            .add_plugins(crate::feel_move::FeelMovePlugin)
+            .edit_schedule(Update, |s| { s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new()); });
+        app
+    }
+    fn one_press_1_flags(app: &App) -> (bool, u32, bool) {
+        (
+            app.world().resource::<CrownstoneYard>().stone.witnessed,
+            app.world().resource::<RedemptionYard>().state.events,
+            app.world().resource::<crate::hybrid_matrix::HybridYard>().matrix.attuned,
+        )
+    }
+    fn one_press_1_release_e(app: &mut App) {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(soft_play_bindings::INTERACT);
+        keys.clear();
+    }
+    /// One keyboard E advances one beat: witness, then tend, then attune.
+    #[test]
+    fn one_press_1_p1_keyboard_e_one_beat_per_press() {
+        use shared::local_settings::LocalSettings;
+        let mut app = one_press_1_app(LocalSettings::peace_defaults());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(soft_play_bindings::INTERACT);
+        app.update();
+        let (witnessed, events, attuned) = one_press_1_flags(&app);
+        assert!(witnessed && events == 0 && !attuned, "press 1");
+        one_press_1_release_e(&mut app);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(soft_play_bindings::INTERACT);
+        app.update();
+        let (_, events, attuned) = one_press_1_flags(&app);
+        assert!(events == 1 && !attuned, "press 2");
+        one_press_1_release_e(&mut app);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(soft_play_bindings::INTERACT);
+        app.update();
+        assert!(one_press_1_flags(&app).2, "press 3");
+    }
+    fn one_press_1_repress_south(app: &mut App, pad: Entity) {
+        {
+            let mut gamepad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            gamepad.digital_mut().release(GamepadButton::South);
+            gamepad.digital_mut().clear();
+            gamepad.digital_mut().press(GamepadButton::South);
+        }
+        app.update();
+    }
+    /// One pad South advances one beat: witness, then tend, then attune.
+    #[test]
+    fn one_press_1_p2_pad_south_one_beat_per_press() {
+        use shared::local_settings::LocalSettings;
+        let mut app = one_press_1_app(LocalSettings::peace_defaults());
+        let pad = crate::heartwood_plaque::kh_sync::south(&mut app);
+        app.update();
+        let (witnessed, events, attuned) = one_press_1_flags(&app);
+        assert!(witnessed && events == 0 && !attuned, "press 1");
+        one_press_1_repress_south(&mut app, pad);
+        let (_, events, attuned) = one_press_1_flags(&app);
+        assert!(events == 1 && !attuned, "press 2");
+        one_press_1_repress_south(&mut app, pad);
+        assert!(one_press_1_flags(&app).2, "press 3");
+    }
+    /// hybrid → redemption → crownstone → embassy, read from the graph before any update.
+    #[test]
+    fn one_press_1_p3_chain_edges_in_graph() {
+        use bevy::ecs::schedule::{IntoSystemSet, NodeId, Schedules};
+        use bevy::ecs::system::{IntoSystem, System};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(crate::input::InputPlugin)
+            .add_plugins(crate::embassy::EmbassyPlugin)
+            .add_plugins(crate::crownstone::CrownstonePlugin)
+            .add_plugins(SpeciesRedemptionPlugin)
+            .add_plugins(crate::hybrid_matrix::HybridMatrixPlugin)
+            .add_plugins(crate::feel_move::FeelMovePlugin);
+        let graph = app.world().resource::<Schedules>().get(Update).expect("Update").graph();
+        let dep = graph.dependency().graph();
+        let hybrid = graph.systems.iter().find_map(|(k, s, _)| (System::system_type(&**s) == IntoSystem::system_type_id(&crate::hybrid_matrix::handle_hybrid)).then_some(k)).expect("handle_hybrid");
+        let redemption_set = graph.system_sets.get_key(IntoSystemSet::into_system_set(handle_redemption).intern());
+        assert!(redemption_set.is_some_and(|set| dep.contains_edge(NodeId::System(hybrid), NodeId::Set(set))), "hybrid → redemption");
+        let redemption = graph.systems.iter().find_map(|(k, s, _)| (System::system_type(&**s) == IntoSystem::system_type_id(&handle_redemption)).then_some(k)).expect("handle_redemption");
+        let crown_set = graph.system_sets.get_key(IntoSystemSet::into_system_set(crate::crownstone::handle_crownstone).intern());
+        assert!(crown_set.is_some_and(|set| dep.contains_edge(NodeId::System(redemption), NodeId::Set(set))), "redemption → crownstone");
+        let crown = graph.systems.iter().find_map(|(k, s, _)| (System::system_type(&**s) == IntoSystem::system_type_id(&crate::crownstone::handle_crownstone)).then_some(k)).expect("handle_crownstone");
+        let embassy_set = graph.system_sets.get_key(IntoSystemSet::into_system_set(crate::embassy::handle_embassy).intern());
+        assert!(embassy_set.is_some_and(|set| dep.contains_edge(NodeId::System(crown), NodeId::Set(set))), "crownstone → embassy");
+    }
+    /// One E on a lamp-live Proof Pack seats the embassy and does not witness.
+    #[test]
+    fn one_press_1_p4_seat_does_not_witness() {
+        use crate::hour_sacred::{try_mark_hour_two_held, try_plant_house, try_ridge_tab};
+        use shared::fabricator::Fabricator;
+        use shared::local_settings::LocalSettings;
+        use shared::vertical_factory::VerticalFactory;
+        let mut hour = HourSacred { session: shared::space_law::SpaceSession::default(), complete: false, hour_three_complete: false };
+        let mut vf = VerticalFactory::default();
+        assert!(try_ridge_tab(&mut hour, true) && try_plant_house(&mut hour, &mut vf) && try_mark_hour_two_held(&mut hour, true, true));
+        hour.hour_three_complete = true;
+        let mut fab = Fabricator::default();
+        for step in ["planted", "crafted", "unlocked"] { assert_eq!(fab.craft_next(), step); }
+        let mut app = one_press_1_app(LocalSettings::peace_defaults());
+        app.insert_resource(hour)
+            .insert_resource(crate::fabricator::FabricatorYard { fab, bench_glow: 0.0 })
+            .insert_resource(crate::embassy::EmbassyYard { embassy: shared::embassy::Embassy { seated: false, ..Default::default() } })
+            .add_plugins(crate::embassy::EmbassyPlugin);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(soft_play_bindings::INTERACT);
+        app.update();
+        let seated = app.world().resource::<crate::embassy::EmbassyYard>().embassy.seated;
+        assert!(seated && !one_press_1_flags(&app).0, "p4 seat does not witness");
     }
 }

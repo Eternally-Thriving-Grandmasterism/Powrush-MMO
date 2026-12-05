@@ -34,7 +34,7 @@ impl Plugin for HybridMatrixPlugin {
         app.init_resource::<HybridYard>()
             .add_systems(Startup, spawn_hybrid_slab)
             .add_systems(PreUpdate, mark_hybrid_near)
-            .add_systems(Update, (handle_hybrid, update_hybrid_slab).after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
+            .add_systems(Update, (handle_hybrid.before(crate::species_redemption::handle_redemption), update_hybrid_slab).after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
     }
 }
 
