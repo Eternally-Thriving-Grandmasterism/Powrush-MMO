@@ -34,7 +34,7 @@ impl Plugin for HybridMatrixPlugin {
         app.init_resource::<HybridYard>()
             .add_systems(Startup, spawn_hybrid_slab)
             .add_systems(PreUpdate, mark_hybrid_near)
-            .add_systems(Update, (handle_hybrid, update_hybrid_slab));
+            .add_systems(Update, (handle_hybrid, update_hybrid_slab).after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
     }
 }
 
@@ -89,8 +89,9 @@ fn mark_hybrid_near(
         && !ledger.sash_open;
 }
 
-fn handle_hybrid(
+pub(crate) fn handle_hybrid(
     keyboard: Res<ButtonInput<KeyCode>>,
+    input: Option<Res<crate::input::PlayerInput>>,
     hour: Res<HourSacred>,
     red: Res<RedemptionYard>,
     voice: Res<VoiceYard>,
@@ -106,7 +107,7 @@ fn handle_hybrid(
     if voice.sash_open || ledger.sash_open {
         return;
     }
-    if !keyboard.just_pressed(soft_play_bindings::INTERACT) {
+    if !(keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact)) {
         return;
     }
     let step = yard.matrix.attune();
@@ -264,5 +265,57 @@ mod tests {
     #[test] fn yard_slab_vis_neq_1_ys6_hybrid_classic_in_yard_not_live_quiet() {
         let mut app = ys_app(false, true);
         assert_eq!(ys_run(&mut app, 3), vec![YS_H; 3], "YS6 Classic InYard not live: slab steady Hidden, quiet");
+    }
+
+    fn hybrid_app(inner: shared::local_settings::LocalSettings) -> App {
+        let mut hour = HourSacred::default();
+        hour.session.charter_id = Some(String::new());
+        hour.session.hex = HexFlag::Frontier;
+        let mut red = RedemptionYard::default();
+        red.state.events = 1;
+        let mut app = crate::heartwood_plaque::kh_sync::app(inner);
+        app.insert_resource(hour).insert_resource(red).insert_resource(VoiceYard::default()).insert_resource(LedgerYard { board: shared::ledger_bind::LedgerBoard::default(), sash_open: false }).insert_resource(ThrivingMoments::default()).insert_resource(FirstHarvestEpiphany::default()).add_plugins(HybridMatrixPlugin);
+        app
+    }
+    fn attuned(app: &App) -> bool { app.world().resource::<HybridYard>().matrix.attuned }
+    /// AMEND-88 PAD-USE-GROVE-1 G2. Pad South attunes; no press, default E, rebound F, sash, South-off, and edit mode are the guards.
+    #[test]
+    fn grove_pad_1_g2_pad_south_attunes() {
+        use shared::local_settings::{LocalSettings, PeaceKey};
+        let mut none = hybrid_app(LocalSettings::peace_defaults());
+        none.update();
+        assert!(!attuned(&none), "no press");
+        let mut app = hybrid_app(LocalSettings::peace_defaults());
+        crate::heartwood_plaque::kh_sync::south(&mut app);
+        app.update();
+        assert!(attuned(&app), "pad South");
+        let mut app = hybrid_app(LocalSettings::peace_defaults());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(soft_play_bindings::INTERACT);
+        app.update();
+        assert!(attuned(&app), "default E");
+        let mut rebound = LocalSettings::peace_defaults();
+        rebound.key_use = PeaceKey::F;
+        let mut app = hybrid_app(rebound);
+        crate::heartwood_plaque::kh_sync::key_f(&mut app);
+        app.update();
+        assert!(attuned(&app), "rebound F");
+        let mut sash = hybrid_app(LocalSettings::peace_defaults());
+        sash.world_mut().resource_mut::<VoiceYard>().sash_open = true;
+        crate::heartwood_plaque::kh_sync::south(&mut sash);
+        sash.update();
+        assert!(!attuned(&sash), "sash");
+        let mut off = LocalSettings::peace_defaults();
+        off.gamepad_south_use = false;
+        let mut app = hybrid_app(off);
+        crate::heartwood_plaque::kh_sync::south(&mut app);
+        app.update();
+        assert!(!attuned(&app), "South off");
+        let mut app = hybrid_app(LocalSettings::peace_defaults());
+        let mut edit = crate::hud_edit_mode::HudEditMode::default();
+        edit.active = true;
+        app.insert_resource(edit);
+        crate::heartwood_plaque::kh_sync::south(&mut app);
+        app.update();
+        assert!(!attuned(&app), "edit mode");
     }
 }

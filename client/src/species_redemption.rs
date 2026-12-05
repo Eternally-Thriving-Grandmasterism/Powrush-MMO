@@ -34,7 +34,7 @@ impl Plugin for SpeciesRedemptionPlugin {
         app.init_resource::<RedemptionYard>()
             .add_systems(Startup, spawn_redemption_slab)
             .add_systems(PreUpdate, mark_redemption_near)
-            .add_systems(Update, (handle_redemption, update_redemption_slab));
+            .add_systems(Update, (handle_redemption, update_redemption_slab).after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
     }
 }
 
@@ -91,6 +91,7 @@ fn mark_redemption_near(
 
 fn handle_redemption(
     keyboard: Res<ButtonInput<KeyCode>>,
+    input: Option<Res<crate::input::PlayerInput>>,
     hour: Res<HourSacred>,
     stone: Res<CrownstoneYard>,
     voice: Res<VoiceYard>,
@@ -106,7 +107,7 @@ fn handle_redemption(
     if voice.sash_open || ledger.sash_open {
         return;
     }
-    if !keyboard.just_pressed(soft_play_bindings::INTERACT) {
+    if !(keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact)) {
         return;
     }
     let step = yard.state.offer_tend();
@@ -232,5 +233,110 @@ mod tests {
     #[test] fn yard_slab_vis_neq_1_ys6_redemption_classic_in_yard_not_live_quiet() {
         let mut app = ys_app(false, true);
         assert_eq!(ys_run(&mut app, 3), vec![YS_H; 3], "YS6 Classic InYard not live: slab steady Hidden, quiet");
+    }
+
+    fn grove_app(inner: shared::local_settings::LocalSettings) -> App {
+        let mut hour = HourSacred::default();
+        hour.session.charter_id = Some(String::new());
+        hour.session.hex = HexFlag::Frontier;
+        let mut app = crate::heartwood_plaque::kh_sync::app(inner);
+        app.insert_resource(hour).init_resource::<CrownstoneYard>().insert_resource(VoiceYard::default()).insert_resource(LedgerYard { board: shared::ledger_bind::LedgerBoard::default(), sash_open: false }).insert_resource(ThrivingMoments::default()).insert_resource(FirstHarvestEpiphany::default()).add_plugins(SpeciesRedemptionPlugin);
+        app.world_mut().resource_mut::<CrownstoneYard>().stone.witnessed = true;
+        app
+    }
+    fn grove_events(app: &App) -> u32 { app.world().resource::<RedemptionYard>().state.events }
+    /// AMEND-88 PAD-USE-GROVE-1 G1. Pad South tends; no press, default E, rebound F, sash, South-off, and edit mode are the guards.
+    #[test]
+    fn grove_pad_1_g1_pad_south_tends() {
+        use shared::local_settings::{LocalSettings, PeaceKey};
+        let mut none = grove_app(LocalSettings::peace_defaults());
+        none.update();
+        assert_eq!(grove_events(&none), 0, "no press");
+        let mut app = grove_app(LocalSettings::peace_defaults());
+        crate::heartwood_plaque::kh_sync::south(&mut app);
+        app.update();
+        let state = &app.world().resource::<RedemptionYard>().state;
+        assert_eq!((state.events, state.sylvaris), (1, 0.25), "pad South");
+        let mut app = grove_app(LocalSettings::peace_defaults());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(soft_play_bindings::INTERACT);
+        app.update();
+        assert_eq!(grove_events(&app), 1, "default E");
+        let mut rebound = LocalSettings::peace_defaults();
+        rebound.key_use = PeaceKey::F;
+        let mut app = grove_app(rebound);
+        crate::heartwood_plaque::kh_sync::key_f(&mut app);
+        app.update();
+        assert_eq!(grove_events(&app), 1, "rebound F");
+        let mut sash = grove_app(LocalSettings::peace_defaults());
+        sash.world_mut().resource_mut::<VoiceYard>().sash_open = true;
+        crate::heartwood_plaque::kh_sync::south(&mut sash);
+        sash.update();
+        assert_eq!(grove_events(&sash), 0, "sash");
+        let mut off = LocalSettings::peace_defaults();
+        off.gamepad_south_use = false;
+        let mut app = grove_app(off);
+        crate::heartwood_plaque::kh_sync::south(&mut app);
+        app.update();
+        assert_eq!(grove_events(&app), 0, "South off");
+        let mut app = grove_app(LocalSettings::peace_defaults());
+        let mut edit = crate::hud_edit_mode::HudEditMode::default();
+        edit.active = true;
+        app.insert_resource(edit);
+        crate::heartwood_plaque::kh_sync::south(&mut app);
+        app.update();
+        assert_eq!(grove_events(&app), 0, "edit mode");
+    }
+    /// G3 only. Same pieces as `kh_sync::app`, in client order: grove plugins, then `FeelMovePlugin` (lib.rs :271-273 before :315).
+    fn grove_pad_1_g3_app(inner: shared::local_settings::LocalSettings) -> App {
+        let mut hour = HourSacred::default();
+        hour.session.charter_id = Some(String::new());
+        hour.session.hex = HexFlag::Frontier;
+        let mut stone = CrownstoneYard::default();
+        stone.stone.witnessed = true;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<bevy::input::keyboard::KeyboardInput>()
+            .add_message::<bevy::input::mouse::MouseButtonInput>()
+            .add_message::<bevy::input::touch::TouchInput>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(crate::local_settings::LocalSettingsState { inner, dirty: false })
+            .add_plugins(crate::input::InputPlugin)
+            .insert_resource(hour)
+            .insert_resource(stone)
+            .insert_resource(VoiceYard::default())
+            .insert_resource(LedgerYard { board: shared::ledger_bind::LedgerBoard::default(), sash_open: false })
+            .insert_resource(ThrivingMoments::default())
+            .insert_resource(FirstHarvestEpiphany::default())
+            .add_plugins(SpeciesRedemptionPlugin)
+            .add_plugins(crate::hybrid_matrix::HybridMatrixPlugin)
+            .add_plugins(crate::feel_move::FeelMovePlugin)
+            .edit_schedule(Update, |s| { s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new()); });
+        app
+    }
+    /// AMEND-88 PAD-USE-GROVE-1 G3. Both grove reads sit after input and before the Use buffer. A buffered pulse fires no beat.
+    #[test]
+    fn grove_pad_1_g3_reads_after_input_before_buffer() {
+        use bevy::ecs::schedule::{IntoSystemSet, NodeId, Schedules};
+        use bevy::ecs::system::{IntoSystem, System};
+        let mut app = grove_pad_1_g3_app(shared::local_settings::LocalSettings::peace_defaults());
+        let graph = app.world().resource::<Schedules>().get(Update).expect("Update").graph();
+        let (map, raise) = (graph.system_sets.get_key(crate::input::InputMapSet.intern()), graph.system_sets.get_key(IntoSystemSet::into_system_set(crate::feel_move::raise_buffered_use).intern()));
+        let dep = graph.dependency().graph();
+        let redemption = graph.systems.iter().find_map(|(k, s, _)| (System::system_type(&**s) == IntoSystem::system_type_id(&handle_redemption)).then_some(k)).expect("handle_redemption");
+        assert!(map.is_some_and(|set| dep.contains_edge(NodeId::Set(set), NodeId::System(redemption))), "G3 redemption after");
+        assert!(raise.is_some_and(|set| dep.contains_edge(NodeId::System(redemption), NodeId::Set(set))), "G3 redemption before");
+        let hybrid = graph.systems.iter().find_map(|(k, s, _)| (System::system_type(&**s) == IntoSystem::system_type_id(&crate::hybrid_matrix::handle_hybrid)).then_some(k)).expect("handle_hybrid");
+        assert!(map.is_some_and(|set| dep.contains_edge(NodeId::Set(set), NodeId::System(hybrid))), "G3 hybrid after");
+        assert!(raise.is_some_and(|set| dep.contains_edge(NodeId::System(hybrid), NodeId::Set(set))), "G3 hybrid before");
+        app.update();
+        let i = crate::heartwood_plaque::kh_sync::ord(&mut app, IntoSystem::system_type_id(&crate::input::handle_player_input));
+        let r = crate::heartwood_plaque::kh_sync::ord(&mut app, IntoSystem::system_type_id(&handle_redemption));
+        let h = crate::heartwood_plaque::kh_sync::ord(&mut app, IntoSystem::system_type_id(&crate::hybrid_matrix::handle_hybrid));
+        let b = crate::heartwood_plaque::kh_sync::ord(&mut app, IntoSystem::system_type_id(&crate::feel_move::raise_buffered_use));
+        assert!(i < r && r < b, "G3 redemption order {i} {r} {b}");
+        assert!(i < h && h < b, "G3 hybrid order {i} {h} {b}");
+        app.world_mut().resource_mut::<crate::feel_move::SimUsePulse>().fire = true;
+        app.update();
+        assert_eq!(grove_events(&app), 0, "G3 buffered Use fires no beat");
     }
 }

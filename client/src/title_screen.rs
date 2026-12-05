@@ -11859,6 +11859,34 @@ mod tests {
         assert!(persona.open && persona.step == step, "P5 east");
     }
 
+    /// AMEND-88 PAD-USE-GROVE-1 G4. The open persona creator consumes pad South, so a live grove does not tend.
+    #[test]
+    fn grove_pad_1_g4_persona_creator_consumes_south() {
+        use shared::space_law::HexFlag;
+        let _dir = NameRiteUserDir::new("grove-pad-g4");
+        let mut app = pf_app(true);
+        app.add_plugins(crate::species_redemption::SpeciesRedemptionPlugin);
+        let mut hour = crate::hour_sacred::HourSacred::default();
+        hour.session.charter_id = Some(String::new());
+        hour.session.hex = HexFlag::Frontier;
+        app.insert_resource(hour).init_resource::<crate::crownstone::CrownstoneYard>().init_resource::<crate::coop_voice::VoiceYard>().init_resource::<crate::thriving_moments::ThrivingMoments>().insert_resource(crate::ledger_bind::LedgerYard { board: shared::ledger_bind::LedgerBoard::default(), sash_open: false });
+        app.world_mut().resource_mut::<crate::crownstone::CrownstoneYard>().stone.witnessed = true;
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        app.world_mut().resource_mut::<LocalSettingsState>().inner.comfort_graphics_banner_dismissed = true;
+        app.world_mut().resource_mut::<crate::rbe_allocate_choice::RbeAllocateChoice>().eligible = true;
+        app.update();
+        pp_open(&mut app);
+        let before = app.world().resource::<PersonaCreatorState>().draft.mechanical_race;
+        pf_tap(&mut app, GamepadButton::South);
+        assert_eq!(pf_bg::<PersonaModuleBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "G4 module");
+        assert_eq!(app.world().resource::<PersonaCreatorState>().draft.mechanical_race, cycle_mechanical_module(before), "G4 one step");
+        assert_eq!(app.world().resource::<crate::species_redemption::RedemptionYard>().state.events, 0, "G4 south");
+        pf_tap(&mut app, GamepadButton::DPadDown);
+        pf_tap(&mut app, GamepadButton::DPadUp);
+        assert_eq!(app.world().resource::<crate::species_redemption::RedemptionYard>().state.events, 0, "G4 dpad");
+    }
+
     /// CARD SAVE-FIXTURE-4 — the house blob as the playable-preview tag (11c577ef) wrote it after naming
     /// and the dress door loads through the boot read `HouseLabel::default` with every saved field kept.
     #[test]
