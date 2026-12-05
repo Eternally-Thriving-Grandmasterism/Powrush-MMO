@@ -551,7 +551,7 @@ mod tests {
     fn ui_click_app(assets: bool) -> App {
         let mut app = App::new();
         if assets { app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())); } else { app.add_plugins(MinimalPlugins); }
-        if assets { app.insert_resource(MasterMuteGain { gain: 1.0, muted: false }); }
+        if assets { app.init_asset::<bevy::audio::AudioSource>().insert_resource(MasterMuteGain { gain: 1.0, muted: false }); }
         app.add_systems(Update, super::play_ui_click);
         app
     }

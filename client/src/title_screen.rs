@@ -12053,7 +12053,7 @@ mod tests {
         crate::loot_drops::tests::in_user_dir("wkp1", |_| {
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), crate::input::InputPlugin, crate::first_session_guidance::FirstSessionGuidancePlugin, crate::first_harvest_epiphany::FirstHarvestEpiphanyPlugin, crate::hud_presets::HudLayoutPlugin, crate::ui_font::UiFontPlugin, crate::combat_core::CombatCorePlugin, DroidPlugin))
-                .init_asset::<Mesh>().init_asset::<StandardMaterial>()
+                .init_asset::<bevy::audio::AudioSource>().init_asset::<Mesh>().init_asset::<StandardMaterial>()
                 .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO))
                 .insert_resource(crate::hud_presets::ActiveHudPreset { id: Some(crate::hud_presets::HudPresetId::Classic) })
                 .insert_resource(LaunchDoor::InYard).insert_resource(HouseLabel::default()).insert_resource(PlacesPlate::default())

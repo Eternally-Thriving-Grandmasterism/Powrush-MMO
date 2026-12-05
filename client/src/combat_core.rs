@@ -2315,6 +2315,7 @@ mod tests {
     fn sfx_find_app(pending: &str) -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<bevy::audio::AudioSource>()
             .insert_resource(Time::<()>::default())
             .insert_resource(FirstHarvestEpiphany::default())
             .insert_resource(CalmQueue::default())
@@ -2333,7 +2334,7 @@ mod tests {
         }
         app.world_mut().resource_mut::<FoundFinds>().pending = None;
         app.world_mut().run_system_once(show_find).unwrap();
-        assert_eq!(app.world_mut().query::<&AudioPlayer>().iter(app.world_mut()).count(), 0);
+        assert_eq!(app.world_mut().query::<&AudioPlayer>().iter(app.world_mut()).count(), n);
     }
 
     #[test]
@@ -2580,6 +2581,7 @@ mod tests {
             let expected = finds.pending.clone().unwrap_or_default();
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), crate::input::InputPlugin, crate::first_session_guidance::FirstSessionGuidancePlugin, crate::first_harvest_epiphany::FirstHarvestEpiphanyPlugin, HudLayoutPlugin)).insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO)).insert_resource(ActiveHudPreset { id: Some(preset) }).insert_resource(LaunchDoor::InYard).insert_resource(HouseLabel::default()).insert_resource(PlacesPlate::default()).insert_resource(CalmQueue::default()).insert_resource(HexTravelState { current: place }).insert_resource(ButtonInput::<KeyCode>::default()).insert_resource(finds).insert_resource(crate::local_settings::LocalSettingsState { inner: shared::local_settings::LocalSettings::default(), dirty: false }).init_resource::<crate::hour_sacred::HourSacred>().init_resource::<crate::thriving_moments::ThrivingMoments>().init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>().init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>().init_resource::<crate::harvest_feel::SoftRbePool>().init_resource::<crate::world_answer::WorldAnswer>().add_message::<bevy::input::keyboard::KeyboardInput>().add_message::<bevy::input::mouse::MouseButtonInput>().add_message::<bevy::input::touch::TouchInput>().add_message::<GamepadRumbleRequest>().add_systems(Update, show_find);
+            app.init_asset::<bevy::audio::AudioSource>();
             crate::test_env::single_thread(&mut app);
             body(&mut app, &expected)
         })
@@ -2661,7 +2663,7 @@ mod tests {
     fn tick(app: &mut App, dt: f32) { app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(dt))); app.update(); }
     fn rings<C: Component>(app: &mut App) -> Vec<Visibility> { app.world_mut().query_filtered::<&Visibility, With<C>>().iter(app.world()).copied().collect() }
     fn yard<R>(tag: &str, preset: HudPresetId, place: PlaceId, tier: DifficultyTier, at: [f32; 2], body: impl FnOnce(&mut App) -> R) -> R {
-        in_user_dir(tag, |_| { let mut app = App::new(); app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), crate::input::InputPlugin, crate::first_session_guidance::FirstSessionGuidancePlugin, crate::first_harvest_epiphany::FirstHarvestEpiphanyPlugin, HudLayoutPlugin, crate::ui_font::UiFontPlugin, CombatCorePlugin)).init_asset::<Mesh>().init_asset::<StandardMaterial>().insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO)).insert_resource(ActiveHudPreset { id: Some(preset) }).insert_resource(LaunchDoor::InYard).insert_resource(HouseLabel::default()).insert_resource(PlacesPlate::default()).insert_resource(CalmQueue::default()).insert_resource(HexTravelState { current: place }).insert_resource(ButtonInput::<KeyCode>::default()).insert_resource(SoftPresence { position: Vec3::new(at[0], 0.9, at[1]), grounded: true, ..default() }).insert_resource(AreaDifficulty { default: tier, ..Default::default() }).init_resource::<SkillXp>().insert_resource(crate::local_settings::LocalSettingsState { inner: shared::local_settings::LocalSettings::default(), dirty: false }).init_resource::<crate::hour_sacred::HourSacred>().init_resource::<crate::thriving_moments::ThrivingMoments>().init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>().init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>().init_resource::<crate::harvest_feel::SoftRbePool>().init_resource::<crate::world_answer::WorldAnswer>().add_message::<bevy::input::keyboard::KeyboardInput>().add_message::<bevy::input::mouse::MouseButtonInput>().add_message::<bevy::input::touch::TouchInput>().add_message::<GamepadRumbleRequest>(); thread(&mut app); app.world_mut().resource_mut::<bevy::time::Time<bevy::time::Virtual>>().set_max_delta(std::time::Duration::from_secs(5)); app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow)); app.update(); body(&mut app) })
+        in_user_dir(tag, |_| { let mut app = App::new(); app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), crate::input::InputPlugin, crate::first_session_guidance::FirstSessionGuidancePlugin, crate::first_harvest_epiphany::FirstHarvestEpiphanyPlugin, HudLayoutPlugin, crate::ui_font::UiFontPlugin, CombatCorePlugin)).init_asset::<bevy::audio::AudioSource>().init_asset::<Mesh>().init_asset::<StandardMaterial>().insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO)).insert_resource(ActiveHudPreset { id: Some(preset) }).insert_resource(LaunchDoor::InYard).insert_resource(HouseLabel::default()).insert_resource(PlacesPlate::default()).insert_resource(CalmQueue::default()).insert_resource(HexTravelState { current: place }).insert_resource(ButtonInput::<KeyCode>::default()).insert_resource(SoftPresence { position: Vec3::new(at[0], 0.9, at[1]), grounded: true, ..default() }).insert_resource(AreaDifficulty { default: tier, ..Default::default() }).init_resource::<SkillXp>().insert_resource(crate::local_settings::LocalSettingsState { inner: shared::local_settings::LocalSettings::default(), dirty: false }).init_resource::<crate::hour_sacred::HourSacred>().init_resource::<crate::thriving_moments::ThrivingMoments>().init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>().init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>().init_resource::<crate::harvest_feel::SoftRbePool>().init_resource::<crate::world_answer::WorldAnswer>().add_message::<bevy::input::keyboard::KeyboardInput>().add_message::<bevy::input::mouse::MouseButtonInput>().add_message::<bevy::input::touch::TouchInput>().add_message::<GamepadRumbleRequest>(); thread(&mut app); app.world_mut().resource_mut::<bevy::time::Time<bevy::time::Virtual>>().set_max_delta(std::time::Duration::from_secs(5)); app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow)); app.update(); body(&mut app) })
     }
     fn open_lunge(app: &mut App) -> (String, Vec<Visibility>, String, Visibility) { tick(app, LUNGE_SECS - LUNGE_TELL_SECS + 0.02); let wrote = app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone(); let dots = rings::<LungeTell>(app); tick(app, 0.0); let (text, vis) = pulse_of(app); (wrote, dots, text, vis) }
     fn shown_lunge(tag: &str, preset: HudPresetId, tier: DifficultyTier) { yard(tag, preset, PlaceId::Heartwood, tier, PREDATOR_HOME, |app| { let (wrote, dots, text, vis) = open_lunge(app); assert_eq!((wrote.as_str(), text.as_str(), vis, app.world().resource::<CombatState>().player_taken), (LUNGE_TELL_TEXT, LUNGE_TELL_TEXT, Visibility::Visible, 0), "{tag}"); assert!(!dots.is_empty() && dots.iter().all(|d| *d == Visibility::Hidden), "{tag}"); }); }
@@ -2901,6 +2903,8 @@ mod tests {
     fn cc2a_s13_s14_no_reused_cue_no_copy_no_cooldown() {
         cc2a("cc2a13", DifficultyTier::Sheltered, Some(0), |app| {
             let epi = app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone();
+            app.world_mut().resource_mut::<CombatState>().lunge_timer = CC2A_TELL;
+            tick(app, 0.0);
             let audio = app.world_mut().query::<&AudioPlayer>().iter(app.world()).count();
             cc2a_press_at(app, CC2A_TELL);
             let c = app.world().resource::<CombatState>();
