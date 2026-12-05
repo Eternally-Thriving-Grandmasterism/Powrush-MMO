@@ -1293,3 +1293,291 @@ fn k1e_r05_practice_resumes_when_each_context_closes() {
     app.update();
     assert_ne!(practice_active(&app), before, "resumed edit");
 }
+
+/// `TitleScreenPlugin` inserts the private plate resources. Drop its schedules so this row can order one handler `.before` one reader, with no other Update system between them.
+fn mount_plate(app: &mut App, door: LaunchDoor) {
+    app.add_plugins(crate::title_screen::TitleScreenPlugin);
+    {
+        let mut schedules = app.world_mut().remove_resource::<bevy::ecs::schedule::Schedules>().unwrap();
+        schedules.remove(bevy::app::Startup);
+        schedules.remove(PreUpdate);
+        schedules.remove(Update);
+        schedules.remove(PostUpdate);
+        app.world_mut().insert_resource(schedules);
+    }
+    app.insert_resource(door);
+    app.insert_resource(house_label());
+    app.init_resource::<ButtonInput<KeyCode>>();
+    app.init_resource::<crate::input::PlayerInput>();
+}
+
+/// Pad South the way `p01_crownstone_south` spawns it, plus `PlayerInput` the way `input.rs` maps that press (`interact` and `interact_held`).
+fn press_south(app: &mut App) -> Entity {
+    let pad = crate::heartwood_plaque::kh_sync::south(app);
+    let mut input = app.world_mut().resource_mut::<crate::input::PlayerInput>();
+    input.interact = true;
+    input.interact_held = true;
+    pad
+}
+
+fn name_crown(before_reader: bool) -> (bool, LaunchDoor) {
+    let mut app = crown(LaunchDoor::NameHouse);
+    mount_plate(&mut app, LaunchDoor::NameHouse);
+    if before_reader {
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::name_house_buttons.before(crate::crownstone::handle_crownstone),
+                crate::crownstone::handle_crownstone,
+            ),
+        );
+    } else {
+        app.add_systems(
+            Update,
+            (
+                crate::crownstone::handle_crownstone.before(crate::title_screen::name_house_buttons),
+                crate::title_screen::name_house_buttons,
+            ),
+        );
+    }
+    press_south(&mut app);
+    finish(&mut app);
+    app.update();
+    let fired = app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed;
+    (fired, k1f_door(&app))
+}
+
+fn k1f_door(app: &App) -> LaunchDoor {
+    *app.world().resource::<LaunchDoor>()
+}
+
+#[test]
+fn k1f_d01_name_house_south_crownstone() {
+    crate::loot_drops::tests::in_user_dir("k1f-d01", |_| {
+        let (fired, door) = name_crown(true);
+        assert!(!fired && door == LaunchDoor::InYard, "d01 fired={fired} door={door:?}");
+    });
+}
+
+#[test]
+fn k1f_d02_name_house_south_harvest() {
+    crate::loot_drops::tests::in_user_dir("k1f-d02", |_| {
+        let mut app = harvest(LaunchDoor::NameHouse);
+        mount_plate(&mut app, LaunchDoor::NameHouse);
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::name_house_buttons.before(crate::first_harvest_epiphany::handle_interact_harvest),
+                crate::first_harvest_epiphany::handle_interact_harvest,
+            ),
+        );
+        press_south(&mut app);
+        finish(&mut app);
+        app.update();
+        let fired = took_harvest(&app);
+        let door = k1f_door(&app);
+        assert!(!fired && door == LaunchDoor::InYard, "d02 fired={fired} door={door:?}");
+    });
+}
+
+#[test]
+fn k1f_d03_house_dress_south_crownstone() {
+    crate::loot_drops::tests::in_user_dir("k1f-d03", |_| {
+        let mut app = crown(LaunchDoor::HouseDress);
+        mount_plate(&mut app, LaunchDoor::HouseDress);
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::house_dress_buttons.before(crate::crownstone::handle_crownstone),
+                crate::crownstone::handle_crownstone,
+            ),
+        );
+        press_south(&mut app);
+        finish(&mut app);
+        app.update();
+        let fired = app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed;
+        let door = k1f_door(&app);
+        assert!(!fired && door == LaunchDoor::InYard, "d03 fired={fired} door={door:?}");
+    });
+}
+
+#[test]
+fn k1f_d04_name_house_esc_pause() {
+    crate::loot_drops::tests::in_user_dir("k1f-d04", |_| {
+        let mut app = keys(LaunchDoor::NameHouse);
+        mount_plate(&mut app, LaunchDoor::NameHouse);
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::name_house_buttons.before(crate::title_screen::esc_yard_pause),
+                crate::title_screen::esc_yard_pause,
+            ),
+        );
+        press(&mut app, KeyCode::Escape);
+        finish(&mut app);
+        app.update();
+        let open = app.world().resource::<crate::title_screen::HouseLabel>().settings_open;
+        let door = k1f_door(&app);
+        assert!(!open && door == LaunchDoor::InYard, "d04 open={open} door={door:?}");
+    });
+}
+
+#[test]
+fn k1f_d05_house_dress_esc_pause() {
+    crate::loot_drops::tests::in_user_dir("k1f-d05", |_| {
+        let mut app = keys(LaunchDoor::HouseDress);
+        mount_plate(&mut app, LaunchDoor::HouseDress);
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::house_dress_buttons.before(crate::title_screen::esc_yard_pause),
+                crate::title_screen::esc_yard_pause,
+            ),
+        );
+        press(&mut app, KeyCode::Escape);
+        finish(&mut app);
+        app.update();
+        let open = app.world().resource::<crate::title_screen::HouseLabel>().settings_open;
+        let door = k1f_door(&app);
+        assert!(!open && door == LaunchDoor::InYard, "d05 open={open} door={door:?}");
+    });
+}
+
+#[test]
+fn k1f_d06_fresh_press_after_close_acts() {
+    crate::loot_drops::tests::in_user_dir("k1f-d06", |_| {
+        let mut app = crown(LaunchDoor::NameHouse);
+        mount_plate(&mut app, LaunchDoor::NameHouse);
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::name_house_buttons.before(crate::crownstone::handle_crownstone),
+                crate::crownstone::handle_crownstone,
+            ),
+        );
+        let pad = press_south(&mut app);
+        finish(&mut app);
+        app.update();
+        assert!(!app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed, "close");
+        assert_eq!(k1f_door(&app), LaunchDoor::InYard, "close");
+        {
+            let mut gamepad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            gamepad.digital_mut().release(GamepadButton::South);
+            gamepad.digital_mut().clear();
+        }
+        {
+            let mut input = app.world_mut().resource_mut::<crate::input::PlayerInput>();
+            input.interact = false;
+            input.interact_held = false;
+        }
+        {
+            let mut gamepad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            gamepad.digital_mut().press(GamepadButton::South);
+        }
+        {
+            let mut input = app.world_mut().resource_mut::<crate::input::PlayerInput>();
+            input.interact = true;
+            input.interact_held = true;
+        }
+        app.update();
+        assert!(app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed, "fresh");
+    });
+}
+
+#[test]
+fn k1f_d07_order_independent() {
+    crate::loot_drops::tests::in_user_dir("k1f-d07", |_| {
+        for before_reader in [true, false] {
+            let (fired, door) = name_crown(before_reader);
+            assert!(!fired && door == LaunchDoor::InYard, "before_reader={before_reader} fired={fired} door={door:?}");
+        }
+    });
+}
+
+/// Live order: the door handler, then `handle_player_input`, then crownstone. The pad is the only South source, so `interact` comes from `pad_use_just_pressed`.
+fn through_input(dress: bool) -> (bool, LaunchDoor) {
+    let door = if dress { LaunchDoor::HouseDress } else { LaunchDoor::NameHouse };
+    let mut app = crown(door);
+    mount_plate(&mut app, door);
+    if dress {
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::house_dress_buttons.before(crate::input::handle_player_input),
+                crate::input::handle_player_input.before(crate::crownstone::handle_crownstone),
+                crate::crownstone::handle_crownstone,
+            ),
+        );
+    } else {
+        app.add_systems(
+            Update,
+            (
+                crate::title_screen::name_house_buttons.before(crate::input::handle_player_input),
+                crate::input::handle_player_input.before(crate::crownstone::handle_crownstone),
+                crate::crownstone::handle_crownstone,
+            ),
+        );
+    }
+    crate::heartwood_plaque::kh_sync::south(&mut app);
+    finish(&mut app);
+    app.update();
+    let fired = app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed;
+    (fired, k1f_door(&app))
+}
+
+#[test]
+fn k1f_d08_name_house_south_through_input() {
+    crate::loot_drops::tests::in_user_dir("k1f-d08", |_| {
+        let (fired, door) = through_input(false);
+        assert!(!fired && door == LaunchDoor::InYard, "d08 fired={fired} door={door:?}");
+    });
+}
+
+#[test]
+fn k1f_d09_house_dress_south_through_input() {
+    crate::loot_drops::tests::in_user_dir("k1f-d09", |_| {
+        let (fired, door) = through_input(true);
+        assert!(!fired && door == LaunchDoor::InYard, "d09 fired={fired} door={door:?}");
+    });
+}
+
+#[test]
+fn k1f_t01_helper_is_the_only_consumer() {
+    let src = include_str!("title_screen.rs").replace("\r\n", "\n").replace('\r', "");
+    let code = census_code(&src);
+    let needle = "consume_closing_press(";
+    let hits: Vec<usize> = code.iter().enumerate().filter(|(_, line)| line.contains(needle)).map(|(i, _)| i).collect();
+    let span = |name: &str| -> (usize, usize) {
+        let start = code.iter().position(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with(&format!("fn {name}(")) || trimmed.starts_with(&format!("pub(crate) fn {name}("))
+        }).unwrap_or_else(|| panic!("missing {name}"));
+        let mut depth = 0i32;
+        let mut seen = false;
+        for (i, line) in code.iter().enumerate().skip(start) {
+            for ch in line.chars() {
+                if ch == '{' {
+                    depth += 1;
+                    seen = true;
+                } else if ch == '}' {
+                    depth -= 1;
+                }
+            }
+            if seen && depth == 0 {
+                return (start, i);
+            }
+        }
+        panic!("unclosed {name}");
+    };
+    let (name_lo, name_hi) = span("name_house_buttons");
+    let (dress_lo, dress_hi) = span("house_dress_buttons");
+    let inside = |at: usize, lo: usize, hi: usize| (lo..=hi).contains(&at);
+    let name_hits = hits.iter().filter(|at| inside(**at, name_lo, name_hi)).count();
+    let dress_hits = hits.iter().filter(|at| inside(**at, dress_lo, dress_hi)).count();
+    assert_eq!(name_hits, 2, "name body");
+    assert_eq!(dress_hits, 2, "dress body");
+    assert_eq!(hits.len() - name_hits - dress_hits, 1, "definition");
+    assert!(code[name_lo].contains("pub(crate) fn name_house_buttons"));
+    assert!(code[dress_lo].contains("pub(crate) fn house_dress_buttons"));
+}
+
