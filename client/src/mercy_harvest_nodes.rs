@@ -1756,7 +1756,7 @@ mod tests {
     fn cc_app(active: bool, panel: Option<bool>) -> (App, Entity) {
         use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
         let env = crate::test_env::lock();
-        let mut app = App::new(); app.add_plugins((MinimalPlugins, bevy::input::InputPlugin)).insert_resource(CareCycleOffer { active, offer_shell: false, ..Default::default() }).insert_resource(FabricatorYard::default()).add_systems(Update, handle_care_cycle_input);
+        let mut app = App::new(); app.add_plugins((MinimalPlugins, bevy::input::InputPlugin)).insert_resource(CareCycleOffer { active, offer_shell: false, ..Default::default() }).insert_resource(FabricatorYard { fab: shared::fabricator::Fabricator::default(), bench_glow: 0.0 }).add_systems(Update, handle_care_cycle_input);
         drop(env);
         if let Some(open) = panel { app.insert_resource(RbeAllocateChoice { panel_open: open, ..Default::default() }); }
         let pad = app.world_mut().spawn_empty().id(); app.world_mut().write_message(GamepadConnectionEvent::new(pad, GamepadConnection::Connected { name: "pad".into(), vendor_id: None, product_id: None }));
@@ -1788,7 +1788,7 @@ mod tests {
     #[test] fn pad_routes_g1_f10_strip() {
         use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent, RawGamepadButtonChangedEvent, RawGamepadEvent};
         let env = crate::test_env::lock();
-        let mut app = App::new(); app.add_plugins((MinimalPlugins, bevy::input::InputPlugin)).insert_resource(CareCycleOffer { active: true, offer_shell: false, ..Default::default() }).insert_resource(FabricatorYard::default()).add_systems(Startup, spawn_care_cycle_strip).add_systems(Update, (handle_care_cycle_input, update_care_cycle_strip)).add_plugins(crate::hud_presets::HudLayoutPlugin).insert_resource(crate::hud_presets::ActiveHudPreset { id: Some(crate::hud_presets::HudPresetId::Classic) }).insert_resource(crate::title_screen::LaunchDoor::InYard).init_resource::<crate::hex_travel::PlacesPlate>();
+        let mut app = App::new(); app.add_plugins((MinimalPlugins, bevy::input::InputPlugin)).insert_resource(CareCycleOffer { active: true, offer_shell: false, ..Default::default() }).insert_resource(FabricatorYard { fab: shared::fabricator::Fabricator::default(), bench_glow: 0.0 }).add_systems(Startup, spawn_care_cycle_strip).add_systems(Update, (handle_care_cycle_input, update_care_cycle_strip)).add_plugins(crate::hud_presets::HudLayoutPlugin).insert_resource(crate::hud_presets::ActiveHudPreset { id: Some(crate::hud_presets::HudPresetId::Classic) }).insert_resource(crate::title_screen::LaunchDoor::InYard).init_resource::<crate::hex_travel::PlacesPlate>();
         drop(env);
         let pad = app.world_mut().spawn_empty().id(); app.world_mut().write_message(GamepadConnectionEvent::new(pad, GamepadConnection::Connected { name: "pad".into(), vendor_id: None, product_id: None })); crate::test_env::single_thread(&mut app); app.update(); assert_eq!(cc_vis(&mut app), Visibility::Visible, "F10 active");
         app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, GamepadButton::East, 1.0))); app.update(); app.update(); assert_eq!(cc_vis(&mut app), Visibility::Hidden, "F10 east");
