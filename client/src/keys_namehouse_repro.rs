@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1. K1c-b is KEYS-CAPTURE-GATE-1. K1d-a is KEYS-CAPTURE-REPRO-2. K1d-b is KEYS-CAPTURE-GATE-2.
+//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1. K1c-b is KEYS-CAPTURE-GATE-1. K1d-a is KEYS-CAPTURE-REPRO-2. K1d-b is KEYS-CAPTURE-GATE-2. K1e is KEYS-CAPTURE-GATE-3.
 
 use bevy::prelude::*;
 
@@ -16,6 +16,7 @@ const CENSUS_ROWS: &[&str] = &[
     "h01_harvest_take", "h02_harvest_hold_tend", "h03_depths_tend", "h04_lip_shelf_tend", "h05_wards_tend",
     "h06_hybrid_attune", "h07_redemption_tend", "h08_well_act",
     "e04_ledger_l", "e06_ledger_1", "e07_ledger_3", "e08_war_tab", "e11_mercy_t", "e13_hour_tab", "es01_lineage_c",
+    "p01_practice_p_toggle", "p02_practice_shift_p_dismiss", "p03_practice_e_credit", "ep01_practice_p",
 ];
 
 /// every measured cell is gated by K1d-b
@@ -69,6 +70,10 @@ const CENSUS_TESTS: &[(&str, &str)] = &[
     ("k1d_e11_mercy_t", "census_edit(\"e11_mercy_t\","),
     ("k1d_e13_hour_tab", "census_edit(\"e13_hour_tab\","),
     ("k1d_es01_lineage_c", "census_edit(\"es01_lineage_c\","),
+    ("k1e_p01_practice_p_toggle", "census_ctx(\"p01_practice_p_toggle\","),
+    ("k1e_p02_practice_shift_p_dismiss", "census_ctx(\"p02_practice_shift_p_dismiss\","),
+    ("k1e_p03_practice_e_credit", "census_ctx(\"p03_practice_e_credit\","),
+    ("k1e_ep01_practice_p", "census_edit(\"ep01_practice_p\","),
 ];
 
 fn listed(row: &str) -> bool {
@@ -1180,4 +1185,111 @@ fn k1d_t02_census_code_blanks_comments() {
     let wrapped = format!("|_| census_ctx(\"c01_crownstone_e\",");
     assert_eq!(calls(&wrapped, ctx_needle), 1);
     assert_eq!(census_code(&wrapped).len(), wrapped.lines().count());
+}
+
+/// `wood_claim_does_not_credit_practice`: both readers are `pub(crate)`. Active, realm 0, the door.
+fn practice(door: LaunchDoor) -> App {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .init_resource::<crate::living_practice_loop::LivingPracticeLoop>()
+        .init_resource::<crate::thriving_moments::ThrivingMoments>()
+        .init_resource::<crate::living_practice_loop::SoftPlayerRealm>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .insert_resource(door)
+        .add_systems(
+            Update,
+            (
+                crate::living_practice_loop::handle_practice_toggle,
+                crate::living_practice_loop::soft_interact_harvest_credit,
+            ),
+        );
+    app.world_mut().resource_mut::<crate::living_practice_loop::SoftPlayerRealm>().current = Some(0);
+    app.world_mut().resource_mut::<crate::living_practice_loop::LivingPracticeLoop>().active = true;
+    app
+}
+
+fn press_shift_p(app: &mut App) {
+    press(app, KeyCode::ShiftLeft);
+    press(app, KeyCode::KeyP);
+}
+
+fn practice_active(app: &App) -> bool {
+    app.world().resource::<crate::living_practice_loop::LivingPracticeLoop>().active
+}
+
+fn practice_dismissed(app: &App) -> bool {
+    app.world().resource::<crate::living_practice_loop::LivingPracticeLoop>().dismissed
+}
+
+fn practice_credited(app: &App) -> bool {
+    app.world().resource::<crate::living_practice_loop::LivingPracticeLoop>().mercy_harvests_on_surface >= 1
+}
+
+#[test]
+fn k1e_p01_practice_p_toggle() {
+    census_ctx("p01_practice_p_toggle", practice, |app| press(app, KeyCode::KeyP), |app| !practice_active(app));
+}
+#[test]
+fn k1e_p02_practice_shift_p_dismiss() {
+    census_ctx("p02_practice_shift_p_dismiss", practice, press_shift_p, practice_dismissed);
+}
+#[test]
+fn k1e_p03_practice_e_credit() {
+    census_ctx("p03_practice_e_credit", practice, |app| press(app, crate::soft_play_bindings::INTERACT), practice_credited);
+}
+#[test]
+fn k1e_ep01_practice_p() {
+    census_edit("ep01_practice_p", practice, |app| press(app, KeyCode::KeyP), |app| !practice_active(app));
+}
+
+#[test]
+fn k1e_r05_practice_resumes_when_each_context_closes() {
+    for ctx in CTXS {
+        let mut app = practice(LaunchDoor::InYard);
+        let before = practice_active(&app);
+        arm(&mut app, ctx);
+        press(&mut app, KeyCode::KeyP);
+        app.update();
+        assert_eq!(practice_active(&app), before, "{}", ctx.name());
+        disarm(&mut app, ctx);
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::KeyP);
+            keys.clear();
+        }
+        press(&mut app, KeyCode::KeyP);
+        app.update();
+        assert_ne!(practice_active(&app), before, "resumed {}", ctx.name());
+    }
+    for ctx in CTXS {
+        let mut app = practice(LaunchDoor::InYard);
+        arm(&mut app, ctx);
+        press(&mut app, crate::soft_play_bindings::INTERACT);
+        app.update();
+        assert!(!practice_credited(&app), "{}", ctx.name());
+        disarm(&mut app, ctx);
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(crate::soft_play_bindings::INTERACT);
+            keys.clear();
+        }
+        press(&mut app, crate::soft_play_bindings::INTERACT);
+        app.update();
+        assert!(practice_credited(&app), "resumed {}", ctx.name());
+    }
+    let mut app = practice(LaunchDoor::InYard);
+    let before = practice_active(&app);
+    arm_edit(&mut app);
+    press(&mut app, KeyCode::KeyP);
+    app.update();
+    assert_eq!(practice_active(&app), before, "edit");
+    disarm_edit(&mut app);
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::KeyP);
+        keys.clear();
+    }
+    press(&mut app, KeyCode::KeyP);
+    app.update();
+    assert_ne!(practice_active(&app), before, "resumed edit");
 }
