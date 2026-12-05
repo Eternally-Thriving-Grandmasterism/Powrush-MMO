@@ -1102,14 +1102,14 @@ mod tests {
         for n in [&NAMED_FINDS[1], &NAMED_FINDS[4]] { assert_eq!(body.matches(&find_line(n)).count(), 1, "{body}"); }
     }
 
-    /// LTS6 — a roll that picks an owned name adds no name and no second row.
+    /// LTS6 — a roll that would pick an owned name lands an unowned one instead (LOOT-NOREPEAT-1); the owned name keeps one row.
     #[test]
     fn lts6_owned_find_rolled_again_stays_one_row() {
         let owned = FoundFinds { pending: None, ..(0..2048).find_map(landed).unwrap() };
         let pick = |h: u32| roll_named_find(Sworn, LOOT_BASE_CHANCE, None, (h % LOOT_BPS) as u16, loot_hash(h, 1, 1)).map(|f| f.name);
         let s = (0..8192).find(|s| pick(loot_hash(*s, 1, 1)) == Some(owned.names[0])).expect("a roll that picks the owned name");
         let mut again = owned.clone();
-        assert!(!again.drop_once(Sworn, s, 1) && again == owned);
+        assert!(again.drop_once(Sworn, s, 1) && again.names.len() == 2 && again.names[0] == owned.names[0] && again.names[1] != owned.names[0]);
         let line = find_line(NAMED_FINDS.iter().find(|n| n.name == owned.names[0]).unwrap());
         let mut app = open_satchel("lts6", None, Some(again));
         assert_eq!(body(&mut app).matches(&line).count(), 1);
