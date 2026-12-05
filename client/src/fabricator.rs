@@ -365,9 +365,12 @@ fn update_fab_slab(
         return;
     }
     let place = fabricator_stood_place_label(travel.as_deref(), presence.as_deref());
-    let mut line = fabricator_slab_at_place(&yard.fab, place, offer.map(|o| o.active).unwrap_or(false));
-    if haul_cue_live(yard.fab.crate_stock, hour.complete, hour.hour_three_complete, travel.as_deref().map(|t| t.current), door.as_deref().copied()) { line = format!("{line} · {LOOP_HAUL_CUE}"); }
-    else if haul_later_cue_live(yard.fab.crate_stock, hour.complete, hour.hour_three_complete, travel.as_deref().map(|t| t.current), door.as_deref().copied()) { line = format!("{line} · {LOOP_HAUL_LATER_CUE}"); }
+    let haul = haul_cue_live(yard.fab.crate_stock, hour.complete, hour.hour_three_complete, travel.as_deref().map(|t| t.current), door.as_deref().copied());
+    let later = !haul && haul_later_cue_live(yard.fab.crate_stock, hour.complete, hour.hour_three_complete, travel.as_deref().map(|t| t.current), door.as_deref().copied());
+    let offer_up = offer.map(|o| o.active).unwrap_or(false);
+    let mut line = fabricator_slab_at_place(&yard.fab, place, offer_up && !haul && !later);
+    if haul { line = format!("{line} · {LOOP_HAUL_CUE}"); }
+    else if later { line = format!("{line} · {LOOP_HAUL_LATER_CUE}"); }
     for mut text in &mut text_q {
         if text.as_str() != line {
             **text = line.clone();
@@ -1276,6 +1279,98 @@ mod tests {
             assert_eq!((text.matches(" · Press 1").count(), text.matches(LOOP_HAUL_CUE).count(), text.contains("Digit")), (0, 1, false));
             assert!(shared::fabricator::manufacture_copy_is_honest(&text) && shared::fabricator::manufacture_copy_is_honest(LOOP_HAUL_CUE));
             assert!(!text.contains('\n'));
+        });
+    }
+
+    /// AMEND-76 — offer up, stocked spool, stocked crate, book haul cue live: no Press 1.
+    #[test]
+    fn press1_yields_to_live_haul_cue_with_offer_up() {
+        haul_gate("a76a", true, |app| {
+            q4(app);
+            let fab = app.world().resource::<FabricatorYard>().fab.clone();
+            assert!(fab.spool_stock > 0 && fab.crate_stock == 1);
+            let mut offer = CareCycleOffer::default();
+            offer.active = true;
+            app.insert_resource(offer);
+            app.update();
+            let text = fab_text(app);
+            assert_eq!(text, format!("{} · {LOOP_HAUL_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary"), false)));
+            assert!(!text.contains(" · Press 1"), "{text}");
+            assert_eq!(text.matches(LOOP_HAUL_CUE).count(), 1);
+            assert!(!text.contains('\n'));
+        });
+    }
+
+    /// AMEND-76 — same state before the book: the later cue is the line, and Press 1 stays off.
+    #[test]
+    fn press1_yields_to_haul_later_cue_pre_book() {
+        haul_gate("a76b", false, |app| {
+            q4(app);
+            let fab = app.world().resource::<FabricatorYard>().fab.clone();
+            assert!(fab.spool_stock > 0 && fab.crate_stock == 1);
+            let mut offer = CareCycleOffer::default();
+            offer.active = true;
+            app.insert_resource(offer);
+            app.update();
+            let text = fab_text(app);
+            assert_eq!(text, format!("{} · {LOOP_HAUL_LATER_CUE}", fabricator_slab_at_place(&fab, Some("Sanctuary"), false)));
+            assert!(!text.contains(" · Press 1"), "{text}");
+            assert_eq!(text.matches(LOOP_HAUL_LATER_CUE).count(), 1);
+            assert!(!text.contains('\n'));
+        });
+    }
+
+    /// AMEND-76 — offer up, crate at 0 on the Proof Pack: the 70-char sibling keeps one Press 1. Offer down drops it.
+    #[test]
+    fn press1_returns_when_no_haul_cue_is_live() {
+        haul_gate("a76c", true, |app| {
+            {
+                let fab = &mut app.world_mut().resource_mut::<FabricatorYard>().fab;
+                assert_eq!(fab.craft_next(), "planted");
+                assert_eq!(fab.craft_next(), "crafted");
+                assert_eq!(fab.craft_next(), "unlocked");
+                assert_eq!((fab.planted, fab.spool_stock, fab.crate_stock), (true, 1, 0));
+            }
+            let sibling = {
+                let fab = &app.world().resource::<FabricatorYard>().fab;
+                let line = format!("Sanctuary · {} · Press {}", fab.last_line, PeaceKey::Digit1.display_label());
+                assert_eq!((line.matches(" · Press 1").count(), line.chars().count()), (1, 70));
+                line
+            };
+            let mut offer = CareCycleOffer::default();
+            offer.active = true;
+            app.insert_resource(offer);
+            app.update();
+            let up = fab_text(app);
+            assert_eq!(up, sibling);
+            assert_eq!((up.matches(" · Press 1").count(), up.chars().count()), (1, 70));
+            assert!(!up.contains(LOOP_HAUL_CUE) && !up.contains(LOOP_HAUL_LATER_CUE), "{up}");
+            app.world_mut().resource_mut::<CareCycleOffer>().active = false;
+            app.update();
+            let down = fab_text(app);
+            assert!(!down.contains(" · Press 1"), "{down}");
+        });
+    }
+
+    /// AMEND-76 — stocked crate, both haul gates off: Press 1 stays while the offer is up.
+    #[test]
+    fn press1_stays_when_crate_stocked_but_haul_cue_is_off() {
+        haul_gate("a76d", true, |app| {
+            q4(app);
+            let fab = app.world().resource::<FabricatorYard>().fab.clone();
+            assert!(fab.spool_stock > 0 && fab.crate_stock == 1);
+            app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+            let mut offer = CareCycleOffer::default();
+            offer.active = true;
+            app.insert_resource(offer);
+            app.update();
+            let text = fab_text(app);
+            assert_eq!(text, fabricator_slab_at_place(&fab, Some("Heartwood"), true));
+            assert_eq!(text.matches(" · Press 1").count(), 1, "{text}");
+            assert!(!text.contains(LOOP_HAUL_CUE) && !text.contains(LOOP_HAUL_LATER_CUE), "{text}");
+            if text == "Heartwood · LaneCrate ran — the lane holds a crate · Press 1" {
+                assert_eq!(text.chars().count(), 60, "{text}");
+            }
         });
     }
 
