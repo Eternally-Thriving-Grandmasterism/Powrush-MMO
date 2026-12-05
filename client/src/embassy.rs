@@ -290,7 +290,7 @@ mod tests {
         let _env = crate::test_env::lock();
         let hour = HourSacred::default();
         assert_eq!(hour.hex(), HexFlag::Peace);
-        let yard = EmbassyYard::default();
+        let yard = EmbassyYard { embassy: Embassy::default() };
         assert!(!yard.embassy.lamp_live);
         let mut embassy = yard.embassy.clone();
         assert!(try_request_embassy_seat(&hour, &ProofPack::default(), &mut embassy).is_none());
@@ -459,10 +459,13 @@ mod tests {
                 .insert_resource(hour.clone())
                 .insert_resource(fabricator.clone())
                 .insert_resource(VoiceYard::default())
-                .insert_resource(LedgerYard::default())
+                .insert_resource(LedgerYard {
+                    board: shared::ledger_bind::LedgerBoard::default(),
+                    sash_open: false,
+                })
                 .insert_resource(ThrivingMoments::default())
                 .insert_resource(FirstHarvestEpiphany::default())
-                .insert_resource(EmbassyYard::default());
+                .insert_resource(EmbassyYard { embassy: Embassy::default() });
             if let Some(p) = place {
                 app.insert_resource(HexTravelState { current: p });
             }
@@ -505,7 +508,7 @@ mod tests {
         let (hour, fabricator) = embassy_slab_1_bench();
         let env = crate::test_env::lock();
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, EmbassyPlugin)).insert_resource(hour).insert_resource(fabricator).insert_resource(VoiceYard::default()).insert_resource(LedgerYard::default()).insert_resource(ThrivingMoments::default()).insert_resource(FirstHarvestEpiphany::default()).insert_resource(EmbassyYard::default())
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, EmbassyPlugin)).insert_resource(hour).insert_resource(fabricator).insert_resource(VoiceYard::default()).insert_resource(LedgerYard { board: shared::ledger_bind::LedgerBoard::default(), sash_open: false }).insert_resource(ThrivingMoments::default()).insert_resource(FirstHarvestEpiphany::default()).insert_resource(EmbassyYard { embassy: Embassy::default() })
             .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Sanctuary }).init_resource::<TvTape>().add_systems(Last, tv_tape);
         if let Some(id) = hud { app.add_plugins(crate::hud_presets::HudLayoutPlugin).insert_resource(crate::hud_presets::ActiveHudPreset { id: Some(id) }).insert_resource(crate::title_screen::LaunchDoor::InYard).init_resource::<crate::hex_travel::PlacesPlate>(); }
         drop(env);
