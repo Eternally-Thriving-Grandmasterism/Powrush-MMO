@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1.
+//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1.
 
 use bevy::prelude::*;
 
@@ -11,7 +11,58 @@ const KNOWN_LEAKS: &[(&str, &str)] = &[];
 
 const CENSUS_ROWS: &[&str] = &[
     "c01_crownstone_e", "c02_embassy_e", "c03_plaque_e", "c04_ledger_l", "c05_ledger_e", "c06_ledger_1",
-    "c07_ledger_3", "c08_war_tab", "c09_companion_e", "c10_climate_e", "c11_mercy_t", "c12_factory_q", "s01_lineage_c",
+    "c07_ledger_3", "c08_war_tab", "c09_companion_e", "c10_climate_e", "c11_mercy_t", "c12_factory_q", "c13_hour_tab",
+    "s01_lineage_c",
+];
+
+/// Measured contexts where the row still fires, in `Ctx` order. K1c-b deletes a name when it gates that cell.
+const CTX_LEAKS: &[(&str, &[&str])] = &[
+    ("c01_crownstone_e", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c02_embassy_e", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c03_plaque_e", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c04_ledger_l", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c05_ledger_e", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c06_ledger_1", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c07_ledger_3", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c08_war_tab", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c09_companion_e", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c10_climate_e", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c11_mercy_t", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c12_factory_q", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("c13_hour_tab", &["title", "house_dress", "persona", "pause", "places", "licences"]),
+    ("s01_lineage_c", &["title", "house_dress", "licences"]),
+];
+
+/// One `(fn name, call needle)` per `census(` / `census_ctx(` in this file. The needle's comma keeps the row key exact.
+const CENSUS_TESTS: &[(&str, &str)] = &[
+    ("k1a_c01_crownstone_e", "census(\"c01_crownstone_e\","),
+    ("k1a_c02_embassy_e", "census(\"c02_embassy_e\","),
+    ("k1a_c03_plaque_e", "census(\"c03_plaque_e\","),
+    ("k1a_c04_ledger_l", "census(\"c04_ledger_l\","),
+    ("k1a_c05_ledger_e", "census(\"c05_ledger_e\","),
+    ("k1a_c06_ledger_1", "census(\"c06_ledger_1\","),
+    ("k1a_c07_ledger_3", "census(\"c07_ledger_3\","),
+    ("k1a_c08_war_tab", "census(\"c08_war_tab\","),
+    ("k1a_c09_companion_e", "census(\"c09_companion_e\","),
+    ("k1a_c10_climate_e", "census(\"c10_climate_e\","),
+    ("k1a_c11_mercy_t", "census(\"c11_mercy_t\","),
+    ("k1a_c12_factory_q", "census(\"c12_factory_q\","),
+    ("k1a_s01_lineage_c_shielded", "census(\"s01_lineage_c\","),
+    ("k1b_p01_pad_south_does_not_witness_on_the_plate", "census(\"p01_crownstone_south\","),
+    ("k1c_c01_crownstone_e", "census_ctx(\"c01_crownstone_e\","),
+    ("k1c_c02_embassy_e", "census_ctx(\"c02_embassy_e\","),
+    ("k1c_c03_plaque_e", "census_ctx(\"c03_plaque_e\","),
+    ("k1c_c04_ledger_l", "census_ctx(\"c04_ledger_l\","),
+    ("k1c_c05_ledger_e", "census_ctx(\"c05_ledger_e\","),
+    ("k1c_c06_ledger_1", "census_ctx(\"c06_ledger_1\","),
+    ("k1c_c07_ledger_3", "census_ctx(\"c07_ledger_3\","),
+    ("k1c_c08_war_tab", "census_ctx(\"c08_war_tab\","),
+    ("k1c_c09_companion_e", "census_ctx(\"c09_companion_e\","),
+    ("k1c_c10_climate_e", "census_ctx(\"c10_climate_e\","),
+    ("k1c_c11_mercy_t", "census_ctx(\"c11_mercy_t\","),
+    ("k1c_c12_factory_q", "census_ctx(\"c12_factory_q\","),
+    ("k1c_s01_lineage_c", "census_ctx(\"s01_lineage_c\","),
+    ("k1c_c13_hour_tab", "census_ctx(\"c13_hour_tab\","),
 ];
 
 fn listed(row: &str) -> bool {
@@ -29,6 +80,87 @@ fn census(row: &str, mut make: impl FnMut(LaunchDoor) -> App, press: impl Fn(&mu
     plate.update();
     let did = fired(&plate);
     assert!(did == listed(row), "{}", if did { "leak not listed" } else { "listed row is shielded" });
+}
+
+#[derive(Clone, Copy)]
+enum Ctx { Title, HouseDress, Persona, Pause, Places, Licences }
+
+const CTXS: [Ctx; 6] = [Ctx::Title, Ctx::HouseDress, Ctx::Persona, Ctx::Pause, Ctx::Places, Ctx::Licences];
+
+impl Ctx {
+    fn name(self) -> &'static str {
+        match self {
+            Ctx::Title => "title",
+            Ctx::HouseDress => "house_dress",
+            Ctx::Persona => "persona",
+            Ctx::Pause => "pause",
+            Ctx::Places => "places",
+            Ctx::Licences => "licences",
+        }
+    }
+}
+
+/// Flags only. The row builder has already run with `LaunchDoor::InYard`.
+fn arm(app: &mut App, ctx: Ctx) {
+    match ctx {
+        Ctx::Title => {
+            app.insert_resource(LaunchDoor::Title);
+        }
+        Ctx::HouseDress => {
+            app.insert_resource(LaunchDoor::HouseDress);
+        }
+        Ctx::Persona => {
+            app.insert_resource(LaunchDoor::Title);
+            let mut persona = crate::title_screen::PersonaCreatorState::default();
+            persona.open = true;
+            app.insert_resource(persona);
+        }
+        Ctx::Pause => {
+            let mut label = house_label();
+            label.settings_open = true;
+            app.insert_resource(label);
+        }
+        Ctx::Places => {
+            let mut plate = crate::hex_travel::PlacesPlate::default();
+            plate.open = true;
+            app.insert_resource(plate);
+        }
+        Ctx::Licences => {
+            let mut screen = crate::licences_screen::LicencesScreen::default();
+            screen.open = true;
+            app.insert_resource(screen);
+        }
+    }
+}
+
+/// Yard control must fire. Each capture context then records whether that same press still fires.
+fn census_ctx(row: &str, mut make: impl FnMut(LaunchDoor) -> App, press: impl Fn(&mut App), fired: impl Fn(&App) -> bool) {
+    let mut yard = make(LaunchDoor::InYard);
+    press(&mut yard);
+    yard.update();
+    assert!(fired(&yard), "control");
+    let mut got = Vec::new();
+    for ctx in CTXS {
+        let mut app = make(LaunchDoor::InYard);
+        arm(&mut app, ctx);
+        press(&mut app);
+        app.update();
+        if fired(&app) {
+            got.push(ctx.name());
+        }
+    }
+    let listed = CTX_LEAKS.iter().find(|(key, _)| *key == row).map(|(_, ctxs)| *ctxs).unwrap_or(&[]);
+    let mut bad = Vec::new();
+    for ctx in CTXS {
+        let name = ctx.name();
+        let did = got.iter().any(|got| *got == name);
+        let is_listed = listed.iter().any(|got| *got == name);
+        if did != is_listed {
+            bad.push(if did { format!("leak not listed: {row}@{name}") } else { format!("listed row is shielded: {row}@{name}") });
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("; "));
+    assert_eq!(got.as_slice(), listed, "{row}");
 }
 
 fn press(app: &mut App, key: KeyCode) {
@@ -277,6 +409,18 @@ fn lineage(door: LaunchDoor) -> App {
     app
 }
 
+/// Peace hour, allocation ready. Plugin load is disk-backed, so re-insert Peace after `add_plugins`.
+fn hour_tab(door: LaunchDoor) -> App {
+    let mut bind = lived_bind();
+    bind.hour.allocation.flow = 1;
+    let mut app = keys(door);
+    app.add_plugins(crate::hour_sacred::HourSacredPlugin);
+    app.insert_resource(HourSacred::default());
+    app.insert_resource(bind);
+    finish(&mut app);
+    app
+}
+
 fn use_key(app: &mut App) {
     press(app, crate::soft_play_bindings::INTERACT);
 }
@@ -352,11 +496,25 @@ fn k1a_t01_known_leaks_rows_are_real() {
         assert!(CENSUS_ROWS.contains(key), "{key}");
         assert!(seen.insert(*key), "{key}");
     }
-    let src = include_str!("keys_namehouse_repro.rs");
-    for row in CENSUS_ROWS {
-        assert!(src.contains(&format!("#[test]\nfn k1a_{row}")), "{row}");
-        assert!(src.contains(&format!("census(\"{row}\"")), "{row}");
+    let six = ["title", "house_dress", "persona", "pause", "places", "licences"];
+    for (key, ctxs) in CTX_LEAKS {
+        assert!(CENSUS_ROWS.contains(key), "{key}");
+        for ctx in *ctxs {
+            assert!(six.contains(ctx), "{key}@{ctx}");
+        }
     }
+    let lines: Vec<&str> = include_str!("keys_namehouse_repro.rs").lines().collect();
+    for (name, needle) in CENSUS_TESTS {
+        let hits: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| line.trim_end() == format!("fn {name}() {{")).map(|(i, _)| i).collect();
+        assert_eq!(hits.len(), 1, "{name}");
+        let at = hits[0];
+        assert!(at > 0 && lines[at - 1] == "#[test]", "{name}");
+        let body_end = lines[at + 1..].iter().position(|line| *line == "}").unwrap_or_else(|| panic!("{name}"));
+        let body = &lines[at + 1..at + 1 + body_end];
+        assert_eq!(body.iter().filter(|line| line.contains(needle)).count(), 1, "{name}");
+    }
+    let calls = lines.iter().filter(|line| line.contains("census(\"") || line.contains("census_ctx(\"")).count();
+    assert_eq!(calls, CENSUS_TESTS.len());
 }
 
 #[test]
@@ -387,4 +545,101 @@ fn k1b_r01_readers_resume_when_the_plate_closes() {
     press(&mut app, crate::soft_play_bindings::INTERACT);
     app.update();
     assert!(app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed, "resumed");
+}
+#[test]
+fn k1c_c01_crownstone_e() {
+    census_ctx("c01_crownstone_e", crown, use_key, |app| app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed);
+}
+#[test]
+fn k1c_c02_embassy_e() {
+    census_ctx("c02_embassy_e", embassy, use_key, |app| app.world().resource::<crate::embassy::EmbassyYard>().embassy.seated);
+}
+#[test]
+fn k1c_c03_plaque_e() {
+    census_ctx("c03_plaque_e", plaque, use_key, |app| app.world().resource::<crate::heartwood_plaque::PlaqueSession>().open);
+}
+#[test]
+fn k1c_c04_ledger_l() {
+    census_ctx("c04_ledger_l", |door| ledger(door, frontier_visitor(), false), |app| press(app, crate::soft_play_bindings::LEDGER), |app| app.world().resource::<crate::ledger_bind::LedgerYard>().sash_open);
+}
+#[test]
+fn k1c_c05_ledger_e() {
+    census_ctx("c05_ledger_e", |door| ledger(door, frontier_house(true), true), use_key, board_taken);
+}
+#[test]
+fn k1c_c06_ledger_1() {
+    census_ctx("c06_ledger_1", |door| ledger(door, frontier_house(true), true), |app| press(app, KeyCode::Digit1), board_taken);
+}
+#[test]
+fn k1c_c07_ledger_3() {
+    crate::loot_drops::tests::in_user_dir("k1c-c07", |_| census_ctx("c07_ledger_3", |door| ledger(door, frontier_house(true), true), |app| press(app, KeyCode::Digit3), hex_signed));
+}
+#[test]
+fn k1c_c08_war_tab() {
+    census_ctx("c08_war_tab", war, |app| press(app, crate::soft_play_bindings::CHART), |app| app.world().resource::<crate::war_week::WarYard>().sash_open);
+}
+#[test]
+fn k1c_c09_companion_e() {
+    census_ctx("c09_companion_e", companion, use_key, |app| app.world().resource::<crate::companion_bond::CompanionBond>().mounted);
+}
+#[test]
+fn k1c_c10_climate_e() {
+    crate::loot_drops::tests::in_user_dir("k1c-c10", |_| census_ctx("c10_climate_e", climate, hold_e, |app| app.world().resource::<crate::lived_hour_bind::LivedHourBind>().climate.harmony >= 0.60));
+}
+#[test]
+fn k1c_c11_mercy_t() {
+    census_ctx("c11_mercy_t", mercy, |app| press(app, crate::soft_play_bindings::MERCY_TRANSPORTERS), |app| !app.world().resource::<crate::mercy_transporters::MercyTransporters>().enabled);
+}
+#[test]
+fn k1c_c12_factory_q() {
+    census_ctx("c12_factory_q", factory, |app| press(app, crate::soft_play_bindings::BUILD_WHEEL), |app| app.world().resource::<HourSacred>().session.charter_id.is_some());
+}
+#[test]
+fn k1c_s01_lineage_c() {
+    census_ctx("s01_lineage_c", lineage, |app| press(app, KeyCode::KeyC), |app| app.world().resource::<crate::player_lineage::PlayerLineage>().current != crate::player_lineage::Lineage::Human);
+}
+#[test]
+fn k1c_c13_hour_tab() {
+    crate::loot_drops::tests::in_user_dir("k1c-c13", |_| census_ctx("c13_hour_tab", hour_tab, |app| press(app, crate::soft_play_bindings::CHART), |app| app.world().resource::<HourSacred>().hex() != shared::space_law::HexFlag::Peace));
+}
+/// Name-plate hex is Frontier, so Tab does not take the ridge. Peace firing is `k1c_c13_hour_tab`'s yard control.
+#[test]
+fn k1c_c13n_hour_tab_inert_on_name_plate() {
+    crate::loot_drops::tests::in_user_dir("k1c-c13n", |_| {
+        let mut app = hour_tab(LaunchDoor::NameHouse);
+        let plate = frontier_house(true);
+        app.insert_resource(plate);
+        let before = app.world().resource::<HourSacred>().clone();
+        assert_eq!(before.hex(), shared::space_law::HexFlag::Frontier);
+        assert!(before.complete && before.charter_skin_live());
+        let ready = {
+            let bind = app.world().resource::<crate::lived_hour_bind::LivedHourBind>();
+            shared::space_law::SpaceSession::hour_two_door_ready(bind.hour.allocation.flow, bind.hour.allocation.reserve)
+        };
+        assert!(ready);
+        assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::NameHouse);
+        press(&mut app, crate::soft_play_bindings::CHART);
+        app.update();
+        let hour = app.world().resource::<HourSacred>();
+        assert_eq!(hour.hex(), before.hex());
+        assert_eq!(hour.session, before.session);
+    });
+}
+#[test]
+fn k1c_x01_contexts_are_armed() {
+    for ctx in CTXS {
+        let mut app = App::new();
+        arm(&mut app, ctx);
+        match ctx {
+            Ctx::Title => assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title),
+            Ctx::HouseDress => assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::HouseDress),
+            Ctx::Persona => {
+                assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title);
+                assert!(app.world().resource::<crate::title_screen::PersonaCreatorState>().open);
+            }
+            Ctx::Pause => assert!(app.world().resource::<crate::title_screen::HouseLabel>().settings_open),
+            Ctx::Places => assert!(app.world().resource::<crate::hex_travel::PlacesPlate>().open),
+            Ctx::Licences => assert!(app.world().resource::<crate::licences_screen::LicencesScreen>().open),
+        }
+    }
 }
