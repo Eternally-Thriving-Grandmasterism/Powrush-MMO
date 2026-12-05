@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1. K1c-b is KEYS-CAPTURE-GATE-1. K1d-a is KEYS-CAPTURE-REPRO-2. K1d-b is KEYS-CAPTURE-GATE-2. K1e is KEYS-CAPTURE-GATE-3.
+//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1. K1c-b is KEYS-CAPTURE-GATE-1. K1d-a is KEYS-CAPTURE-REPRO-2. K1d-b is KEYS-CAPTURE-GATE-2. K1e is KEYS-CAPTURE-GATE-3. K1h is KEYS-CAPTURE-TITLE-1.
 
 use bevy::prelude::*;
 
@@ -1780,3 +1780,306 @@ fn k1g_g06_held_south_reads_up_from_frame_two() {
     });
 }
 
+/// Title + Launch + the reader plugins from the K1h order scratch. Startup has already run.
+fn k1h_base() -> App {
+    let mut app = App::new();
+    app.set_error_handler(bevy::ecs::error::ignore);
+    app.insert_resource(crate::lived_hour_bind::LivedHourBind::default())
+        .insert_resource(crate::hud_presets::ActiveHudPreset::default())
+        .insert_resource(crate::net_mode::SessionNetMode::from_powrush_net(shared::hex_listen::PowrushNet::Off))
+        .add_message::<bevy::input::gamepad::GamepadRumbleRequest>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_plugins((
+            MinimalPlugins,
+            crate::input::InputPlugin,
+            crate::title_screen::TitleScreenPlugin,
+            crate::launch_menu::LaunchMenuPlugin,
+            crate::first_harvest_epiphany::FirstHarvestEpiphanyPlugin,
+            crate::shard_climate::ShardClimatePlugin,
+            crate::ledger_bind::LedgerBindPlugin,
+            crate::heartwood_lip::HeartwoodLipPlugin,
+            crate::heartwood_wards::HeartwoodWardsPlugin,
+            crate::depths_landing::DepthsLandingPlugin,
+            crate::crownstone::CrownstonePlugin,
+            crate::embassy::EmbassyPlugin,
+            crate::combat_core::CombatCorePlugin,
+            crate::feel_move::FeelMovePlugin,
+        ))
+        .init_resource::<crate::first_session_guidance::FirstSessionGuidance>()
+        .init_resource::<crate::thriving_moments::ThrivingMoments>()
+        .init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>()
+        .init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>()
+        .init_resource::<crate::harvest_feel::SoftRbePool>()
+        .init_resource::<crate::world_answer::WorldAnswer>();
+    finish(&mut app);
+    app.world_mut().resource_mut::<Time<bevy::time::Virtual>>().set_max_delta(std::time::Duration::from_secs(2));
+    app.update();
+    {
+        let mut persona = app.world_mut().resource_mut::<crate::title_screen::PersonaCreatorState>();
+        persona.open = false;
+        persona.kept_local = true;
+        persona.draft.presentation.class = shared::persona::ClassChoice::Legionnaire;
+    }
+    {
+        let mut nearby = app.world_mut().resource_mut::<crate::mercy_harvest_nodes::NearbyMercyNode>();
+        nearby.in_range = true;
+        nearby.nodes_exist = true;
+        nearby.name = Some("Sanctuary ember");
+    }
+    app.world_mut().resource_mut::<crate::local_settings::LocalSettingsState>().inner.gamepad_south_use = true;
+    app
+}
+
+fn k1h_step(app: &mut App, step_secs: f64) {
+    widen_and_step(app, step_secs);
+}
+
+fn k1h_continue(app: &mut App) {
+    app.world_mut().resource_mut::<crate::title_screen::HouseLabel>().persist_present = true;
+    app.world_mut().resource_mut::<crate::launch_menu::LaunchFocus>().0 = crate::launch_menu::LaunchRow::Continue;
+}
+
+fn k1h_press_play(app: &mut App) -> Entity {
+    crate::heartwood_plaque::kh_sync::south(app)
+}
+
+/// `frames` held updates, then the release update. Same pad steps as `held_through`.
+fn k1h_hold(app: &mut App, pad: Entity, frames: usize) {
+    app.update();
+    for _ in 1..frames {
+        clear_south(app, pad);
+        app.update();
+    }
+    release_south(app, pad);
+    app.update();
+}
+
+fn k1h_digit1(app: &mut App) {
+    press(app, KeyCode::Digit1);
+}
+
+fn k1h_slot(app: &App) -> Option<u32> {
+    app.world().resource::<crate::input::PlayerInput>().ability_slot
+}
+
+fn k1h_ward_tends(app: &App) -> u32 {
+    app.world().resource::<crate::heartwood_wards::WardSession>().dress.tends
+}
+
+/// Play, South. Harvest sits before `title_button_clicks` in the measured schedule, so the press frame is not the leak.
+#[test]
+fn k1h_t01_play_south_does_not_act() {
+    crate::loot_drops::tests::in_user_dir("k1h-t01", |_| {
+        let mut app = k1h_base();
+        k1h_step(&mut app, 0.0);
+        let _pad = k1h_press_play(&mut app);
+        app.update();
+        let (harvests, door) = (harvests_of(&app), k1f_door(&app));
+        let (interact, held) = {
+            let input = app.world().resource::<crate::input::PlayerInput>();
+            (input.interact, input.interact_held)
+        };
+        let rows = {
+            let mut q = app.world_mut().query::<(&crate::launch_menu::LaunchRow, &Interaction)>();
+            let world = app.world();
+            q.iter(world).map(|(r, i)| format!("{r:?}:{i:?}")).collect::<Vec<_>>().join(",")
+        };
+        eprintln!("t01 harvests={harvests} door={door:?} interact={interact} held={held} rows={rows}");
+        assert!(harvests == 0 && door == LaunchDoor::InYard, "t01 harvests={harvests} door={door:?} interact={interact} held={held} rows={rows}");
+    });
+}
+
+/// Continue, South. Same reader/writer order as t01.
+#[test]
+fn k1h_t02_continue_south_does_not_act() {
+    crate::loot_drops::tests::in_user_dir("k1h-t02", |_| {
+        let mut app = k1h_base();
+        k1h_continue(&mut app);
+        k1h_step(&mut app, 0.0);
+        let _pad = k1h_press_play(&mut app);
+        app.update();
+        let (harvests, door) = (harvests_of(&app), k1f_door(&app));
+        eprintln!("t02 harvests={harvests} door={door:?}");
+        assert!(harvests == 0 && door == LaunchDoor::InYard, "t02 harvests={harvests} door={door:?}");
+    });
+}
+
+/// South held 3 frames, then released. The release take is the leak when the press frame is not.
+#[test]
+fn k1h_t03_play_south_held_release_does_not_take() {
+    crate::loot_drops::tests::in_user_dir("k1h-t03", |_| {
+        let mut app = k1h_base();
+        k1h_step(&mut app, 0.0);
+        let pad = k1h_press_play(&mut app);
+        k1h_hold(&mut app, pad, 3);
+        let (harvests, door) = (harvests_of(&app), k1f_door(&app));
+        eprintln!("t03 harvests={harvests} door={door:?}");
+        assert!(harvests == 0 && door == LaunchDoor::InYard, "t03 harvests={harvests} door={door:?}");
+    });
+}
+
+/// South held 4 frames of 0.15 s. Tend is the leak when the hold clock passes `TEND_HOLD`.
+#[test]
+fn k1h_t04_play_south_held_does_not_tend() {
+    crate::loot_drops::tests::in_user_dir("k1h-t04", |_| {
+        let mut app = k1h_base();
+        k1h_step(&mut app, 0.15);
+        let pad = k1h_press_play(&mut app);
+        k1h_hold(&mut app, pad, 4);
+        let (tends, harvests, door) = (tends_of(&app), harvests_of(&app), k1f_door(&app));
+        eprintln!("t04 tends={tends} harvests={harvests} door={door:?}");
+        assert!(tends == 0 && door == LaunchDoor::InYard, "t04 tends={tends} harvests={harvests} door={door:?}");
+    });
+}
+
+/// `wards` builder shape: body on the post, `use_heartwood_wards` added with no edge, no lip teleport.
+fn k1h_wards() -> App {
+    let post = shared::heartwood_wards::WARD_POST_CENTERS[0];
+    let mut app = App::new();
+    app.set_error_handler(bevy::ecs::error::ignore);
+    app.insert_resource(crate::lived_hour_bind::LivedHourBind::default())
+        .insert_resource(crate::hud_presets::ActiveHudPreset::default())
+        .insert_resource(crate::net_mode::SessionNetMode::from_powrush_net(shared::hex_listen::PowrushNet::Off))
+        .add_message::<bevy::input::gamepad::GamepadRumbleRequest>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Heartwood })
+        .insert_resource(crate::human_presence::SoftPresence {
+            position: Vec3::new(post[0], post[1], post[2]),
+            velocity: Vec3::ZERO,
+            grounded: true,
+            ..Default::default()
+        })
+        .init_resource::<crate::heartwood_wards::WardSession>()
+        .init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>()
+        .add_systems(Update, crate::heartwood_wards::use_heartwood_wards)
+        .add_plugins((
+            MinimalPlugins,
+            crate::input::InputPlugin,
+            crate::title_screen::TitleScreenPlugin,
+            crate::launch_menu::LaunchMenuPlugin,
+        ));
+    finish(&mut app);
+    app.update();
+    {
+        let mut persona = app.world_mut().resource_mut::<crate::title_screen::PersonaCreatorState>();
+        persona.open = false;
+        persona.kept_local = true;
+        persona.draft.presentation.class = shared::persona::ClassChoice::Legionnaire;
+    }
+    app.world_mut().resource_mut::<crate::local_settings::LocalSettingsState>().inner.gamepad_south_use = true;
+    app
+}
+
+/// Next frame must not tend from the Play press. The builder adds the reader with no schedule edge.
+#[test]
+fn k1h_t05_play_south_next_frame_stale_does_not_act() {
+    crate::loot_drops::tests::in_user_dir("k1h-t05", |_| {
+        let mut app = k1h_wards();
+        k1h_step(&mut app, 0.0);
+        let _pad = k1h_press_play(&mut app);
+        app.update();
+        let press_tends = k1h_ward_tends(&app);
+        let press_interact = app.world().resource::<crate::input::PlayerInput>().interact;
+        app.update();
+        let (tends, interact, door) = (k1h_ward_tends(&app), app.world().resource::<crate::input::PlayerInput>().interact, k1f_door(&app));
+        eprintln!("t05 press_tends={press_tends} press_interact={press_interact} next_tends={tends} next_interact={interact} door={door:?}");
+        assert!(tends == 0 && door == LaunchDoor::InYard, "t05 press_tends={press_tends} next_tends={tends} door={door:?}");
+    });
+}
+
+/// After the closing hold is released, one fresh press and release takes once.
+#[test]
+fn k1h_t06_fresh_press_after_play_takes_once() {
+    crate::loot_drops::tests::in_user_dir("k1h-t06", |_| {
+        let mut app = k1h_base();
+        k1h_step(&mut app, 0.0);
+        let pad = k1h_press_play(&mut app);
+        k1h_hold(&mut app, pad, 3);
+        let after_close = harvests_of(&app);
+        press_south_again(&mut app, pad);
+        app.update();
+        release_south(&mut app, pad);
+        app.update();
+        let (after_fresh, door) = (harvests_of(&app), k1f_door(&app));
+        eprintln!("t06 close={after_close} fresh={after_fresh} door={door:?}");
+        assert!(
+            after_close == 0 && after_fresh == 1 && door == LaunchDoor::InYard,
+            "t06 close={after_close} fresh={after_fresh} door={door:?}"
+        );
+    });
+}
+
+/// Digit1 on Title. `handle_ledger` sits after `title_keyboard_shortcuts`, so `go` can fire once the door is `InYard`.
+#[test]
+fn k1h_k01_digit1_play_does_not_open_ledger() {
+    crate::loot_drops::tests::in_user_dir("k1h-k01", |_| {
+        let mut app = k1h_base();
+        app.insert_resource(frontier_house(true))
+            .insert_resource(crate::infra_spill::EvidenceYard { witness: shared::infra_spill::InfraWitness::default() });
+        app.world_mut().resource_mut::<crate::ledger_bind::LedgerYard>().sash_open = true;
+        k1h_digit1(&mut app);
+        app.update();
+        let (taken, door) = (board_taken(&app), k1f_door(&app));
+        eprintln!("k01 taken={taken} door={door:?}");
+        assert!(!taken && door == LaunchDoor::InYard, "k01 taken={taken} door={door:?}");
+    });
+}
+
+/// Digit1. `title_keyboard_shortcuts` is before `handle_player_input` in the measured schedule; the slot after that frame is still the contract.
+#[test]
+fn k1h_k02_digit1_play_clears_ability_slot() {
+    crate::loot_drops::tests::in_user_dir("k1h-k02", |_| {
+        let mut app = k1h_base();
+        k1h_digit1(&mut app);
+        app.update();
+        let (slot, door) = (k1h_slot(&app), k1f_door(&app));
+        eprintln!("k02 slot={slot:?} door={door:?}");
+        assert!(slot.is_none() && door == LaunchDoor::InYard, "k02 slot={slot:?} door={door:?}");
+    });
+}
+
+/// The two helpers are called only from the two Title writers, twice each, and not from the shared boot fns.
+#[test]
+fn k1h_s01_helpers_only_at_title_writers() {
+    let src = include_str!("title_screen.rs").replace("\r\n", "\n").replace('\r', "");
+    let code = census_code(&src);
+    let span = |name: &str| -> (usize, usize) {
+        let start = code.iter().position(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with(&format!("fn {name}(")) || trimmed.starts_with(&format!("pub(crate) fn {name}("))
+        }).unwrap_or_else(|| panic!("missing {name}"));
+        let mut depth = 0i32;
+        let mut seen = false;
+        for (i, line) in code.iter().enumerate().skip(start) {
+            for ch in line.chars() {
+                if ch == '{' { depth += 1; seen = true; } else if ch == '}' { depth -= 1; }
+            }
+            if seen && depth == 0 { return (start, i); }
+        }
+        panic!("unclosed {name}");
+    };
+    let hits = |needle: &str| -> Vec<usize> {
+        code.iter().enumerate().filter(|(_, line)| line.contains(needle)).map(|(i, _)| i).collect()
+    };
+    let inside = |at: usize, lo: usize, hi: usize| (lo..=hi).contains(&at);
+    let (play_lo, play_hi) = span("title_button_clicks");
+    let (key_lo, key_hi) = span("title_keyboard_shortcuts");
+    let (boot_lo, boot_hi) = span("play_and_enter_yard");
+    let (enter_lo, enter_hi) = span("enter_yard");
+    let (script_lo, script_hi) = span("scripted_title_play");
+    let pad_hits = hits("consume_title_pad_press(");
+    let key_hits = hits("consume_title_key_press(");
+    let pad_body = pad_hits.iter().filter(|at| inside(**at, play_lo, play_hi)).count();
+    let key_body = key_hits.iter().filter(|at| inside(**at, key_lo, key_hi)).count();
+    assert_eq!(pad_body, 2, "pad body");
+    assert_eq!(pad_hits.len() - pad_body, 1, "pad definition");
+    assert_eq!(key_body, 2, "key body");
+    assert_eq!(key_hits.len() - key_body, 1, "key definition");
+    for (name, lo, hi) in [("play_and_enter_yard", boot_lo, boot_hi), ("enter_yard", enter_lo, enter_hi), ("scripted_title_play", script_lo, script_hi)] {
+        let pad = pad_hits.iter().filter(|at| inside(**at, lo, hi)).count();
+        let key = key_hits.iter().filter(|at| inside(**at, lo, hi)).count();
+        assert!(pad == 0 && key == 0, "{name} pad={pad} key={key}");
+    }
+}
