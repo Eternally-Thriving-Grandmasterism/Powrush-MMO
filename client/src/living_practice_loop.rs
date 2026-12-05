@@ -248,8 +248,10 @@ fn handoff_from_first_session(
 pub(crate) fn handle_practice_toggle(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut practice: ResMut<LivingPracticeLoop>,
+    ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
+    edit: Option<Res<crate::hud_edit_mode::HudEditMode>>,
 ) {
-    if keyboard.just_pressed(KeyCode::KeyP) {
+    if keyboard.just_pressed(KeyCode::KeyP) && !crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) && !edit.as_deref().is_some_and(|e| e.active) {
         if keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight) {
             practice.dismiss();
         } else if practice.principle_sealed {
@@ -377,11 +379,12 @@ pub(crate) fn soft_interact_harvest_credit(
     soft_realm: Res<SoftPlayerRealm>,
     time: Res<Time>,
     wood: Option<Res<crate::wood_expedition::WoodClaim>>,
+    ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
 ) {
     if !practice.active || practice.dismissed || practice.principle_sealed {
         return;
     }
-    if !keyboard.just_pressed(soft_play_bindings::INTERACT) {
+    if !keyboard.just_pressed(soft_play_bindings::INTERACT) || crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) {
         return;
     }
     // A door already claimed this Use, so it took nothing — crediting it here
