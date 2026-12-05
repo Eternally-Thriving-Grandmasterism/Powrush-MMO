@@ -72,6 +72,22 @@ fn mark_shell_ward_seated(seated: bool) {
     SHELL_WARD_SEATED.store(seated, Ordering::Relaxed);
 }
 
+/// SHELL-WARD-LOAD-1 — a saved Shell Ward seats the live stress flag at Startup.
+/// No saved Shell ward writes nothing (the flag is already false at process start).
+fn load_shell_ward_seat(yard: Option<Res<FabricatorYard>>) {
+    let Some(yard) = yard else {
+        return;
+    };
+    if yard
+        .fab
+        .last_tempered
+        .as_ref()
+        .is_some_and(item_has_shell_ward)
+    {
+        mark_shell_ward_seated(true);
+    }
+}
+
 #[derive(Component, Debug)]
 pub struct MercyHarvestNode {
     pub name: &'static str,
@@ -279,7 +295,14 @@ impl Plugin for MercyHarvestNodesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NearbyMercyNode>()
             .init_resource::<CareCycleOffer>()
-            .add_systems(Startup, (spawn_mercy_nodes, spawn_care_cycle_strip))
+            .add_systems(
+                Startup,
+                (
+                    spawn_mercy_nodes,
+                    spawn_care_cycle_strip,
+                    load_shell_ward_seat,
+                ),
+            )
             .add_systems(PreUpdate, care_strip_owns_escape.after(bevy::input::InputSystems).after(crate::input::PeaceRemapSet)) // CARE-ESC-1
             .add_systems(
                 Update,
@@ -1063,6 +1086,132 @@ mod tests {
         mark_shell_ward_seated(true);
         apply_node_harvest(&mut n);
         assert!((n.vitality - expected_shelled).abs() < 1e-5);
+        mark_shell_ward_seated(false);
+    }
+
+    #[test]
+    fn shell_ward_load_1_saved_shell_ward_seats_after_hour_two_round_trip() {
+        let _ward = shell_ward_test_lock();
+        let mut item = hook_with_empty_lumen(3);
+        distill_shell_ward(&mut item).expect("shell");
+        let pack = shared::hour_two::HourTwoPack {
+            fabricator: shared::fabricator::Fabricator {
+                last_tempered: Some(item),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let loaded =
+            shared::hour_two::HourTwoPack::from_json(&serde_json::to_string_pretty(&pack).unwrap());
+        let mut app = App::new();
+        app.insert_resource(FabricatorYard {
+            fab: loaded.fabricator,
+            bench_glow: 0.0,
+        })
+        .add_systems(Startup, load_shell_ward_seat);
+        mark_shell_ward_seated(false);
+        app.update();
+        assert!(shell_ward_is_seated());
+        let mut node = MercyHarvestNode {
+            name: "test",
+            climate_id: 1,
+            vitality: 1.0,
+            harvests: 0,
+            pulse: 0.0,
+        };
+        apply_node_harvest(&mut node);
+        let expected = 1.0 - (1.0 - 0.92) * 0.7;
+        assert!((node.vitality - expected).abs() < 1e-5);
+        mark_shell_ward_seated(false);
+    }
+
+    #[test]
+    fn shell_ward_load_1_no_shell_ward_leaves_the_seat_clear() {
+        let _ward = shell_ward_test_lock();
+        let mut current = hook_with_empty_lumen(3);
+        seat_ward(&mut current, WardKind::Current).expect("current");
+        let hooks = [None, Some(hook_with_empty_lumen(3)), Some(current)];
+        for last_tempered in hooks {
+            mark_shell_ward_seated(false);
+            let mut app = App::new();
+            app.insert_resource(FabricatorYard {
+                fab: shared::fabricator::Fabricator {
+                    last_tempered,
+                    ..Default::default()
+                },
+                bench_glow: 0.0,
+            })
+            .add_systems(Startup, load_shell_ward_seat);
+            app.update();
+            assert!(!shell_ward_is_seated());
+        }
+        mark_shell_ward_seated(false);
+        let mut app = App::new();
+        app.add_systems(Startup, load_shell_ward_seat);
+        app.update();
+        assert!(!shell_ward_is_seated());
+        mark_shell_ward_seated(false);
+    }
+
+    #[test]
+    fn shell_ward_load_1_plugin_seats_at_startup() {
+        use crate::title_screen::{HouseLabel, LaunchDoor};
+        let _ward = shell_ward_test_lock();
+        mark_shell_ward_seated(false);
+        let env = crate::test_env::lock();
+        let mut house = shared::house_name::HouseName::default();
+        house.skip();
+        house.skip_seals();
+        house.skip_heritage();
+        let mut item = hook_with_empty_lumen(3);
+        distill_shell_ward(&mut item).expect("shell");
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::input::InputPlugin,
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .insert_resource(crate::hex_travel::HexTravelState {
+            current: shared::hex_travel::PlaceId::Sanctuary,
+        })
+        .insert_resource(crate::hour_sacred::HourSacred {
+            session: Default::default(),
+            complete: true,
+            hour_three_complete: true,
+        })
+        .insert_resource(LaunchDoor::InYard)
+        .insert_resource(crate::hex_travel::PlacesPlate::default())
+        .insert_resource(HouseLabel {
+            house,
+            persist_present: true,
+            hour_two_held: true,
+            book_held: true,
+            settings_open: false,
+            draft: String::new(),
+            naming_offered: true,
+            seals_offered: true,
+        })
+        .insert_resource(FabricatorYard {
+            fab: shared::fabricator::Fabricator {
+                last_tempered: Some(item),
+                ..Default::default()
+            },
+            bench_glow: 0.0,
+        })
+        .init_resource::<SoftRbePool>()
+        .init_resource::<FirstHarvestEpiphany>()
+        .add_plugins((
+            crate::net_mode::NetModePlugin,
+            crate::input::InputPlugin,
+            crate::title_screen::TitleScreenPlugin,
+            MercyHarvestNodesPlugin,
+        ));
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        drop(env);
+        assert!(shell_ward_is_seated());
         mark_shell_ward_seated(false);
     }
 
