@@ -610,6 +610,29 @@ fn consume_closing_press(input: Option<&mut PlayerInput>, keyboard: &mut ButtonI
     }
 }
 
+/// KEYS-CAPTURE-TITLE-1 — a Title Play / Continue pad press is consumed. The Title writers run after `handle_player_input`, so the `PlayerInput` that system already wrote is cleared here. `reset` removes `pressed`, `just_pressed` and `just_released` (hex_travel.rs:843), so a button still held reads as up until it is pressed again.
+fn consume_title_pad_press(input: Option<&mut PlayerInput>, pads: &mut Query<&mut Gamepad>) {
+    if let Some(input) = input {
+        input.interact = false;
+        input.interact_held = false;
+    }
+    for mut pad in pads.iter_mut() {
+        let buttons = pad.digital_mut();
+        buttons.reset(GamepadButton::South);
+        buttons.reset(GamepadButton::East);
+    }
+}
+
+/// KEYS-CAPTURE-TITLE-1 — Digit1, Digit2 and Enter leave Title. Clear the ability slot and those key edges so the same press does not open a yard reader.
+fn consume_title_key_press(input: Option<&mut PlayerInput>, keyboard: &mut ButtonInput<KeyCode>) {
+    if let Some(input) = input {
+        input.ability_slot = None;
+    }
+    keyboard.clear_just_pressed(KeyCode::Digit1);
+    keyboard.clear_just_pressed(KeyCode::Digit2);
+    keyboard.clear_just_pressed(KeyCode::Enter);
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct HouseLabel {
     pub house: HouseName,
@@ -2823,6 +2846,8 @@ pub(crate) fn title_button_clicks(
     persona_btn: Query<&Interaction, (Changed<Interaction>, With<TitlePersonaBtn>)>,
     script: Option<Res<ScriptTimeline>>,
     no_ui: Option<Res<crate::ui_above_world::CaptureNoUi>>,
+    mut input: Option<ResMut<PlayerInput>>,
+    mut pads: Query<&mut Gamepad>,
 ) {
     if *door != LaunchDoor::Title {
         return;
@@ -2844,6 +2869,7 @@ pub(crate) fn title_button_clicks(
                 hour.as_deref(),
                 embassy.as_deref_mut(),
             );
+            consume_title_pad_press(input.as_deref_mut(), &mut pads);
             return;
         }
     }
@@ -2863,6 +2889,7 @@ pub(crate) fn title_button_clicks(
                     );
                 }
                 enter_yard(&mut door, &mut label);
+                consume_title_pad_press(input.as_deref_mut(), &mut pads);
             }
             return;
         }
@@ -2884,7 +2911,7 @@ pub(crate) fn title_button_clicks(
 }
 
 fn title_keyboard_shortcuts(
-    keyboard: Res<ButtonInput<KeyCode>>,
+    mut keyboard: ResMut<ButtonInput<KeyCode>>,
     rebind: Res<PeaceRebindState>,
     mut door: ResMut<LaunchDoor>,
     mut label: ResMut<HouseLabel>,
@@ -2896,6 +2923,7 @@ fn title_keyboard_shortcuts(
     mut licences: Option<ResMut<crate::licences_screen::LicencesScreen>>,
     script: Option<Res<ScriptTimeline>>,
     no_ui: Option<Res<crate::ui_above_world::CaptureNoUi>>,
+    mut input: Option<ResMut<PlayerInput>>,
 ) {
     if rebind.waiting.is_some() || rebind.suppress_shortcuts {
         return;
@@ -2923,6 +2951,7 @@ fn title_keyboard_shortcuts(
                         hour.as_deref(),
                         embassy.as_deref_mut(),
                     );
+                    consume_title_key_press(input.as_deref_mut(), &mut keyboard);
                 }
             } else if keyboard.just_pressed(KeyCode::Digit2) {
                 if label.persist_present && !class_gate_holds_play(&mut persona, &mut label, script, capture) {
@@ -2939,6 +2968,7 @@ fn title_keyboard_shortcuts(
                         );
                     }
                     enter_yard(&mut door, &mut label);
+                    consume_title_key_press(input.as_deref_mut(), &mut keyboard);
                 }
             } else if keyboard.just_pressed(KeyCode::Digit3) {
                 label.settings_open = !label.settings_open;
