@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1. K1c-b is KEYS-CAPTURE-GATE-1.
+//! KEYS-NAMEHOUSE-REPRO-1 (K1a). Yard keyboard readers that still fire while the name plate is open. K1b is KEYS-NAMEHOUSE-GATE-1. K1c-a is KEYS-CAPTURE-REPRO-1. K1c-b is KEYS-CAPTURE-GATE-1. K1d-a is KEYS-CAPTURE-REPRO-2.
 
 use bevy::prelude::*;
 
@@ -13,12 +13,27 @@ const CENSUS_ROWS: &[&str] = &[
     "c01_crownstone_e", "c02_embassy_e", "c03_plaque_e", "c04_ledger_l", "c05_ledger_e", "c06_ledger_1",
     "c07_ledger_3", "c08_war_tab", "c09_companion_e", "c10_climate_e", "c11_mercy_t", "c12_factory_q", "c13_hour_tab",
     "s01_lineage_c",
+    "h01_harvest_take", "h02_harvest_hold_tend", "h03_depths_tend", "h04_lip_shelf_tend", "h05_wards_tend",
+    "h06_hybrid_attune", "h07_redemption_tend", "h08_well_act",
+    "e04_ledger_l", "e06_ledger_1", "e07_ledger_3", "e08_war_tab", "e11_mercy_t", "e13_hour_tab", "es01_lineage_c",
 ];
 
-/// every measured cell is gated by K1c-b
-const CTX_LEAKS: &[(&str, &[&str])] = &[];
+/// Measured contexts where the row still fires, in `Ctx` order.
+const CTX_LEAKS: &[(&str, &[&str])] = &[
+    ("h01_harvest_take", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
+    ("h02_harvest_hold_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
+    ("h03_depths_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
+    ("h04_lip_shelf_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
+    ("h05_wards_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
+    ("h06_hybrid_attune", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
+    ("h07_redemption_tend", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
+    ("h08_well_act", &["title", "house_dress", "persona", "pause", "places", "licences", "name_house"]),
+];
 
-/// One `(fn name, call needle)` per `census(` / `census_ctx(` in this file. The needle's comma keeps the row key exact.
+/// Rows that still fire with `HudEditMode { active: true }` on an `InYard` yard.
+const EDIT_LEAKS: &[&str] = &["e04_ledger_l", "e06_ledger_1", "e07_ledger_3", "e08_war_tab", "e11_mercy_t", "e13_hour_tab"];
+
+/// One `(fn name, call needle)` per `census(` / `census_ctx(` / `census_edit(` in this file. The needle's comma keeps the row key exact.
 const CENSUS_TESTS: &[(&str, &str)] = &[
     ("k1a_c01_crownstone_e", "census(\"c01_crownstone_e\","),
     ("k1a_c02_embassy_e", "census(\"c02_embassy_e\","),
@@ -48,6 +63,21 @@ const CENSUS_TESTS: &[(&str, &str)] = &[
     ("k1c_c12_factory_q", "census_ctx(\"c12_factory_q\","),
     ("k1c_s01_lineage_c", "census_ctx(\"s01_lineage_c\","),
     ("k1c_c13_hour_tab", "census_ctx(\"c13_hour_tab\","),
+    ("k1d_h01_harvest_take", "census_ctx(\"h01_harvest_take\","),
+    ("k1d_h02_harvest_hold_tend", "census_ctx(\"h02_harvest_hold_tend\","),
+    ("k1d_h03_depths_tend", "census_ctx(\"h03_depths_tend\","),
+    ("k1d_h04_lip_shelf_tend", "census_ctx(\"h04_lip_shelf_tend\","),
+    ("k1d_h05_wards_tend", "census_ctx(\"h05_wards_tend\","),
+    ("k1d_h06_hybrid_attune", "census_ctx(\"h06_hybrid_attune\","),
+    ("k1d_h07_redemption_tend", "census_ctx(\"h07_redemption_tend\","),
+    ("k1d_h08_well_act", "census_ctx(\"h08_well_act\","),
+    ("k1d_e04_ledger_l", "census_edit(\"e04_ledger_l\","),
+    ("k1d_e06_ledger_1", "census_edit(\"e06_ledger_1\","),
+    ("k1d_e07_ledger_3", "census_edit(\"e07_ledger_3\","),
+    ("k1d_e08_war_tab", "census_edit(\"e08_war_tab\","),
+    ("k1d_e11_mercy_t", "census_edit(\"e11_mercy_t\","),
+    ("k1d_e13_hour_tab", "census_edit(\"e13_hour_tab\","),
+    ("k1d_es01_lineage_c", "census_edit(\"es01_lineage_c\","),
 ];
 
 fn listed(row: &str) -> bool {
@@ -67,6 +97,48 @@ fn census_needle_line(line: &str, needle: &str) -> bool {
     !prev.is_ascii_alphanumeric() && prev != b'_'
 }
 
+/// One string per source line. Line comments and block comments, including spans that cross lines, are blanked to spaces. The line count matches `src.lines()`.
+fn census_code(src: &str) -> Vec<String> {
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut block = false;
+    while let Some(ch) = chars.next() {
+        if block {
+            if ch == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                out.push(' ');
+                out.push(' ');
+                block = false;
+            } else if ch == '\n' {
+                out.push('\n');
+            } else {
+                out.push(' ');
+            }
+            continue;
+        }
+        if ch == '/' && chars.peek() == Some(&'/') {
+            out.push(' ');
+            while let Some(next) = chars.peek().copied() {
+                if next == '\n' {
+                    break;
+                }
+                chars.next();
+                out.push(' ');
+            }
+            continue;
+        }
+        if ch == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            out.push(' ');
+            out.push(' ');
+            block = true;
+            continue;
+        }
+        out.push(ch);
+    }
+    out.lines().map(str::to_string).collect()
+}
+
 /// Control must fire in the yard. The plate records whether that same press still fires.
 fn census(row: &str, mut make: impl FnMut(LaunchDoor) -> App, press: impl Fn(&mut App), fired: impl Fn(&App) -> bool) {
     let mut yard = make(LaunchDoor::InYard);
@@ -81,9 +153,9 @@ fn census(row: &str, mut make: impl FnMut(LaunchDoor) -> App, press: impl Fn(&mu
 }
 
 #[derive(Clone, Copy)]
-enum Ctx { Title, HouseDress, Persona, Pause, Places, Licences }
+enum Ctx { Title, HouseDress, Persona, Pause, Places, Licences, NameHouse }
 
-const CTXS: [Ctx; 6] = [Ctx::Title, Ctx::HouseDress, Ctx::Persona, Ctx::Pause, Ctx::Places, Ctx::Licences];
+const CTXS: [Ctx; 7] = [Ctx::Title, Ctx::HouseDress, Ctx::Persona, Ctx::Pause, Ctx::Places, Ctx::Licences, Ctx::NameHouse];
 
 impl Ctx {
     fn name(self) -> &'static str {
@@ -94,6 +166,7 @@ impl Ctx {
             Ctx::Pause => "pause",
             Ctx::Places => "places",
             Ctx::Licences => "licences",
+            Ctx::NameHouse => "name_house",
         }
     }
 }
@@ -128,7 +201,17 @@ fn arm(app: &mut App, ctx: Ctx) {
             screen.open = true;
             app.insert_resource(screen);
         }
+        Ctx::NameHouse => {
+            app.insert_resource(LaunchDoor::NameHouse);
+        }
     }
+}
+
+/// HUD edit, the way `k1c` arms a capture flag: `Default`, then the one field.
+fn arm_edit(app: &mut App) {
+    let mut edit = crate::hud_edit_mode::HudEditMode::default();
+    edit.active = true;
+    app.insert_resource(edit);
 }
 
 /// Put the yard back in control: door `InYard`, persona closed, pause / Places / Licences shut.
@@ -149,6 +232,9 @@ fn disarm(app: &mut App, ctx: Ctx) {
         }
         Ctx::Licences => {
             app.world_mut().resource_mut::<crate::licences_screen::LicencesScreen>().open = false;
+        }
+        Ctx::NameHouse => {
+            app.insert_resource(LaunchDoor::InYard);
         }
     }
 }
@@ -181,6 +267,21 @@ fn census_ctx(row: &str, mut make: impl FnMut(LaunchDoor) -> App, press: impl Fn
     }
     assert!(bad.is_empty(), "{}", bad.join("; "));
     assert_eq!(got.as_slice(), listed, "{row}");
+}
+
+/// Yard control must fire. HUD edit then records whether that same press still fires.
+fn census_edit(row: &str, mut make: impl FnMut(LaunchDoor) -> App, press: impl Fn(&mut App), fired: impl Fn(&App) -> bool) {
+    let mut yard = make(LaunchDoor::InYard);
+    press(&mut yard);
+    yard.update();
+    assert!(fired(&yard), "control");
+    let mut app = make(LaunchDoor::InYard);
+    arm_edit(&mut app);
+    press(&mut app);
+    app.update();
+    let did = fired(&app);
+    let is_listed = EDIT_LEAKS.contains(&row);
+    assert!(did == is_listed, "{}", if did { format!("leak not listed: {row}@edit") } else { format!("listed row is shielded: {row}@edit") });
 }
 
 fn press(app: &mut App, key: KeyCode) {
@@ -516,24 +617,31 @@ fn k1a_t01_known_leaks_rows_are_real() {
         assert!(CENSUS_ROWS.contains(key), "{key}");
         assert!(seen.insert(*key), "{key}");
     }
-    let six = ["title", "house_dress", "persona", "pause", "places", "licences"];
-    for (key, ctxs) in CTX_LEAKS {
+    let ctxs = ["title", "house_dress", "persona", "pause", "places", "licences", "name_house"];
+    for (key, listed) in CTX_LEAKS {
         assert!(CENSUS_ROWS.contains(key), "{key}");
-        for ctx in *ctxs {
-            assert!(six.contains(ctx), "{key}@{ctx}");
+        for ctx in *listed {
+            assert!(ctxs.contains(ctx), "{key}@{ctx}");
         }
     }
+    let mut seen_edit = std::collections::BTreeSet::new();
+    for key in EDIT_LEAKS {
+        assert!(CENSUS_ROWS.contains(key), "{key}");
+        assert!(seen_edit.insert(*key), "{key}");
+    }
     let lines: Vec<&str> = include_str!("keys_namehouse_repro.rs").lines().collect();
+    let code = census_code(include_str!("keys_namehouse_repro.rs"));
+    assert_eq!(code.len(), lines.len());
     for (name, needle) in CENSUS_TESTS {
         let hits: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| line.trim_end() == format!("fn {name}() {{")).map(|(i, _)| i).collect();
         assert_eq!(hits.len(), 1, "{name}");
         let at = hits[0];
         assert!(at > 0 && lines[at - 1] == "#[test]", "{name}");
-        let body_end = lines[at + 1..].iter().position(|line| *line == "}").unwrap_or_else(|| panic!("{name}"));
-        let body = &lines[at + 1..at + 1 + body_end];
+        let body_end = code[at + 1..].iter().position(|line| line.as_str() == "}").unwrap_or_else(|| panic!("{name}"));
+        let body = &code[at + 1..at + 1 + body_end];
         assert_eq!(body.iter().filter(|line| census_needle_line(line, needle)).count(), 1, "{name}");
     }
-    let calls = lines.iter().filter(|line| census_needle_line(line, "census(\"") || census_needle_line(line, "census_ctx(\"")).count();
+    let calls = code.iter().filter(|line| census_needle_line(line, "census(\"") || census_needle_line(line, "census_ctx(\"") || census_needle_line(line, "census_edit(\"")).count();
     assert_eq!(calls, CENSUS_TESTS.len());
 }
 
@@ -660,6 +768,7 @@ fn k1c_x01_contexts_are_armed() {
             Ctx::Pause => assert!(app.world().resource::<crate::title_screen::HouseLabel>().settings_open),
             Ctx::Places => assert!(app.world().resource::<crate::hex_travel::PlacesPlate>().open),
             Ctx::Licences => assert!(app.world().resource::<crate::licences_screen::LicencesScreen>().open),
+            Ctx::NameHouse => assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::NameHouse),
         }
     }
 }
@@ -714,4 +823,285 @@ fn k1c_r02_readers_resume_when_each_context_closes() {
         app.update();
         assert!(app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed, "resumed {}", ctx.name());
     }
+}
+
+fn tap_interact(app: &mut App) {
+    app.world_mut().resource_mut::<crate::input::PlayerInput>().interact = true;
+}
+
+/// Hold past `TEND_HOLD` the way `player_input_tend_app` tends: held level, no tap. A tap returns before the hold.
+fn hold_harvest(app: &mut App) {
+    {
+        let mut input = app.world_mut().resource_mut::<crate::input::PlayerInput>();
+        input.interact = false;
+        input.interact_held = true;
+    }
+    app.update();
+    *app.world_mut().resource_mut::<bevy::time::TimeUpdateStrategy>() =
+        bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(0.5));
+}
+
+fn press_use(app: &mut App) {
+    press(app, crate::soft_play_bindings::INTERACT);
+    app.world_mut().resource_mut::<crate::input::PlayerInput>().interact = true;
+}
+
+/// `player_input_tend_app`: in range, no keyboard. `handle_interact_harvest` is `pub(crate)`.
+fn harvest(_door: LaunchDoor) -> App {
+    let mut app = App::new();
+    app.add_plugins(bevy::MinimalPlugins)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO))
+        .init_resource::<crate::input::PlayerInput>()
+        .init_resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>()
+        .init_resource::<crate::first_session_guidance::FirstSessionGuidance>()
+        .init_resource::<crate::thriving_moments::ThrivingMoments>()
+        .init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>()
+        .init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>()
+        .init_resource::<crate::harvest_feel::SoftRbePool>()
+        .init_resource::<crate::world_answer::WorldAnswer>()
+        .add_message::<bevy::input::gamepad::GamepadRumbleRequest>()
+        .add_systems(Update, crate::first_harvest_epiphany::handle_interact_harvest);
+    app.world_mut().resource_mut::<Time<bevy::time::Virtual>>().set_max_delta(std::time::Duration::from_secs(2));
+    {
+        let mut nearby = app.world_mut().resource_mut::<crate::mercy_harvest_nodes::NearbyMercyNode>();
+        nearby.in_range = true;
+        nearby.nodes_exist = true;
+        nearby.name = Some("Sanctuary ember");
+    }
+    finish(&mut app);
+    app
+}
+
+/// `DepthsLandingPlugin` — `use_depths_peace_node` is private. Body on the Peace node. The tend writes the hex file.
+fn depths(door: LaunchDoor) -> App {
+    let mut bind = lived_bind();
+    bind.climate = shared::hex_travel::depths_stub_climate();
+    bind.standing = shared::hex_travel::depths_stub_standing();
+    let mut app = App::new();
+    app.add_plugins(bevy::MinimalPlugins)
+        .insert_resource(door)
+        .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Depths })
+        .insert_resource(crate::human_presence::SoftPresence {
+            position: Vec3::new(0.0, 0.52, 0.0),
+            velocity: Vec3::ZERO,
+            grounded: true,
+            ..Default::default()
+        })
+        .init_resource::<crate::input::PlayerInput>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .insert_resource(bind)
+        .add_plugins(crate::depths_landing::DepthsLandingPlugin);
+    finish(&mut app);
+    app
+}
+
+/// `pipe_app` at `THRESHOLD_SHELF_CENTER`, through the public plugin (`use_threshold_shelf` is private).
+fn lip(door: LaunchDoor) -> App {
+    let center = shared::threshold_shelf::THRESHOLD_SHELF_CENTER;
+    let mut app = App::new();
+    app.add_plugins(bevy::MinimalPlugins)
+        .insert_resource(door)
+        .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Heartwood })
+        .insert_resource(crate::human_presence::SoftPresence {
+            position: Vec3::new(center[0], 0.9, center[2]),
+            velocity: Vec3::ZERO,
+            grounded: true,
+            ..Default::default()
+        })
+        .init_resource::<crate::input::PlayerInput>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_plugins(crate::heartwood_lip::HeartwoodLipPlugin);
+    finish(&mut app);
+    app.update();
+    app
+}
+
+/// `tend_app` at the first ward post. `use_heartwood_wards` is `pub(crate)`.
+fn wards(door: LaunchDoor) -> App {
+    let post = shared::heartwood_wards::WARD_POST_CENTERS[0];
+    let mut app = App::new();
+    app.add_plugins(bevy::MinimalPlugins)
+        .insert_resource(door)
+        .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Heartwood })
+        .insert_resource(crate::human_presence::SoftPresence {
+            position: Vec3::new(post[0], post[1], post[2]),
+            velocity: Vec3::ZERO,
+            grounded: true,
+            ..Default::default()
+        })
+        .init_resource::<crate::input::PlayerInput>()
+        .init_resource::<crate::heartwood_wards::WardSession>()
+        .init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>()
+        .add_systems(Update, crate::heartwood_wards::use_heartwood_wards);
+    finish(&mut app);
+    app
+}
+
+/// `hybrid_app`: charter live, one grove event, sash shut.
+fn hybrid(door: LaunchDoor) -> App {
+    let mut hour = HourSacred::default();
+    hour.session.charter_id = Some(String::new());
+    hour.session.hex = shared::space_law::HexFlag::Frontier;
+    let mut red = crate::species_redemption::RedemptionYard::default();
+    red.state.events = 1;
+    let mut app = crate::heartwood_plaque::kh_sync::app(shared::local_settings::LocalSettings::peace_defaults());
+    app.insert_resource(door)
+        .insert_resource(hour)
+        .insert_resource(red)
+        .insert_resource(crate::coop_voice::VoiceYard::default())
+        .insert_resource(crate::ledger_bind::LedgerYard { board: shared::ledger_bind::LedgerBoard::default(), sash_open: false })
+        .insert_resource(crate::thriving_moments::ThrivingMoments::default())
+        .insert_resource(crate::first_harvest_epiphany::FirstHarvestEpiphany::default())
+        .add_plugins(crate::hybrid_matrix::HybridMatrixPlugin);
+    finish(&mut app);
+    app
+}
+
+/// `grove_app`: charter live, crownstone witnessed, grove not yet tended.
+fn redemption(door: LaunchDoor) -> App {
+    let mut hour = HourSacred::default();
+    hour.session.charter_id = Some(String::new());
+    hour.session.hex = shared::space_law::HexFlag::Frontier;
+    let mut app = crate::heartwood_plaque::kh_sync::app(shared::local_settings::LocalSettings::peace_defaults());
+    app.insert_resource(door)
+        .insert_resource(hour)
+        .init_resource::<crate::crownstone::CrownstoneYard>()
+        .insert_resource(crate::coop_voice::VoiceYard::default())
+        .insert_resource(crate::ledger_bind::LedgerYard { board: shared::ledger_bind::LedgerBoard::default(), sash_open: false })
+        .insert_resource(crate::thriving_moments::ThrivingMoments::default())
+        .insert_resource(crate::first_harvest_epiphany::FirstHarvestEpiphany::default())
+        .add_plugins(crate::species_redemption::SpeciesRedemptionPlugin);
+    app.world_mut().resource_mut::<crate::crownstone::CrownstoneYard>().stone.witnessed = true;
+    finish(&mut app);
+    app
+}
+
+/// `well_pad_use_app(true)`: on the first anchor, harvest already lived. `handle_well` is `pub(crate)`.
+fn well(door: LaunchDoor) -> App {
+    let (x, y, z) = shared::skirmish_well::WELL_ANCHORS[0];
+    let mut app = App::new();
+    app.add_plugins(bevy::MinimalPlugins)
+        .insert_resource(door)
+        .insert_resource(crate::human_presence::SoftPresence { position: Vec3::new(x, y, z), ..Default::default() })
+        .insert_resource(crate::skirmish_well::WellYard { first_harvest_lived: true, ..Default::default() })
+        .init_resource::<crate::coop_voice::VoiceYard>()
+        .insert_resource(crate::ledger_bind::LedgerYard { board: shared::ledger_bind::LedgerBoard::default(), sash_open: false })
+        .init_resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>()
+        .init_resource::<crate::thriving_moments::ThrivingMoments>()
+        .init_resource::<crate::harvest_feel::SoftRbePool>()
+        .init_resource::<crate::input::PlayerInput>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .add_message::<bevy::input::gamepad::GamepadRumbleRequest>()
+        .add_systems(Update, crate::skirmish_well::handle_well);
+    finish(&mut app);
+    app
+}
+
+fn took_harvest(app: &App) -> bool {
+    app.world().resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().harvests_this_session >= 1
+}
+
+fn tended_harvest(app: &App) -> bool {
+    app.world().resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().tends_this_session >= 1
+}
+
+#[test]
+fn k1d_h01_harvest_take() {
+    census_ctx("h01_harvest_take", harvest, tap_interact, took_harvest);
+}
+#[test]
+fn k1d_h02_harvest_hold_tend() {
+    census_ctx("h02_harvest_hold_tend", harvest, hold_harvest, tended_harvest);
+}
+#[test]
+fn k1d_h03_depths_tend() {
+    crate::loot_drops::tests::in_user_dir("k1d-h03", |_| census_ctx("h03_depths_tend", depths, tap_interact, |app| app.world().resource::<crate::depths_landing::DepthsPeaceTend>().tends >= 1));
+}
+#[test]
+fn k1d_h04_lip_shelf_tend() {
+    census_ctx("h04_lip_shelf_tend", lip, tap_interact, |app| app.world().resource::<crate::heartwood_lip::ThresholdShelfSession>().node.tends >= 1);
+}
+#[test]
+fn k1d_h05_wards_tend() {
+    census_ctx("h05_wards_tend", wards, tap_interact, |app| {
+        let session = app.world().resource::<crate::heartwood_wards::WardSession>();
+        session.dress.tends >= 1 && session.last_line == shared::heartwood_wards::WARDS_NOTICE
+    });
+}
+#[test]
+fn k1d_h06_hybrid_attune() {
+    census_ctx("h06_hybrid_attune", hybrid, press_use, |app| app.world().resource::<crate::hybrid_matrix::HybridYard>().matrix.attuned);
+}
+#[test]
+fn k1d_h07_redemption_tend() {
+    census_ctx("h07_redemption_tend", redemption, press_use, |app| app.world().resource::<crate::species_redemption::RedemptionYard>().state.events >= 1);
+}
+#[test]
+fn k1d_h08_well_act() {
+    census_ctx("h08_well_act", well, press_use, |app| app.world().resource::<crate::skirmish_well::WellYard>().well.wins >= 1);
+}
+#[test]
+fn k1d_e04_ledger_l() {
+    census_edit("e04_ledger_l", |door| ledger(door, frontier_visitor(), false), |app| press(app, crate::soft_play_bindings::LEDGER), |app| app.world().resource::<crate::ledger_bind::LedgerYard>().sash_open);
+}
+#[test]
+fn k1d_e06_ledger_1() {
+    census_edit("e06_ledger_1", |door| ledger(door, frontier_house(true), true), |app| press(app, KeyCode::Digit1), board_taken);
+}
+#[test]
+fn k1d_e07_ledger_3() {
+    crate::loot_drops::tests::in_user_dir("k1d-e07", |_| census_edit("e07_ledger_3", |door| ledger(door, frontier_house(true), true), |app| press(app, KeyCode::Digit3), hex_signed));
+}
+#[test]
+fn k1d_e08_war_tab() {
+    census_edit("e08_war_tab", war, |app| press(app, crate::soft_play_bindings::CHART), |app| app.world().resource::<crate::war_week::WarYard>().sash_open);
+}
+#[test]
+fn k1d_e11_mercy_t() {
+    census_edit("e11_mercy_t", mercy, |app| press(app, crate::soft_play_bindings::MERCY_TRANSPORTERS), |app| !app.world().resource::<crate::mercy_transporters::MercyTransporters>().enabled);
+}
+#[test]
+fn k1d_e13_hour_tab() {
+    crate::loot_drops::tests::in_user_dir("k1d-e13", |_| census_edit("e13_hour_tab", hour_tab, |app| press(app, crate::soft_play_bindings::CHART), |app| app.world().resource::<HourSacred>().hex() != shared::space_law::HexFlag::Peace));
+}
+#[test]
+fn k1d_es01_lineage_c() {
+    census_edit("es01_lineage_c", lineage, |app| press(app, KeyCode::KeyC), |app| app.world().resource::<crate::player_lineage::PlayerLineage>().current != crate::player_lineage::Lineage::Human);
+}
+#[test]
+fn k1d_x02_edit_is_armed() {
+    let mut app = App::new();
+    arm_edit(&mut app);
+    assert!(app.world().resource::<crate::hud_edit_mode::HudEditMode>().active);
+}
+
+fn comment_open() -> String {
+    format!("{}{}", '/', '*')
+}
+
+fn comment_close() -> String {
+    format!("{}{}", '*', '/')
+}
+
+#[test]
+fn k1d_t02_census_code_blanks_comments() {
+    let open = comment_open();
+    let close = comment_close();
+    let ctx_needle = "census_ctx(\"c01_crownstone_e\",";
+    let census_needle = "census(\"c01_crownstone_e\",";
+    let calls = |src: &str, needle: &str| census_code(src).iter().filter(|line| census_needle_line(line, needle)).count();
+    let blocked = format!("{open} census_ctx(\"c01_crownstone_e\", {close}");
+    assert_eq!(calls(&blocked, ctx_needle), 0);
+    let beside = format!("x {open} a {close} census_ctx(\"c01_crownstone_e\",");
+    assert_eq!(calls(&beside, ctx_needle), 1);
+    let three = format!("{open}\ncensus_ctx(\"c01_crownstone_e\",\n{close}");
+    assert_eq!(calls(&three, ctx_needle), 0);
+    assert_eq!(census_code(&three).len(), three.lines().count());
+    let slashed = format!("// census(\"c01_crownstone_e\",");
+    assert_eq!(calls(&slashed, census_needle), 0);
+    let wrapped = format!("|_| census_ctx(\"c01_crownstone_e\",");
+    assert_eq!(calls(&wrapped, ctx_needle), 1);
+    assert_eq!(census_code(&wrapped).len(), wrapped.lines().count());
 }
