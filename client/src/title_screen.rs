@@ -595,6 +595,21 @@ pub(crate) fn keys_captured(door: Option<&LaunchDoor>, label: Option<&HouseLabel
         || places.is_some_and(|p| p.open)
 }
 
+/// KEYS-CAPTURE-ORDER-1 — the press that closes a naming plate is consumed, so a yard reader does not also act on that same press.
+/// `handle_player_input` copies pad South into `PlayerInput.interact` from `Gamepad::just_pressed` (`pad_use_just_pressed`), after these handlers. Clearing that edge here is what the copy reads. East is the pad skip, the same shape as Escape.
+fn consume_closing_press(input: Option<&mut PlayerInput>, keyboard: &mut ButtonInput<KeyCode>, pads: &mut Query<&mut Gamepad>) {
+    if let Some(input) = input {
+        input.interact = false;
+        input.interact_held = false;
+    }
+    keyboard.clear_just_pressed(KeyCode::Escape);
+    for mut pad in pads.iter_mut() {
+        let buttons = pad.digital_mut();
+        buttons.clear_just_pressed(GamepadButton::South);
+        buttons.clear_just_pressed(GamepadButton::East);
+    }
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct HouseLabel {
     pub house: HouseName,
@@ -613,7 +628,7 @@ pub struct HouseLabel {
 /// A resource, not a thread-local: plate open and hint refresh can run on
 /// different Bevy workers and still see the same write.
 #[derive(Resource, Default)]
-struct NameRiteLine(String);
+pub(crate) struct NameRiteLine(String);
 
 impl Default for HouseLabel {
     fn default() -> Self {
@@ -860,17 +875,17 @@ struct NameDraftText;
 #[derive(Component)]
 struct NameHouseHintText;
 #[derive(Component)]
-struct NameConfirmBtn;
+pub(crate) struct NameConfirmBtn;
 #[derive(Component)]
-struct NameSkipBtn;
+pub(crate) struct NameSkipBtn;
 #[derive(Component)]
 struct HouseDressRoot;
 #[derive(Component)]
-struct DressSealWellBtn;
+pub(crate) struct DressSealWellBtn;
 #[derive(Component)]
-struct DressSealGroveBtn;
+pub(crate) struct DressSealGroveBtn;
 #[derive(Component)]
-struct DressSealEmberBtn;
+pub(crate) struct DressSealEmberBtn;
 #[derive(Component)]
 struct DressSealWellLabel;
 #[derive(Component)]
@@ -878,15 +893,15 @@ struct DressSealGroveLabel;
 #[derive(Component)]
 struct DressSealEmberLabel;
 #[derive(Component)]
-struct DressHeritageBtn;
+pub(crate) struct DressHeritageBtn;
 #[derive(Component)]
 struct DressHeritageLabel;
 #[derive(Component)]
-struct DressRenameBtn;
+pub(crate) struct DressRenameBtn;
 #[derive(Component)]
-struct DressConfirmBtn;
+pub(crate) struct DressConfirmBtn;
 #[derive(Component)]
-struct DressSkipBtn;
+pub(crate) struct DressSkipBtn;
 
 // --- MERCY_PERSONA P2: gated title creator (PERSONA_CREATOR_ENABLED) ----------
 #[derive(Component)]
@@ -966,7 +981,7 @@ const PEACE_ACTIONS: [PeaceAction; 10] = [
 ];
 
 #[derive(Resource, Debug, Default)]
-struct PeaceRebindState {
+pub(crate) struct PeaceRebindState {
     waiting: Option<PeaceAction>,
     notice: Option<String>,
     suppress_shortcuts: bool,
@@ -3100,7 +3115,7 @@ fn settled_mint_unresolved_zero_seed(house: &HouseName) -> bool {
 /// Same plate on every local hex — the door gates this, the hex never does.
 /// Does **not** set Title and does **not** quit-to-desktop — Title button /
 /// `return_yard_to_title` still writes house JSON + lived persist; Quit = AppExit.
-fn esc_yard_pause(
+pub(crate) fn esc_yard_pause(
     keyboard: Res<ButtonInput<KeyCode>>,
     player_input: Res<PlayerInput>,
     rebind: Res<PeaceRebindState>,
@@ -5110,21 +5125,23 @@ fn name_house_text_input(
     }
 }
 
-fn name_house_buttons(
+pub(crate) fn name_house_buttons(
     mut door: ResMut<LaunchDoor>,
     mut label: ResMut<HouseLabel>,
     mut rite: ResMut<NameRiteLine>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    pads: Query<&Gamepad>,
+    mut keyboard: ResMut<ButtonInput<KeyCode>>,
+    mut input: Option<ResMut<PlayerInput>>,
+    mut pads: Query<&mut Gamepad>,
     confirm: Query<&Interaction, (Changed<Interaction>, With<NameConfirmBtn>)>,
     skip: Query<&Interaction, (Changed<Interaction>, With<NameSkipBtn>)>,
 ) {
     if *door != LaunchDoor::NameHouse {
         return;
     }
-    let pad = |b| pads.iter().any(|g| g.just_pressed(b));
-    let mut do_confirm = keyboard.just_pressed(KeyCode::Enter) || pad(GamepadButton::South);
-    let mut do_skip = keyboard.just_pressed(KeyCode::Escape) || pad(GamepadButton::East);
+    let south = pads.iter_mut().any(|pad| pad.just_pressed(GamepadButton::South));
+    let east = pads.iter_mut().any(|pad| pad.just_pressed(GamepadButton::East));
+    let mut do_confirm = keyboard.just_pressed(KeyCode::Enter) || south;
+    let mut do_skip = keyboard.just_pressed(KeyCode::Escape) || east;
     for i in &confirm {
         if *i == Interaction::Pressed {
             do_confirm = true;
@@ -5150,6 +5167,7 @@ fn name_house_buttons(
         label.house.persist();
         label.persist_present = true;
         *door = advance_after_naming(&mut label, &mut rite);
+        consume_closing_press(input.as_deref_mut(), &mut keyboard, &mut pads);
     } else if do_skip {
         match name_house_escape_act(
             label.house.resolved,
@@ -5173,6 +5191,7 @@ fn name_house_buttons(
                 *door = advance_after_naming(&mut label, &mut rite);
             }
         }
+        consume_closing_press(input.as_deref_mut(), &mut keyboard, &mut pads);
     }
 }
 
@@ -5255,12 +5274,13 @@ fn refresh_house_dress_labels(
     }
 }
 
-fn house_dress_buttons(
+pub(crate) fn house_dress_buttons(
     mut door: ResMut<LaunchDoor>,
     mut label: ResMut<HouseLabel>,
     mut rite: ResMut<NameRiteLine>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    pads: Query<&Gamepad>,
+    mut keyboard: ResMut<ButtonInput<KeyCode>>,
+    mut input: Option<ResMut<PlayerInput>>,
+    mut pads: Query<&mut Gamepad>,
     well: Query<&Interaction, (Changed<Interaction>, With<DressSealWellBtn>)>,
     grove: Query<&Interaction, (Changed<Interaction>, With<DressSealGroveBtn>)>,
     ember: Query<&Interaction, (Changed<Interaction>, With<DressSealEmberBtn>)>,
@@ -5309,9 +5329,10 @@ fn house_dress_buttons(
             return;
         }
     }
-    let pad = |b| pads.iter().any(|g| g.just_pressed(b));
-    let mut do_confirm = keyboard.just_pressed(KeyCode::Enter) || pad(GamepadButton::South);
-    let mut do_skip = keyboard.just_pressed(KeyCode::Escape) || pad(GamepadButton::East);
+    let south = pads.iter_mut().any(|pad| pad.just_pressed(GamepadButton::South));
+    let east = pads.iter_mut().any(|pad| pad.just_pressed(GamepadButton::East));
+    let mut do_confirm = keyboard.just_pressed(KeyCode::Enter) || south;
+    let mut do_skip = keyboard.just_pressed(KeyCode::Escape) || east;
     for i in &confirm {
         if *i == Interaction::Pressed {
             do_confirm = true;
@@ -5331,12 +5352,14 @@ fn house_dress_buttons(
         label.house.persist();
         label.persist_present = true;
         *door = LaunchDoor::InYard;
+        consume_closing_press(input.as_deref_mut(), &mut keyboard, &mut pads);
     } else if do_skip {
         label.house.skip_seals();
         label.house.skip_heritage();
         label.house.persist();
         label.persist_present = true;
         *door = LaunchDoor::InYard;
+        consume_closing_press(input.as_deref_mut(), &mut keyboard, &mut pads);
     }
 }
 
