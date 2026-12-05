@@ -32,8 +32,24 @@ pub fn roll_named_find(tier: DifficultyTier, base_chance: f32, role: Option<&str
     }
     None
 }
-/// LOOT-DROPS-WIRE-1: council base chance (#738 RULINGS 6595183027); Sherif may veto.
-pub const LOOT_BASE_CHANCE: f32 = 0.25;
+/// LOOT-NOREPEAT-1 — `roll_named_find` over the finds not in `owned`: same chance bar, same weights and role skew.
+/// None when the bar is missed or every find is owned, so a landed roll is always a new find.
+pub fn roll_unowned_find(tier: DifficultyTier, base_chance: f32, role: Option<&str>, owned: &[&str], chance_roll: u16, pick_roll: u32) -> Option<&'static NamedFind> {
+    let bar = (drop_chance(power_tier(tier), base_chance) * LOOT_BPS as f32) as u32;
+    if u32::from(chance_roll) >= bar { return None; }
+    let open = || NAMED_FINDS.iter().filter(|f| !owned.contains(&f.name));
+    let total: u32 = open().map(|f| find_weight(f, role)).sum();
+    if total == 0 { return None; }
+    let mut pick = pick_roll % total;
+    for f in open() {
+        let w = find_weight(f, role);
+        if pick < w { return Some(f); } else { pick -= w; }
+    }
+    None
+}
+/// LOOT-NOREPEAT-1 COUNCIL CHOICE (loot-design-1 §7.4): halved from 0.25 (LOOT-DROPS-WIRE-1, #738 RULINGS 6595183027) because
+/// rolls no longer repeat: all six finds take about as many defeats as the first five did. Sherif may veto or retune.
+pub const LOOT_BASE_CHANCE: f32 = 0.125;
 pub const FINDS_SAVE: &str = "powrush_finds.json";
 /// Pure mix of (strikes, place, finds owned): the same inputs give the same rolls.
 pub const fn loot_hash(strikes: u32, place: u32, owned: u32) -> u32 {
@@ -67,12 +83,11 @@ impl FoundFinds {
             Some(_) => { self.clear_equipped(); true }
         }
     }
-    /// One roll per defeat, role None. An owned pick is silent and a waiting line is never replaced. True when a new find lands.
+    /// One roll per defeat, role None, over unowned finds only (LOOT-NOREPEAT-1). A waiting line is never replaced. True when a new find lands.
     pub fn drop_once(&mut self, tier: DifficultyTier, strikes: u32, place: u32) -> bool {
         if self.pending.is_some() { return false; }
         let h = loot_hash(strikes, place, self.names.len() as u32);
-        let Some(f) = roll_named_find(tier, LOOT_BASE_CHANCE, None, (h % LOOT_BPS) as u16, loot_hash(h, place, 1)) else { return false };
-        if self.names.contains(&f.name) { return false; }
+        let Some(f) = roll_unowned_find(tier, LOOT_BASE_CHANCE, None, &self.names, (h % LOOT_BPS) as u16, loot_hash(h, place, 1)) else { return false };
         self.names.push(f.name); self.pending = Some(find_line(f)); true
     }
     /// FIGHT-PROGRESS-1 — one sure named find while this save owns none. Role None; the 8/4/2 roll is unchanged.
@@ -394,5 +409,62 @@ pub(crate) mod tests {
             let mut wait = FoundFinds { pending: Some("x".into()), ..FoundFinds::default() };
             assert!(!wait.first_find(seed, place) && wait.names.is_empty() && wait.pending.as_deref() == Some("x"));
         });
+    }
+
+    /// NR1 (LOOT-NOREPEAT-1) — the unowned roll never yields an owned find, for every owned subset; all owned gives none;
+    /// the chance bar and the Unbroken-reads-as-Sworn rule are the same as `roll_named_find`.
+    #[test]
+    fn nr1_unowned_roll_never_yields_owned_for_every_subset() {
+        for mask in 0u32..64 {
+            let owned: Vec<&str> = NAMED_FINDS.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, f)| f.name).collect();
+            sweep(|c, p| {
+                let got = roll_unowned_find(DifficultyTier::Sworn, 1.0, None, &owned, 0, p);
+                assert_eq!(got.is_none(), mask == 63, "mask {mask}");
+                assert!(got.is_none_or(|f| !owned.contains(&f.name)), "mask {mask}");
+                let name = |t| roll_unowned_find(t, 0.5, Some("tend"), &owned, c, p).map(|f| f.name);
+                assert_eq!(name(DifficultyTier::Unbroken), name(DifficultyTier::Sworn));
+            });
+        }
+        let bar = (drop_chance(DifficultyTier::Sheltered, LOOT_BASE_CHANCE) * LOOT_BPS as f32) as u16;
+        assert!(roll_unowned_find(DifficultyTier::Sheltered, LOOT_BASE_CHANCE, None, &[], bar - 1, 0).is_some());
+        assert!(roll_unowned_find(DifficultyTier::Sheltered, LOOT_BASE_CHANCE, None, &[], bar, 0).is_none());
+    }
+
+    /// NR2 — over the unowned finds the pick keeps the 8/4/2 weights and the role skew, exactly.
+    #[test]
+    fn nr2_unowned_pick_keeps_weights_and_role_skew() {
+        let owned = [NAMED_FINDS[0].name, NAMED_FINDS[1].name];
+        for role in [None, Some("mend"), Some("record")] {
+            let rest: Vec<&NamedFind> = NAMED_FINDS.iter().filter(|f| !owned.contains(&f.name)).collect();
+            let total: u32 = rest.iter().map(|f| find_weight(f, role)).sum();
+            for f in &rest {
+                let hits = (0..total).filter(|p| roll_unowned_find(DifficultyTier::Sworn, 1.0, role, &owned, 0, *p).is_some_and(|g| g.name == f.name)).count() as u32;
+                assert_eq!(hits, find_weight(f, role), "{} {:?}", f.name, role);
+            }
+        }
+    }
+
+    /// NR3 — `drop_once` never lands an owned find: a run of defeats collects all six once each, then stops.
+    #[test]
+    fn nr3_drop_once_collects_each_find_once_then_stops() {
+        for place in [1u32, 2, 7] {
+            let mut f = FoundFinds::default();
+            for s in 0..20_000u32 {
+                if f.drop_once(DifficultyTier::Sheltered, s, place) { assert!(f.pending.take().is_some()); }
+                let mut seen = f.names.clone(); seen.sort(); seen.dedup();
+                assert_eq!(seen.len(), f.names.len(), "no repeat at place {place}");
+            }
+            assert_eq!(f.names.len(), NAMED_FINDS.len(), "place {place}");
+            let before = f.clone();
+            assert!(!f.drop_once(DifficultyTier::Sworn, 3, place) && f == before);
+        }
+    }
+
+    /// NR4 — COUNCIL CHOICE base chance 0.125 per qualifying defeat: Sheltered 1250, Steady 1437, Sworn 1625 bps; Unbroken reads as Sworn.
+    #[test]
+    fn nr4_base_chance_council_choice() {
+        assert_eq!(LOOT_BASE_CHANCE, 0.125);
+        let bps = |t| (drop_chance(t, LOOT_BASE_CHANCE) * LOOT_BPS as f32) as u32;
+        assert_eq!(TIERS.map(|t| bps(power_tier(t))), [1250, 1437, 1625, 1625]);
     }
 }
