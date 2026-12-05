@@ -3380,6 +3380,42 @@ pub(crate) mod tests {
             !app.world().resource::<WoodClaim>().blocks(),
             "{arm}: claim should release after late rejection"
         );
+        if arm == "late YARD rejection" {
+            companion_only_press(app);
+            assert_eq!(
+                app.world()
+                    .resource::<crate::companion_bond::CompanionBond>()
+                    .mounted,
+                start_mounted,
+                "{arm}: pause plate owns the fresh press"
+            );
+            // AMEND-93: close the plate and step off the trunk. A press at the trunk is wood's, and the Settings flip would reopen the plate.
+            app.world_mut()
+                .resource_mut::<crate::input::PlayerInput>()
+                .interact = false;
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.release(crate::soft_play_bindings::INTERACT);
+                keys.clear();
+            }
+            app.update();
+            {
+                let mut bond = app
+                    .world_mut()
+                    .resource_mut::<crate::companion_bond::CompanionBond>();
+                bond.trust = 0.6;
+                bond.nearby = true;
+                bond.mounted = start_mounted;
+            }
+            app.insert_resource(MidFlip::Move);
+            let site = first_passing_site().unwrap();
+            app.world_mut()
+                .resource_mut::<crate::human_presence::SoftPresence>()
+                .position = Vec3::new(site.x + 1.0, 0.9, site.y);
+            app.world_mut()
+                .resource_mut::<crate::title_screen::HouseLabel>()
+                .settings_open = false;
+        }
         companion_only_press(app);
         assert_eq!(
             app.world()

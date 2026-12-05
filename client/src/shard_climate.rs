@@ -53,7 +53,7 @@ fn hold_e_care_tend(
     epiphany: Option<Res<crate::first_harvest_epiphany::FirstHarvestEpiphany>>,
     mut bind: ResMut<LivedHourBind>,
     mut hold: ResMut<CareTendHold>,
-    door: Option<Res<crate::title_screen::LaunchDoor>>,
+    ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
     time: Res<Time>,
 ) {
     // At the Threshold pipe or Wards posts the Use belongs to session dress —
@@ -67,7 +67,7 @@ fn hold_e_care_tend(
         .map(|e| e.tends_this_session)
         .unwrap_or(0);
     let pressing = keyboard.pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact_held);
-    let plate = crate::title_screen::name_plate_open(door.as_deref());
+    let plate = crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref());
     if session_dress_claims_use || !pressing || !nearby.in_range || plate {
         hold.seconds = 0.0;
         hold.fired = false;

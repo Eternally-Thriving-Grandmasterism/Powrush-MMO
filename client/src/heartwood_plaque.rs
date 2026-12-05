@@ -60,10 +60,10 @@ fn mark_plaque_near(
     }
 }
 
-fn handle_plaque(keyboard: Res<ButtonInput<KeyCode>>, input: Option<Res<crate::input::PlayerInput>>, mut session: ResMut<PlaqueSession>, door: Option<Res<crate::title_screen::LaunchDoor>>) {
+fn handle_plaque(keyboard: Res<ButtonInput<KeyCode>>, input: Option<Res<crate::input::PlayerInput>>, mut session: ResMut<PlaqueSession>, ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>)) {
     if !session.near {
         if session.open { session.open = false; }
-    } else if !crate::title_screen::name_plate_open(door.as_deref()) && (keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact)) {
+    } else if !crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) && (keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact)) {
         session.open = !session.open;
     }
 }

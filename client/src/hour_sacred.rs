@@ -1014,9 +1014,10 @@ fn take_ridge_door(
     pads: Query<&Gamepad>,
     (door, label, licences, places, edit): (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>, Option<Res<crate::hud_edit_mode::HudEditMode>>),
 ) {
+    let captured = crate::title_screen::keys_captured(door.as_deref(), label.as_deref(), licences.as_deref(), places.as_deref());
     let pad_live = door.is_none_or(|d| *d == crate::title_screen::LaunchDoor::InYard) && !label.is_some_and(|l| l.settings_open) && !licences.is_some_and(|l| l.open) && !places.is_some_and(|p| p.open) && !edit.is_some_and(|e| e.active);
     let pad = |b| pad_live && pads.iter().any(|g| g.just_pressed(b));
-    if !(keyboard.just_pressed(soft_play_bindings::CHART) || pad(GamepadButton::Select)) {
+    if !((!captured && keyboard.just_pressed(soft_play_bindings::CHART)) || pad(GamepadButton::Select)) {
         return;
     }
     let ready = bind
