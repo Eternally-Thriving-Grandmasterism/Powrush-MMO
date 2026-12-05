@@ -1141,13 +1141,37 @@ impl LocalSettings {
         serde_json::to_string_pretty(self)
     }
 
+    /// SETTINGS-LOAD-LENIENT-1. A file that parses strictly loads exactly as before. A JSON
+    /// object with one bad field (unknown key name, wrong type, wrong enum string) or no
+    /// `schema` key keeps every good field; each bad field takes its own default.
+    /// Anything that is not a JSON object is still an error.
     pub fn from_json(raw: &str) -> Result<Self, serde_json::Error> {
-        let mut s: Self = serde_json::from_str(raw)?;
+        let mut s: Self = match serde_json::from_str(raw) {
+            Ok(s) => s,
+            Err(strict) => Self::from_json_keeping_good_fields(raw).ok_or(strict)?,
+        };
         if s.schema.is_empty() {
             s.schema = SETTINGS_SCHEMA.into();
         }
         s.clamp_all();
         Ok(s)
+    }
+
+    fn from_json_keeping_good_fields(raw: &str) -> Option<Self> {
+        let serde_json::Value::Object(fields) = serde_json::from_str::<serde_json::Value>(raw).ok()? else {
+            return None;
+        };
+        let mut kept = serde_json::Map::new();
+        kept.insert("schema".into(), serde_json::Value::String(String::new()));
+        for (key, value) in fields {
+            let mut one = serde_json::Map::new();
+            one.insert("schema".into(), serde_json::Value::String(String::new()));
+            one.insert(key.clone(), value.clone());
+            if serde_json::from_value::<Self>(serde_json::Value::Object(one)).is_ok() {
+                kept.insert(key, value);
+            }
+        }
+        serde_json::from_value(serde_json::Value::Object(kept)).ok()
     }
 
     pub fn load_or_default() -> Self {
@@ -2150,5 +2174,58 @@ mod tests {
         let mut later = serde_json::to_value(LocalSettings::default()).unwrap();
         for (k, v) in serde_json::from_str::<serde_json::Value>(raw).unwrap().as_object().unwrap() { later[k] = v.clone(); }
         assert_eq!(serde_json::to_value(&s).unwrap(), serde_json::to_value(LocalSettings::from_json(&later.to_string()).unwrap()).unwrap(), "added fields default");
+    }
+
+    /// SETTINGS-LOAD-LENIENT-1 (SL1): one bad field must not reset the whole settings file.
+    /// An unknown key name, a wrong type or a wrong enum string falls back to that field's default;
+    /// every other saved choice (including the 18+ confirmation) is kept.
+    #[test]
+    fn sl1_one_bad_field_keeps_every_other_saved_choice() {
+        let raw = r#"{"schema":"powrush_settings_v1","mute":true,"age_confirmed":true,"brightness":1.25,"key_use":"F13","look_sensitivity":"fast","graphics_preset":"warp","text_scale":[1],"hud_preset":"minimal"}"#;
+        let s = LocalSettings::from_json(raw).expect("one bad field is not a bad file");
+        assert!(s.mute && s.age_confirmed, "saved choices survive");
+        assert_eq!((s.brightness, s.hud_preset.as_str()), (1.25, "minimal"));
+        assert_eq!(s.key_use, PeaceKey::E, "bad key falls back to its own default");
+        assert_eq!(s.look_sensitivity, DEFAULT_LOOK_SENSITIVITY, "bad type falls back to its own default");
+        assert_eq!(s.text_scale, DEFAULT_TEXT_SCALE, "bad type falls back to its own default");
+    }
+
+    /// SL2: a file with no `schema` key keeps its fields and takes today's schema name (from_json already meant to).
+    #[test]
+    fn sl2_missing_schema_keeps_the_saved_fields() {
+        let s = LocalSettings::from_json(r#"{"mute":true,"invert_y":true}"#).expect("no schema key still loads");
+        assert!(s.mute && s.invert_y);
+        assert_eq!(s.schema, SETTINGS_SCHEMA);
+    }
+
+    /// SL3: a good file is read exactly as before, and a file that is not a JSON object is still refused.
+    #[test]
+    fn sl3_good_file_unchanged_and_non_object_still_refused() {
+        let mut want = LocalSettings::default();
+        want.mute = true;
+        want.key_jump = PeaceKey::J;
+        let back = LocalSettings::from_json(&want.to_json().unwrap()).unwrap();
+        assert_eq!(back, want);
+        for bad in ["NOT JSON", "[]", "42", "null", "\"x\"", ""] {
+            assert!(LocalSettings::from_json(bad).is_err(), "{bad:?} stays an error");
+        }
+    }
+
+    /// AGE-FALLBACK-TEST-1 (AF1): a bad `age_confirmed` value in powrush_settings.json never
+    /// counts as an 18+ confirmation. "yes", 1 and null all load as false (the gate shows),
+    /// and the other saved choices in the same file are kept.
+    #[test]
+    fn af1_bad_age_confirmed_value_loads_as_false() {
+        for bad in [r#""yes""#, "1", "null", r#""true""#, "[true]", r#"{"v":true}"#] {
+            let raw = format!(r#"{{"schema":"powrush_settings_v1","mute":true,"invert_y":true,"age_confirmed":{bad}}}"#);
+            let s = LocalSettings::from_json(&raw).unwrap_or_else(|e| panic!("{bad}: one bad field is not a bad file: {e}"));
+            assert!(!s.age_confirmed, "age_confirmed {bad} must load as false");
+            assert!(s.should_show_age_gate(), "age_confirmed {bad} must still show the 18+ gate");
+            assert!(s.mute && s.invert_y, "age_confirmed {bad}: other saved choices kept");
+            let alone = format!(r#"{{"age_confirmed":{bad}}}"#);
+            assert!(!LocalSettings::from_json(&alone).expect("lone bad field still loads").age_confirmed, "{bad} alone loads as false");
+        }
+        let ok = LocalSettings::from_json(r#"{"schema":"powrush_settings_v1","age_confirmed":true}"#).unwrap();
+        assert!(ok.age_confirmed && !ok.should_show_age_gate(), "a real true still confirms");
     }
 }
