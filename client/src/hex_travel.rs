@@ -219,7 +219,7 @@ impl Plugin for HexTravelPlugin {
                 (
                     boot_guard_no_book_stays_sanctuary,
                     pause_places_row_clicks.in_set(PlacesDoorClickSet),
-                    places_pad_nav.before(crate::input::InputMapSet).before(places_plate_clicks),
+                    places_pad_nav.before(crate::input::InputMapSet).before(places_plate_clicks).before(difficulty_row),
                     places_pad_paint.after(places_pad_nav),
                     places_plate_clicks,
                     sync_places_visibility.after(PlacesDoorClickSet),
@@ -823,11 +823,12 @@ pub fn settings_visible_with_places(settings_open: bool, places_open: bool) -> b
 struct PlacesFocus { at: Option<Entity>, pressed: Option<Entity>, was_open: bool }
 
 #[allow(deprecated)]
-fn places_pad_nav(mut pads: Query<&mut Gamepad>, plate: Res<PlacesPlate>, door: Res<LaunchDoor>, mut focus: ResMut<PlacesFocus>, children: Query<&Children>, mut clicks: Query<&mut Interaction>, roots: Query<Entity, With<PlacesRoot>>, back: Query<Entity, With<PlacesBackBtn>>) {
+fn places_pad_nav(mut pads: Query<&mut Gamepad>, plate: Res<PlacesPlate>, door: Res<LaunchDoor>, mut focus: ResMut<PlacesFocus>, children: Query<&Children>, mut clicks: Query<&mut Interaction>, roots: Query<Entity, With<PlacesRoot>>, back: Query<Entity, With<PlacesBackBtn>>, row_vis: Query<&Visibility, With<DifficultyRow>>, row_btn: Query<Entity, With<DifficultyRowBtn>>) {
     if let Some(e) = focus.pressed.take() { if let Ok(mut click) = clicks.get_mut(e) { if *click == Interaction::Pressed { *click = Interaction::None; } } }
     if !(plate.open && *door == LaunchDoor::InYard) { focus.was_open = false; return; }
     let mut ring = Vec::new();
     if let Ok(root) = roots.single() { if let Ok(kids) = children.get(root) { for c in kids.iter() { if clicks.get(c).is_ok() { ring.push(c); } } } }
+    if row_vis.iter().any(|v| *v != Visibility::Hidden) { if let Ok(e) = row_btn.single() { ring.push(e); } }
     let (down, up, south, east) = (pads.iter().any(|g| g.just_pressed(GamepadButton::DPadDown)), pads.iter().any(|g| g.just_pressed(GamepadButton::DPadUp)), pads.iter().any(|g| g.just_pressed(GamepadButton::South)), pads.iter().any(|g| g.just_pressed(GamepadButton::East)));
     if let Some(next) = (!ring.is_empty()).then(|| {
         if !focus.was_open || focus.at.is_none_or(|e| !ring.contains(&e)) { focus.at = Some(ring[0]); }
@@ -842,7 +843,7 @@ fn places_pad_nav(mut pads: Query<&mut Gamepad>, plate: Res<PlacesPlate>, door: 
     for mut pad in &mut pads { let b = pad.digital_mut(); b.reset(GamepadButton::South); b.reset(GamepadButton::DPadUp); b.reset(GamepadButton::DPadDown); b.reset(GamepadButton::East); }
 }
 
-#[allow(deprecated)] fn places_pad_paint(pads: Query<(), With<Gamepad>>, plate: Res<PlacesPlate>, focus: Res<PlacesFocus>, children: Query<&Children>, clicks: Query<(), With<Interaction>>, roots: Query<Entity, With<PlacesRoot>>, mut fills: Query<&mut BackgroundColor>) {
+#[allow(deprecated)] fn places_pad_paint(pads: Query<(), With<Gamepad>>, plate: Res<PlacesPlate>, focus: Res<PlacesFocus>, children: Query<&Children>, clicks: Query<(), With<Interaction>>, roots: Query<Entity, With<PlacesRoot>>, mut fills: Query<&mut BackgroundColor>, row_btn: Query<Entity, With<DifficultyRowBtn>>) {
     if pads.is_empty() || !plate.open { return; }
     let Ok(root) = roots.single() else { return };
     let Ok(kids) = children.get(root) else { return };
@@ -850,6 +851,7 @@ fn places_pad_nav(mut pads: Query<&mut Gamepad>, plate: Res<PlacesPlate>, door: 
         if clicks.get(c).is_err() { continue; }
         if let Ok(mut bg) = fills.get_mut(c) { bg.set_if_neq(BackgroundColor(if focus.at == Some(c) { crate::title_screen::TITLE_BTN_ACTIVE_BG } else { TITLE_BTN_BG })); }
     }
+    if let Ok(e) = row_btn.single() { if let Ok(mut bg) = fills.get_mut(e) { bg.set_if_neq(BackgroundColor(if focus.at == Some(e) { crate::title_screen::TITLE_BTN_ACTIVE_BG } else { TITLE_BTN_BG })); } }
 }
 
 #[cfg(test)]
@@ -2728,6 +2730,51 @@ mod tests {
         let mut app = yard_app(PlaceId::Sanctuary); pp_ready(&mut app); pp_enter(&mut app);
         app.insert_resource(PpTape(Vec::new())).add_systems(Last, pp_rec); app.update(); app.update(); app.world_mut().resource_mut::<PpTape>().0.clear();
         app.update(); app.update(); app.update(); assert!(app.world().resource::<PpTape>().0.iter().all(|c| !*c), "F8");
+    }
+    #[test] fn difficulty_pad_1_d1_row_is_last_in_the_ring() {
+        let mut app = yard_app(PlaceId::Sanctuary); app.insert_resource(AreaDifficulty::default()); pp_ready(&mut app); pp_enter(&mut app);
+        assert_eq!(*app.world_mut().query_filtered::<&Visibility, With<DifficultyRow>>().single(app.world()).unwrap(), Visibility::Visible, "d1 row");
+        let (off, on) = (TITLE_BTN_BG, crate::title_screen::TITLE_BTN_ACTIVE_BG);
+        for _ in 0..6 { pp_tap(&mut app, GamepadButton::DPadDown); }
+        assert!(pp_bg::<DifficultyRowBtn>(&mut app) == on && pp_six(&mut app) == [off; 6], "d1 last");
+        pp_tap(&mut app, GamepadButton::DPadDown); assert_eq!(pp_bg::<PlacesSanctuaryBtn>(&mut app), on, "d1 wrap");
+        pp_tap(&mut app, GamepadButton::DPadUp); assert_eq!(pp_bg::<DifficultyRowBtn>(&mut app), on, "d1 up");
+    }
+    /// Sanctuary's gate refuses Steady, so the door place is Heartwood. The first South is still the Sanctuary button.
+    #[test] #[allow(deprecated)] fn difficulty_pad_1_d2_south_cycles_the_door_tier() {
+        use crate::difficulty::DifficultyTier::Steady;
+        let mut app = yard_app(PlaceId::Heartwood); app.insert_resource(AreaDifficulty::default()); pp_ready(&mut app); pp_enter(&mut app);
+        pp_down(&mut app, GamepadButton::South);
+        assert_eq!(app.world().resource::<AreaDifficulty>().pending, [None; 3], "d2 sanctuary");
+        pp_up(&mut app, GamepadButton::South);
+        pp_tap(&mut app, GamepadButton::DPadDown); pp_down(&mut app, GamepadButton::South); pp_up(&mut app, GamepadButton::South);
+        pp_tap(&mut app, GamepadButton::DPadUp); pp_tap(&mut app, GamepadButton::DPadUp);
+        assert_eq!(pp_bg::<DifficultyRowBtn>(&mut app), crate::title_screen::TITLE_BTN_ACTIVE_BG, "d2 row");
+        pp_down(&mut app, GamepadButton::South);
+        let (place, shown, pend, open) = {
+            let plate = app.world().resource::<PlacesPlate>();
+            let place = plate.selected.unwrap_or(app.world().resource::<HexTravelState>().current);
+            let diff = app.world().resource::<AreaDifficulty>();
+            (place, diff.shown(place), diff.pending[crate::difficulty::slot(place)], plate.open)
+        };
+        assert!(place == PlaceId::Heartwood && shown == Steady && pend == Some(Steady) && open && pp_use(&app) == (false, false), "d2 steady");
+        pp_up(&mut app, GamepadButton::South); assert_eq!(pp_ix::<DifficultyRowBtn>(&mut app), Interaction::None, "d2 none");
+    }
+    #[test] fn difficulty_pad_1_d3_hidden_row_stays_out() {
+        let mut app = yard_app(PlaceId::Sanctuary); pp_ready(&mut app); pp_enter(&mut app);
+        assert_eq!(*app.world_mut().query_filtered::<&Visibility, With<DifficultyRow>>().single(app.world()).unwrap(), Visibility::Hidden, "d3 hidden");
+        pp_tap(&mut app, GamepadButton::DPadUp); assert_eq!(pp_bg::<PlacesBackBtn>(&mut app), crate::title_screen::TITLE_BTN_ACTIVE_BG, "d3 back");
+    }
+    #[test] fn difficulty_pad_1_d4_nav_before_row() {
+        use bevy::ecs::schedule::{IntoSystemSet, NodeId, Schedules};
+        use bevy::ecs::system::{IntoSystem, System};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, HexTravelPlugin));
+        let graph = app.world().resource::<Schedules>().get(Update).expect("Update").graph();
+        let nav = graph.systems.iter().find_map(|(k, s, _)| (System::system_type(&**s) == IntoSystem::system_type_id(&places_pad_nav)).then_some(k)).expect("places_pad_nav");
+        let row = graph.system_sets.get_key(IntoSystemSet::into_system_set(difficulty_row).intern());
+        let dep = graph.dependency().graph();
+        assert!(row.is_some_and(|set| dep.contains_edge(NodeId::System(nav), NodeId::Set(set))), "d4 before");
     }
     /// CARD SAVE-VERSION-9 — the pre-stamp pointer (no `"v"`) loads through the real named readers and boots
     /// Continue to its place; the next travel save stamps v1 and the old bytes stay as `.bak`.
