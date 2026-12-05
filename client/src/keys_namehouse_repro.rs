@@ -7,20 +7,7 @@ use crate::hour_sacred::HourSacred;
 use crate::title_screen::LaunchDoor;
 
 /// Owning card per reader that still fires on `LaunchDoor::NameHouse`. One row per measured leak.
-const KNOWN_LEAKS: &[(&str, &str)] = &[
-    ("c01_crownstone_e", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c02_embassy_e", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c03_plaque_e", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c04_ledger_l", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c05_ledger_e", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c06_ledger_1", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c07_ledger_3", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c08_war_tab", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c09_companion_e", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c10_climate_e", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c11_mercy_t", "KEYS-NAMEHOUSE-GATE-1"),
-    ("c12_factory_q", "KEYS-NAMEHOUSE-GATE-1"),
-];
+const KNOWN_LEAKS: &[(&str, &str)] = &[];
 
 const CENSUS_ROWS: &[&str] = &[
     "c01_crownstone_e", "c02_embassy_e", "c03_plaque_e", "c04_ledger_l", "c05_ledger_e", "c06_ledger_1",
@@ -365,4 +352,39 @@ fn k1a_t01_known_leaks_rows_are_real() {
         assert!(CENSUS_ROWS.contains(key), "{key}");
         assert!(seen.insert(*key), "{key}");
     }
+    let src = include_str!("keys_namehouse_repro.rs");
+    for row in CENSUS_ROWS {
+        assert!(src.contains(&format!("#[test]\nfn k1a_{row}")), "{row}");
+        assert!(src.contains(&format!("census(\"{row}\"")), "{row}");
+    }
+}
+
+#[test]
+fn k1b_g01_name_plate_open_only_for_name_house() {
+    assert!(!crate::title_screen::name_plate_open(None));
+    for door in [LaunchDoor::Title, LaunchDoor::InYard, LaunchDoor::NameHouse, LaunchDoor::HouseDress] {
+        assert_eq!(crate::title_screen::name_plate_open(Some(&door)), door == LaunchDoor::NameHouse, "{door:?}");
+    }
+}
+
+#[test]
+fn k1b_p01_pad_south_does_not_witness_on_the_plate() {
+    census("p01_crownstone_south", crown, |app| { crate::heartwood_plaque::kh_sync::south(app); }, |app| app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed);
+}
+
+#[test]
+fn k1b_r01_readers_resume_when_the_plate_closes() {
+    let mut app = crown(LaunchDoor::NameHouse);
+    press(&mut app, crate::soft_play_bindings::INTERACT);
+    app.update();
+    assert!(!app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed, "plate");
+    app.insert_resource(LaunchDoor::InYard);
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(crate::soft_play_bindings::INTERACT);
+        keys.clear();
+    }
+    press(&mut app, crate::soft_play_bindings::INTERACT);
+    app.update();
+    assert!(app.world().resource::<crate::crownstone::CrownstoneYard>().stone.witnessed, "resumed");
 }

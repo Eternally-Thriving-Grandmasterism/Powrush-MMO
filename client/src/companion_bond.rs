@@ -137,11 +137,12 @@ fn try_mount(
     travel: Option<Res<crate::hex_travel::HexTravelState>>,
     claim: Option<Res<crate::wood_expedition::WoodClaim>>,
     mut bond: ResMut<CompanionBond>,
+    door: Option<Res<crate::title_screen::LaunchDoor>>,
 ) {
     if nearby_node.in_range {
         return;
     }
-    let press = keyboard.just_pressed(soft_play_bindings::INTERACT) || input.interact;
+    let press = !crate::title_screen::name_plate_open(door.as_deref()) && (keyboard.just_pressed(soft_play_bindings::INTERACT) || input.interact);
     if !press {
         return;
     }

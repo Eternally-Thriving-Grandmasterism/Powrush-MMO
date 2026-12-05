@@ -582,6 +582,10 @@ impl Default for LaunchDoor {
     }
 }
 
+pub(crate) fn name_plate_open(door: Option<&LaunchDoor>) -> bool {
+    door.is_some_and(|d| *d == LaunchDoor::NameHouse)
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct HouseLabel {
     pub house: HouseName,

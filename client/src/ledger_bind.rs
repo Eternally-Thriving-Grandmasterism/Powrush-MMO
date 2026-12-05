@@ -159,13 +159,15 @@ fn handle_ledger(
     mut yard: ResMut<LedgerYard>,
     mut bind: ResMut<LivedHourBind>,
     mut moments: ResMut<ThrivingMoments>,
+    door: Option<Res<crate::title_screen::LaunchDoor>>,
     time: Res<Time>,
     pads: Query<&Gamepad>,
     settings: Option<Res<LocalSettingsState>>,
     edit: Option<Res<crate::hud_edit_mode::HudEditMode>>,
 ) {
+    let plate = crate::title_screen::name_plate_open(door.as_deref());
     // L / pad North — Peace stays closed; off Peace the sash may wait or Bind.
-    if keyboard.just_pressed(soft_play_bindings::LEDGER) || player_input.sheet_l {
+    if !plate && (keyboard.just_pressed(soft_play_bindings::LEDGER) || player_input.sheet_l) {
         let _ = try_toggle_ledger(&hour, &mut yard.sash_open);
         return;
     }
@@ -185,7 +187,7 @@ fn handle_ledger(
     }
     // L1 hex sign / Digit3 — confirm only after Settled + book. Reuses standing.
     // Peace hour never reaches here. No new Peace key. Sanctuary E unchanged.
-    if keyboard.just_pressed(KeyCode::Digit3) {
+    if !plate && keyboard.just_pressed(KeyCode::Digit3) {
         let settled = yard
             .board
             .open()
@@ -212,12 +214,12 @@ fn handle_ledger(
         bind.persist();
         return;
     }
-    let go = keyboard.just_pressed(soft_play_bindings::INTERACT)
+    let go = !plate && (keyboard.just_pressed(soft_play_bindings::INTERACT)
         || keyboard.just_pressed(KeyCode::Digit1)
         || (!edit.as_ref().is_some_and(|mode| mode.active)
             && settings.as_ref().is_some_and(|s| pads.iter().next().is_some_and(|pad| {
                 crate::input::pad_use_just_pressed(pad, s.inner.gamepad_south_use)
-            })));
+            }))));
     if !go {
         return;
     }

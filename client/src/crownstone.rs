@@ -95,6 +95,7 @@ pub(crate) fn handle_crownstone(
     ledger: Res<LedgerYard>,
     mut yard: ResMut<CrownstoneYard>,
     mut moments: ResMut<ThrivingMoments>,
+    door: Option<Res<crate::title_screen::LaunchDoor>>,
     time: Res<Time>,
 ) {
     if !stone_live(&hour, &embassy) {
@@ -104,7 +105,7 @@ pub(crate) fn handle_crownstone(
     if voice.sash_open || ledger.sash_open {
         return;
     }
-    if !(keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact)) {
+    if crate::title_screen::name_plate_open(door.as_deref()) || !(keyboard.just_pressed(soft_play_bindings::INTERACT) || input.as_ref().is_some_and(|i| i.interact)) {
         return;
     }
     let step = yard.stone.witness();

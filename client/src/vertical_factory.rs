@@ -110,10 +110,11 @@ fn handle_factory_q(
     mut hour: ResMut<HourSacred>,
     mut yard: ResMut<FactoryYard>,
     mut moments: ResMut<ThrivingMoments>,
+    door: Option<Res<crate::title_screen::LaunchDoor>>,
     time: Res<Time>,
 ) {
     // Q / pad West — house / factory face (INPUT_CANON sheets).
-    if !(keyboard.just_pressed(soft_play_bindings::BUILD_WHEEL) || player_input.sheet_q) {
+    if crate::title_screen::name_plate_open(door.as_deref()) || !(keyboard.just_pressed(soft_play_bindings::BUILD_WHEEL) || player_input.sheet_q) {
         return;
     }
     if crate::hour_sacred::try_plant_house(&mut hour, &mut yard.factory) {
