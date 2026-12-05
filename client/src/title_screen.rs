@@ -1472,6 +1472,7 @@ impl Plugin for TitleScreenPlugin {
             .init_resource::<NameRiteLine>()
             .init_resource::<PauseTab>()
             .init_resource::<PauseFocus>()
+            .init_resource::<PersonaFocus>()
             .init_resource::<LocalSettingsState>()
             .init_resource::<PeaceRebindState>()
             .init_resource::<PersonaCreatorState>()
@@ -1574,7 +1575,9 @@ impl Plugin for TitleScreenPlugin {
             )
             .add_systems(Update, esc_yard_pause.after(InputMapSet))
             .add_systems(PreUpdate, pause_pad_nav.after(bevy::input::InputSystems).after(bevy::ui::UiSystems::Focus).run_if(crate::age_gate::age_gate_clear))
+            .add_systems(PreUpdate, persona_pad_nav.after(bevy::input::InputSystems).after(bevy::ui::UiSystems::Focus).run_if(crate::age_gate::age_gate_clear))
             .add_systems(Update, paint_pause_focus.after(sync_pause_tabs))
+            .add_systems(Update, paint_persona_focus.after(sync_pause_tabs))
             .add_systems(
                 Update,
                 scripted_title_play
@@ -3473,6 +3476,46 @@ fn pause_pad_nav(
     }
 }
 
+#[derive(Resource, Default)]
+struct PersonaFocus { at: Option<Entity>, pressed: Option<Entity>, was_open: bool }
+
+#[allow(deprecated)]
+fn persona_pad_nav(
+    mut pads: Query<&mut Gamepad>,
+    door: Res<LaunchDoor>,
+    persona: Res<PersonaCreatorState>,
+    mut focus: ResMut<PersonaFocus>,
+    children: Query<&Children>,
+    nodes: Query<&Node>,
+    mut clicks: Query<&mut Interaction>,
+    skip: Query<(), Or<(With<PersonaStoryAiStubBtn>, With<PersonaOnlinePickerBtn>)>>,
+    roots: Query<Entity, With<PersonaCreatorRoot>>,
+) {
+    if let Some(e) = focus.pressed.take() {
+        if let Ok(mut click) = clicks.get_mut(e) { if *click == Interaction::Pressed { *click = Interaction::None; } }
+    }
+    let live = persona.open && PERSONA_CREATOR_ENABLED && *door == LaunchDoor::Title;
+    if !live { focus.was_open = false; return; }
+    let mut ring = Vec::new();
+    if let Ok(root) = roots.single() {
+        pause_focus_ring(root, &children, &nodes, &|e| clicks.get(e).is_ok() && skip.get(e).is_err(), &mut ring);
+    }
+    let (down, up, south) = (pads.iter().any(|g| g.just_pressed(GamepadButton::DPadDown)), pads.iter().any(|g| g.just_pressed(GamepadButton::DPadUp)), pads.iter().any(|g| g.just_pressed(GamepadButton::South)));
+    if let Some(next) = (!ring.is_empty()).then(|| {
+        if !focus.was_open || focus.at.is_none_or(|e| !ring.contains(&e)) { focus.at = Some(ring[0]); }
+        focus.was_open = true;
+        let at = focus.at.and_then(|e| ring.iter().position(|row| *row == e)).unwrap_or(0) as isize;
+        ring[(at + down as isize - up as isize).rem_euclid(ring.len() as isize) as usize]
+    }) {
+        focus.at = Some(next);
+        if south { if let Ok(mut click) = clicks.get_mut(next) { *click = Interaction::Pressed; focus.pressed = Some(next); } }
+    }
+    for mut pad in &mut pads {
+        let buttons = pad.digital_mut();
+        buttons.reset(GamepadButton::South); buttons.reset(GamepadButton::DPadUp); buttons.reset(GamepadButton::DPadDown);
+    }
+}
+
 #[allow(deprecated)]
 fn paint_pause_focus(
     pads: Query<(), With<Gamepad>>,
@@ -3495,6 +3538,30 @@ fn paint_pause_focus(
             let want = if on { crate::ui_frame::FRAME_LIT_IMAGE } else { crate::ui_frame::FRAME_IMAGE };
             if image.image.id() != want.id() { image.image = want; }
         } else if let Ok(mut bg) = fills.get_mut(row) {
+            bg.set_if_neq(BackgroundColor(if on { TITLE_BTN_ACTIVE_BG } else { TITLE_BTN_BG }));
+        }
+    }
+}
+
+#[allow(deprecated)]
+fn paint_persona_focus(
+    pads: Query<(), With<Gamepad>>,
+    persona: Res<PersonaCreatorState>,
+    focus: Res<PersonaFocus>,
+    children: Query<&Children>,
+    nodes: Query<&Node>,
+    clicks: Query<(), With<Interaction>>,
+    skip: Query<(), Or<(With<PersonaStoryAiStubBtn>, With<PersonaOnlinePickerBtn>)>>,
+    roots: Query<Entity, With<PersonaCreatorRoot>>,
+    mut fills: Query<&mut BackgroundColor>,
+) {
+    if pads.is_empty() || !persona.open { return; }
+    let Ok(root) = roots.single() else { return };
+    let mut ring = Vec::new();
+    pause_focus_ring(root, &children, &nodes, &|e| clicks.get(e).is_ok() && skip.get(e).is_err(), &mut ring);
+    for row in ring {
+        let on = focus.at == Some(row);
+        if let Ok(mut bg) = fills.get_mut(row) {
             bg.set_if_neq(BackgroundColor(if on { TITLE_BTN_ACTIVE_BG } else { TITLE_BTN_BG }));
         }
     }
@@ -11711,6 +11778,85 @@ mod tests {
         for _ in 0..4 { pf_tap(&mut app, GamepadButton::DPadDown); }
         pf_down(&mut app, GamepadButton::South);
         assert!(app.world().resource::<PauseFocus>().at.is_none() && *app.world().resource::<PauseTab>() == PauseTab::Comfort && app.world().resource::<LocalSettingsState>().inner.graphics_preset == preset, "F11");
+    }
+
+    fn pp_open(app: &mut App) {
+        let _ = pf_id(app);
+        assert!(try_open_persona_creator(&mut app.world_mut().resource_mut::<PersonaCreatorState>(), true));
+        app.update();
+    }
+    fn pp_quiet(app: &mut App) -> bool {
+        pf_bg::<PersonaModuleBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaPeopleBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaPhenotypeBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaStoryShareBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaStoryAiStubBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaOnlinePickerBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaClassBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaGearCutBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaBackBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaNextBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaKeepDraftBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaCommitBtn>(app) != TITLE_BTN_ACTIVE_BG
+            && pf_bg::<PersonaHideGuidanceBtn>(app) != TITLE_BTN_ACTIVE_BG
+    }
+    #[test]
+    fn persona_pad_1_p1_first_row_lit() {
+        let _dir = NameRiteUserDir::new("pp1");
+        let mut app = pf_boot(true);
+        pp_open(&mut app);
+        assert_eq!(pf_bg::<PersonaModuleBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P1 module");
+        assert_eq!(pf_bg::<PersonaClassBtn>(&mut app), TITLE_BTN_BG, "P1 class");
+    }
+    #[test]
+    fn persona_pad_1_p2_pick_class_and_commit_by_pad() {
+        let _dir = NameRiteUserDir::new("pp2");
+        let mut app = pf_boot(true);
+        pp_open(&mut app);
+        for _ in 0..4 { pf_tap(&mut app, GamepadButton::DPadDown); }
+        assert_eq!(pf_bg::<PersonaClassBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P2 class row");
+        pf_tap(&mut app, GamepadButton::South);
+        assert_eq!(app.world().resource::<PersonaCreatorState>().draft.presentation.class, ClassChoice::Legionnaire, "P2 one step");
+        for _ in 0..5 { pf_tap(&mut app, GamepadButton::DPadDown); }
+        assert_eq!(pf_bg::<PersonaCommitBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P2 commit row");
+        pf_tap(&mut app, GamepadButton::South);
+        assert!(!app.world().resource::<PersonaCreatorState>().open, "P2 closed");
+        assert_eq!(PersonaCommit::load_or_none().map(|c| c.persona.presentation.class), Some(ClassChoice::Legionnaire), "P2 saved");
+    }
+    #[test]
+    fn persona_pad_1_p3_skips_disabled_rows_and_wraps() {
+        let _dir = NameRiteUserDir::new("pp3");
+        let mut app = pf_boot(true);
+        pp_open(&mut app);
+        for i in 1..=11 {
+            pf_tap(&mut app, GamepadButton::DPadDown);
+            assert_ne!(pf_bg::<PersonaStoryAiStubBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 stub {i}");
+            assert_ne!(pf_bg::<PersonaOnlinePickerBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 picker {i}");
+        }
+        assert_eq!(pf_bg::<PersonaStoryAiStubBtn>(&mut app), TITLE_BTN_DISABLED_BG, "P3 stub paint");
+        assert_eq!(pf_bg::<PersonaOnlinePickerBtn>(&mut app), TITLE_BTN_DISABLED_BG, "P3 picker paint");
+        assert_eq!(pf_bg::<PersonaModuleBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 wrap");
+        pf_tap(&mut app, GamepadButton::DPadUp);
+        assert_eq!(pf_bg::<PersonaHideGuidanceBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 up");
+    }
+    #[test]
+    fn persona_pad_1_p4_closed_creator_is_untouched() {
+        let _dir = NameRiteUserDir::new("pp4");
+        let mut app = pf_boot(true);
+        assert!(!app.world().resource::<PersonaCreatorState>().open, "P4 shut");
+        pf_tap(&mut app, GamepadButton::DPadDown);
+        assert_eq!(app.world().resource::<crate::launch_menu::LaunchFocus>().0, crate::launch_menu::LaunchRow::Settings, "P4 down");
+        assert!(pp_quiet(&mut app), "P4 quiet");
+    }
+    #[test]
+    fn persona_pad_1_p5_east_is_inert() {
+        let _dir = NameRiteUserDir::new("pp5");
+        let mut app = pf_boot(true);
+        pp_open(&mut app);
+        let step = app.world().resource::<PersonaCreatorState>().step;
+        pf_tap(&mut app, GamepadButton::East);
+        let persona = app.world().resource::<PersonaCreatorState>();
+        assert!(persona.open && persona.step == step, "P5 east");
     }
 
     /// CARD SAVE-FIXTURE-4 — the house blob as the playable-preview tag (11c577ef) wrote it after naming
