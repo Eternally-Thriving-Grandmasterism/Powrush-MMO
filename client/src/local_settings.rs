@@ -51,17 +51,30 @@ impl Default for LocalSettingsState {
 }
 
 impl LocalSettingsState {
-    pub fn persist_if_dirty(&mut self) {
-        if self.dirty {
-            self.inner.persist();
-            self.dirty = false;
+    /// SETTINGS-WRITE-LOG-1. Writes once when dirty. A failed write logs one warn line and
+    /// returns false; `dirty` clears either way, so a broken user dir never loops a retry.
+    pub fn persist_if_dirty(&mut self) -> bool {
+        if !self.dirty {
+            return true;
         }
+        self.mark_and_persist()
     }
 
-    pub fn mark_and_persist(&mut self) {
-        self.inner.persist();
+    pub fn mark_and_persist(&mut self) -> bool {
         self.dirty = false;
+        match self.inner.try_persist() {
+            Ok(()) => true,
+            Err(e) => {
+                warn!(target: "powrush::settings", "{}", settings_write_warning(&e));
+                false
+            }
+        }
     }
+}
+
+/// SETTINGS-WRITE-LOG-1. The warn line for a failed settings write.
+pub(crate) fn settings_write_warning(e: &std::io::Error) -> String {
+    format!("local settings write failed: {e} (change kept in memory for this session)")
 }
 
 /// Thin look feel — sensitivity, invert, and the mouse-look flag.
@@ -1198,5 +1211,34 @@ mod tests {
         assert!(prod.matches("GamepadRumbleRequest::Stop").count() == 1 && prod.matches("suppress_disabled_rumble").count() == 2);
         let feel = include_str!("harvest_feel.rs").split("\n#[cfg(test)]").next().unwrap();
         assert!(feel.contains("(0.28, 0.52, 160)") && feel.contains("(0.12, 0.28, 90)") && feel.matches("GamepadRumbleRequest::Add").count() == 1);
+    }
+    /// SETTINGS-WRITE-LOG-1 (SW1, FINDINGS-4 S1b): a settings write that fails reports it (the caller
+    /// logs a warn line) instead of dropping the error, and the dirty flag still clears, so a broken
+    /// user dir costs one warn per change and never a retry loop. A good dir still writes and reports ok.
+    #[test]
+    fn sw1_settings_write_error_is_reported_once_and_not_retried() {
+        let scratch = ScratchDir::new("write-log");
+        let blocker = scratch.path().join("not-a-dir");
+        std::fs::write(&blocker, b"x").expect("blocker file");
+        let broken = blocker.join("user");
+        with_user_dir(&broken, || {
+            let mut state = LocalSettingsState { inner: LocalSettings::default(), dirty: true };
+            assert!(state.inner.try_persist().is_err(), "write into a file-as-dir must surface an error");
+            assert!(!state.persist_if_dirty(), "failed write reports false");
+            assert!(!state.dirty, "dirty clears even on failure: no retry loop");
+            assert!(state.persist_if_dirty(), "clean state does not try again");
+            assert!(!state.mark_and_persist(), "mark_and_persist reports the failure too");
+            assert!(!state.dirty);
+        });
+        let e = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let line = settings_write_warning(&e);
+        assert!(line.contains("settings write failed") && line.contains("denied"), "{line}");
+        let good = ScratchDir::new("write-ok");
+        with_user_dir(good.path(), || {
+            let mut state = LocalSettingsState { inner: LocalSettings::default(), dirty: true };
+            assert!(state.persist_if_dirty(), "good dir writes and reports ok");
+            assert!(!state.dirty && settings_file(good.path()).exists());
+            assert!(state.mark_and_persist());
+        });
     }
 }

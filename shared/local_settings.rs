@@ -1181,10 +1181,17 @@ impl LocalSettings {
         Self::from_json(&raw).unwrap_or_default()
     }
 
+    /// Best-effort write for callers with no logger (the starter-preset helper). Prefer
+    /// [`Self::try_persist`] where the error can be logged.
     pub fn persist(&self) {
-        if let Ok(json) = self.to_json() {
-            let _ = crate::user_persist::write_named(SETTINGS_PATH, json);
-        }
+        let _ = self.try_persist();
+    }
+
+    /// SETTINGS-WRITE-LOG-1. The settings write, with its error returned so the caller can log
+    /// it. One attempt, no retry.
+    pub fn try_persist(&self) -> std::io::Result<()> {
+        let json = self.to_json().map_err(std::io::Error::other)?;
+        crate::user_persist::write_named(SETTINGS_PATH, json)
     }
 }
 
