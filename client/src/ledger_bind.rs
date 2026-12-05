@@ -165,7 +165,7 @@ fn handle_ledger(
     settings: Option<Res<LocalSettingsState>>,
     edit: Option<Res<crate::hud_edit_mode::HudEditMode>>,
 ) {
-    let plate = crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref());
+    let plate = crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) || edit.as_deref().is_some_and(|e| e.active);
     // L / pad North — Peace stays closed; off Peace the sash may wait or Bind.
     if !plate && (keyboard.just_pressed(soft_play_bindings::LEDGER) || player_input.sheet_l) {
         let _ = try_toggle_ledger(&hour, &mut yard.sash_open);

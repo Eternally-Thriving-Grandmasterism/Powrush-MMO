@@ -549,6 +549,12 @@ pub(crate) struct HarvestClock<'w> {
     time: Res<'w, Time>,
     wood: Option<Res<'w, crate::wood_expedition::WoodClaim>>,
     settings: Option<Res<'w, crate::local_settings::LocalSettingsState>>,
+    ctx: (
+        Option<Res<'w, crate::title_screen::LaunchDoor>>,
+        Option<Res<'w, crate::title_screen::HouseLabel>>,
+        Option<Res<'w, crate::licences_screen::LicencesScreen>>,
+        Option<Res<'w, crate::hex_travel::PlacesPlate>>,
+    ),
 }
 
 fn connected_use_label(connected: bool, settings: Option<&crate::local_settings::LocalSettingsState>) -> Option<&'static str> {
@@ -581,6 +587,11 @@ pub(crate) fn handle_interact_harvest(
     let e_down = player_input.interact_held;
     let e_up = hold.was_down && !e_down;
     hold.was_down = e_down;
+    if crate::title_screen::keys_captured(clock.ctx.0.as_deref(), clock.ctx.1.as_deref(), clock.ctx.2.as_deref(), clock.ctx.3.as_deref()) {
+        hold.holding = false;
+        hold.tended = false;
+        return;
+    }
     let pad_tap = player_input.interact;
     if clock.wood.as_ref().is_some_and(|claim| claim.blocks()) {
         return;

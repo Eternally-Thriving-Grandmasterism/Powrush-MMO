@@ -90,6 +90,7 @@ pub(crate) fn use_heartwood_wards(
     mut epiphany: Option<ResMut<crate::first_harvest_epiphany::FirstHarvestEpiphany>>,
     mut echo: Option<ResMut<crate::abundance_journey_echo::AbundanceJourneyEcho>>,
     wood: Option<Res<crate::wood_expedition::WoodClaim>>,
+    ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
 ) {
     if travel.current != PlaceId::Heartwood {
         session.near = false;
@@ -119,7 +120,7 @@ pub(crate) fn use_heartwood_wards(
         return;
     }
     // CARD WELL-BEFORE-WARDS-1 — a well in reach owns E. Wards claim Use only alone.
-    if !claim_ward_use(near, well_in_reach, input.interact, &mut session) {
+    if !claim_ward_use(near, well_in_reach, input.interact && !crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()), &mut session) {
         return;
     }
     let Some(echo) = echo.as_mut() else {
