@@ -106,6 +106,7 @@ pub mod loading_lines;
 pub mod loading_screen;
 pub mod frame_pace;
 #[cfg(test)] mod entity_policy;
+#[cfg(test)] mod keys_namehouse_repro;
 pub mod boot_splash;
 
 /// CARD CLIENT-ENV-LOCK-1 — one process-wide lock for `POWRUSH_USER_DIR` in `--lib` tests.
