@@ -61,7 +61,7 @@ cannot repeat.
    - **Closed:** item 7 (Places mouse-only) is closed by #1154 at fc24b18f.
 8. **After the book there is no next goal (N1)** (partly corrected: see `HEARTWOOD_CALL` in the quest-log subsection). Guidance falls back to "E tend the well · harm stays optional". Fight, equip and difficulty get no follow-on prompt beyond the one-time 45 s signpost (:860).
 9. **The fab slab's " · Press 1" points the wrong way (fabricator.rs:233-248).** Digit1 crafts only while the care-cycle offer is active (mercy_harvest_nodes.rs:577). At any other time Digit1 is ability slot 0 (input.rs:381-382).
-   - **Closed:** the suffix shows only while the offer is up (and only when the line still fits 70 chars). The wrap flag is closed for the 75-char spend line.
+   - **Closed:** the suffix shows only while the offer is up (and only when the line still fits 70 chars). The suffix also yields to a live haul cue. The wrap flag is closed for the 75-char spend line.
 10. **The equip bonus is never stated (P1).** "Gear: …" names the item but not its +1/+2/+3 strike effect.
 11. **The droid pays nothing** (0 XP, no loot, droid.rs), and the grazer cannot be struck. They look like fight targets but give no reward.
 
