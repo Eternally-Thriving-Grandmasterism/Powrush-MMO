@@ -153,7 +153,7 @@ mod tests {
             complete: true,
             hour_three_complete: false,
         };
-        let embassy = EmbassyYard::default();
+        let embassy = EmbassyYard { embassy: shared::embassy::Embassy::default() };
         assert!(!stone_live(&hour, &embassy));
     }
 
@@ -162,7 +162,7 @@ mod tests {
         let _env = crate::test_env::lock();
         let hour = HourSacred::default();
         assert_eq!(hour.hex(), HexFlag::Peace);
-        let embassy = EmbassyYard::default();
+        let embassy = EmbassyYard { embassy: shared::embassy::Embassy::default() };
         assert!(!stone_live(&hour, &embassy));
     }
 
@@ -219,7 +219,7 @@ mod tests {
     #[test] fn climate_crown_vis_neq_1_cs2_embassy_unseat_then_reseat_marks_once_each() {
         let (mut app, v, h) = (cs_app(), Visibility::Visible, Visibility::Hidden);
         let env = crate::test_env::lock();
-        app.insert_resource(EmbassyYard::default());
+        app.insert_resource(EmbassyYard { embassy: shared::embassy::Embassy::default() });
         drop(env);
         assert_eq!(cs_run(&mut app, 3), vec![(h, true), (h, false), (h, false)], "CS2 unseat: Hidden changed once, then quiet");
         app.world_mut().resource_mut::<EmbassyYard>().embassy.seated = true;
