@@ -2923,6 +2923,7 @@ pub(crate) mod tests {
         let site = first_passing_site().unwrap();
         let mut app = App::new();
         app.add_plugins((bevy::MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<bevy::audio::AudioSource>()
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .insert_resource(open_hub())
@@ -3486,6 +3487,7 @@ pub(crate) mod tests {
         let n = audio_output_safe() as usize;
         let mut app = schedule_app(open_hub());
         app.add_plugins(bevy::asset::AssetPlugin::default()).insert_resource(crate::local_settings::MasterMuteGain { gain: 1.0, muted: false });
+        app.init_asset::<bevy::audio::AudioSource>();
         let h0 = app.world().resource::<crate::harvest_feel::SoftRbePool>().harvests;
         app.update();
         press(&mut app);
