@@ -96,13 +96,14 @@ fn cycle_lineage(
     time: Res<Time>,
     house: Option<Res<HouseLabel>>, door: Option<Res<LaunchDoor>>, persona: Option<Res<PersonaCreatorState>>,
     places: Option<Res<PlacesPlate>>, hud_edit: Option<Res<HudEditMode>>, settings: Option<Res<LocalSettingsState>>,
+    licences: Option<Res<crate::licences_screen::LicencesScreen>>,
 ) {
     if !keyboard.just_pressed(KeyCode::KeyC) || !lineage_c_is_free(
         house.as_deref().is_some_and(|h| h.settings_open),
         door.as_deref().is_some_and(|d| *d == LaunchDoor::NameHouse) || persona.as_deref().is_some_and(|p| p.open),
         places.as_deref().is_some_and(|p| p.open) || hud_edit.as_deref().is_some_and(|h| h.active),
         settings.as_deref().is_some_and(|s| peace_key_c_is_bound(&s.inner)),
-    ) { return; }
+    ) || crate::title_screen::keys_captured(door.as_deref(), house.as_deref(), licences.as_deref(), places.as_deref()) { return; }
     lineage.current = lineage.current.next();
     if let Some(mut inv) = inv_line {
         inv.pickup_until = time.elapsed_secs_f64() + 2.2;

@@ -586,6 +586,15 @@ pub(crate) fn name_plate_open(door: Option<&LaunchDoor>) -> bool {
     door.is_some_and(|d| *d == LaunchDoor::NameHouse)
 }
 
+/// A menu owns the keyboard: the name plate, the Title and House-dress doors (persona opens on Title), pause, licences or Places.
+pub(crate) fn keys_captured(door: Option<&LaunchDoor>, label: Option<&HouseLabel>, licences: Option<&crate::licences_screen::LicencesScreen>, places: Option<&crate::hex_travel::PlacesPlate>) -> bool {
+    name_plate_open(door)
+        || door.is_some_and(|d| matches!(d, LaunchDoor::Title | LaunchDoor::HouseDress))
+        || label.is_some_and(|l| l.settings_open)
+        || licences.is_some_and(|l| l.open)
+        || places.is_some_and(|p| p.open)
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct HouseLabel {
     pub house: HouseName,
