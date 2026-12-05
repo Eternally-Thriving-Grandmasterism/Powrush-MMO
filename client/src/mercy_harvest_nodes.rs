@@ -1806,7 +1806,7 @@ mod tests {
             .insert_resource(crate::hour_sacred::HourSacred { session: Default::default(), complete: true, hour_three_complete: true })
             .insert_resource(LaunchDoor::InYard).insert_resource(crate::hex_travel::PlacesPlate::default())
             .insert_resource(HouseLabel { house, persist_present: true, hour_two_held: true, book_held: true, settings_open: false, draft: String::new(), naming_offered: true, seals_offered: true })
-            .insert_resource(FabricatorYard::default()).init_resource::<SoftRbePool>().init_resource::<FirstHarvestEpiphany>()
+            .insert_resource(FabricatorYard { fab: shared::fabricator::Fabricator::default(), bench_glow: 0.0 }).init_resource::<SoftRbePool>().init_resource::<FirstHarvestEpiphany>()
             .add_plugins((crate::net_mode::NetModePlugin, crate::input::InputPlugin, crate::title_screen::TitleScreenPlugin, MercyHarvestNodesPlugin));
         crate::test_env::single_thread(&mut app);
         app.update();
@@ -1874,7 +1874,10 @@ mod tests {
                 naming_offered: true,
                 seals_offered: true,
             })
-            .insert_resource(FabricatorYard::default())
+            .insert_resource(FabricatorYard {
+                fab: shared::fabricator::Fabricator::default(),
+                bench_glow: 0.0,
+            })
             .init_resource::<SoftRbePool>()
             .init_resource::<FirstHarvestEpiphany>()
             .add_plugins((
