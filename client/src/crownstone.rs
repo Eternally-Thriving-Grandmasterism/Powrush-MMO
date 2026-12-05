@@ -32,7 +32,7 @@ impl Plugin for CrownstonePlugin {
         app.init_resource::<CrownstoneYard>()
             .add_systems(Startup, spawn_crownstone_slab)
             .add_systems(PreUpdate, mark_crownstone_near)
-            .add_systems(Update, (handle_crownstone, update_crownstone_slab).after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
+            .add_systems(Update, (handle_crownstone.before(crate::embassy::handle_embassy), update_crownstone_slab).after(crate::input::InputMapSet).before(crate::feel_move::raise_buffered_use));
     }
 }
 
@@ -86,7 +86,7 @@ fn mark_crownstone_near(
         && !ledger.sash_open;
 }
 
-fn handle_crownstone(
+pub(crate) fn handle_crownstone(
     keyboard: Res<ButtonInput<KeyCode>>,
     input: Option<Res<crate::input::PlayerInput>>,
     hour: Res<HourSacred>,
