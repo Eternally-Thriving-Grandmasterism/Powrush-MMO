@@ -380,7 +380,7 @@ fn mesh3d_site_count_guard() {
         site!("gltf_integration.rs", 1), site!("climate_plane.rs", 10), site!("combat_core.rs", 4), site!("depths_landing.rs", 2),
         site!("droid.rs", 3), site!("flow_weather.rs", 2), site!("grazer.rs", 1),
         site!("heartwood_lip.rs", 4), site!("heartwood_wards.rs", 1), site!("human_presence.rs", 9),
-        site!("light_gen.rs", 4), site!("living_ecology.rs", 6), site!("local_human_sim.rs", 0),
+        site!("light_gen.rs", 4), site!("living_ecology.rs", 6), site!("local_human_sim.rs", 0), site!("loot_glow.rs", 1),
         site!("mercy_harvest_nodes.rs", 1), site!("sky_backdrop.rs", 6), site!("stone_ground.rs", 1),
         site!("tend_flow_vfx.rs", 1), site!("vegetation.rs", 2), site!("water.rs", 3),
         site!("wood_expedition.rs", 3),
