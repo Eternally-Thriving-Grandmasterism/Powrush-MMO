@@ -2658,14 +2658,14 @@ mod tests {
             assert_eq!(pulse_of(app), (expected.to_string(), Visibility::Visible));
         });
     }
-    use crate::first_harvest_epiphany::{pulse_line_is_take_or_tend, take_pulse_line, tend_pulse_at_place};
+    use crate::first_harvest_epiphany::{pulse_line_is_take_or_tend, take_pulse_line, take_tired_line, tend_pulse_at_place};
     use crate::harvest_feel::SoftRbePool;
     fn take_and_tend_lines() -> Vec<String> {
         let pool = SoftRbePool::default().line();
         vec![
             take_pulse_line(true, "North Well", 0.4, "E", &pool),
             take_pulse_line(true, "North Well", 0.4, "A", &pool),
-            take_pulse_line(false, "North Well", 0.4, "E", &pool),
+            take_tired_line("North Well"),
             tend_harmony_pulse_line("Sanctuary ember", 0.4),
             tend_pulse_at_place("Sanctuary ember", 0.4, Some("Sanctuary")),
             tend_pulse_at_place("the node", 1.2, Some("Threshold-near")),
@@ -2682,6 +2682,7 @@ mod tests {
         v.extend((0..crate::skill_xp::SKILL_NAMES.len()).map(|k| level_up_line(k, 2)));
         v.extend(shared::temper::NAMED_FINDS.iter().map(crate::loot_drops::find_line));
         v.push(fire_cue(PlaceId::Heartwood, &CombatState { predator_taken: HIT, ..default() }, true, XP_PER_LANDED_HIT).unwrap());
+        v.push(take_pulse_line(false, "North Well", 0.4, "E", &SoftRbePool::default().line()));
         v
     }
     use crate::first_harvest_epiphany::tend_breathe_answer;
@@ -2711,7 +2712,7 @@ mod tests {
     fn ttv5_the_shape_matches_the_real_builders_and_nothing_else() {
         assert!(take_and_tend_lines().iter().all(|l| pulse_line_is_take_or_tend(l)));
         for line in lines_that_are_not_take_or_tend() { assert!(!pulse_line_is_take_or_tend(&line), "{line}"); }
-        for part in ["Take at ", " still glows · +", "Tended ", " vitality · hold ", " harmony · vitality returns"] { assert!(!pulse_line_is_take_or_tend(part), "{part}"); }
+        for part in ["Take at ", " still glows · +", "Tended ", " vitality · hold ", " harmony · vitality returns", " is tired · tend it and it gives more", "is tired · tend it"] { assert!(!pulse_line_is_take_or_tend(part), "{part}"); }
         let pool = SoftRbePool::default().line();
         assert!(!pulse_line_is_take_or_tend(&format!("Take at North Well · +0.4 · {}", &pool[..4])));
         assert!(!pulse_line_is_take_or_tend("Tended North Well · +0.4 harmony"));
@@ -2720,14 +2721,26 @@ mod tests {
         assert!(!pulse_line_is_take_or_tend("North Well · +0.4 vitality · hold E to tend"));
     }
     #[test]
-    fn ttv6_every_take_passes_no_count_no_cap() {
+    fn ttv6_first_tired_and_tend_pass_ordinary_later_takes_do_not() {
         let pool = SoftRbePool::default().line();
         for n in 0..1000u32 {
             let c = n as f32 * 0.1;
-            for line in [take_pulse_line(n == 0, "North Well", c, "E", &pool), take_pulse_line(false, "the node", c, "A", &pool), tend_pulse_at_place("North Well", c, (n % 2 == 0).then_some("Heartwood"))] {
+            for line in [take_pulse_line(true, "North Well", c, "E", &pool), take_tired_line("North Well"), tend_pulse_at_place("North Well", c, (n % 2 == 0).then_some("Heartwood"))] {
                 assert!(crate::hud_presets::pulse_passes_clean_hide(&line), "{n} {line}");
             }
+            assert!(!crate::hud_presets::pulse_passes_clean_hide(&take_pulse_line(false, "North Well", c, "E", &pool)), "{n}");
+            assert!(!crate::hud_presets::pulse_passes_clean_hide(&take_pulse_line(false, "the node", c, "A", &pool)), "{n}");
         }
+    }
+    /// CARD TAKE-TEND-SENSE-1 — an ordinary later take stays off the clean yard and on in Management.
+    /// "Take at …" is still written.
+    #[test]
+    fn ttv10_ordinary_later_take_hidden_in_the_clean_yard_shown_in_management() {
+        let line = take_pulse_line(false, "North Well", 0.4, "E", &SoftRbePool::default().line());
+        assert!(line.starts_with("Take at ") && !pulse_line_is_take_or_tend(&line), "{line}");
+        ttv_pulse_visible("ttv10c", HudPresetId::Classic, vec![line.clone()], Visibility::Hidden);
+        ttv_pulse_visible("ttv10m", HudPresetId::Minimal, vec![line.clone()], Visibility::Hidden);
+        ttv_pulse_visible("ttv10g", HudPresetId::Management, vec![line], Visibility::Visible);
     }
     #[test]
     fn ttv7_other_top_toast_occupants_stay_hidden_with_a_take_line() {
@@ -2777,6 +2790,11 @@ mod tests {
         let hud_prod = &hud[..hud.find("#[cfg(test)]").expect("test mod")];
         assert_eq!(hud_prod.matches("crate::first_harvest_epiphany::pulse_line_is_take_or_tend(pulse_line)").count(), 1);
         assert_eq!(crate::hud_presets::LIVED_HUD_CLEAN_SUPPRESSED.len(), 15);
+        assert_eq!(prod.matches("take_tires_node(before, node.vitality)").count(), 1, "crossing");
+        assert_eq!(prod.matches("!first && tired").count(), 1, "tired branch");
+        assert_eq!(prod.matches("tend_restores(node_vitality)").count(), 1, "restore");
+        assert_eq!(prod.matches("if restored {").count(), 1, "guarded write");
+        assert_eq!(prod.matches("format!(\"{node_name} is tired · tend it and it gives more\")").count(), 1, "one tired builder");
     }
 
     fn thread(app: &mut App) { fn set(app: &mut App, label: impl bevy::ecs::schedule::ScheduleLabel) { app.edit_schedule(label, |s| { s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new()); }); } set(app, Startup); set(app, First); set(app, PreUpdate); set(app, Update); set(app, PostUpdate); set(app, Last); crate::test_env::single_thread(app); }
