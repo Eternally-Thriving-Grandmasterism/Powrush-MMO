@@ -4200,7 +4200,7 @@ mod tests {
             .insert_resource(HexTravelState { current: PlaceId::Sanctuary })
             .insert_resource(SoftPresence::default())
             .insert_resource(hour)
-            .insert_resource(FoundFinds { names: vec![HEARTWOOD_FIND], pending: None, equipped: None })
+            .insert_resource(FoundFinds { names: vec![HEARTWOOD_FIND], pending: None, equipped: None, dry: 0 })
             .init_resource::<AreaDifficulty>()
             .insert_resource(ActiveHudPreset { id: Some(preset) })
             .add_plugins((FirstSessionGuidancePlugin, HudLayoutPlugin));
@@ -4222,7 +4222,7 @@ mod tests {
             (hour.complete, hour.hour_three_complete) = (true, true);
         }
         app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
-        *app.world_mut().resource_mut::<FoundFinds>() = FoundFinds { names: vec![HEARTWOOD_FIND], pending: None, equipped: None };
+        *app.world_mut().resource_mut::<FoundFinds>() = FoundFinds { names: vec![HEARTWOOD_FIND], pending: None, equipped: None, dry: 0 };
         *app.world_mut().resource_mut::<AreaDifficulty>() = AreaDifficulty::default();
         *app.world_mut().resource_mut::<Signpost>() = Signpost { seen: true, until: None };
         app.update();
