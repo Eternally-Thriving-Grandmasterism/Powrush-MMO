@@ -118,8 +118,50 @@ fn load_blob_at(path: &Path) -> Option<SessionBlob> {
 }
 
 fn read_session_blob(path: &Path) -> Option<SessionBlob> {
+    read_session_blob_report(path).map(|(blob, _)| blob)
+}
+
+/// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
+/// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
+/// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
+const LENIENT_KEYS: [&str; 9] = [
+    "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
+    "difficulty", "area_difficulty", "area_clears",
+];
+
+/// The blob and how many optional fields were reset (0 for a file that parses strictly).
+fn read_session_blob_report(path: &Path) -> Option<(SessionBlob, usize)> {
     let bytes = fs::read(path).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    match serde_json::from_slice::<SessionBlob>(&bytes) {
+        Ok(blob) => Some((blob, 0)),
+        Err(_) => session_keeping_good_fields(&bytes),
+    }
+}
+
+/// Strict parse failed: keep every field whose own value parses, load each bad optional field as
+/// absent. Not valid JSON, not an object, or a bad core field: `None`, as before.
+fn session_keeping_good_fields(bytes: &[u8]) -> Option<(SessionBlob, usize)> {
+    use serde_json::{Map, Value};
+    let Value::Object(mut fields) = serde_json::from_slice::<Value>(bytes).ok()? else {
+        return None;
+    };
+    let tried: Vec<(&str, Value)> = LENIENT_KEYS.iter().filter_map(|k| fields.remove(*k).map(|v| (*k, v))).collect();
+    let mut reset = 0;
+    for (key, value) in tried {
+        let mut one: Map<String, Value> = fields.clone();
+        one.insert(key.into(), value.clone());
+        if serde_json::from_value::<SessionBlob>(Value::Object(one)).is_ok() {
+            fields.insert(key.into(), value);
+        } else {
+            reset += 1;
+        }
+    }
+    serde_json::from_value(Value::Object(fields)).ok().map(|blob| (blob, reset))
+}
+
+/// True when the file parses with no field reset.
+fn session_is_clean(path: &Path) -> bool {
+    read_session_blob_report(path).is_some_and(|(_, reset)| reset == 0)
 }
 
 fn save_blob(blob: &SessionBlob) -> bool {
@@ -130,8 +172,8 @@ fn save_blob_at(path: &Path, blob: &SessionBlob) -> bool {
     let Ok(json) = serde_json::to_string_pretty(blob) else {
         return false;
     };
-    // A bad live file must not replace the last good `.bak`.
-    if read_session_blob(path).is_some() {
+    // A bad live file, or one that needed a field reset, must not replace the last good `.bak`.
+    if session_is_clean(path) {
         let bak = path.with_extension("json.bak");
         if let Err(e) = fs::read(path).and_then(|b| shared::user_persist::replace_synced(&bak, &b)) {
             warn!(target: "powrush::session", "local session backup failed: {e}");
@@ -595,5 +637,130 @@ mod tests {
         assert_eq!((a.first_harvest_lived, a.whisper_lived, a.thread_strength, a.companion_trust), (true, true, 0.5, 0.75));
         assert_eq!((a.skills, a.combat_xp, a.combat_day, a.combat_day_hits), (None, None, None, None));
         assert_eq!((a.difficulty, a.area_difficulty, a.area_clears, a.run_best.is_none()), (None, None, None, true));
+    }
+
+    const SS_CORE: &str = r#""schema":"powrush_local_session_v1","vitality":2.0,"harmony":0.0,"joy":0.0,"harvests":9,"tends":4,"realm":1,"first_harvest_lived":true,"whisper_lived":true"#;
+    const SS_GOOD: [(&str, &str); 9] = [
+        ("thread_strength", "0.5"), ("companion_trust", "0.75"), ("skills", "[1,2,3,4]"), ("combat_xp", "42"), ("combat_day", "20000"),
+        ("combat_day_hits", "7"), ("difficulty", "2"), ("area_difficulty", "[1,2,3]"), ("area_clears", "[4,5,6]"),
+    ];
+    /// A session file with every optional field good, except the `(key, value)` swaps given.
+    fn ss_file(bad: &[(&str, &str)]) -> String {
+        let opt: Vec<String> = SS_GOOD.iter().map(|(k, v)| format!("\"{k}\":{}", bad.iter().find(|b| b.0 == *k).map_or(*v, |b| b.1))).collect();
+        format!("{{{SS_CORE},{}}}", opt.join(","))
+    }
+    fn ss_absent(key: &str) -> serde_json::Value {
+        if key == "thread_strength" || key == "companion_trust" { 0.0.into() } else { serde_json::Value::Null }
+    }
+
+    /// SESSION-LENIENT-1 (SS1): one bad optional value loads as absent; every other field is kept.
+    #[test]
+    fn ss1_one_bad_optional_field_keeps_the_rest_of_the_session() {
+        let temp = TempSession::new("ss1");
+        fs::write(&temp.path, ss_file(&[])).unwrap();
+        let (good, reset) = read_session_blob_report(&temp.path).expect("a good file loads");
+        assert_eq!(reset, 0, "a clean file resets nothing");
+        assert_eq!((good.vitality, good.harvests, good.tends, good.realm, good.skills, good.combat_xp, good.difficulty), (2.0, 9, 4, Some(1), Some([1, 2, 3, 4]), Some(42), Some(2)));
+        for (key, bad) in [
+            ("thread_strength", "\"hot\""), ("companion_trust", "[1]"), ("skills", "\"x\""), ("skills", "[1,2,3]"), ("combat_xp", "-5"),
+            ("combat_day", "1.5"), ("combat_day_hits", "\"many\""), ("difficulty", "300"), ("area_difficulty", "[1,2]"),
+            ("area_difficulty", "{}"), ("area_clears", "[1,2,300]"),
+        ] {
+            fs::write(&temp.path, ss_file(&[(key, bad)])).unwrap();
+            let (blob, reset) = read_session_blob_report(&temp.path).unwrap_or_else(|| panic!("{key}={bad} must keep the session"));
+            let mut want = serde_json::to_value(&good).unwrap();
+            want[key] = ss_absent(key);
+            assert_eq!((reset, serde_json::to_value(&blob).unwrap()), (1, want), "{key}={bad}");
+        }
+    }
+
+    /// SS2: every optional field bad at once still loads the core session, and the loader's own
+    /// fallbacks apply (Sheltered, no clears, skills re-seeded from the counters).
+    #[test]
+    fn ss2_every_optional_field_bad_loads_the_core_session() {
+        use crate::skill_xp::{XP_PER_GATHER as G, XP_PER_TEND as T};
+        let temp = TempSession::new("ss2");
+        let all: Vec<(&str, &str)> = SS_GOOD.iter().map(|(k, _)| (*k, "\"junk\"")).collect();
+        fs::write(&temp.path, ss_file(&all).replace("\"whisper_lived\":true", "\"whisper_lived\":true,\"run_best\":\"x\"")).unwrap();
+        let (b, reset) = read_session_blob_report(&temp.path).expect("optional damage never fails the file");
+        assert_eq!(reset, 9, "run_best has its own reader and is not counted");
+        assert_eq!((b.vitality, b.harvests, b.tends, b.realm, b.first_harvest_lived, b.whisper_lived, b.run_best), (2.0, 9, 4, Some(1), true, true, None));
+        assert_eq!((b.thread_strength, b.companion_trust, b.skills, b.combat_xp, b.combat_day, b.combat_day_hits), (0.0, 0.0, None, None, None, None));
+        assert_eq!(AreaDifficulty::from_save(b.difficulty, b.area_difficulty, b.area_clears), AreaDifficulty::default());
+        assert_eq!(skills_with_combat_on_load(b.skills, b.combat_xp, b.harvests, b.tends), [9 * G, 4 * T, 0, 0, 0]);
+        assert_eq!(load_blob_at(&temp.path).map(|b| b.harvests), Some(9), "the live file wins over a missing .bak");
+    }
+
+    /// SS3: damage to a core field, or to the JSON itself, is not leniently skipped: the live file
+    /// fails and the load falls back to `.bak`.
+    #[test]
+    fn ss3_core_or_syntax_damage_still_fails_the_file() {
+        let temp = TempSession::new("ss3");
+        for text in [
+            ss_file(&[]).replace("\"harvests\":9", "\"harvests\":\"x\""),
+            ss_file(&[]).replace("\"vitality\":2.0", "\"vitality\":null"),
+            ss_file(&[]).replace("\"first_harvest_lived\":true,", ""),
+            ss_file(&[("skills", "\"x\"")]).replace("\"harvests\":9", "\"harvests\":-1"),
+            format!("{{{SS_CORE},\"skills\":tru,\"combat_xp\":1}}"),
+            ss_file(&[]).replace("\"combat_xp\":42", "\"combat_xp\" 42"),
+            ss_file(&[])[..60].to_string(),
+            "[]".into(), "null".into(), "\"x\"".into(),
+        ] {
+            fs::write(&temp.path, &text).unwrap();
+            assert!(read_session_blob_report(&temp.path).is_none(), "must fail: {text}");
+        }
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        fs::write(&temp.path, ss_file(&[("skills", "\"x\"")]).replace("\"harvests\":9", "\"harvests\":\"x\"")).unwrap();
+        assert!(trust_near(&load_blob_at(&temp.path).expect("last good bak"), 0.62), "a bad core field falls back to the last good copy");
+    }
+
+    /// SS4: a live file that needed a field reset is loaded, but never promoted over the last good `.bak`.
+    #[test]
+    fn ss4_a_reset_file_does_not_replace_the_good_bak() {
+        let temp = TempSession::new("ss4");
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        let bak = temp.path.with_extension("json.bak");
+        let good_bak = fs::read(&bak).unwrap();
+        fs::write(&temp.path, ss_file(&[("skills", "\"x\"")])).unwrap();
+        assert!(!session_is_clean(&temp.path) && read_session_blob(&temp.path).is_some());
+        save_blob_at(&temp.path, &blob_with_trust(0.41));
+        assert_eq!(fs::read(&bak).unwrap(), good_bak, "the reset file was promoted over the good .bak");
+        assert!(trust_near(&load_blob_at(&temp.path).unwrap(), 0.41));
+        save_blob_at(&temp.path, &blob_with_trust(0.5));
+        assert!(trust_near(&read_session_blob(&bak).unwrap(), 0.41), "a clean live file is still snapshotted");
+    }
+
+    /// SS5: the real boot read. A bad `difficulty` and a bad `combat_xp` cost only themselves.
+    #[test]
+    fn ss5_boot_load_keeps_progress_when_one_optional_field_is_bad() {
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-ss5-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        fs::write(dir.join("powrush_local_session.json"), ss_file(&[("difficulty", "300"), ("combat_xp", "\"x\"")])).unwrap();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, LocalSessionPersistPlugin))
+            .init_resource::<SoftRbePool>().init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>().init_resource::<HumanInventory>()
+            .init_resource::<PersistentWeb>().init_resource::<CompanionBond>()
+            .init_resource::<SkillXp>().init_resource::<AreaDifficulty>();
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        let w = app.world();
+        assert_eq!((w.resource::<SoftRbePool>().harvests, w.resource::<SoftRbePool>().tends, w.resource::<CompanionBond>().trust), (9, 4, 0.75));
+        assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0], "skills kept, the bad combat_xp loads as 0");
+        assert_eq!(*w.resource::<AreaDifficulty>(), AreaDifficulty::from_save(None, Some([1, 2, 3]), Some([4, 5, 6])), "the bad default tier is Sheltered; area marks and clears kept");
     }
 }
