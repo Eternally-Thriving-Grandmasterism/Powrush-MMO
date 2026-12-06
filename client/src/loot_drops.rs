@@ -3,7 +3,7 @@
 //! No odds are shown to players.
 use bevy::prelude::*;
 use crate::difficulty::{drop_chance, DifficultyTier};
-use shared::temper::{NamedFind, Standing, NAMED_FINDS};
+use shared::temper::{NamedFind, Standing, NAMED_FINDS, TEMPER_MAX};
 /// Basis points in one whole: `chance_roll` lives in 0..10000.
 pub const LOOT_BPS: u32 = 10_000;
 /// A find whose `role` matches the caller's role weighs this many times its standing weight.
@@ -61,9 +61,18 @@ pub const fn loot_hash(strikes: u32, place: u32, owned: u32) -> u32 {
 }
 /// Named finds earned on defeats: names only, a record with no stats. `pending` is the line waiting for `show_find`.
 /// `dry` (LOOT-PITY-1) counts qualifying defeats since the last new find; saved, never shown.
+/// `lift` (LOOT-FIND-TEMPER-1) is the Temper added to an owned find, by name; saved, absent means 0. Nothing writes it yet.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
-pub struct FoundFinds { pub names: Vec<&'static str>, pub pending: Option<String>, pub equipped: Option<&'static str>, pub dry: u32 }
+pub struct FoundFinds { pub names: Vec<&'static str>, pub pending: Option<String>, pub equipped: Option<&'static str>, pub dry: u32, pub lift: std::collections::BTreeMap<&'static str, u8> }
 impl FoundFinds {
+    /// LOOT-FIND-TEMPER-1 — the Temper added to this find: 0 when none is saved or the find is not owned.
+    pub fn lift_of(&self, name: &str) -> u8 {
+        if !self.names.contains(&name) { return 0; }
+        self.lift.get(name).copied().unwrap_or(0).min(TEMPER_MAX)
+    }
+    /// LOOT-FIND-TEMPER-1 — the find's standing with its saved lift; `f.standing()` when it has none. Read by the strike bonus only:
+    /// the roll weights, the glow, the pending line and the satchel stay on the base standing.
+    pub fn standing_of(&self, f: &NamedFind) -> Standing { f.standing_at(self.lift_of(f.name)) }
     /// GEAR-SLOT-1 — one slot: equip an owned named find by name; a second equip replaces the first. True only when it set the slot.
     pub fn equip_named(&mut self, name: &str) -> bool {
         let Some(f) = NAMED_FINDS.iter().find(|f| f.name == name).filter(|f| self.names.contains(&f.name)) else { return false };
@@ -116,6 +125,9 @@ impl FoundFinds {
         let names = serde_json::to_string(&self.names).unwrap_or_default();
         // LOOT-PITY-1 — `dry` is written only when non-zero, like `equipped` only when set, so a zero-dry save keeps its v1 bytes.
         let dry = if self.dry > 0 { format!(r#","dry":{}"#, self.dry) } else { String::new() };
+        // LOOT-FIND-TEMPER-1 — `lift` is written only when an owned find has a non-zero one, in table order, so a save with none keeps its bytes.
+        let lifts: Vec<String> = NAMED_FINDS.iter().filter(|f| self.lift_of(f.name) > 0).map(|f| format!("{}:{}", serde_json::to_string(f.name).unwrap_or_default(), self.lift_of(f.name))).collect();
+        let dry = if lifts.is_empty() { dry } else { format!(r#"{dry},"lift":{{{}}}"#, lifts.join(",")) };
         match self.equipped_find() {
             Some(f) => format!(r#"{{"schema":"{FINDS_SCHEMA}","names":{names},"equipped":{}{dry}}}"#, serde_json::to_string(f.name).unwrap_or_default()),
             None => format!(r#"{{"schema":"{FINDS_SCHEMA}","names":{names}{dry}}}"#),
@@ -137,7 +149,11 @@ impl FoundFinds {
         // LOOT-PITY-1 — a whole number only, capped at PITY_AFTER; a missing, negative, fractional or non-number `dry` reads 0 and keeps the names.
         let dry = serde_json::from_str::<FindsDoc>(s).ok().filter(|d| d.schema.as_deref().is_none_or(|k| k.starts_with("powrush_finds")))
             .and_then(|d| d.dry.as_u64()).map_or(0, |n| n.min(u64::from(PITY_AFTER)) as u32);
-        FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).filter(|n| has(n)).collect(), pending: None, equipped, dry }
+        // LOOT-FIND-TEMPER-1 — an object of known, owned names to whole numbers 1.., capped at TEMPER_MAX; any other entry or shape is dropped and keeps the names; a foreign schema has no names, so no lift.
+        let lift_doc = serde_json::from_str::<FindsDoc>(s).ok().map(|d| d.lift);
+        let lift = NAMED_FINDS.iter().filter(|f| has(f.name))
+            .filter_map(|f| lift_doc.as_ref()?.get(f.name)?.as_u64().filter(|n| *n > 0).map(|n| (f.name, n.min(u64::from(TEMPER_MAX)) as u8))).collect();
+        FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).filter(|n| has(n)).collect(), pending: None, equipped, dry, lift }
     }
 }
 pub const FINDS_SCHEMA: &str = "powrush_finds_v1";
@@ -152,6 +168,8 @@ struct FindsDoc {
     equipped: Option<String>,
     #[serde(default)]
     dry: serde_json::Value,
+    #[serde(default)]
+    lift: serde_json::Value,
 }
 pub fn find_line(f: &NamedFind) -> String { format!("{} · {}", f.name, f.sentence) }
 /// The waiting line shows only once the calm queue is done and the current pulse line has expired.
@@ -217,7 +235,7 @@ pub(crate) mod tests {
 
     #[test]
     fn loot_drops_wire_seeded_rolls_repeat_owned_silent_all_owned_never() {
-        let (mut found, all) = (0, FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), pending: None, equipped: None, dry: 0 });
+        let (mut found, all) = (0, FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), pending: None, equipped: None, dry: 0, lift: Default::default() });
         for s in 0..2048 {
             let (mut a, mut b, mut c) = (FoundFinds::default(), FoundFinds::default(), all.clone());
             assert!(a.drop_once(DifficultyTier::Sworn, s, 1) == b.drop_once(DifficultyTier::Sworn, s, 1) && a == b && loot_hash(s, 1, 0) == loot_hash(s, 1, 0));
@@ -225,16 +243,16 @@ pub(crate) mod tests {
             let Some(line) = a.pending.take() else { assert_eq!(a, FoundFinds { dry: 1, ..FoundFinds::default() }); continue };
             found += 1;
             assert!(NAMED_FINDS.iter().any(|n| n.name == a.names[0] && line == format!("{} · {}", n.name, n.sentence)));
-            let mut w = FoundFinds { names: vec![], pending: Some(line), equipped: None, dry: 0 };
+            let mut w = FoundFinds { names: vec![], pending: Some(line), equipped: None, dry: 0, lift: Default::default() };
             assert!(!w.drop_once(DifficultyTier::Sworn, s, 1) && w.names.is_empty(), "no re-roll while a line waits");
-            let mut o = FoundFinds { names: a.names.clone(), pending: None, equipped: None, dry: 0 };
+            let mut o = FoundFinds { names: a.names.clone(), pending: None, equipped: None, dry: 0, lift: Default::default() };
             if o.drop_once(DifficultyTier::Sworn, s, 0) { assert!(o.names[1] != o.names[0]) } else { assert!(o.names.len() == 1 && o.pending.is_none()) }
         }
         assert!(found > 0);
     }
     #[test]
     fn loot_drops_wire_save_round_trip_and_ready_gate() {
-        let f = FoundFinds { names: vec![NAMED_FINDS[1].name, NAMED_FINDS[4].name], pending: Some("x".into()), equipped: None, dry: 0 };
+        let f = FoundFinds { names: vec![NAMED_FINDS[1].name, NAMED_FINDS[4].name], pending: Some("x".into()), equipped: None, dry: 0, lift: Default::default() };
         assert_eq!(FoundFinds::decode(Some(&f.encode())), FoundFinds { pending: None, ..f.clone() });
         assert!(FoundFinds::decode(Some("no such find\n")) == FoundFinds::default() && FoundFinds::decode(None) == FoundFinds::default());
         assert!(!find_ready(false, 0.0, 10.0) && !find_ready(true, 12.0, 10.0) && find_ready(true, 10.0, 10.0) && FINDS_SAVE == "powrush_finds.json");
@@ -303,7 +321,7 @@ pub(crate) mod tests {
         app.update();
         app.world().resource::<FoundFinds>().clone()
     }
-    fn two() -> FoundFinds { FoundFinds { names: vec![NAMED_FINDS[1].name, NAMED_FINDS[4].name], pending: None, equipped: None, dry: 0 } }
+    fn two() -> FoundFinds { FoundFinds { names: vec![NAMED_FINDS[1].name, NAMED_FINDS[4].name], pending: None, equipped: None, dry: 0, lift: Default::default() } }
 
     /// LTS2 (H3) — the exact old newline bytes load from the live file, and from `.bak` when live is gone or unreadable.
     #[test]
@@ -328,7 +346,7 @@ pub(crate) mod tests {
         assert_eq!(serde_json::from_str::<serde_json::Value>(&f.encode()).unwrap()["schema"], "powrush_finds_v1");
         assert_eq!(FoundFinds::decode(Some(&f.encode())), two());
         in_user_dir("lts3", |dir| {
-            save_finds(&FoundFinds { names: vec![NAMED_FINDS[1].name], pending: None, equipped: None, dry: 0 });
+            save_finds(&FoundFinds { names: vec![NAMED_FINDS[1].name], pending: None, equipped: None, dry: 0, lift: Default::default() });
             save_finds(&f);
             assert_eq!(FoundFinds::decode(shared::user_persist::read_named(FINDS_SAVE).ok().as_deref()), two());
             let bak = std::fs::read_to_string(dir.join(format!("{FINDS_SAVE}.bak"))).unwrap();
@@ -427,7 +445,7 @@ pub(crate) mod tests {
             let named = NAMED_FINDS.iter().find(|n| n.name == f.names[0]).unwrap();
             assert_eq!((f.names.len(), f.pending.as_deref()), (1, Some(find_line(named).as_str())));
             assert!(!f.first_find(seed, place) && f.names.len() == 1 && f.pending.is_some());
-            let mut owned = FoundFinds { names: vec![NAMED_FINDS[0].name], pending: None, equipped: None, dry: 0 };
+            let mut owned = FoundFinds { names: vec![NAMED_FINDS[0].name], pending: None, equipped: None, dry: 0, lift: Default::default() };
             assert!(!owned.first_find(seed, place) && owned.names.len() == 1 && owned.pending.is_none());
             let mut wait = FoundFinds { pending: Some("x".into()), ..FoundFinds::default() };
             assert!(!wait.first_find(seed, place) && wait.names.is_empty() && wait.pending.as_deref() == Some("x"));
@@ -609,5 +627,109 @@ pub(crate) mod tests {
         });
         let wire = include_str!("combat_core.rs").split("#[cfg(test)]").next().expect("prefix");
         assert!(wire.matches("f.drop_once_saved(tier, combat.strikes, travel.current as u32)").count() == 1 && !wire.contains(".drop_once(tier"), "the defeat wire saves through drop_once_saved");
+    }
+
+    fn lifted(lifts: &[(&'static str, u8)]) -> FoundFinds { FoundFinds { lift: lifts.iter().copied().collect(), ..two() } }
+    const PICK: &str = "Steady Climate Pick";
+
+    /// FT1 — no saved lift reads 0 and `standing_of` is `standing()`; a lift is by name, only for an owned find, capped at TEMPER_MAX;
+    /// the same lift lifts the standing on the same ladder as `standing_at`.
+    #[test]
+    fn ft1_lift_of_and_standing_of_read_zero_without_a_lift() {
+        let all = FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), ..FoundFinds::default() };
+        for f in NAMED_FINDS.iter() { assert_eq!((all.lift_of(f.name), all.standing_of(f)), (0, f.standing()), "{}", f.name); }
+        assert_eq!(FoundFinds::default().lift_of(PICK), 0);
+        let pick = NAMED_FINDS.iter().find(|f| f.name == PICK).unwrap();
+        for l in 0..=TEMPER_MAX { assert_eq!(lifted(&[(PICK, l)]).standing_of(pick), pick.standing_at(l), "lift {l}"); }
+        assert_eq!(lifted(&[(PICK, 200)]).lift_of(PICK), TEMPER_MAX, "a huge lift reads as TEMPER_MAX");
+        let other = NAMED_FINDS[4].name;
+        assert_eq!(lifted(&[(other, 5)]).standing_of(pick), pick.standing(), "a lift on another find moves nothing");
+        let unowned = FoundFinds { names: vec![other], lift: [(PICK, 5)].into_iter().collect(), ..FoundFinds::default() };
+        assert_eq!((unowned.lift_of(PICK), unowned.standing_of(pick)), (0, pick.standing()), "an unowned find has no lift");
+    }
+
+    /// FT2 — the strike bonus reads the lifted standing: no lift is exactly the old Worn 0 / Kept 1 / Proven 2 / Storied 3 table;
+    /// the Pick (Kept) gives +1 at lift 0 or 1, +2 at 2, +3 at 5; a lift never turns a bonus on without an owned, equipped find.
+    #[test]
+    fn ft2_strike_bonus_reads_lifted_standing_and_zero_is_unchanged() {
+        use crate::combat_core::equipped_strike_bonus as bonus;
+        let table = |s: Standing| match s { Standing::Worn => 0, Standing::Kept => 1, Standing::Proven => 2, Standing::Storied => 3 };
+        for f in NAMED_FINDS.iter() {
+            let geared = FoundFinds { names: vec![f.name], equipped: Some(f.name), ..FoundFinds::default() };
+            assert_eq!(bonus(Some(&geared)), table(f.standing()), "{} lift 0", f.name);
+            for l in 0..=TEMPER_MAX {
+                let g = FoundFinds { lift: [(f.name, l)].into_iter().collect(), ..geared.clone() };
+                assert_eq!(bonus(Some(&g)), table(f.standing_at(l)), "{} lift {l}", f.name);
+            }
+        }
+        let geared = |l: u8| FoundFinds { equipped: Some(PICK), lift: [(PICK, l)].into_iter().collect(), ..two() };
+        assert_eq!([0, 1, 2, 5, 200].map(|l| bonus(Some(&geared(l)))), [1, 1, 2, 3, 3]);
+        assert_eq!(bonus(Some(&FoundFinds { lift: [(PICK, 9)].into_iter().collect(), ..FoundFinds::default() })), 0, "no slot");
+        assert_eq!(bonus(Some(&FoundFinds { equipped: Some(PICK), lift: [(PICK, 9)].into_iter().collect(), ..FoundFinds::default() })), 0, "unowned");
+        assert_eq!(bonus(Some(&FoundFinds { equipped: Some("no such find"), lift: [("no such find", 9)].into_iter().collect(), ..two() })), 0, "unknown");
+        assert_eq!(bonus(None), 0);
+    }
+
+    /// FT3 — `lift` saves in v1 bytes only when an owned find has a non-zero one, in table order after `dry`; a save with none keeps
+    /// its bytes; a missing, bad or foreign `lift` reads none and keeps the names, the slot and `dry`; a large one is capped.
+    #[test]
+    fn ft3_lift_saves_in_v1_and_loads_fail_closed() {
+        let v1 = |tail: &str| format!(r#"{{"schema":"powrush_finds_v1","names":["Steady Climate Pick","Quiet Harmony Loom"]{tail}}}"#);
+        assert_eq!(two().encode(), v1(""));
+        assert_eq!(FoundFinds { lift: [(PICK, 0)].into_iter().collect(), ..two() }.encode(), v1(""), "a zero lift is not written");
+        assert_eq!(FoundFinds { lift: [(NAMED_FINDS[0].name, 3)].into_iter().collect(), ..two() }.encode(), v1(""), "an unowned find's lift is not written");
+        let both = lifted(&[(NAMED_FINDS[4].name, 1), (PICK, 2)]);
+        assert_eq!(both.encode(), v1(r#","lift":{"Steady Climate Pick":2,"Quiet Harmony Loom":1}"#), "table order");
+        assert_eq!(FoundFinds::decode(Some(&both.encode())), both);
+        let busy = FoundFinds { equipped: Some(PICK), dry: 3, ..lifted(&[(PICK, 4)]) };
+        assert_eq!(busy.encode(), v1(r#","dry":3,"lift":{"Steady Climate Pick":4}"#).replace(r#"]"#, r#"],"equipped":"Steady Climate Pick""#));
+        assert_eq!(FoundFinds::decode(Some(&busy.encode())), busy);
+        assert_eq!(FoundFinds::decode(Some(&v1(r#","lift":{"Steady Climate Pick":4000000000000}"#))), lifted(&[(PICK, TEMPER_MAX)]));
+        for bad in ["-1", "1.5", r#""2""#, "null", "0", "[]", "{}", "true"] {
+            let doc = v1(&format!(r#","dry":2,"lift":{{"Steady Climate Pick":{bad}}}"#));
+            assert_eq!(FoundFinds::decode(Some(&doc)), FoundFinds { dry: 2, ..two() }, "{bad}");
+        }
+        for bad in ["null", "[1]", r#""x""#, "3", "[]", r#"{"No Such Find":2,"Yard-Worn Tend Hook":2}"#] {
+            assert_eq!(FoundFinds::decode(Some(&v1(&format!(r#","dry":2,"lift":{bad}"#)))), FoundFinds { dry: 2, ..two() }, "{bad}");
+        }
+        assert_eq!(FoundFinds::decode(Some(&v1(r#","lift":{"Steady Climate Pick":2,"Yard-Worn Tend Hook":2,"No Such Find":2}"#))), lifted(&[(PICK, 2)]), "unknown and unowned names drop");
+        assert_eq!(FoundFinds::decode(std::str::from_utf8(OLD_FINDS).ok()), two());
+        assert_eq!(FoundFinds::decode(Some(r#"{"schema":"powrush_house_v1","names":["Steady Climate Pick"],"lift":{"Steady Climate Pick":2}}"#)), FoundFinds::default());
+    }
+
+    /// FT4 — a lift loads live, then from `.bak`, and a find landing through `drop_once_saved` keeps it in the save.
+    #[test]
+    fn ft4_lift_loads_live_and_bak_and_survives_a_landing_save() {
+        let want = lifted(&[(PICK, 2)]);
+        in_user_dir("ft4", |dir| {
+            let (live, bak) = (dir.join(FINDS_SAVE), dir.join(format!("{FINDS_SAVE}.bak")));
+            std::fs::write(&live, want.encode()).unwrap();
+            assert_eq!(loaded(), want);
+            std::fs::rename(&live, &bak).unwrap();
+            assert_eq!(loaded(), want, "lift from .bak");
+            let mut p = FoundFinds { dry: PITY_AFTER, ..want.clone() };
+            assert!(p.drop_once_saved(DifficultyTier::Sheltered, 7, 1));
+            assert_eq!((loaded().lift, loaded().names.len()), (want.lift.clone(), 3), "the landing save keeps the lift");
+        });
+    }
+
+    /// FT5 — a lift never touches the roll: the same defeats land the same find, line and `dry` with or without one; and only the
+    /// strike bonus reads `standing_of` (the roll, the glow, the satchel and the first-session guide stay on the base standing).
+    #[test]
+    fn ft5_lift_never_moves_the_roll_or_the_looks() {
+        for s in 0..512u32 {
+            for t in TIERS {
+                let (mut a, mut b) = (two(), lifted(&[(PICK, 9), (NAMED_FINDS[4].name, 9)]));
+                assert_eq!(a.drop_once(t, s, 3), b.drop_once(t, s, 3), "seed {s}");
+                assert_eq!((a.names, a.pending, a.dry), (b.names, b.pending, b.dry), "seed {s}");
+            }
+        }
+        let body = |src: &'static str| src.split("#[cfg(test)]").next().expect("prefix");
+        assert_eq!(body(include_str!("loot_drops.rs")).matches("standing_of(").count(), 1, "defined here, read nowhere here");
+        assert_eq!(body(include_str!("combat_core.rs")).matches("standing_of(").count(), 1, "the strike bonus is the one reader");
+        for (file, src) in [("loot_glow", include_str!("loot_glow.rs")), ("human_inventory", include_str!("human_inventory.rs")),
+            ("droid", include_str!("droid.rs")), ("first_session_guidance", include_str!("first_session_guidance.rs"))] {
+            assert!(!body(src).contains("standing_of(") && !body(src).contains("lift_of("), "{file} stays on the base standing");
+        }
     }
 }
