@@ -51,14 +51,18 @@ pub fn roll_unowned_find(tier: DifficultyTier, base_chance: f32, role: Option<&s
 /// rolls no longer repeat: all six finds take about as many defeats as the first five did. Sherif may veto or retune.
 pub const LOOT_BASE_CHANCE: f32 = 0.125;
 pub const FINDS_SAVE: &str = "powrush_finds.json";
+/// LOOT-PITY-1 COUNCIL CHOICE (loot-design-1 §7.4 "N = 8"): after this many qualifying defeats in a row with no new find,
+/// the next one lifts the chance bar; the pick keeps its weights. Never shown to players. Sherif may veto or retune.
+pub const PITY_AFTER: u32 = 8;
 /// Pure mix of (strikes, place, finds owned): the same inputs give the same rolls.
 pub const fn loot_hash(strikes: u32, place: u32, owned: u32) -> u32 {
     let h = (strikes.wrapping_mul(0x9E37_79B9) ^ place.wrapping_mul(0x85EB_CA6B) ^ owned.wrapping_mul(0xC2B2_AE35)).wrapping_mul(0x7FEB_352D);
     (h ^ (h >> 15)).wrapping_mul(0x846C_A68B) ^ (h >> 16)
 }
 /// Named finds earned on defeats: names only, a record with no stats. `pending` is the line waiting for `show_find`.
+/// `dry` (LOOT-PITY-1) counts qualifying defeats since the last new find; saved, never shown.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
-pub struct FoundFinds { pub names: Vec<&'static str>, pub pending: Option<String>, pub equipped: Option<&'static str> }
+pub struct FoundFinds { pub names: Vec<&'static str>, pub pending: Option<String>, pub equipped: Option<&'static str>, pub dry: u32 }
 impl FoundFinds {
     /// GEAR-SLOT-1 — one slot: equip an owned named find by name; a second equip replaces the first. True only when it set the slot.
     pub fn equip_named(&mut self, name: &str) -> bool {
@@ -84,23 +88,37 @@ impl FoundFinds {
         }
     }
     /// One roll per defeat, role None, over unowned finds only (LOOT-NOREPEAT-1). A waiting line is never replaced. True when a new find lands.
+    /// LOOT-PITY-1 — a miss adds one to `dry`; at `PITY_AFTER` the chance bar is lifted, so the roll lands. A waiting line or a full set leaves `dry` alone.
     pub fn drop_once(&mut self, tier: DifficultyTier, strikes: u32, place: u32) -> bool {
-        if self.pending.is_some() { return false; }
+        if self.pending.is_some() || NAMED_FINDS.iter().all(|f| self.names.contains(&f.name)) { return false; }
         let h = loot_hash(strikes, place, self.names.len() as u32);
-        let Some(f) = roll_unowned_find(tier, LOOT_BASE_CHANCE, None, &self.names, (h % LOOT_BPS) as u16, loot_hash(h, place, 1)) else { return false };
-        self.names.push(f.name); self.pending = Some(find_line(f)); true
+        let chance = if self.dry >= PITY_AFTER { 0 } else { (h % LOOT_BPS) as u16 };
+        let Some(f) = roll_unowned_find(tier, LOOT_BASE_CHANCE, None, &self.names, chance, loot_hash(h, place, 1)) else {
+            self.dry = self.dry.saturating_add(1);
+            return false;
+        };
+        self.names.push(f.name); self.pending = Some(find_line(f)); self.dry = 0; true
+    }
+    /// LOOT-PITY-1 — `drop_once`, then save when a find landed or `dry` moved. True when a new find lands.
+    pub fn drop_once_saved(&mut self, tier: DifficultyTier, strikes: u32, place: u32) -> bool {
+        let dry = self.dry;
+        let landed = self.drop_once(tier, strikes, place);
+        if landed || self.dry != dry { save_finds(self); }
+        landed
     }
     /// FIGHT-PROGRESS-1 — one sure named find while this save owns none. Role None; the 8/4/2 roll is unchanged.
     pub fn first_find(&mut self, strikes: u32, place: u32) -> bool {
         if !self.names.is_empty() || self.pending.is_some() { return false; }
         let Some(f) = roll_named_find(DifficultyTier::Sheltered, LOOT_BASE_CHANCE, None, 0, loot_hash(loot_hash(strikes, place, 0), place, 1)) else { return false };
-        self.names.push(f.name); self.pending = Some(find_line(f)); true
+        self.names.push(f.name); self.pending = Some(find_line(f)); self.dry = 0; true
     }
     pub fn encode(&self) -> String {
         let names = serde_json::to_string(&self.names).unwrap_or_default();
+        // LOOT-PITY-1 — `dry` is written only when non-zero, like `equipped` only when set, so a zero-dry save keeps its v1 bytes.
+        let dry = if self.dry > 0 { format!(r#","dry":{}"#, self.dry) } else { String::new() };
         match self.equipped_find() {
-            Some(f) => format!(r#"{{"schema":"{FINDS_SCHEMA}","names":{names},"equipped":{}}}"#, serde_json::to_string(f.name).unwrap_or_default()),
-            None => format!(r#"{{"schema":"{FINDS_SCHEMA}","names":{names}}}"#),
+            Some(f) => format!(r#"{{"schema":"{FINDS_SCHEMA}","names":{names},"equipped":{}{dry}}}"#, serde_json::to_string(f.name).unwrap_or_default()),
+            None => format!(r#"{{"schema":"{FINDS_SCHEMA}","names":{names}{dry}}}"#),
         }
     }
     /// The v1 JSON object, or a pre-JSON save of one name per line. Known names only, in table order.
@@ -116,7 +134,10 @@ impl FoundFinds {
         let has = |n: &str| names.iter().any(|l| l.trim() == n);
         // GEAR-SLOT-1 — restore the slot only when its name is known and owned; unknown, unowned or foreign-schema bytes give None.
         let equipped = serde_json::from_str::<FindsDoc>(s).ok().and_then(|d| d.equipped).and_then(|name| NAMED_FINDS.iter().map(|f| f.name).find(|n| *n == name && has(n)));
-        FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).filter(|n| has(n)).collect(), pending: None, equipped }
+        // LOOT-PITY-1 — a whole number only, capped at PITY_AFTER; a missing, negative, fractional or non-number `dry` reads 0 and keeps the names.
+        let dry = serde_json::from_str::<FindsDoc>(s).ok().filter(|d| d.schema.as_deref().is_none_or(|k| k.starts_with("powrush_finds")))
+            .and_then(|d| d.dry.as_u64()).map_or(0, |n| n.min(u64::from(PITY_AFTER)) as u32);
+        FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).filter(|n| has(n)).collect(), pending: None, equipped, dry }
     }
 }
 pub const FINDS_SCHEMA: &str = "powrush_finds_v1";
@@ -129,6 +150,8 @@ struct FindsDoc {
     names: Vec<String>,
     #[serde(default)]
     equipped: Option<String>,
+    #[serde(default)]
+    dry: serde_json::Value,
 }
 pub fn find_line(f: &NamedFind) -> String { format!("{} · {}", f.name, f.sentence) }
 /// The waiting line shows only once the calm queue is done and the current pulse line has expired.
@@ -194,24 +217,24 @@ pub(crate) mod tests {
 
     #[test]
     fn loot_drops_wire_seeded_rolls_repeat_owned_silent_all_owned_never() {
-        let (mut found, all) = (0, FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), pending: None, equipped: None });
+        let (mut found, all) = (0, FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), pending: None, equipped: None, dry: 0 });
         for s in 0..2048 {
             let (mut a, mut b, mut c) = (FoundFinds::default(), FoundFinds::default(), all.clone());
             assert!(a.drop_once(DifficultyTier::Sworn, s, 1) == b.drop_once(DifficultyTier::Sworn, s, 1) && a == b && loot_hash(s, 1, 0) == loot_hash(s, 1, 0));
             assert!(!c.drop_once(DifficultyTier::Sworn, s, 1) && c == all, "all owned never drops");
-            let Some(line) = a.pending.take() else { assert_eq!(a, FoundFinds::default()); continue };
+            let Some(line) = a.pending.take() else { assert_eq!(a, FoundFinds { dry: 1, ..FoundFinds::default() }); continue };
             found += 1;
             assert!(NAMED_FINDS.iter().any(|n| n.name == a.names[0] && line == format!("{} · {}", n.name, n.sentence)));
-            let mut w = FoundFinds { names: vec![], pending: Some(line), equipped: None };
+            let mut w = FoundFinds { names: vec![], pending: Some(line), equipped: None, dry: 0 };
             assert!(!w.drop_once(DifficultyTier::Sworn, s, 1) && w.names.is_empty(), "no re-roll while a line waits");
-            let mut o = FoundFinds { names: a.names.clone(), pending: None, equipped: None };
+            let mut o = FoundFinds { names: a.names.clone(), pending: None, equipped: None, dry: 0 };
             if o.drop_once(DifficultyTier::Sworn, s, 0) { assert!(o.names[1] != o.names[0]) } else { assert!(o.names.len() == 1 && o.pending.is_none()) }
         }
         assert!(found > 0);
     }
     #[test]
     fn loot_drops_wire_save_round_trip_and_ready_gate() {
-        let f = FoundFinds { names: vec![NAMED_FINDS[1].name, NAMED_FINDS[4].name], pending: Some("x".into()), equipped: None };
+        let f = FoundFinds { names: vec![NAMED_FINDS[1].name, NAMED_FINDS[4].name], pending: Some("x".into()), equipped: None, dry: 0 };
         assert_eq!(FoundFinds::decode(Some(&f.encode())), FoundFinds { pending: None, ..f.clone() });
         assert!(FoundFinds::decode(Some("no such find\n")) == FoundFinds::default() && FoundFinds::decode(None) == FoundFinds::default());
         assert!(!find_ready(false, 0.0, 10.0) && !find_ready(true, 12.0, 10.0) && find_ready(true, 10.0, 10.0) && FINDS_SAVE == "powrush_finds.json");
@@ -280,7 +303,7 @@ pub(crate) mod tests {
         app.update();
         app.world().resource::<FoundFinds>().clone()
     }
-    fn two() -> FoundFinds { FoundFinds { names: vec![NAMED_FINDS[1].name, NAMED_FINDS[4].name], pending: None, equipped: None } }
+    fn two() -> FoundFinds { FoundFinds { names: vec![NAMED_FINDS[1].name, NAMED_FINDS[4].name], pending: None, equipped: None, dry: 0 } }
 
     /// LTS2 (H3) — the exact old newline bytes load from the live file, and from `.bak` when live is gone or unreadable.
     #[test]
@@ -305,7 +328,7 @@ pub(crate) mod tests {
         assert_eq!(serde_json::from_str::<serde_json::Value>(&f.encode()).unwrap()["schema"], "powrush_finds_v1");
         assert_eq!(FoundFinds::decode(Some(&f.encode())), two());
         in_user_dir("lts3", |dir| {
-            save_finds(&FoundFinds { names: vec![NAMED_FINDS[1].name], pending: None, equipped: None });
+            save_finds(&FoundFinds { names: vec![NAMED_FINDS[1].name], pending: None, equipped: None, dry: 0 });
             save_finds(&f);
             assert_eq!(FoundFinds::decode(shared::user_persist::read_named(FINDS_SAVE).ok().as_deref()), two());
             let bak = std::fs::read_to_string(dir.join(format!("{FINDS_SAVE}.bak"))).unwrap();
@@ -404,7 +427,7 @@ pub(crate) mod tests {
             let named = NAMED_FINDS.iter().find(|n| n.name == f.names[0]).unwrap();
             assert_eq!((f.names.len(), f.pending.as_deref()), (1, Some(find_line(named).as_str())));
             assert!(!f.first_find(seed, place) && f.names.len() == 1 && f.pending.is_some());
-            let mut owned = FoundFinds { names: vec![NAMED_FINDS[0].name], pending: None, equipped: None };
+            let mut owned = FoundFinds { names: vec![NAMED_FINDS[0].name], pending: None, equipped: None, dry: 0 };
             assert!(!owned.first_find(seed, place) && owned.names.len() == 1 && owned.pending.is_none());
             let mut wait = FoundFinds { pending: Some("x".into()), ..FoundFinds::default() };
             assert!(!wait.first_find(seed, place) && wait.names.is_empty() && wait.pending.as_deref() == Some("x"));
@@ -466,5 +489,125 @@ pub(crate) mod tests {
         assert_eq!(LOOT_BASE_CHANCE, 0.125);
         let bps = |t| (drop_chance(t, LOOT_BASE_CHANCE) * LOOT_BPS as f32) as u32;
         assert_eq!(TIERS.map(|t| bps(power_tier(t))), [1250, 1437, 1625, 1625]);
+    }
+
+    /// PT1 (LOOT-PITY-1) — a missed qualifying roll adds one to `dry` and a new find resets it; a waiting line, a full set
+    /// and the sure first find never add to it, and the first find resets it.
+    #[test]
+    fn pt1_dry_counts_misses_resets_on_a_find_and_skips_wait_and_full() {
+        let mut f = FoundFinds { names: vec![NAMED_FINDS[0].name], ..FoundFinds::default() };
+        let (mut misses, mut lands) = (0, 0);
+        for s in 0..4096u32 {
+            let before = f.dry;
+            if f.drop_once(DifficultyTier::Sheltered, s, 1) {
+                lands += 1;
+                assert_eq!(f.dry, 0, "a new find resets dry");
+                f = FoundFinds { names: vec![NAMED_FINDS[0].name], dry: 0, ..FoundFinds::default() };
+            } else {
+                misses += 1;
+                assert_eq!(f.dry, before + 1, "a miss adds one");
+            }
+        }
+        assert!(misses > 0 && lands > 0);
+        let mut wait = FoundFinds { pending: Some("x".into()), dry: 3, ..FoundFinds::default() };
+        assert!(!wait.drop_once(DifficultyTier::Sworn, 7, 1) && wait.dry == 3 && wait.names.is_empty(), "a waiting line skips the roll and the count");
+        let mut full = FoundFinds { names: NAMED_FINDS.iter().map(|n| n.name).collect(), dry: 5, ..FoundFinds::default() };
+        let before = full.clone();
+        for s in 0..64 { assert!(!full.drop_once(DifficultyTier::Sworn, s, 1) && full == before, "a full set leaves dry alone"); }
+        let mut first = FoundFinds { dry: 6, ..FoundFinds::default() };
+        assert!(first.first_find(1, shared::hex_travel::PlaceId::Sanctuary as u32) && first.dry == 0, "the first find resets dry");
+        let mut owned = FoundFinds { names: vec![NAMED_FINDS[0].name], dry: 6, ..FoundFinds::default() };
+        assert!(!owned.first_find(1, 1) && owned.dry == 6, "a refused first find leaves dry alone");
+    }
+
+    /// PT2 — at `PITY_AFTER` dry defeats the next qualifying roll always lands a new find, for every owned subset short of
+    /// the full set; one below it a miss still misses. A run of defeats never goes more than `PITY_AFTER` in a row without a find.
+    #[test]
+    fn pt2_sure_new_find_at_pity_after_and_streak_never_longer() {
+        for mask in 0u32..63 {
+            let owned: Vec<&'static str> = NAMED_FINDS.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, f)| f.name).collect();
+            for s in 0..256u32 {
+                for t in TIERS {
+                    let mut f = FoundFinds { names: owned.clone(), dry: PITY_AFTER, ..FoundFinds::default() };
+                    assert!(f.drop_once(t, s, 3), "mask {mask} seed {s}");
+                    assert!(f.names.len() == owned.len() + 1 && !owned.contains(f.names.last().unwrap()) && f.dry == 0 && f.pending.is_some());
+                    let mut g = FoundFinds { names: owned.clone(), dry: PITY_AFTER - 1, ..FoundFinds::default() };
+                    let mut plain = FoundFinds { names: owned.clone(), ..FoundFinds::default() };
+                    assert_eq!(g.drop_once(t, s, 3), plain.drop_once(t, s, 3), "below PITY_AFTER the roll is unchanged");
+                    if g.pending.is_none() { assert_eq!(g.dry, PITY_AFTER); }
+                }
+            }
+        }
+        for place in [1u32, 2, 7] {
+            let (mut f, mut run, mut longest) = (FoundFinds::default(), 0u32, 0u32);
+            for s in 0..20_000u32 {
+                if f.names.len() == NAMED_FINDS.len() { f.names.truncate(1); }
+                if f.drop_once(DifficultyTier::Sheltered, s, place) { f.pending = None; run = 0; } else { run += 1; longest = longest.max(run); }
+            }
+            assert_eq!(longest, PITY_AFTER, "place {place}: the longest dry run is exactly PITY_AFTER");
+        }
+    }
+
+    /// PT3 — `dry` round-trips in v1 bytes only when non-zero; a missing, bad or foreign `dry` reads 0 and keeps the names;
+    /// a large one is capped at `PITY_AFTER`; legacy newline bytes read 0; it loads live, then from `.bak`.
+    #[test]
+    fn pt3_dry_saves_in_v1_and_loads_fail_closed() {
+        let v1 = |dry: &str| format!(r#"{{"schema":"powrush_finds_v1","names":["Steady Climate Pick","Quiet Harmony Loom"],"dry":{dry}}}"#);
+        let three = FoundFinds { dry: 3, ..two() };
+        assert_eq!((three.encode(), FoundFinds::decode(Some(&v1("3")))), (v1("3"), three.clone()));
+        assert!(!two().encode().contains("dry"));
+        let geared = FoundFinds { equipped: Some(NAMED_FINDS[4].name), dry: 2, ..two() };
+        assert_eq!(FoundFinds::decode(Some(&geared.encode())), geared);
+        for bad in ["-1", "1.5", r#""4""#, "null", "[]", "{}"] {
+            assert_eq!(FoundFinds::decode(Some(&v1(bad))), two(), "{bad}");
+        }
+        assert_eq!(FoundFinds::decode(Some(&v1("4000000000000"))).dry, PITY_AFTER);
+        assert_eq!(FoundFinds::decode(std::str::from_utf8(OLD_FINDS).ok()), two());
+        assert_eq!(FoundFinds::decode(Some(r#"{"schema":"powrush_house_v1","names":["Steady Climate Pick"],"dry":5}"#)), FoundFinds::default());
+        in_user_dir("pt3", |dir| {
+            let (live, bak) = (dir.join(FINDS_SAVE), dir.join(format!("{FINDS_SAVE}.bak")));
+            std::fs::write(&live, v1("3")).unwrap();
+            assert_eq!(loaded(), three);
+            std::fs::rename(&live, &bak).unwrap();
+            assert_eq!(loaded(), three, "dry from .bak");
+        });
+    }
+
+    /// PT4 — COUNCIL CHOICE `PITY_AFTER` = 8; pity lifts only the chance bar: the pick is the plain unowned pick at chance 0,
+    /// so the 8/4/2 weights hold and the find line is the plain line.
+    #[test]
+    fn pt4_pity_after_council_choice_and_pick_unchanged() {
+        assert_eq!(PITY_AFTER, 8);
+        for s in 0..2048u32 {
+            let owned = [NAMED_FINDS[2].name];
+            let mut f = FoundFinds { names: owned.to_vec(), dry: PITY_AFTER, ..FoundFinds::default() };
+            let h = loot_hash(s, 5, 1);
+            let want = roll_unowned_find(DifficultyTier::Sheltered, LOOT_BASE_CHANCE, None, &owned, 0, loot_hash(h, 5, 1)).unwrap();
+            assert!(f.drop_once(DifficultyTier::Sheltered, s, 5));
+            assert_eq!((f.names[1], f.pending.as_deref()), (want.name, Some(find_line(want).as_str())));
+        }
+    }
+
+    /// PT5 — `drop_once_saved` writes the save when a find lands or `dry` moves, and writes nothing on a full set or a waiting line;
+    /// the defeat wire in combat_core.rs calls it.
+    #[test]
+    fn pt5_drop_once_saved_writes_dry_and_finds_only_on_change() {
+        in_user_dir("pt5", |dir| {
+            let live = dir.join(FINDS_SAVE);
+            let mut full = FoundFinds { names: NAMED_FINDS.iter().map(|n| n.name).collect(), dry: 2, ..FoundFinds::default() };
+            assert!(!full.drop_once_saved(DifficultyTier::Sworn, 1, 1) && !live.exists(), "full set: no write");
+            let mut wait = FoundFinds { pending: Some("x".into()), ..two() };
+            assert!(!wait.drop_once_saved(DifficultyTier::Sworn, 1, 1) && !live.exists(), "waiting line: no write");
+            let mut f = two();
+            let s = (0..4096u32).find(|&s| !two().drop_once(DifficultyTier::Sheltered, s, 1)).unwrap();
+            assert!(!f.drop_once_saved(DifficultyTier::Sheltered, s, 1));
+            assert_eq!(loaded(), FoundFinds { dry: 1, ..two() }, "a miss saves dry");
+            let mut p = FoundFinds { dry: PITY_AFTER, ..two() };
+            assert!(p.drop_once_saved(DifficultyTier::Sheltered, s, 1));
+            assert_eq!((loaded(), loaded().names.len()), (FoundFinds::decode(Some(&p.encode())), 3), "a find saves names and dry 0");
+            assert_eq!(p.dry, 0);
+        });
+        let wire = include_str!("combat_core.rs").split("#[cfg(test)]").next().expect("prefix");
+        assert!(wire.matches("f.drop_once_saved(tier, combat.strikes, travel.current as u32)").count() == 1 && !wire.contains(".drop_once(tier"), "the defeat wire saves through drop_once_saved");
     }
 }

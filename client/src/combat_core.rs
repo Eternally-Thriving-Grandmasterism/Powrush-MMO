@@ -685,7 +685,7 @@ pub fn combat_fire(
             diff.record_clear(travel.current); // DIFFICULTY-TIERS-1: the predator defeat clears this area
         }
         if let (true, Some(f)) = (defeat, finds.as_mut()) {
-            if f.drop_once(tier, combat.strikes, travel.current as u32) { save_finds(f); } // LOOT-DROPS-WIRE-1: saved when a find lands
+            f.drop_once_saved(tier, combat.strikes, travel.current as u32); // LOOT-DROPS-WIRE-1 + LOOT-PITY-1: saved when a find lands or the dry count moves
         }
         if let (true, false, Some(f)) = (down, clears_area(travel.current), finds.as_mut()) { if f.first_find(combat.strikes, travel.current as u32) { save_finds(f); } }
         let gained = skills.xp[COMBAT].saturating_sub(before);
