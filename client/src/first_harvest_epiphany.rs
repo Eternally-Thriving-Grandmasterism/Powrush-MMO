@@ -284,6 +284,8 @@ pub fn take_tired_line(node_name: &str) -> String {
 
 /// True on the take that crosses below `STRESSED_VITALITY`. Depends on state, not on a count.
 /// The node was at or above the line, and this take left it below.
+/// The crossing is one take. A later take below the line stays an ordinary take.
+/// Nothing here is saved. No timer and no count.
 pub fn take_tires_node(before: f32, after: f32) -> bool {
     before >= STRESSED_VITALITY && after < STRESSED_VITALITY
 }
@@ -293,9 +295,6 @@ pub fn take_tires_node(before: f32, after: f32) -> bool {
 pub fn tend_restores(before: f32) -> bool {
     before < 1.0
 }
-
-/// The crossing is one take. A later take below the line stays an ordinary take.
-/// Nothing here is saved. No timer and no count.
 
 /// CARD TAKE-TEND-VISIBLE-1 — true for the pulse lines a take or a tend writes: the first-take line,
 /// the tired line, and the tend line with or without its Place prefix. Shape only; no count, no state.
