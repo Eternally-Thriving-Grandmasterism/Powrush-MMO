@@ -198,7 +198,7 @@ Columns: ID, old idea in our words (15 words or fewer), verdict, one-line reason
 
 | ID | Old idea | Verdict | One-line reason | Canon home |
 |---|---|---|---|---|
-| E1 | Gear is not bind-on-equip; anything can be traded | KEEP | Person-to-person trade stands. Market stays HOLD. | [OFFLINE_SKU](../OFFLINE_SKU.md), [FACTION_HERALDRY](../FACTION_HERALDRY.md) |
+| E1 | Gear is not bind-on-equip; anything can be traded | MODERNISE | Named finds trade only inside the party, Online, after review; other goods barter as before. Market stays HOLD. | [OFFLINE_SKU](../OFFLINE_SKU.md), [FACTION_HERALDRY](../FACTION_HERALDRY.md), [LOOT_RULINGS](../LOOT_RULINGS.md) |
 | E2 | Bound rares can be unbound by a real-money item | RETIRE | Real-money unbinding sells power. | [GDD_IMMERSION](../GDD_IMMERSION_REVISION.md) §4, [FACTION_HERALDRY](../FACTION_HERALDRY.md) |
 | E3 | A new gear version every ten levels, up to level 100 | RETIRE | The item-level treadmill drops. Temper +1…+9 is the ladder. | [MERCY_TEMPER](../MERCY_TEMPER_PROGRESSION.md) |
 | E4 | At zero max durability the item is permanently destroyed | MODERNISE | Wear and repair stay. The item rests and is never destroyed. Combat wear defers. → COMBAT_AND_PVP.md | [MERCY_TEMPER](../MERCY_TEMPER_PROGRESSION.md), [FACTION_HERALDRY](../FACTION_HERALDRY.md) |
