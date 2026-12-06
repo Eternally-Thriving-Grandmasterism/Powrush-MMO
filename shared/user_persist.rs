@@ -58,6 +58,20 @@ pub fn read_named(named: &str) -> std::io::Result<String> {
     read_with_bak_fallback(&persist_path(named))
 }
 
+/// SETTINGS-RECOVERY-NOTICE-1. Which sibling a [`read_named_with_source`] read came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersistSource {
+    /// The live file parsed.
+    Live,
+    /// The live file was missing or did not parse; the last good `.bak` was read instead.
+    Backup,
+}
+
+/// Same read and same rule as [`read_named`], plus which file it came from.
+pub fn read_named_with_source(named: &str) -> std::io::Result<(String, PersistSource)> {
+    read_with_bak_source(&persist_path(named))
+}
+
 /// Confirmed absence of one persist sibling. Other I/O failures stay `Err`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RawPersist {
@@ -293,10 +307,14 @@ fn parses_as_json_file(path: &Path) -> bool {
 }
 
 fn read_with_bak_fallback(path: &Path) -> std::io::Result<String> {
+    read_with_bak_source(path).map(|(raw, _)| raw)
+}
+
+fn read_with_bak_source(path: &Path) -> std::io::Result<(String, PersistSource)> {
     match fs::read_to_string(path) {
-        Ok(raw) if serde_json::from_str::<serde_json::Value>(&raw).is_ok() => Ok(raw),
+        Ok(raw) if serde_json::from_str::<serde_json::Value>(&raw).is_ok() => Ok((raw, PersistSource::Live)),
         live => match fs::read_to_string(sibling_path(path, ".bak")) {
-            Ok(raw) if serde_json::from_str::<serde_json::Value>(&raw).is_ok() => Ok(raw),
+            Ok(raw) if serde_json::from_str::<serde_json::Value>(&raw).is_ok() => Ok((raw, PersistSource::Backup)),
             _ => match live {
                 Err(err) => Err(err),
                 Ok(_) => Err(std::io::Error::new(
@@ -1228,6 +1246,30 @@ mod tests {
                 read_backup_bytes(name).unwrap(),
                 RawPersist::Bytes(b"bak-raw".to_vec())
             );
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// SETTINGS-RECOVERY-NOTICE-1 (RN1): a source-aware read says which file it used.
+    #[test]
+    fn rn1_read_named_with_source_says_live_or_backup() {
+        let dir = scratch("rn1-source");
+        fs::write(dir.join("powrush_seal.json"), b"{}\n").unwrap();
+        let name = "powrush_note.json";
+        let (one, two) = (r#"{"gen":1}"#, r#"{"gen":2}"#);
+        with_user_dir(&dir, || {
+            assert_eq!(read_named_with_source(name).unwrap_err().kind(), std::io::ErrorKind::NotFound, "no file at all");
+            write_named(name, one).unwrap();
+            write_named(name, two).unwrap();
+            assert_eq!(read_named_with_source(name).unwrap(), (two.to_string(), PersistSource::Live));
+            fs::write(dir.join(name), b"not-json").unwrap();
+            assert_eq!(read_named_with_source(name).unwrap(), (one.to_string(), PersistSource::Backup), "bad live: the last good copy");
+            fs::remove_file(dir.join(name)).unwrap();
+            assert_eq!(read_named_with_source(name).unwrap(), (one.to_string(), PersistSource::Backup), "missing live: the last good copy");
+            fs::write(dir.join(name), b"junk").unwrap();
+            fs::write(dir.join(format!("{name}.bak")), b"junk").unwrap();
+            assert_eq!(read_named_with_source(name).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "both bad");
+            assert_eq!(read_named(name).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "read_named is unchanged");
         });
         let _ = fs::remove_dir_all(&dir);
     }

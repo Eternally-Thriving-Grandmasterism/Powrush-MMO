@@ -319,6 +319,18 @@ impl WeatherFidelity {
 pub const COMFORT_GRAPHICS_BANNER_COPY: &str =
     "Graphics can go Higher on this machine — Esc → Comfort";
 
+/// SETTINGS-RECOVERY-NOTICE-1. What one settings load found, for the client's one-time notice.
+/// All false / 0 for a clean load and for a clean first launch (no file at all).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettingsLoadReport {
+    /// The saved file could not be read, so the last good copy was used.
+    pub from_backup: bool,
+    /// Saved fields that could not be read and took their own default.
+    pub fields_reset: usize,
+    /// A read failed, or the file was not a settings document, so every setting is a default.
+    pub defaults_after_failure: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LocalSettings {
     pub schema: String,
@@ -1146,39 +1158,66 @@ impl LocalSettings {
     /// `schema` key keeps every good field; each bad field takes its own default.
     /// Anything that is not a JSON object is still an error.
     pub fn from_json(raw: &str) -> Result<Self, serde_json::Error> {
-        let mut s: Self = match serde_json::from_str(raw) {
-            Ok(s) => s,
+        Self::from_json_report(raw).map(|(s, _)| s)
+    }
+
+    /// SETTINGS-RECOVERY-NOTICE-1. [`Self::from_json`] plus how many saved fields were reset to
+    /// their own default (the `schema` key is internal and never counts). 0 for a file that
+    /// parses strictly.
+    pub fn from_json_report(raw: &str) -> Result<(Self, usize), serde_json::Error> {
+        let (mut s, reset) = match serde_json::from_str::<Self>(raw) {
+            Ok(s) => (s, 0),
             Err(strict) => Self::from_json_keeping_good_fields(raw).ok_or(strict)?,
         };
         if s.schema.is_empty() {
             s.schema = SETTINGS_SCHEMA.into();
         }
         s.clamp_all();
-        Ok(s)
+        Ok((s, reset))
     }
 
-    fn from_json_keeping_good_fields(raw: &str) -> Option<Self> {
+    fn from_json_keeping_good_fields(raw: &str) -> Option<(Self, usize)> {
         let serde_json::Value::Object(fields) = serde_json::from_str::<serde_json::Value>(raw).ok()? else {
             return None;
         };
         let mut kept = serde_json::Map::new();
         kept.insert("schema".into(), serde_json::Value::String(String::new()));
+        let mut reset = 0;
         for (key, value) in fields {
             let mut one = serde_json::Map::new();
             one.insert("schema".into(), serde_json::Value::String(String::new()));
             one.insert(key.clone(), value.clone());
             if serde_json::from_value::<Self>(serde_json::Value::Object(one)).is_ok() {
                 kept.insert(key, value);
+            } else if key != "schema" {
+                reset += 1;
             }
         }
-        serde_json::from_value(serde_json::Value::Object(kept)).ok()
+        Some((serde_json::from_value(serde_json::Value::Object(kept)).ok()?, reset))
     }
 
     pub fn load_or_default() -> Self {
-        let Ok(raw) = crate::user_persist::read_named(SETTINGS_PATH) else {
-            return Self::default();
-        };
-        Self::from_json(&raw).unwrap_or_default()
+        Self::load_with_report().0
+    }
+
+    /// SETTINGS-RECOVERY-NOTICE-1. [`Self::load_or_default`] plus what the load found.
+    pub fn load_with_report() -> (Self, SettingsLoadReport) {
+        Self::load_report_from(crate::user_persist::read_named_with_source(SETTINGS_PATH))
+    }
+
+    /// The decision behind [`Self::load_with_report`], on an explicit read result. A missing
+    /// file (a clean first launch) reports nothing. Any other failed read, or a file that is
+    /// valid JSON but not an object, loads defaults and reports `defaults_after_failure`.
+    pub fn load_report_from(read: std::io::Result<(String, crate::user_persist::PersistSource)>) -> (Self, SettingsLoadReport) {
+        use crate::user_persist::PersistSource;
+        match read {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Self::default(), SettingsLoadReport::default()),
+            Err(_) => (Self::default(), SettingsLoadReport { defaults_after_failure: true, ..SettingsLoadReport::default() }),
+            Ok((raw, source)) => match Self::from_json_report(&raw) {
+                Ok((s, fields_reset)) => (s, SettingsLoadReport { from_backup: source == PersistSource::Backup, fields_reset, defaults_after_failure: false }),
+                Err(_) => (Self::default(), SettingsLoadReport { defaults_after_failure: true, ..SettingsLoadReport::default() }),
+            },
+        }
     }
 
     /// Best-effort write for callers with no logger (the starter-preset helper). Prefer
@@ -2234,5 +2273,52 @@ mod tests {
         }
         let ok = LocalSettings::from_json(r#"{"schema":"powrush_settings_v1","age_confirmed":true}"#).unwrap();
         assert!(ok.age_confirmed && !ok.should_show_age_gate(), "a real true still confirms");
+    }
+
+    /// SETTINGS-RECOVERY-NOTICE-1 (RN2): the load counts the fields it reset. The internal
+    /// `schema` key never counts, and neither does an unknown field name (it is ignored).
+    #[test]
+    fn rn2_from_json_report_counts_reset_fields_only() {
+        let good = LocalSettings::default().to_json().unwrap();
+        assert_eq!(LocalSettings::from_json_report(&good).unwrap().1, 0, "a good file resets nothing");
+        let three = r#"{"schema":"powrush_settings_v1","mute":true,"key_use":"F13","look_sensitivity":"fast","graphics_preset":"warp"}"#;
+        let (s, n) = LocalSettings::from_json_report(three).unwrap();
+        assert!(s.mute && n == 3, "three bad values counted, the good one kept: {n}");
+        for (raw, why) in [(r#"{"mute":true}"#, "missing schema"), (r#"{"schema":5,"mute":true}"#, "bad schema"), (r#"{"mute":true,"nope":1}"#, "unknown name")] {
+            let (s, n) = LocalSettings::from_json_report(raw).unwrap();
+            assert!(s.mute && s.schema == SETTINGS_SCHEMA && n == 0, "{why}: nothing the player chose was reset");
+        }
+        assert_eq!(LocalSettings::from_json(three).unwrap(), LocalSettings::from_json_report(three).unwrap().0, "from_json is the same load");
+        assert!(LocalSettings::from_json_report("[]").is_err());
+    }
+
+    /// SETTINGS-RECOVERY-NOTICE-1 (RN3): what each read result reports. A missing file is a
+    /// clean first launch and reports nothing; every other failure reports defaults.
+    #[test]
+    fn rn3_load_report_from_each_case() {
+        use crate::user_persist::PersistSource::{Backup, Live};
+        let io = |k: std::io::ErrorKind| Err(std::io::Error::new(k, "x"));
+        let good = r#"{"schema":"powrush_settings_v1","mute":true,"age_confirmed":true}"#.to_string();
+        let defaults = |r: SettingsLoadReport| r == SettingsLoadReport { defaults_after_failure: true, ..SettingsLoadReport::default() };
+        let (s, r) = LocalSettings::load_report_from(io(std::io::ErrorKind::NotFound));
+        assert!(s == LocalSettings::default() && r == SettingsLoadReport::default(), "first launch: nothing to say");
+        for kind in [std::io::ErrorKind::InvalidData, std::io::ErrorKind::PermissionDenied] {
+            let (s, r) = LocalSettings::load_report_from(io(kind));
+            assert!(s == LocalSettings::default() && defaults(r), "{kind:?}");
+        }
+        let (s, r) = LocalSettings::load_report_from(Ok((good.clone(), Live)));
+        assert!(s.mute && s.age_confirmed && r == SettingsLoadReport::default(), "a good live file is quiet");
+        let (s, r) = LocalSettings::load_report_from(Ok((good.clone(), Backup)));
+        assert!(s.mute && s.age_confirmed && r == SettingsLoadReport { from_backup: true, ..SettingsLoadReport::default() }, "last saved copy");
+        let (s, r) = LocalSettings::load_report_from(Ok((r#"{"mute":true,"key_use":"F13"}"#.into(), Live)));
+        assert!(s.mute && r == SettingsLoadReport { fields_reset: 1, ..SettingsLoadReport::default() }, "one field reset");
+        let (_, r) = LocalSettings::load_report_from(Ok((r#"{"mute":true,"key_use":"F13"}"#.into(), Backup)));
+        assert!(r.from_backup && r.fields_reset == 1, "both can be true");
+        for raw in ["[]", "null", "42", "NOT JSON", ""] {
+            for src in [Live, Backup] {
+                let (s, r) = LocalSettings::load_report_from(Ok((raw.into(), src)));
+                assert!(s == LocalSettings::default() && defaults(r), "{raw:?}: valid JSON that is not settings loads defaults and says so");
+            }
+        }
     }
 }

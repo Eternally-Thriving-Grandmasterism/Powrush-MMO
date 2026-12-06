@@ -27,7 +27,7 @@ use bevy::input::gamepad::GamepadRumbleRequest;
 use bevy::pbr::ScreenSpaceReflections;
 use bevy::prelude::*;
 
-use shared::local_settings::{GraphicsPreset, LocalSettings, MeshLod};
+use shared::local_settings::{GraphicsPreset, LocalSettings, MeshLod, SettingsLoadReport};
 
 use crate::hud_presets::{ActiveHudPreset, HudLayoutCommand, HudPresetId};
 use crate::lived_hour_bind::LivedHourBind;
@@ -66,6 +66,7 @@ impl LocalSettingsState {
             Ok(()) => true,
             Err(e) => {
                 warn!(target: "powrush::settings", "{}", settings_write_warning(&e));
+                SETTINGS_SAVE_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 false
             }
         }
@@ -75,6 +76,125 @@ impl LocalSettingsState {
 /// SETTINGS-WRITE-LOG-1. The warn line for a failed settings write.
 pub(crate) fn settings_write_warning(e: &std::io::Error) -> String {
     format!("local settings write failed: {e} (change kept in memory for this session)")
+}
+
+/// SETTINGS-RECOVERY-NOTICE-1. Count of failed settings writes this run (bumped where the warn
+/// line is logged). The notice compares it with the count it saw at boot.
+static SETTINGS_SAVE_FAILURES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn settings_save_failures() -> u32 {
+    SETTINGS_SAVE_FAILURES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Test hook: count one failed save, as `mark_and_persist`'s error arm does. Callers hold
+/// `crate::test_env::lock()`, like every other test that moves or reads the count.
+#[cfg(test)]
+pub(crate) fn note_settings_save_failure_for_test() {
+    SETTINGS_SAVE_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// SETTINGS-RECOVERY-NOTICE-1. The four things worth telling the player, most serious first.
+/// The order is the order they are shown in (one at a time, each once per session).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsNoticeKind {
+    /// Nothing could be read, so every setting is a default.
+    DefaultsAfterFailure,
+    /// The saved settings could not be read, so the last saved copy was used.
+    FromBackup,
+    /// Some saved settings could not be read and are back to their defaults.
+    FieldsReset,
+    /// A change could not be saved this session.
+    SaveFailed,
+}
+
+impl SettingsNoticeKind {
+    pub const ALL: [Self; 4] = [Self::DefaultsAfterFailure, Self::FromBackup, Self::FieldsReset, Self::SaveFailed];
+
+    const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// True for the three notices about the load at boot (shown on the title plate only).
+    pub const fn is_load_time(self) -> bool {
+        !matches!(self, Self::SaveFailed)
+    }
+}
+
+// COUNCIL CHOICE (Sherif veto): the player-facing words. Four lines plus two 18+ sentences.
+// These six constants are the only place the words live: tests and the UI read the constants,
+// never the literal text, so a reword is a one-line edit here and needs no test edit.
+pub const SETTINGS_NOTICE_DEFAULTS: &str = "We couldn't read your saved settings, so they're back to their usual choices.";
+pub const SETTINGS_NOTICE_BACKUP: &str = "We couldn't read your latest settings, so we brought back an earlier saved copy.";
+pub const SETTINGS_NOTICE_FIELDS: &str = "Some of your settings couldn't be read, so they're back to their usual choices. The rest are kept.";
+pub const SETTINGS_NOTICE_SAVE: &str = "We couldn't save your last change. It stays for this session, but may not be there next time. You may be asked to confirm you're 18+ again.";
+pub const SETTINGS_NOTICE_AGE_KEPT: &str = "Your 18+ confirmation is kept.";
+pub const SETTINGS_NOTICE_AGE_ASK: &str = "That's why you were asked to confirm you're 18+ again.";
+
+/// The words for one notice. `age_kept` is whether the 18+ confirmation was in the settings
+/// that loaded; the save-failed line carries its own, fixed 18+ sentence.
+pub fn settings_notice_line(kind: SettingsNoticeKind, age_kept: bool) -> String {
+    let age = if age_kept { SETTINGS_NOTICE_AGE_KEPT } else { SETTINGS_NOTICE_AGE_ASK };
+    match kind {
+        SettingsNoticeKind::DefaultsAfterFailure => format!("{SETTINGS_NOTICE_DEFAULTS} {age}"),
+        SettingsNoticeKind::FromBackup => format!("{SETTINGS_NOTICE_BACKUP} {age}"),
+        SettingsNoticeKind::FieldsReset => format!("{SETTINGS_NOTICE_FIELDS} {age}"),
+        SettingsNoticeKind::SaveFailed => SETTINGS_NOTICE_SAVE.to_string(),
+    }
+}
+
+/// SETTINGS-RECOVERY-NOTICE-1. What the settings load found, and which notices the player has
+/// dismissed. Session only: nothing here is saved.
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+pub struct SettingsNotice {
+    pub report: SettingsLoadReport,
+    /// Whether the 18+ confirmation was in the settings that loaded (fixed at boot).
+    pub age_kept: bool,
+    pub save_failures_seen: u32,
+    dismissed: u8,
+}
+
+impl Default for SettingsNotice {
+    fn default() -> Self {
+        let (settings, report) = LocalSettings::load_with_report();
+        Self::from_load(report, settings.age_confirmed)
+    }
+}
+
+impl SettingsNotice {
+    pub fn from_load(report: SettingsLoadReport, age_kept: bool) -> Self {
+        Self { report, age_kept, save_failures_seen: settings_save_failures(), dismissed: 0 }
+    }
+
+    fn is_active(&self, kind: SettingsNoticeKind) -> bool {
+        match kind {
+            SettingsNoticeKind::DefaultsAfterFailure => self.report.defaults_after_failure,
+            SettingsNoticeKind::FromBackup => self.report.from_backup,
+            SettingsNoticeKind::FieldsReset => self.report.fields_reset > 0,
+            SettingsNoticeKind::SaveFailed => settings_save_failures() > self.save_failures_seen,
+        }
+    }
+
+    /// The notice to show now: the first active one the player has not dismissed.
+    pub fn current(&self) -> Option<SettingsNoticeKind> {
+        self.current_for(false)
+    }
+
+    /// The notice for one row. The title row shows the first active, undismissed notice; the
+    /// pause row only ever shows save-failed, so it skips the load notices and an undismissed
+    /// load notice can never hide a failed save there.
+    pub fn current_for(&self, in_pause: bool) -> Option<SettingsNoticeKind> {
+        SettingsNoticeKind::ALL
+            .into_iter()
+            .find(|k| !(in_pause && k.is_load_time()) && self.is_active(*k) && self.dismissed & k.bit() == 0)
+    }
+
+    pub fn dismiss(&mut self, kind: SettingsNoticeKind) {
+        self.dismissed |= kind.bit();
+    }
+
+    pub fn line(&self, kind: SettingsNoticeKind) -> String {
+        settings_notice_line(kind, self.age_kept)
+    }
 }
 
 /// Thin look feel — sensitivity, invert, and the mouse-look flag.
@@ -441,6 +561,7 @@ pub struct LocalSettingsPlugin;
 impl Plugin for LocalSettingsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LocalSettingsState>()
+            .init_resource::<SettingsNotice>()
             .init_resource::<LocalLookFeel>()
             .init_resource::<MasterMuteGain>()
             .init_resource::<LocalUiFeel>()
@@ -1239,6 +1360,118 @@ mod tests {
             assert!(state.persist_if_dirty(), "good dir writes and reports ok");
             assert!(!state.dirty && settings_file(good.path()).exists());
             assert!(state.mark_and_persist());
+        });
+    }
+
+    fn report(from_backup: bool, fields_reset: usize, defaults_after_failure: bool) -> SettingsLoadReport {
+        SettingsLoadReport { from_backup, fields_reset, defaults_after_failure }
+    }
+    /// SETTINGS-RECOVERY-NOTICE-1 (RN4): nothing to say on a clean load; each report raises its own
+    /// notice; several are shown one at a time, most serious first, each once.
+    #[test]
+    fn rn4_notice_is_quiet_when_clean_and_ordered_and_once_each() {
+        let _guard = crate::test_env::lock(); // the save-failure count is process-wide (sw1, rn7)
+        assert_eq!(SettingsNotice::from_load(report(false, 0, false), false).current(), None, "clean load, or clean first launch");
+        for (r, kind) in [
+            (report(false, 0, true), SettingsNoticeKind::DefaultsAfterFailure),
+            (report(true, 0, false), SettingsNoticeKind::FromBackup),
+            (report(false, 2, false), SettingsNoticeKind::FieldsReset),
+        ] {
+            let mut n = SettingsNotice::from_load(r, true);
+            assert_eq!(n.current(), Some(kind));
+            n.dismiss(kind);
+            assert_eq!(n.current(), None, "{kind:?} once");
+        }
+        let mut n = SettingsNotice::from_load(report(true, 3, true), true);
+        let mut seen = Vec::new();
+        while let Some(k) = n.current() {
+            seen.push(k);
+            n.dismiss(k);
+        }
+        assert_eq!(seen, [SettingsNoticeKind::DefaultsAfterFailure, SettingsNoticeKind::FromBackup, SettingsNoticeKind::FieldsReset]);
+        assert!(SettingsNoticeKind::ALL.iter().filter(|k| !k.is_load_time()).count() == 1 && !SettingsNoticeKind::SaveFailed.is_load_time());
+    }
+    /// RN5: the words are plain, short and true to the 18+ state, and carry no file jargon.
+    #[test]
+    fn rn5_lines_are_plain_and_say_the_right_thing_about_18_plus() {
+        for kind in SettingsNoticeKind::ALL {
+            for age_kept in [true, false] {
+                let line = settings_notice_line(kind, age_kept);
+                let lower = line.to_lowercase();
+                for jargon in ["json", "bak", "schema", "file", "error", "corrupt", "invalid", "parse", "serde", "backup"] {
+                    assert!(!lower.contains(jargon), "{kind:?}: {jargon} in {line:?}");
+                }
+                assert!(line.len() <= 170 && line == line.trim() && line.ends_with('.'), "{kind:?}: {line:?}");
+                if kind.is_load_time() {
+                    assert_eq!(line.contains(SETTINGS_NOTICE_AGE_KEPT), age_kept, "{kind:?} {age_kept}");
+                    assert_eq!(line.contains(SETTINGS_NOTICE_AGE_ASK), !age_kept, "{kind:?} {age_kept}");
+                } else {
+                    assert!(line.contains("18+") && line.contains("may be asked"), "the save line only says may: {line:?}");
+                }
+            }
+        }
+    }
+    /// RN6: the real boot read, one case at a time, through the user dir.
+    #[test]
+    fn rn6_boot_load_raises_the_right_notice_for_each_file_state() {
+        let dir = ScratchDir::new("notice-boot");
+        std::fs::write(dir.path().join("powrush_seal.json"), b"{}\n").expect("sibling keeps the dir from adopting cwd data");
+        let file = settings_file(dir.path());
+        let bak = file.with_file_name(format!("{}.bak", file.file_name().unwrap().to_string_lossy()));
+        with_user_dir(dir.path(), || {
+            let n = SettingsNotice::default();
+            assert!((n.report, n.current()) == (SettingsLoadReport::default(), None), "clean first launch says nothing");
+            let confirmed = LocalSettings { mute: true, ..LocalSettings::default() };
+            let mut confirmed = confirmed;
+            confirmed.confirm_age();
+            confirmed.try_persist().unwrap();
+            confirmed.try_persist().unwrap();
+            assert!(bak.exists());
+            let n = SettingsNotice::default();
+            assert_eq!((n.report, n.current()), (SettingsLoadReport::default(), None), "a good file says nothing");
+            std::fs::write(&file, b"{ half a fi").unwrap();
+            let n = SettingsNotice::default();
+            assert_eq!((n.report, n.current(), n.age_kept), (report(true, 0, false), Some(SettingsNoticeKind::FromBackup), true), "last saved copy, 18+ kept");
+            assert!(n.line(SettingsNoticeKind::FromBackup).contains(SETTINGS_NOTICE_AGE_KEPT));
+            std::fs::write(&file, br#"{"mute":true,"age_confirmed":true,"key_use":"F13"}"#).unwrap();
+            let n = SettingsNotice::default();
+            assert_eq!((n.report, n.current(), n.age_kept), (report(false, 1, false), Some(SettingsNoticeKind::FieldsReset), true), "one field reset, 18+ kept");
+            std::fs::write(&file, br#"{"mute":true,"age_confirmed":"yes"}"#).unwrap();
+            let n = SettingsNotice::default();
+            assert_eq!((n.report, n.age_kept), (report(false, 1, false), false), "a damaged 18+ entry is not kept");
+            assert!(n.line(SettingsNoticeKind::FieldsReset).contains(SETTINGS_NOTICE_AGE_ASK));
+            std::fs::write(&file, b"[]").unwrap();
+            let n = SettingsNotice::default();
+            assert_eq!((n.report, n.current(), n.age_kept), (report(false, 0, true), Some(SettingsNoticeKind::DefaultsAfterFailure), false), "valid JSON that is not settings: defaults (the saved copy is not tried)");
+            std::fs::write(&file, b"junk").unwrap();
+            std::fs::write(&bak, b"junk").unwrap();
+            let n = SettingsNotice::default();
+            assert_eq!((n.report, n.current(), n.age_kept), (report(false, 0, true), Some(SettingsNoticeKind::DefaultsAfterFailure), false), "nothing readable: defaults, 18+ asked");
+            assert!(n.line(SettingsNoticeKind::DefaultsAfterFailure).contains(SETTINGS_NOTICE_AGE_ASK));
+        });
+    }
+    /// RN7: a failed save raises the notice once; a good save does not.
+    #[test]
+    fn rn7_failed_save_raises_the_notice_once() {
+        let scratch = ScratchDir::new("notice-save");
+        let blocker = scratch.path().join("not-a-dir");
+        std::fs::write(&blocker, b"x").expect("blocker file");
+        with_user_dir(&blocker.join("user"), || {
+            let mut n = SettingsNotice::from_load(SettingsLoadReport::default(), true);
+            let mut state = LocalSettingsState { inner: LocalSettings::default(), dirty: true };
+            assert_eq!(n.current(), None);
+            assert!(!state.mark_and_persist());
+            assert_eq!(n.current(), Some(SettingsNoticeKind::SaveFailed));
+            n.dismiss(SettingsNoticeKind::SaveFailed);
+            assert!(!state.mark_and_persist());
+            assert_eq!(n.current(), None, "once per session");
+        });
+        let good = ScratchDir::new("notice-save-ok");
+        with_user_dir(good.path(), || {
+            let n = SettingsNotice::from_load(SettingsLoadReport::default(), true);
+            let mut state = LocalSettingsState { inner: LocalSettings::default(), dirty: true };
+            assert!(state.mark_and_persist());
+            assert_eq!(n.current(), None, "a good save says nothing");
         });
     }
 }
