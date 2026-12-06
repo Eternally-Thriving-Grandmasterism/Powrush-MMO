@@ -2604,7 +2604,7 @@ mod tests {
     fn flv4_management_find_line_visible() { visible("flv4", HudPresetId::Management, PlaceId::Sanctuary, yard_find(PlaceId::Sanctuary)); }
     #[test]
     fn flv5_non_find_pulses_stay_hidden() {
-        let rows = [(level_up_line(COMBAT, 2), Visibility::Visible), (tend_harmony_pulse_line("Sanctuary ember", 0.4), Visibility::Hidden), (LUNGE_TELL_TEXT.to_string(), Visibility::Visible)];
+        let rows = [(level_up_line(COMBAT, 2), Visibility::Visible), (tend_harmony_pulse_line("Sanctuary ember", 0.4), Visibility::Visible), (LUNGE_TELL_TEXT.to_string(), Visibility::Visible)];
         flv("flv5", HudPresetId::Classic, PlaceId::Sanctuary, FoundFinds::default(), |app, _| {
             for (line, want) in rows {
                 { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); }
@@ -2658,6 +2658,126 @@ mod tests {
             assert_eq!(pulse_of(app), (expected.to_string(), Visibility::Visible));
         });
     }
+    use crate::first_harvest_epiphany::{pulse_line_is_take_or_tend, take_pulse_line, tend_pulse_at_place};
+    use crate::harvest_feel::SoftRbePool;
+    fn take_and_tend_lines() -> Vec<String> {
+        let pool = SoftRbePool::default().line();
+        vec![
+            take_pulse_line(true, "North Well", 0.4, "E", &pool),
+            take_pulse_line(true, "North Well", 0.4, "A", &pool),
+            take_pulse_line(false, "North Well", 0.4, "E", &pool),
+            tend_harmony_pulse_line("Sanctuary ember", 0.4),
+            tend_pulse_at_place("Sanctuary ember", 0.4, Some("Sanctuary")),
+            tend_pulse_at_place("the node", 1.2, Some("Threshold-near")),
+        ]
+    }
+    fn lines_that_are_not_take_or_tend() -> Vec<String> {
+        let mut v = vec![
+            "Not your charter / Peace visitor".to_string(), "Step closer to North Well · then E".to_string(),
+            "Step closer to North Well · tap E take · hold E tend".to_string(), "Step closer to North Well · tap A take · hold A tend".to_string(),
+            hurt_line(HIT), hurt_line(LUNGE_HIT), wake_cue(), wake_cue_at(PlaceId::Sanctuary), wake_cue_at(PlaceId::Heartwood),
+            format!("{PREDATOR_NAME} is down"), format!("Missed {PREDATOR_NAME}"), LUNGE_TELL_TEXT.to_string(), crate::droid::DROID_TELL_TEXT.to_string(),
+            tend_breathe_answer().to_string(), "taken with mercy".to_string(), String::new(),
+        ];
+        v.extend((0..crate::skill_xp::SKILL_NAMES.len()).map(|k| level_up_line(k, 2)));
+        v.extend(shared::temper::NAMED_FINDS.iter().map(crate::loot_drops::find_line));
+        v.push(fire_cue(PlaceId::Heartwood, &CombatState { predator_taken: HIT, ..default() }, true, XP_PER_LANDED_HIT).unwrap());
+        v
+    }
+    use crate::first_harvest_epiphany::tend_breathe_answer;
+    fn ttv_pulse_visible(tag: &str, preset: HudPresetId, lines: Vec<String>, want: Visibility) {
+        flv(tag, preset, PlaceId::Sanctuary, FoundFinds::default(), |app, _| {
+            for line in lines {
+                { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); }
+                app.update();
+                assert_eq!((pulse_of(app).1, app.world().resource::<FirstHarvestEpiphany>().pulse_line.as_str()), (want, line.as_str()), "{tag} {line}");
+            }
+        });
+    }
+    #[test]
+    fn ttv1_classic_yard_take_and_tend_lines_visible() { ttv_pulse_visible("ttv1", HudPresetId::Classic, take_and_tend_lines(), Visibility::Visible); }
+    #[test]
+    fn ttv2_minimal_yard_take_and_tend_lines_visible() { ttv_pulse_visible("ttv2", HudPresetId::Minimal, take_and_tend_lines(), Visibility::Visible); }
+    #[test]
+    fn ttv3_management_take_and_tend_lines_stay_visible() { ttv_pulse_visible("ttv3", HudPresetId::Management, take_and_tend_lines(), Visibility::Visible); }
+    #[test]
+    fn ttv4_other_pulses_stay_hidden_in_the_clean_yard() {
+        let hidden: Vec<String> = lines_that_are_not_take_or_tend().into_iter().filter(|l| !crate::hud_presets::pulse_passes_clean_hide(l)).collect();
+        assert!(hidden.len() >= 14, "{}", hidden.len());
+        ttv_pulse_visible("ttv4c", HudPresetId::Classic, hidden.clone(), Visibility::Hidden);
+        ttv_pulse_visible("ttv4m", HudPresetId::Minimal, hidden, Visibility::Hidden);
+    }
+    #[test]
+    fn ttv5_the_shape_matches_the_real_builders_and_nothing_else() {
+        assert!(take_and_tend_lines().iter().all(|l| pulse_line_is_take_or_tend(l)));
+        for line in lines_that_are_not_take_or_tend() { assert!(!pulse_line_is_take_or_tend(&line), "{line}"); }
+        for part in ["Take at ", " still glows · +", "Tended ", " vitality · hold ", " harmony · vitality returns"] { assert!(!pulse_line_is_take_or_tend(part), "{part}"); }
+        let pool = SoftRbePool::default().line();
+        assert!(!pulse_line_is_take_or_tend(&format!("Take at North Well · +0.4 · {}", &pool[..4])));
+        assert!(!pulse_line_is_take_or_tend("Tended North Well · +0.4 harmony"));
+        assert!(!pulse_line_is_take_or_tend("North Well still glows · +0.4 vitality · hold E"));
+        assert!(!pulse_line_is_take_or_tend(&format!("Bait at North Well · +0.4 · {pool}")));
+        assert!(!pulse_line_is_take_or_tend("North Well · +0.4 vitality · hold E to tend"));
+    }
+    #[test]
+    fn ttv6_every_take_passes_no_count_no_cap() {
+        let pool = SoftRbePool::default().line();
+        for n in 0..1000u32 {
+            let c = n as f32 * 0.1;
+            for line in [take_pulse_line(n == 0, "North Well", c, "E", &pool), take_pulse_line(false, "the node", c, "A", &pool), tend_pulse_at_place("North Well", c, (n % 2 == 0).then_some("Heartwood"))] {
+                assert!(crate::hud_presets::pulse_passes_clean_hide(&line), "{n} {line}");
+            }
+        }
+    }
+    #[test]
+    fn ttv7_other_top_toast_occupants_stay_hidden_with_a_take_line() {
+        let ids = [ID_PICKUP, ID_THRIVING, ID_SOVEREIGN, ID_WHISPER, ID_WELCOME];
+        for (tag, line) in [("ttv7a", take_and_tend_lines()[2].clone()), ("ttv7b", take_and_tend_lines()[4].clone())] {
+            flv(tag, HudPresetId::Classic, PlaceId::Sanctuary, FoundFinds::default(), |app, _| {
+                let spawned: Vec<_> = ids.into_iter().map(|id| (id, app.world_mut().spawn((Node::default(), Visibility::Visible, HudSlab(id))).id())).collect();
+                { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); }
+                app.update(); app.update();
+                assert_eq!(pulse_of(app), (line.clone(), Visibility::Visible));
+                for (id, entity) in spawned { assert_eq!(*app.world().get::<Visibility>(entity).unwrap(), Visibility::Hidden, "{id}"); }
+                let yielded = &app.world().resource::<HudYielded>().0;
+                assert!(ids.into_iter().all(|id| yielded.contains(&id)) && !yielded.contains(&ID_PULSE));
+            });
+        }
+    }
+    #[test]
+    fn ttv8_take_line_hides_after_the_cue_and_with_pause_or_places() {
+        let line = take_and_tend_lines()[2].clone();
+        flv("ttv8a", HudPresetId::Classic, PlaceId::Sanctuary, FoundFinds::default(), |app, _| {
+            { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); }
+            app.update();
+            assert_eq!(pulse_of(app), (line.clone(), Visibility::Visible));
+            app.world_mut().resource_mut::<bevy::time::Time<bevy::time::Virtual>>().set_max_delta(std::time::Duration::from_secs(5));
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(CUE_SECS + 0.05)));
+            app.update();
+            assert_eq!(pulse_of(app), (line.clone(), Visibility::Hidden));
+        });
+        for (tag, pause, places) in [("ttv8p", true, false), ("ttv8d", false, true)] {
+            flv(tag, HudPresetId::Classic, PlaceId::Sanctuary, FoundFinds::default(), |app, _| {
+                app.world_mut().resource_mut::<HouseLabel>().settings_open = pause;
+                app.world_mut().resource_mut::<PlacesPlate>().open = places;
+                { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); }
+                app.update(); app.update();
+                assert_eq!(pulse_of(app), (line.clone(), Visibility::Hidden), "{tag}");
+            });
+        }
+    }
+    #[test]
+    fn ttv9_resolve_take_and_resolve_tend_write_through_the_shared_builders() {
+        let src = include_str!("first_harvest_epiphany.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("test mod")];
+        assert_eq!(prod.matches("take_pulse_line(first, node_name, credited, use_label, &pool.line())").count(), 1);
+        assert_eq!(prod.matches("state.pulse_line = tend_pulse_at_place(node_name, credited, place);").count(), 1);
+        assert_eq!((prod.matches("format!(\"Take at ").count(), prod.matches("{node_name} still glows · +").count()), (1, 1), "the take words live in one builder");
+        let hud = include_str!("hud_presets.rs");
+        let hud_prod = &hud[..hud.find("#[cfg(test)]").expect("test mod")];
+        assert_eq!(hud_prod.matches("crate::first_harvest_epiphany::pulse_line_is_take_or_tend(pulse_line)").count(), 1);
+        assert_eq!(crate::hud_presets::LIVED_HUD_CLEAN_SUPPRESSED.len(), 15);
+    }
 
     fn thread(app: &mut App) { fn set(app: &mut App, label: impl bevy::ecs::schedule::ScheduleLabel) { app.edit_schedule(label, |s| { s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new()); }); } set(app, Startup); set(app, First); set(app, PreUpdate); set(app, Update); set(app, PostUpdate); set(app, Last); crate::test_env::single_thread(app); }
     fn tick(app: &mut App, dt: f32) { app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(dt))); app.update(); }
@@ -2684,7 +2804,7 @@ mod tests {
     #[test]
     fn lv3_combat_level_visible_on_the_next_frame() { yard("lv3", HudPresetId::Classic, PlaceId::Sanctuary, DifficultyTier::Sheltered, STAVEHOLD_FIGHT_HOME, |app| { let find = crate::loot_drops::find_line(&shared::temper::NAMED_FINDS[0]); { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (find.clone(), CUE_SECS); } tick(app, 0.0); tick(app, 0.0); assert_eq!(pulse_of(app), (find, Visibility::Visible)); cross(app, 0); assert_eq!(pulse_of(app), (level_up_line(COMBAT, 2), Visibility::Visible)); }); }
     #[test]
-    fn nr1_tend_charter_fire_and_wake_stay_hidden() { yard("nr1", HudPresetId::Classic, PlaceId::Sanctuary, DifficultyTier::Sheltered, STAVEHOLD_FIGHT_HOME, |app| { let lines = [crate::first_harvest_epiphany::tend_pulse_at_place("Sanctuary ember", 0.4, Some("Sanctuary")), "Not your charter / Peace visitor".into(), fire_cue(PlaceId::Heartwood, &CombatState { predator_taken: HIT, ..default() }, true, XP_PER_LANDED_HIT).unwrap(), wake_cue_at(PlaceId::Heartwood), wake_cue_at(PlaceId::Sanctuary)]; for line in lines { { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); } tick(app, 0.0); assert_eq!((pulse_of(app).1, app.world().resource::<FirstHarvestEpiphany>().pulse_line.as_str()), (Visibility::Hidden, line.as_str()), "{line}"); } }); }
+    fn nr1_charter_fire_and_wake_stay_hidden() { yard("nr1", HudPresetId::Classic, PlaceId::Sanctuary, DifficultyTier::Sheltered, STAVEHOLD_FIGHT_HOME, |app| { let lines = ["Not your charter / Peace visitor".to_string(), fire_cue(PlaceId::Heartwood, &CombatState { predator_taken: HIT, ..default() }, true, XP_PER_LANDED_HIT).unwrap(), wake_cue_at(PlaceId::Heartwood), wake_cue_at(PlaceId::Sanctuary)]; for line in lines { { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); } tick(app, 0.0); assert_eq!((pulse_of(app).1, app.world().resource::<FirstHarvestEpiphany>().pulse_line.as_str()), (Visibility::Hidden, line.as_str()), "{line}"); } }); }
     #[test]
     fn ex1_lunge_tell_and_combat_level_hide_after_cue() {
         yard("ex1t", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sworn, PREDATOR_HOME, |app| { let (_, _, text, vis) = open_lunge(app); assert_eq!((text.as_str(), vis), (LUNGE_TELL_TEXT, Visibility::Visible)); app.world_mut().resource_mut::<SoftPresence>().grounded = false; tick(app, LUNGE_TELL_SECS + 0.05); assert_eq!((pulse_of(app).1, app.world().resource::<FirstHarvestEpiphany>().pulse_line.as_str()), (Visibility::Hidden, LUNGE_TELL_TEXT)); });

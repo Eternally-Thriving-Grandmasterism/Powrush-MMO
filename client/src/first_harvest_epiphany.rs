@@ -266,6 +266,26 @@ pub fn tend_pulse_at_place(node_name: &str, credited: f32, place: Option<&str>) 
     }
 }
 
+/// CARD TAKE-TEND-VISIBLE-1 — the two pulse lines `resolve_take` writes. Same words as before.
+/// First take of the session names the tend hold; later takes name the pool.
+pub fn take_pulse_line(first: bool, node_name: &str, credited: f32, use_label: &str, pool_line: &str) -> String {
+    if first {
+        format!("{node_name} still glows · +{credited:.1} vitality · hold {use_label} to tend")
+    } else {
+        format!("Take at {node_name} · +{credited:.1} · {pool_line}")
+    }
+}
+
+/// CARD TAKE-TEND-VISIBLE-1 — true for the pulse lines a take or a tend writes: the first-take line,
+/// "Take at …", and the tend line with or without its Place prefix. Shape only; no count, no state.
+/// The clean-yard hide lets exactly these through (#1061 and #1062 did the same for finds and tells).
+pub fn pulse_line_is_take_or_tend(line: &str) -> bool {
+    let first_take = line.contains(" still glows · +") && line.contains(" vitality · hold ") && line.ends_with(" to tend");
+    let later_take = line.starts_with("Take at ") && line.contains(" · +") && line.contains(" · Pool  vitality ");
+    let tend = line.ends_with(" harmony · vitality returns") && (line.starts_with("Tended ") || line.contains(" · Tended "));
+    first_take || later_take || tend
+}
+
 pub fn world_care_prompt_line(
     in_range: bool,
     nodes_exist: bool,
@@ -740,11 +760,7 @@ fn resolve_take(
     state.prompt_until = now + PROMPT_LINGER;
     state.pulse_until = now + PULSE_SECS;
     let node_name = nearby.name.unwrap_or("the node");
-    state.pulse_line = if first {
-        format!("{node_name} still glows · +{credited:.1} vitality · hold {use_label} to tend")
-    } else {
-        format!("Take at {node_name} · +{credited:.1} · {}", pool.line())
-    };
+    state.pulse_line = take_pulse_line(first, node_name, credited, use_label, &pool.line());
 
     if first {
         echo.push(
@@ -2357,7 +2373,8 @@ mod tests {
     #[test]
     fn pad_prompts_2a_f8_pulse_clean_hide() {
         let mut app = f8_app(); let id = pad_connect(&mut app); south(&mut app, id, 1.0);
-        assert_eq!(pulse_vis(&mut app), Visibility::Hidden, "F8 classic");
+        let classic = pulse_text(&mut app);
+        assert_eq!((pulse_vis(&mut app), classic.contains("still glows"), classic.ends_with("hold A to tend")), (Visibility::Visible, true, true), "F8 classic {classic}"); // TAKE-TEND-VISIBLE-1: the take line shows in the clean yard
         app.world_mut().resource_mut::<crate::hud_presets::ActiveHudPreset>().id = Some(crate::hud_presets::HudPresetId::Management);
         app.update(); let text = pulse_text(&mut app);
         assert_eq!((pulse_vis(&mut app), text.contains("still glows"), text.ends_with("hold A to tend")), (Visibility::Visible, true, true), "F8 {text}");
