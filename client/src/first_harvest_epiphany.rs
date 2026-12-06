@@ -33,7 +33,7 @@ use crate::harvest_feel::{credit_soft_and_global, rumble_harvest, rumble_mercy_h
 use crate::hour_sacred::HourSacred;
 use crate::input::PlayerInput;
 use crate::mercy_harvest_nodes::{
-    apply_node_harvest, apply_node_tend, CareCycleOffer, MercyHarvestNode, NearbyMercyNode,
+    apply_node_harvest, apply_node_tend, CareCycleOffer, MercyHarvestNode, NearbyMercyNode, STRESSED_VITALITY,
 };
 use crate::lived_hour_support::RbeGlobalState;
 use crate::lived_hour_support::RbeUiSync;
@@ -276,14 +276,35 @@ pub fn take_pulse_line(first: bool, node_name: &str, credited: f32, use_label: &
     }
 }
 
+/// CARD TAKE-TEND-SENSE-1 — the line a later take writes when this take crosses into tired.
+/// Council words, flagged for Sherif's veto. He has not approved them.
+pub fn take_tired_line(node_name: &str) -> String {
+    format!("{node_name} is tired · tend it and it gives more")
+}
+
+/// True on the take that crosses below `STRESSED_VITALITY`. Depends on state, not on a count.
+/// The node was at or above the line, and this take left it below.
+pub fn take_tires_node(before: f32, after: f32) -> bool {
+    before >= STRESSED_VITALITY && after < STRESSED_VITALITY
+}
+
+/// True when a tend still has vitality to give back.
+/// Matches the 1.0 cap in `apply_node_tend`.
+pub fn tend_restores(before: f32) -> bool {
+    before < 1.0
+}
+
+/// The crossing is one take. A later take below the line stays an ordinary take.
+/// Nothing here is saved. No timer and no count.
+
 /// CARD TAKE-TEND-VISIBLE-1 — true for the pulse lines a take or a tend writes: the first-take line,
-/// "Take at …", and the tend line with or without its Place prefix. Shape only; no count, no state.
+/// the tired line, and the tend line with or without its Place prefix. Shape only; no count, no state.
 /// The clean-yard hide lets exactly these through (#1061 and #1062 did the same for finds and tells).
 pub fn pulse_line_is_take_or_tend(line: &str) -> bool {
     let first_take = line.contains(" still glows · +") && line.contains(" vitality · hold ") && line.ends_with(" to tend");
-    let later_take = line.starts_with("Take at ") && line.contains(" · +") && line.contains(" · Pool  vitality ");
+    let tired = line.split_once(" is tired · tend it and it gives more").is_some_and(|(name, rest)| !name.is_empty() && rest.is_empty());
     let tend = line.ends_with(" harmony · vitality returns") && (line.starts_with("Tended ") || line.contains(" · Tended "));
-    first_take || later_take || tend
+    first_take || tired || tend
 }
 
 pub fn world_care_prompt_line(
@@ -736,10 +757,13 @@ fn resolve_take(
     state.harvests_this_session = state.harvests_this_session.saturating_add(1);
 
     let mut node_vitality = 1.0;
+    let mut tired = false;
     if let Some(entity) = nearby.entity {
         if let Ok(mut node) = nodes.get_mut(entity) {
-            node_vitality = node.vitality;
+            let before = node.vitality;
+            node_vitality = before;
             apply_node_harvest(&mut node);
+            tired = take_tires_node(before, node.vitality);
             nearby.last_harvested = Some(entity);
         }
     }
@@ -760,7 +784,11 @@ fn resolve_take(
     state.prompt_until = now + PROMPT_LINGER;
     state.pulse_until = now + PULSE_SECS;
     let node_name = nearby.name.unwrap_or("the node");
-    state.pulse_line = take_pulse_line(first, node_name, credited, use_label, &pool.line());
+    state.pulse_line = if !first && tired {
+        take_tired_line(node_name)
+    } else {
+        take_pulse_line(first, node_name, credited, use_label, &pool.line())
+    };
 
     if first {
         echo.push(
@@ -806,14 +834,17 @@ fn resolve_tend(
             apply_node_tend(&mut node);
         }
     }
+    let restored = tend_restores(node_vitality);
     let credited = pool.credit_tend(node_vitality);
     credit_harvest(guidance);
     rumble_mercy_harvest(rumble, gamepads);
     fire_world_answer(answer, AnswerKind::Tend, now, tend_breathe_answer());
 
-    state.pulse_until = now + PULSE_SECS;
     let node_name = nearby.name.unwrap_or("the node");
-    state.pulse_line = tend_pulse_at_place(node_name, credited, place);
+    if restored {
+        state.pulse_until = now + PULSE_SECS;
+        state.pulse_line = tend_pulse_at_place(node_name, credited, place);
+    }
     info!(target: "powrush::epiphany", node = node_name, "hold-E tend");
     true
 }
@@ -2406,5 +2437,67 @@ mod tests {
         assert_eq!(care_text(&mut app), "tap A take  ·  hold A tend");
         app.world_mut().write_message(GamepadConnectionEvent::new(id, GamepadConnection::Disconnected)); app.update();
         assert_eq!(care_text(&mut app), "tap E take  ·  hold E tend");
+    }
+
+    fn tts_cross(shell: bool) -> (Vec<u32>, f32) {
+        let mut v = 1.0f32; let mut hit = Vec::new();
+        for n in 1..=40 { let after = crate::mercy_harvest_nodes::vitality_after_harvest(v, shell); if take_tires_node(v, after) { hit.push(n); } v = after; }
+        (hit, v)
+    }
+
+    /// CARD TAKE-TEND-SENSE-1 — from full, the 8th take crosses once. Shell Ward makes it the 11th. The floor is 0.45.
+    #[test]
+    fn tts1_the_eighth_take_from_full_tires_the_node_once_shell_ward_later() {
+        let (plain, floor) = tts_cross(false); let (ward, floor_w) = tts_cross(true);
+        assert_eq!((plain, ward), (vec![8], vec![11]));
+        assert!((floor - 0.45).abs() < 1e-4 && (floor_w - 0.45).abs() < 1e-4, "{floor} {floor_w}");
+        let s = crate::mercy_harvest_nodes::STRESSED_VITALITY;
+        assert!(take_tires_node(s, s - 0.01) && !take_tires_node(s, s) && !take_tires_node(s - 0.01, 0.4));
+        assert!(!tend_restores(1.0) && tend_restores(0.86));
+    }
+    fn tts_app() -> App {
+        let mut app = player_input_tend_app();
+        let node = app.world_mut().spawn(crate::mercy_harvest_nodes::MercyHarvestNode { name: "North Well", climate_id: 1, vitality: 1.0, harvests: 0, pulse: 0.0 }).id();
+        { let mut n = app.world_mut().resource_mut::<NearbyMercyNode>(); n.entity = Some(node); n.name = Some("North Well"); n.in_range = true; n.nodes_exist = true; }
+        app
+    }
+    fn tts_v(app: &App) -> f32 { let id = app.world().resource::<NearbyMercyNode>().entity.unwrap(); app.world().get::<crate::mercy_harvest_nodes::MercyHarvestNode>(id).unwrap().vitality }
+    fn tts_set(app: &mut App, v: f32) { let id = app.world().resource::<NearbyMercyNode>().entity.unwrap(); app.world_mut().get_mut::<crate::mercy_harvest_nodes::MercyHarvestNode>(id).unwrap().vitality = v; }
+    fn tts_tap(app: &mut App) { set_use_level(app, true, false); advance_secs(app, 0.0); set_use_level(app, false, false); advance_secs(app, 1.3); }
+    fn tts_tend(app: &mut App) { set_use_level(app, false, true); advance_secs(app, 0.0); advance_secs(app, 0.5); set_use_level(app, false, false); advance_secs(app, 1.3); }
+    fn tts_line(app: &App) -> String { app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone() }
+    /// CARD TAKE-TEND-SENSE-1 — real `handle_interact_harvest`. Tired on the crossing only. Tend line only when vitality returns.
+    #[test]
+    fn tts2_tired_line_on_the_crossing_take_and_tend_line_only_when_it_restores() {
+        let mut app = tts_app(); tts_tap(&mut app);
+        assert!(tts_line(&app).contains("still glows") && tts_line(&app).ends_with("hold E to tend"), "{}", tts_line(&app));
+        tts_set(&mut app, crate::mercy_harvest_nodes::STRESSED_VITALITY); tts_tap(&mut app);
+        assert_eq!(tts_line(&app), "North Well is tired · tend it and it gives more");
+        tts_tap(&mut app);
+        assert!(tts_line(&app).starts_with("Take at "), "{}", tts_line(&app));
+        let before = tts_v(&app); tts_tend(&mut app);
+        assert_eq!(tts_v(&app), (before + 0.14).min(1.0));
+        assert!(tts_line(&app).contains("harmony · vitality returns"));
+        let (kept, until, tends) = { let s = app.world().resource::<FirstHarvestEpiphany>(); (s.pulse_line.clone(), s.pulse_until, s.tends_this_session) };
+        tts_set(&mut app, 1.0); tts_tend(&mut app);
+        { let s = app.world().resource::<FirstHarvestEpiphany>(); assert_eq!((s.pulse_line.as_str(), s.pulse_until, s.tends_this_session), (kept.as_str(), until, tends + 1)); }
+        assert_eq!(app.world().resource::<WorldAnswer>().kind, AnswerKind::Tend);
+        tts_set(&mut app, crate::mercy_harvest_nodes::STRESSED_VITALITY); tts_tap(&mut app);
+        assert_eq!(tts_line(&app), "North Well is tired · tend it and it gives more");
+    }
+    /// CARD TAKE-TEND-SENSE-1 — plain tired words, short, and the first take keeps its line.
+    #[test]
+    fn tts3_tired_words_are_plain_and_pass_the_clean_yard() {
+        let line = take_tired_line("North Well");
+        assert_eq!(line, "North Well is tired · tend it and it gives more");
+        assert!(line.chars().count() <= 56 && !line.chars().any(|c| c.is_ascii_digit()), "{}", line.chars().count());
+        assert!(["blame", "money", "real"].iter().all(|w| !line.to_lowercase().contains(w)));
+        assert!(crate::hud_presets::pulse_passes_clean_hide(&line));
+        let src = include_str!("first_harvest_epiphany.rs");
+        assert_eq!(src[..src.find("#[cfg(test)]").unwrap()].matches("!first && tired").count(), 1);
+        let mut app = tts_app(); tts_tap(&mut app);
+        assert!(tts_line(&app).contains("still glows") && !tts_line(&app).contains("is tired"), "{}", tts_line(&app));
+        tts_set(&mut app, crate::mercy_harvest_nodes::STRESSED_VITALITY); tts_tap(&mut app);
+        assert_eq!(tts_line(&app), line);
     }
 }
