@@ -367,9 +367,9 @@ pub fn land_hit_on(combat: &mut CombatState, skills: &mut SkillXp, reach: bool, 
     land_hit_paid(combat, skills, reach, tier, None, None)
 }
 /// GEAR-SLOT-1 — the equipped owned find's added strike from its standing: Worn +0, Kept +1, Proven +2, Storied +3 (ceiling +3).
-/// No slot, no `FoundFinds`, an unowned or unknown name all add 0. Reads `temper`/`seated` through `standing()` only; Ward adds 0.
+/// No slot, no `FoundFinds`, an unowned or unknown name all add 0. Reads `temper`/`seated` and the saved `lift` (LOOT-FIND-TEMPER-1) through `standing_of`; Ward adds 0.
 pub fn equipped_strike_bonus(finds: Option<&FoundFinds>) -> u32 {
-    match finds.and_then(FoundFinds::equipped_find).map(|f| f.standing()) {
+    match finds.and_then(|ff| ff.equipped_find().map(|f| ff.standing_of(f))) {
         Some(Standing::Kept) => 1,
         Some(Standing::Proven) => 2,
         Some(Standing::Storied) => 3,

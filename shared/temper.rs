@@ -228,7 +228,13 @@ pub struct NamedFind {
 
 impl NamedFind {
     pub fn standing(&self) -> Standing {
-        shown_standing(self.temper, self.seated, lumen_slots(self.temper))
+        self.standing_at(0)
+    }
+    /// LOOT-FIND-TEMPER-1 — the standing once `lift` Temper has been added to this find, `+N` capped at `TEMPER_MAX`; seats stay as
+    /// they are. Never lower than `standing()`; `standing_at(0)` is `standing()`.
+    pub fn standing_at(&self, lift: u8) -> Standing {
+        let t = self.temper.saturating_add(lift).min(TEMPER_MAX);
+        shown_standing(t, self.seated, lumen_slots(t))
     }
 }
 
@@ -550,6 +556,24 @@ mod tests {
         assert_eq!(shown_standing(TEMPER_MAX, 3, 3), Standing::Storied);
         assert_eq!(shown_standing(10, 0, 0), Standing::Worn, "out of range reads as 0");
         assert_eq!(shown_standing(255, 9, 0), Standing::Worn, "seated never exceeds slots");
+    }
+
+    #[test]
+    fn loot_find_temper_standing_at_zero_is_standing_and_never_falls() {
+        for f in NAMED_FINDS.iter() {
+            assert_eq!(f.standing_at(0), shown_standing(f.temper, f.seated, lumen_slots(f.temper)), "{}", f.name);
+            assert_eq!(f.standing_at(0), f.standing(), "{}", f.name);
+            let ladder: Vec<Standing> = (0..=TEMPER_MAX).map(|l| f.standing_at(l)).collect();
+            assert!(ladder.windows(2).all(|w| w[0] <= w[1]), "{} never falls: {ladder:?}", f.name);
+            assert_eq!(f.standing_at(TEMPER_MAX), Standing::Storied, "{} tops out at Storied", f.name);
+            assert_eq!(f.standing_at(255), Standing::Storied, "{} +255 is capped, not wrapped", f.name);
+            assert_eq!(f.standing_at(TEMPER_MAX - f.temper), Standing::Storied, "{} reaches Storied at TEMPER_MAX", f.name);
+        }
+        let edge = NamedFind { name: "edge", sentence: "", role: "", temper: 2, seated: 0, ward: None };
+        assert_eq!((edge.standing(), edge.standing_at(0), edge.standing_at(1)), (Standing::Worn, Standing::Worn, Standing::Kept), "+1 crosses a line");
+        let pick = &NAMED_FINDS[1];
+        assert_eq!((pick.temper, pick.seated, pick.standing()), (4, 0, Standing::Kept));
+        assert_eq!((pick.standing_at(1), pick.standing_at(2), pick.standing_at(5)), (Standing::Kept, Standing::Proven, Standing::Storied));
     }
 
     #[test]
