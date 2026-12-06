@@ -744,4 +744,31 @@ pub(crate) mod tests {
         assert!(lc5.contains("Temper offset") && lc5.contains("built: LOOT-FIND-TEMPER-1"), "LC5: the offset is built");
         assert!(lc5.contains("remnant count") && lc5.contains("not built"), "LC5: the remnant count is not");
     }
+
+    /// FT7 — the t2890u council choices sit apart from Sherif's words, found by section: §1 is still only his five dated lines;
+    /// §9 quotes his t2890u delegation and his own t2892u roll line as his word (window length left to PARTY-ROLL-1); every
+    /// §9 answer row is labelled COUNCIL CHOICE; and §7 still holds the questions only.
+    #[test]
+    fn ft7_the_rulings_doc_keeps_sherifs_words_apart_from_the_t2890u_council_choices() {
+        let doc = include_str!("../../docs/LOOT_RULINGS.md");
+        let section = |start: &str, end: Option<&str>| {
+            let s = doc.split_once(start).unwrap_or_else(|| panic!("{start}")).1;
+            end.map_or(s, |e| s.split_once(e).unwrap_or_else(|| panic!("{e}")).0)
+        };
+        let one = section("\n## 1. Rulings, verbatim", Some("\n## 2. "));
+        let quotes: Vec<&str> = one.lines().filter(|l| l.starts_with("- ")).collect();
+        assert_eq!(quotes.len(), 5, "§1 holds only Sherif's five dated lines");
+        assert!(quotes.iter().all(|l| l.starts_with("- 2026-12-05, ") && !l.contains("COUNCIL") && !l.contains("t289")), "§1 is untouched");
+        let seven = section("\n## 7. ", Some("\n## 8. "));
+        assert!(seven.lines().filter(|l| l.starts_with("- ")).all(|l| !l.contains("COUNCIL CHOICE")), "§7 keeps the questions only");
+        let nine = section("\n## 9. Council choices under t2890u", None);
+        assert!(nine.contains(r#"(t2890u): "Consult Ra-Thor and the PATSAGi Councils to deliberate and decide everything regarding all of this, Mate:""#));
+        let his = nine.lines().find(|l| l.starts_with("- t2892u: ")).expect("Sherif's t2892u line");
+        assert!(his.contains(r#""Regarding rolling 4. have a confirmation window""#) && his.contains("Sherif's word") && !his.contains("COUNCIL CHOICE"));
+        assert!(his.contains("PARTY-ROLL-1"), "the window length is the roll card's");
+        let rows: Vec<&str> = nine.lines().filter(|l| l.starts_with("| R") || l.starts_with("| E")).collect();
+        assert_eq!(rows.len(), 18, "R1-R11 and E1-E7");
+        for r in &rows { assert!(r.contains("| COUNCIL CHOICE: "), "{r}"); }
+        assert!(!nine.to_lowercase().contains("gate"), "no gate wording in the council answers");
+    }
 }
