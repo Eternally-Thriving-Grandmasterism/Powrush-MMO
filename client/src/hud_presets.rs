@@ -1250,6 +1250,7 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || pulse_line == crate::combat_core::LUNGE_TELL_TEXT
         || pulse_line == crate::droid::DROID_TELL_TEXT
         || combat_level
+        || crate::first_harvest_epiphany::pulse_line_is_take_or_tend(pulse_line)
 }
 
 pub fn lived_classic_coded_joiner_overlap(
