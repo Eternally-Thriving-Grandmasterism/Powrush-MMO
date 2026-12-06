@@ -4,7 +4,7 @@
 
 **Contact:** info@Rathor.ai
 
-Read against main at b8b915e3.
+Code cites re-read against main at 65d7a96b.
 
 Sherif's loot rulings of 2026-12-05 and the laws they change. Where this file and an older doc differ, this file wins for loot.
 
@@ -56,7 +56,7 @@ Answered at 6:17 PM ET.
 | Id | Answer | Council reading; Sherif may veto |
 |---|---|---|
 | G1 | c | +1-marked finds and remnants are party-tradable. |
-| G2 | max | Composition goes up to Storied. The temper ceiling is `TEMPER_MAX` (`shared/temper.rs:12`). |
+| G2 | max | Composition goes up to Storied. The temper ceiling is `TEMPER_MAX` (`shared/temper.rs:12`). A saved Temper offset is capped at `TEMPER_MAX` too (COUNCIL CHOICE, LOOT-FIND-TEMPER-1); the council reads "max" as the composition ceiling. |
 
 ## 3. Laws and refusals changed or clarified
 
@@ -69,10 +69,10 @@ LC1–LC14 are the law changes, with repo cites. LC15 is the internal decision l
 | LC1 | "Solitude is complete." (`docs/JOY_WITHOUT_MALL.md:46`) | Groups are never a necessity. | **Superseded in part:** the Online top drop and the Online deeper tier need a group. The offline game stays complete. |
 | LC2 | The refused list, "perfect-or-trash trading" (`docs/JOY_WITHOUT_MALL.md:22`) | The refusal stands. | **Tension (G1 c):** +1-marked finds are now party-tradable. With the +1 capped at Kept (COUNCIL CHOICE), it adds no power, so two copies differ only in progress. The refusal is kept and the gambling and real-money-trading review checks it (§7 T4). |
 | LC3 | "Named finds: at most 6" (`docs/JOY_WITHOUT_MALL.md:28`) | At most 6. | At most 6 **per Place family** (COUNCIL CHOICE; Place families come with LOOT-FAMILY-1, and the code has 6 finds in all today). |
-| LC4 | The vendor law, "nothing converts into a find" (`docs/JOY_WITHOUT_MALL.md:29`; `shared/temper.rs:247`) | Stands. | **Added:** remnants become Temper only, never a find, never sold. Party-tradable per G1 c, under party trade (§4, parked). |
-| LC5 | "a record with no stats" (`client/src/loot_drops.rs:59`) | Names only. | Plus a per-find **Temper offset** and **remnant count** (save shape; forward-compatible). |
-| LC6 | LOOT-NOREPEAT-1, merged (#1356): with every find owned, the roll yields none (`client/src/loot_drops.rs:37`) | None. | A complete family yields a remnant (LOOT-COMPOSE-1). That card changes the no-repeat tests on purpose (`nr1` :417, `nr3` :449) and renames the stale wire test (:196). |
-| LC7 | Finds are consts (`shared/temper.rs:236-243`); the strike bonus reads the find's standing (`client/src/combat_core.rs:371-377`) | Static. | The strike bonus reads the saved offset (LOOT-FIND-TEMPER-1). |
+| LC4 | The vendor law, "nothing converts into a find" (`docs/JOY_WITHOUT_MALL.md:29`; `shared/temper.rs:251-253`) | Stands. | **Added:** remnants become Temper only, never a find, never sold. Party-tradable per G1 c, under party trade (§4, parked). |
+| LC5 | "a record with no stats" (`client/src/loot_drops.rs:62`) | Names only. | Plus a per-find **Temper offset** (built: LOOT-FIND-TEMPER-1, #1363) and **remnant count** (not built; its key, per find or per family, is not ruled) (save shape; forward-compatible). |
+| LC6 | LOOT-NOREPEAT-1, merged (#1356): with every find owned, the roll yields none (`client/src/loot_drops.rs:37`) | None. | A complete family yields a remnant (LOOT-COMPOSE-1). That card changes the no-repeat tests on purpose (`nr1` :458, `nr3` :490) and renames the stale wire test (:237). |
+| LC7 | Finds are consts (`shared/temper.rs:241-248`); the strike bonus reads the find's standing (`client/src/combat_core.rs:371-377`) | Static. | The strike bonus reads the saved offset (LOOT-FIND-TEMPER-1, built, #1363). Capping a saved offset at `TEMPER_MAX` is a COUNCIL CHOICE, not his word. |
 | LC8 | "No paid randomness." (`docs/POWRUSH_LOOP_NOTES.md:104`) | Stands. | **Restated for +1 and composition:** never sold, boosted or bought. |
 | LC9 | "Trophy ≠ strongest." (`docs/JOY_WITHOUT_MALL.md:14`; `docs/POWRUSH_LOOP_NOTES.md:91`) | Stands. | The +1 **cap Kept** (COUNCIL CHOICE). Composition **cap Storied** (G2 max): every find can reach the top, so the rarest find is not the uniquely strongest, and the law holds. See §7 T1. |
 | LC10 | "Failure never deletes the item" (`shared/temper.rs:95`) | Stands. | Composition has no failure; it consumes remnants only. |
@@ -143,6 +143,6 @@ Each line is the question only. No answer is proposed.
 
 Names only.
 
-- LOOT-NOREPEAT-1 merged (#1356).
+- LOOT-NOREPEAT-1 merged (#1356); LOOT-PITY-1 (#1360), LOOT-GLOW-1 (#1362) and LOOT-FIND-TEMPER-1 (#1363) merged since. The order below is unchanged.
 - Then LOOT-PITY-1, LOOT-GLOW-1, LOOT-LEAD-1, FIND-CIVIC-1, LOOT-FAMILY-1, LOOT-FIND-TEMPER-1, LOOT-PLUS1-1, LOOT-COMPOSE-1, ZONE-LOOT-RULES-1, PLACE-GATE-1, TOP-DROP-1.
 - Parked with Online: PARTY-ROLL-1, PARTY-TRADE-1, REGION-CHASE-1.
