@@ -120,15 +120,17 @@ impl SettingsNoticeKind {
     }
 }
 
-// COUNCIL CHOICE (Sherif veto): the player-facing words. Four lines plus two 18+ sentences.
+// COUNCIL CHOICE (Sherif veto): the player-facing words. Four lines plus two age sentences.
+// SETTINGS-AGE-CLARITY-1 (Sherif t2905u: "Make everything clear like 18+ if regarding age"): every age
+// sentence says "your age (18 or older)", never a bare "18+". Wording proposed to him; his veto stands.
 // These six constants are the only place the words live: tests and the UI read the constants,
 // never the literal text, so a reword is a one-line edit here and needs no test edit.
 pub const SETTINGS_NOTICE_DEFAULTS: &str = "We couldn't read your saved settings, so they're back to their usual choices.";
 pub const SETTINGS_NOTICE_BACKUP: &str = "We couldn't read your latest settings, so we brought back an earlier saved copy.";
 pub const SETTINGS_NOTICE_FIELDS: &str = "Some of your settings couldn't be read, so they're back to their usual choices. The rest are kept.";
-pub const SETTINGS_NOTICE_SAVE: &str = "We couldn't save your last change. It stays for this session, but may not be there next time. You may be asked to confirm you're 18+ again.";
-pub const SETTINGS_NOTICE_AGE_KEPT: &str = "Your 18+ confirmation is kept.";
-pub const SETTINGS_NOTICE_AGE_ASK: &str = "That's why you were asked to confirm you're 18+ again.";
+pub const SETTINGS_NOTICE_SAVE: &str = "We couldn't save your last change. It stays for this session, but may not be there next time. You may be asked to confirm your age (18 or older) again.";
+pub const SETTINGS_NOTICE_AGE_KEPT: &str = "Your age confirmation (18 or older) is kept.";
+pub const SETTINGS_NOTICE_AGE_ASK: &str = "That's why you were asked to confirm your age (18 or older) again.";
 
 /// The words for one notice. `age_kept` is whether the 18+ confirmation was in the settings
 /// that loaded; the save-failed line carries its own, fixed 18+ sentence.
@@ -1406,8 +1408,23 @@ mod tests {
                     assert_eq!(line.contains(SETTINGS_NOTICE_AGE_KEPT), age_kept, "{kind:?} {age_kept}");
                     assert_eq!(line.contains(SETTINGS_NOTICE_AGE_ASK), !age_kept, "{kind:?} {age_kept}");
                 } else {
-                    assert!(line.contains("18+") && line.contains("may be asked"), "the save line only says may: {line:?}");
+                    assert!(line.contains("your age (18 or older)") && line.contains("may be asked"), "the save line only says may: {line:?}");
                 }
+            }
+        }
+    }
+    /// SAC1 (SETTINGS-AGE-CLARITY-1, Sherif t2905u): every notice line that mentions age says what it is about, "your age"
+    /// with "(18 or older)" beside it, and no line a player can see here carries a bare "18+".
+    #[test]
+    fn sac1_every_age_sentence_names_age_and_18_or_older_never_a_bare_18_plus() {
+        for (name, s) in [("SAVE", SETTINGS_NOTICE_SAVE), ("AGE_KEPT", SETTINGS_NOTICE_AGE_KEPT), ("AGE_ASK", SETTINGS_NOTICE_AGE_ASK)] {
+            assert!(s.contains("(18 or older)") && s.to_lowercase().contains("your age"), "{name}: {s:?}");
+        }
+        for kind in SettingsNoticeKind::ALL {
+            for age_kept in [true, false] {
+                let line = settings_notice_line(kind, age_kept);
+                assert!(!line.contains("18+"), "{kind:?} {age_kept}: {line:?}");
+                assert_eq!(line.matches("(18 or older)").count(), 1, "{kind:?} {age_kept}: one age sentence per line: {line:?}");
             }
         }
     }
