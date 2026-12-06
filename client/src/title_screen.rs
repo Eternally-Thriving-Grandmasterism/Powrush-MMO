@@ -166,7 +166,7 @@ use crate::human_presence::SoftPresence;
 use crate::input::{InputMapSet, PlayerInput, ScriptTimeline};
 use crate::lived_hour_bind::LivedHourBind;
 use crate::lived_hour_bind::{SHARD_CLIMATE_PATH, SHARD_STANDING_PATH};
-use crate::local_settings::LocalSettingsState;
+use crate::local_settings::{LocalSettingsState, SettingsNotice, SettingsNoticeKind};
 use crate::net_mode::SessionNetMode;
 use crate::ui_above_world::{LivedUiPlate, LIVED_UI_Z_PAUSE, LIVED_UI_Z_TITLE};
 use shared::hex_travel::{BootKind, PLACES_ROW};
@@ -729,6 +729,16 @@ struct ComfortGraphicsBannerRoot {
 }
 #[derive(Component)]
 struct ComfortGraphicsBannerDismissBtn;
+/// SETTINGS-RECOVERY-NOTICE-1. One quiet row on the title plate and on the pause plate, built
+/// like the Comfort banner. It says that settings were recovered, partly reset or not saved.
+#[derive(Component)]
+struct SettingsNoticeRoot {
+    in_pause: bool,
+}
+#[derive(Component)]
+struct SettingsNoticeText;
+#[derive(Component)]
+struct SettingsNoticeDismissBtn;
 #[derive(Component)]
 struct PauseCueText;
 #[derive(Component)]
@@ -1525,6 +1535,7 @@ impl Plugin for TitleScreenPlugin {
             .init_resource::<PauseFocus>()
             .init_resource::<PersonaFocus>()
             .init_resource::<LocalSettingsState>()
+            .init_resource::<SettingsNotice>()
             .init_resource::<PeaceRebindState>()
             .init_resource::<PersonaCreatorState>()
             .add_systems(
@@ -1535,6 +1546,10 @@ impl Plugin for TitleScreenPlugin {
                     spawn_house_dress_panel,
                     spawn_persona_creator_panel,
                     spawn_settings_stub,
+                    spawn_settings_notice
+                        .after(spawn_title_screen)
+                        .after(spawn_settings_stub)
+                        .before(spawn_comfort_graphics_banner),
                     spawn_comfort_graphics_banner
                         .after(spawn_title_screen)
                         .after(spawn_settings_stub),
@@ -1611,6 +1626,8 @@ impl Plugin for TitleScreenPlugin {
                     sync_comfort_graphics_banner.after(PlacesDoorClickSet),
                     hide_comfort_banner_while_age_gate.after(sync_comfort_graphics_banner),
                     comfort_graphics_banner_dismiss_clicks,
+                    sync_settings_notice.after(PlacesDoorClickSet),
+                    settings_notice_dismiss_clicks,
                 ),
             )
             .add_systems(Update, peace_rebind_clicks.before(capture_peace_rebind))
@@ -1886,6 +1903,130 @@ fn comfort_graphics_banner_dismiss_clicks(
             if settings.inner.should_show_comfort_graphics_banner() {
                 settings.inner.dismiss_comfort_graphics_banner();
                 settings.mark_and_persist();
+            }
+        }
+    }
+}
+
+fn spawn_settings_notice(
+    mut commands: Commands,
+    plates: Query<(Entity, Has<SettingsStubRoot>), Or<(With<TitlePlate>, With<SettingsStubRoot>)>>,
+) {
+    for (plate, in_pause) in &plates {
+        commands.entity(plate).with_children(|p| spawn_settings_notice_row(p, in_pause));
+    }
+}
+
+fn spawn_settings_notice_row(p: &mut ChildSpawnerCommands, in_pause: bool) {
+    p
+        .spawn((
+            (
+                Node {
+                    width: Val::Percent(100.0),
+                    display: Display::None,
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(ui_kit::SPACE_L),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                },
+                FocusPolicy::Block,
+                Visibility::Hidden,
+            ),
+            SettingsNoticeRoot { in_pause },
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Text::new(""),
+                Node { flex_shrink: 1.0, ..default() },
+                ui_kit::font(ui_kit::TYPE_SMALL),
+                TextColor(TITLE_TEXT_SECONDARY),
+                SettingsNoticeText,
+            ));
+            row.spawn((
+                (
+                    ui_kit::button(TITLE_BTN_BG),
+                    Node {
+                        padding: UiRect::axes(Val::Px(ui_kit::SPACE_L), Val::Px(ui_kit::SPACE_XS)),
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                        ..default()
+                    },
+                ),
+                SettingsNoticeDismissBtn,
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new("Dismiss"),
+                    ui_kit::font(ui_kit::TYPE_CAPTION),
+                    TextColor(TITLE_BTN_FG),
+                ));
+            });
+        });
+}
+
+/// Where a notice row shows. The title plate row shows on the Title door (any notice) while the
+/// Settings plate is closed. The pause plate row shows only the save-failed notice, while the
+/// Settings plate is open, so the player sees it beside the setting they just changed. Never
+/// over the age gate, never over Places.
+pub fn settings_notice_row_visible(
+    kind: Option<SettingsNoticeKind>,
+    in_pause: bool,
+    on_title: bool,
+    settings_open: bool,
+    places_open: bool,
+    age_gate_open: bool,
+) -> bool {
+    let Some(kind) = kind else { return false };
+    if age_gate_open {
+        return false;
+    }
+    if in_pause {
+        !kind.is_load_time() && settings_visible_with_places(settings_open, places_open)
+    } else {
+        on_title && !settings_open
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_settings_notice(
+    door: Res<LaunchDoor>,
+    label: Res<HouseLabel>,
+    notice: Res<SettingsNotice>,
+    places: Option<Res<PlacesPlate>>,
+    gate: Option<Res<crate::age_gate::AgeGate>>,
+    mut rows: Query<(&SettingsNoticeRoot, &mut Visibility, &mut Node)>,
+    mut texts: Query<(&ChildOf, &mut Text), With<SettingsNoticeText>>,
+) {
+    let on_title = *door == LaunchDoor::Title;
+    let places_open = places.map(|p| p.open).unwrap_or(false);
+    let gate_open = gate.is_some_and(|g| g.open);
+    for (row, mut vis, mut node) in &mut rows {
+        let kind = notice.current_for(row.in_pause);
+        let here = settings_notice_row_visible(kind, row.in_pause, on_title, label.settings_open, places_open, gate_open);
+        vis.set_if_neq(if here { Visibility::Visible } else { Visibility::Hidden });
+        let display = if here { Display::Flex } else { Display::None };
+        if node.display != display { node.display = display; }
+    }
+    for (parent, mut text) in &mut texts {
+        let Ok((row, _, _)) = rows.get(parent.parent()) else { continue };
+        if let Some(kind) = notice.current_for(row.in_pause) {
+            let line = notice.line(kind);
+            if text.0 != line { text.0 = line; }
+        }
+    }
+}
+
+fn settings_notice_dismiss_clicks(
+    mut notice: ResMut<SettingsNotice>,
+    clicks: Query<(&Interaction, &ChildOf), (Changed<Interaction>, With<SettingsNoticeDismissBtn>)>,
+    roots: Query<&SettingsNoticeRoot>,
+) {
+    for (i, parent) in &clicks {
+        if *i == Interaction::Pressed {
+            let in_pause = roots.get(parent.parent()).is_ok_and(|r| r.in_pause);
+            if let Some(kind) = notice.current_for(in_pause) {
+                notice.dismiss(kind);
             }
         }
     }
@@ -12103,5 +12244,68 @@ mod tests {
             let (open, wall) = (app.world().resource::<HouseLabel>().settings_open, app.world().resource::<crate::combat_core::CombatState>().wall_secs);
             assert_eq!((open, wall > 0.0), (false, true), "key 3 raises the Wall and the fight goes on");
         });
+    }
+
+    /// SETTINGS-RECOVERY-NOTICE-1 (RN8): which row shows where.
+    #[test]
+    fn rn8_notice_row_visibility_rule() {
+        use SettingsNoticeKind::{FromBackup, SaveFailed};
+        let vis = |k, pause, title, settings, places, gate| settings_notice_row_visible(k, pause, title, settings, places, gate);
+        assert!(!vis(None, false, true, false, false, false) && !vis(None, true, false, true, false, false), "no notice, no row");
+        assert!(vis(Some(FromBackup), false, true, false, false, false), "title plate on the Title door");
+        assert!(!vis(Some(FromBackup), false, false, false, false, false), "not in the yard");
+        assert!(!vis(Some(FromBackup), false, true, true, false, false), "not under the Settings plate");
+        assert!(!vis(Some(FromBackup), true, true, true, false, false) && !vis(Some(FromBackup), true, false, true, false, false), "a load notice never shows on the pause plate");
+        assert!(vis(Some(SaveFailed), true, false, true, false, false) && vis(Some(SaveFailed), true, true, true, false, false), "save-failed shows beside open Settings, in the yard or from Title");
+        assert!(!vis(Some(SaveFailed), true, false, false, false, false) && !vis(Some(SaveFailed), true, false, true, true, false), "not with Settings closed or over Places");
+        assert!(vis(Some(SaveFailed), false, true, false, false, false), "save-failed on the Title plate too");
+        for (pause, title, settings) in [(false, true, false), (true, false, true)] {
+            assert!(!vis(Some(SaveFailed), pause, title, settings, false, true) && !vis(Some(FromBackup), pause, title, settings, false, true), "never over the age gate");
+        }
+    }
+    /// RN9: the title row shows the line, hides under the age gate and once dismissed; clean says nothing.
+    #[test]
+    fn rn9_title_notice_row_shows_line_hides_under_age_gate_and_dismisses() {
+        use shared::local_settings::SettingsLoadReport;
+        let _guard = crate::test_env::lock(); // the save-failure count is process-wide (sw1, rn7)
+        let rows = |app: &mut App| -> Vec<(bool, Visibility, Display)> { let w = app.world_mut(); let mut q = w.query::<(&SettingsNoticeRoot, &Visibility, &Node)>(); let mut v: Vec<_> = q.iter(w).map(|(r, v, n)| (r.in_pause, *v, n.display)).collect(); v.sort_by_key(|r| r.0); v };
+        let text_in = |app: &mut App, pause: bool| -> String { let w = app.world_mut(); let mut q = w.query_filtered::<(&Text, &ChildOf), With<SettingsNoticeText>>(); let found: Vec<_> = q.iter(w).map(|(t, p)| (t.0.clone(), p.parent())).collect(); found.into_iter().find(|(_, p)| w.get::<SettingsNoticeRoot>(*p).is_some_and(|r| r.in_pause == pause)).map(|(t, _)| t).unwrap_or_default() };
+        let text = |app: &mut App| text_in(app, false);
+        let dismiss_btn = |app: &mut App, pause: bool| -> Entity { let w = app.world_mut(); let mut q = w.query_filtered::<(Entity, &ChildOf), With<SettingsNoticeDismissBtn>>(); let found: Vec<_> = q.iter(w).map(|(e, p)| (e, p.parent())).collect(); found.into_iter().find(|(_, p)| w.get::<SettingsNoticeRoot>(*p).is_some_and(|r| r.in_pause == pause)).unwrap().0 };
+        let build = |notice: SettingsNotice| {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins).insert_resource(LaunchDoor::Title).insert_resource(bf2_house(false)).insert_resource(notice)
+                .add_systems(Update, (sync_settings_notice, settings_notice_dismiss_clicks));
+            app.world_mut().spawn(TitlePlate);
+            app.world_mut().spawn(SettingsStubRoot);
+            { use bevy::ecs::system::RunSystemOnce; app.world_mut().run_system_once(spawn_settings_notice).unwrap(); }
+            app
+        };
+        let mut clean = build(SettingsNotice::from_load(SettingsLoadReport::default(), true)); clean.update(); clean.update();
+        assert!(rows(&mut clean).iter().all(|r| r.1 == Visibility::Hidden && r.2 == Display::None), "clean load: both rows hidden");
+        let mut app = build(SettingsNotice::from_load(SettingsLoadReport { from_backup: true, ..Default::default() }, true));
+        app.update(); app.update();
+        assert_eq!(rows(&mut app), vec![(false, Visibility::Visible, Display::Flex), (true, Visibility::Hidden, Display::None)], "title row shown, pause row not");
+        assert_eq!(text(&mut app), crate::local_settings::settings_notice_line(SettingsNoticeKind::FromBackup, true));
+        app.insert_resource(crate::age_gate::AgeGate { open: true }); app.update();
+        assert!(rows(&mut app).iter().all(|r| r.1 == Visibility::Hidden), "hidden while the age gate is open");
+        app.insert_resource(crate::age_gate::AgeGate { open: false }); app.update();
+        assert_eq!(rows(&mut app)[0].1, Visibility::Visible);
+        let btn = dismiss_btn(&mut app, false);
+        *app.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::Pressed; app.update(); app.update();
+        assert!(rows(&mut app).iter().all(|r| r.1 == Visibility::Hidden && r.2 == Display::None), "dismissed: gone for the session");
+        assert_eq!(app.world().resource::<SettingsNotice>().current(), None);
+        // G1: in the yard with Settings open, an undismissed load notice must not hide a failed
+        // save on the pause row, and that row's Dismiss clears the save notice, not the load one.
+        let mut yard = build(SettingsNotice::from_load(SettingsLoadReport { from_backup: true, ..Default::default() }, true));
+        yard.insert_resource(LaunchDoor::InYard).insert_resource(bf2_house(true));
+        crate::local_settings::note_settings_save_failure_for_test();
+        yard.update(); yard.update();
+        assert_eq!(rows(&mut yard), vec![(false, Visibility::Hidden, Display::None), (true, Visibility::Visible, Display::Flex)], "save-failed shows on the pause row despite the load notice");
+        assert_eq!(text_in(&mut yard, true), crate::local_settings::settings_notice_line(SettingsNoticeKind::SaveFailed, true));
+        let btn = dismiss_btn(&mut yard, true);
+        *yard.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::Pressed; yard.update(); yard.update();
+        assert_eq!(rows(&mut yard)[1].1, Visibility::Hidden, "pause Dismiss clears save-failed");
+        assert_eq!(yard.world().resource::<SettingsNotice>().current(), Some(SettingsNoticeKind::FromBackup), "the load notice is still there for the title plate");
     }
 }
