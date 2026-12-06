@@ -1269,10 +1269,10 @@ pub fn cycle_class_choice(class: ClassChoice) -> ClassChoice {
     match class {
         ClassChoice::Unset => ClassChoice::Legionnaire,
         ClassChoice::Legionnaire => ClassChoice::Arcblade,
-        ClassChoice::Arcblade => ClassChoice::Striker,
-        ClassChoice::Striker => ClassChoice::Resonator,
-        ClassChoice::Resonator => ClassChoice::Wayfarer,
-        ClassChoice::Wayfarer => ClassChoice::Hearthkeeper,
+        ClassChoice::Arcblade => ClassChoice::Skylance,
+        ClassChoice::Skylance => ClassChoice::Resonator,
+        ClassChoice::Resonator => ClassChoice::Harrier,
+        ClassChoice::Harrier => ClassChoice::Hearthkeeper,
         ClassChoice::Hearthkeeper => ClassChoice::Legionnaire,
     }
 }
@@ -9343,17 +9343,42 @@ mod tests {
         unpicked.presentation.class = ClassChoice::Unset;
         assert_eq!(unpicked, Persona::nameless_steward());
         assert!(persona_copy_is_honest(PersonaCreatorStep::Class.as_label()));
-        assert!(persona_copy_is_honest(&class_choice_btn_label(ClassChoice::Wayfarer)));
+        assert!(persona_copy_is_honest(&class_choice_btn_label(ClassChoice::Harrier)));
     }
 
     #[test]
     fn class_kit_label_names_the_kit_only_when_its_own_kit_equips() {
-        let all = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Striker, ClassChoice::Resonator, ClassChoice::Wayfarer, ClassChoice::Hearthkeeper];
+        let all = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Skylance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper];
         for c in all { assert_eq!(class_kit_btn_label(c, None), class_choice_btn_label(c)); }
         let label = class_kit_btn_label(ClassChoice::Legionnaire, Some(ClassKit::Bulwark));
         assert_eq!(label, "Class · Legionnaire · Bulwark · no matchmaking");
         for c in all.into_iter().filter(|c| *c != ClassChoice::Legionnaire) { assert_eq!(class_kit_btn_label(c, Some(ClassKit::Bulwark)), class_choice_btn_label(c)); }
         assert!(persona_copy_is_honest(&label));
+    }
+
+    /// CLASS-NAMES-2: the plate shows the new class names, and the kit name after it is unchanged.
+    #[test]
+    fn class_names_2_plate_shows_the_new_class_names_and_the_unchanged_kit_names() {
+        let mut class = ClassChoice::Unset;
+        let mut labels = Vec::new();
+        for _ in 0..6 {
+            class = cycle_class_choice(class);
+            labels.push(class_choice_btn_label(class));
+        }
+        assert_eq!(
+            labels.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "Class · Legionnaire · no kit · no matchmaking",
+                "Class · Arcblade · no kit · no matchmaking",
+                "Class · Skylance · no kit · no matchmaking",
+                "Class · Resonator · no kit · no matchmaking",
+                "Class · Harrier · no kit · no matchmaking",
+                "Class · Hearthkeeper · no kit · no matchmaking",
+            ]
+        );
+        assert_eq!(class_kit_btn_label(ClassChoice::Skylance, Some(ClassKit::Striker)), "Class · Skylance · Striker · no matchmaking");
+        assert_eq!(class_kit_btn_label(ClassChoice::Harrier, Some(ClassKit::Runner)), "Class · Harrier · Runner · no matchmaking");
+        assert!(labels.iter().all(|l| !l.contains("Wayfarer") && !l.contains("Class · Striker")));
     }
 
     #[test]
