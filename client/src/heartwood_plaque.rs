@@ -145,7 +145,7 @@ mod tests {
     fn text_matches_doc_line_and_has_no_class_names() {
         let doc = include_str!("../../docs/PLAYABLE_RACES.md");
         assert!(doc.lines().any(|l| l.trim_end() == format!("> {PLAQUE_TEXT}")));
-        for word in ["Legionnaire", "Arcblade", "Striker", "Resonator", "Mender", "Rebirth"] {
+        for word in ["Legionnaire", "Arcblade", "Striker", "Skylance", "Resonator", "Harrier", "Mender", "Rebirth"] {
             assert!(!PLAQUE_TEXT.contains(word), "{word}");
         }
     }

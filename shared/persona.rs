@@ -515,15 +515,22 @@ pub enum PeopleChoice {
 
 /// Class name shown on the CHAR-CREATE-1b plate. A name only: it grants no kit and no stats,
 /// and nothing in play reads it.
+///
+/// CLASS-NAMES-2 (Sherif, 2026-12-05 9:09 PM ET): the class once saved as `Wayfarer` is now
+/// `Harrier` and the class once saved as `Striker` is now `Skylance`. The serde aliases keep a
+/// `powrush_persona.json` written under an old name loading; it is written back under the new
+/// name. The kit names (Striker, Runner, Bulwark, Sapper) are a different enum and stay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ClassChoice {
     #[default]
     Unset,
     Legionnaire,
     Arcblade,
-    Striker,
+    #[serde(alias = "Striker")]
+    Skylance,
     Resonator,
-    Wayfarer,
+    #[serde(alias = "Wayfarer")]
+    Harrier,
     Hearthkeeper,
 }
 
@@ -533,9 +540,9 @@ impl ClassChoice {
             Self::Unset => "Unset",
             Self::Legionnaire => "Legionnaire",
             Self::Arcblade => "Arcblade",
-            Self::Striker => "Striker",
+            Self::Skylance => "Skylance",
             Self::Resonator => "Resonator",
-            Self::Wayfarer => "Wayfarer",
+            Self::Harrier => "Harrier",
             Self::Hearthkeeper => "Hearthkeeper",
         }
     }
@@ -543,8 +550,8 @@ impl ClassChoice {
     pub fn kit(self) -> Option<ClassKit> {
         match self {
             Self::Legionnaire => Some(ClassKit::Bulwark),
-            Self::Striker => Some(ClassKit::Striker),
-            Self::Wayfarer => Some(ClassKit::Runner),
+            Self::Skylance => Some(ClassKit::Striker),
+            Self::Harrier => Some(ClassKit::Runner),
             Self::Hearthkeeper => Some(ClassKit::Sapper),
             Self::Unset | Self::Arcblade | Self::Resonator => None,
         }
@@ -1307,9 +1314,9 @@ mod tests {
         for class in [
             ClassChoice::Legionnaire,
             ClassChoice::Arcblade,
-            ClassChoice::Striker,
+            ClassChoice::Skylance,
             ClassChoice::Resonator,
-            ClassChoice::Wayfarer,
+            ClassChoice::Harrier,
             ClassChoice::Hearthkeeper,
         ] {
             let mut q = Persona::nameless_steward();
@@ -2181,8 +2188,8 @@ mod tests {
     #[test]
     fn char_create_1d_class_kit_follows_the_kit_table() {
         assert_eq!(ClassChoice::Legionnaire.kit(), Some(ClassKit::Bulwark));
-        assert_eq!(ClassChoice::Striker.kit(), Some(ClassKit::Striker));
-        assert_eq!(ClassChoice::Wayfarer.kit(), Some(ClassKit::Runner));
+        assert_eq!(ClassChoice::Skylance.kit(), Some(ClassKit::Striker));
+        assert_eq!(ClassChoice::Harrier.kit(), Some(ClassKit::Runner));
         assert_eq!(ClassChoice::Hearthkeeper.kit(), Some(ClassKit::Sapper));
         assert_eq!(ClassChoice::Arcblade.kit(), None);
         assert_eq!(ClassChoice::Resonator.kit(), None);
@@ -2193,5 +2200,82 @@ mod tests {
             assert!(row.contains(&format!("| **{}** |", kit.as_str())), "COMBAT_AND_PVP.md:{n} lacks the {} row", kit.as_str());
             assert_ne!(kit.as_str(), "Mender");
         }
+    }
+
+    /// CLASS-NAMES-2 (Sherif, 9:09 PM ET, t2862u "1b 2b 3c 4c 5a 6a"): class Wayfarer is now Harrier and
+    /// class Striker is now Skylance. A persona saved under an old name still loads as the new class, and
+    /// it is written back under the new name.
+    #[test]
+    fn class_names_2_old_saved_class_names_load_as_the_new_class() {
+        let commit = PersonaCommit::from_soft_draft(&Persona::nameless_steward()).expect("commit");
+        let base: serde_json::Value = serde_json::from_str(&commit.to_json().expect("json")).expect("value");
+        let with_class = |name: &str| {
+            let mut v = base.clone();
+            v["persona"]["presentation"]["class"] = serde_json::json!(name);
+            v.to_string()
+        };
+        for (old, new) in [("Wayfarer", ClassChoice::Harrier), ("Striker", ClassChoice::Skylance)] {
+            let loaded = PersonaCommit::from_json(&with_class(old)).unwrap_or_else(|e| panic!("old name {old} must load: {e:?}"));
+            assert_eq!(loaded.persona.presentation.class, new, "{old}");
+            let resaved: serde_json::Value = serde_json::from_str(&loaded.to_json().expect("json")).expect("value");
+            assert_eq!(resaved["persona"]["presentation"]["class"], new.as_str(), "{old} is rewritten under the new name");
+        }
+        for (name, class) in [
+            ("Legionnaire", ClassChoice::Legionnaire),
+            ("Arcblade", ClassChoice::Arcblade),
+            ("Resonator", ClassChoice::Resonator),
+            ("Hearthkeeper", ClassChoice::Hearthkeeper),
+            ("Harrier", ClassChoice::Harrier),
+            ("Skylance", ClassChoice::Skylance),
+            ("Unset", ClassChoice::Unset),
+        ] {
+            assert_eq!(PersonaCommit::from_json(&with_class(name)).expect(name).persona.presentation.class, class, "{name}");
+        }
+        // Hybrids are not classes, and a name that was never a class still refuses to load.
+        for never in ["Ranger", "Centurion", "Chordblade", "Chordlance", "Resonance Blade", "Resonance Lancer", "Runner", "Outrider"] {
+            assert!(PersonaCommit::from_json(&with_class(never)).is_err(), "{never} is not a class");
+        }
+    }
+
+    /// CLASS-NAMES-2: the six class labels, each class's kit, and the kit names that stay as written.
+    #[test]
+    fn class_names_2_six_labels_and_the_kit_names_stay_as_written() {
+        let six = [
+            (ClassChoice::Legionnaire, "Legionnaire", Some(ClassKit::Bulwark)),
+            (ClassChoice::Arcblade, "Arcblade", None),
+            (ClassChoice::Skylance, "Skylance", Some(ClassKit::Striker)),
+            (ClassChoice::Resonator, "Resonator", None),
+            (ClassChoice::Harrier, "Harrier", Some(ClassKit::Runner)),
+            (ClassChoice::Hearthkeeper, "Hearthkeeper", Some(ClassKit::Sapper)),
+        ];
+        for (class, label, kit) in six {
+            assert_eq!(class.as_str(), label);
+            assert_eq!(class.kit(), kit, "{label}");
+            assert_eq!(serde_json::to_string(&class).expect("name"), format!("\"{label}\""));
+            assert!(persona_copy_is_honest(label), "{label}");
+        }
+        let kits: Vec<&str> = [ClassKit::Bulwark, ClassKit::Striker, ClassKit::Runner, ClassKit::Sapper].iter().map(|k| k.as_str()).collect();
+        assert_eq!(kits, ["Bulwark", "Striker", "Runner", "Sapper"]);
+        assert!(!six.iter().any(|(c, _, _)| matches!(c.as_str(), "Striker" | "Wayfarer")), "the old class labels are gone");
+    }
+
+    /// CLASS-NAMES-2: the dated rename note is in LEVELS_CANON and no line that quotes Sherif was edited.
+    #[test]
+    fn class_names_2_rename_note_is_in_levels_canon_and_his_quoted_lines_are_untouched() {
+        let levels = include_str!("../docs/design/LEVELS_CANON.md");
+        let note = levels.lines().find(|l| l.contains("Rename note (CLASS-NAMES-2")).expect("the dated rename note");
+        for want in [
+            "2026-12-05", "1b 2b 3c 4c 5a 6a", "**Harrier**", "**Skylance**", "**Chordblade**", "**Chordlance**", "**Centurion**",
+            "Kit names stay as written", "Sherif may veto",
+        ] {
+            assert!(note.contains(want), "rename note lacks: {want}");
+        }
+        let nth = |n: usize| levels.lines().nth(n - 1).unwrap_or_default();
+        assert!(nth(46).contains("a high defense ranger"), "LEVELS_CANON.md:46 keeps his word ranger");
+        assert!(nth(66).contains("Legionaire or something cooler than Bulwark"), "LEVELS_CANON.md:66 keeps his 1:14 AM quote");
+        assert!(nth(66).contains("Legionnaire + Striker is Ranger"), "LEVELS_CANON.md:66 keeps the old hybrid names as history");
+        assert!(nth(67).contains("Wayfarer sounds nicer and more on theme for Powrush-MMO, let's rename sapper also, Mate!"), "LEVELS_CANON.md:67 keeps his 3:19 AM quote");
+        assert!(nth(67).contains("\"Hearthkeeper\""), "LEVELS_CANON.md:67 keeps his 3:21 AM answer");
+        assert!(levels.lines().take(107).count() == 107 && !levels.lines().take(107).any(|l| l.contains("CLASS-NAMES-2")), "nothing above the old last line (:107) was edited");
     }
 }
