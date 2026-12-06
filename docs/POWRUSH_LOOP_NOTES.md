@@ -90,7 +90,7 @@ Only within the existing rarity rules in [`docs/JOY_WITHOUT_MALL.md`](JOY_WITHOU
 - Two numbers: Temper `+N` × Lumen seats × Ward kind.
 - Trophy is not the strongest item. Shell stays mitigation.
 - Lineage is the hook's `+N` plus first-well-restored.
-- Show the find; never trade it.
+- Show the find; trade it only inside the party, Online, after review ([LOOT_RULINGS](LOOT_RULINGS.md)).
 
 Build depth comes from choosing tool tier, temper, Lumen seats and ward kind for the job, not from rarer drops. The older `src/inventory.rs` has a random-roll `Rarity` enum; these notes do not build on that roll.
 
