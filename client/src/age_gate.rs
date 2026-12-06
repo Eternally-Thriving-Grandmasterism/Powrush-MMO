@@ -7,10 +7,12 @@ use crate::title_screen::{TITLE_BTN_ACTIVE_BG, TITLE_BTN_BG, TITLE_BTN_DISABLED_
 use crate::ui_above_world::{LivedUiPlate, LIVED_UI_Z_PAUSE};
 use crate::ui_kit;
 pub const AGE_GATE_HEADING: &str = "Before you start";
-pub const AGE_GATE_ASK: &str = "Powrush is made for adults. Please enter your month and year of birth.";
+// AGE-SCREEN-CLARITY-1: Sherif approved both lines at t2907u ("1a 2a"): the number is named on the first screen,
+// and the refusal says "18 or older", the same words as the settings notice.
+pub const AGE_GATE_ASK: &str = "Powrush is made for adults (18 or older). Please enter your month and year of birth.";
 pub const AGE_GATE_CONTINUE: &str = "Continue";
 pub const AGE_GATE_NOTE: &str = "We only check this on your computer. Your date of birth is not saved or sent anywhere.";
-pub const AGE_GATE_UNDER: &str = "Sorry — Powrush is made for players 18 and over.";
+pub const AGE_GATE_UNDER: &str = "Sorry — Powrush is made for players 18 or older.";
 pub const AGE_GATE_QUIT: &str = "Quit";
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct AgeGate { pub open: bool }
@@ -382,7 +384,7 @@ mod tests {
         if std::env::var_os("AGL1_TRACE").is_some() { eprintln!("AGL1-5 logical y {ys:?}"); }
     }
     #[test] fn age_gate_layout_agl1_guards() {
-        assert_eq!((AGE_GATE_HEADING, AGE_GATE_ASK, AGE_GATE_CONTINUE, AGE_GATE_NOTE, AGE_GATE_UNDER, AGE_GATE_QUIT), ("Before you start", "Powrush is made for adults. Please enter your month and year of birth.", "Continue", "We only check this on your computer. Your date of birth is not saved or sent anywhere.", "Sorry — Powrush is made for players 18 and over.", "Quit"));
+        assert_eq!((AGE_GATE_HEADING, AGE_GATE_ASK, AGE_GATE_CONTINUE, AGE_GATE_NOTE, AGE_GATE_UNDER, AGE_GATE_QUIT), ("Before you start", "Powrush is made for adults (18 or older). Please enter your month and year of birth.", "Continue", "We only check this on your computer. Your date of birth is not saved or sent anywhere.", "Sorry — Powrush is made for players 18 or older.", "Quit"));
         let src = include_str!("age_gate.rs"); let prod = src.split("\n#[cfg(test)]\nmod tests {").next().unwrap(); assert_eq!(prod.matches("&mut Node").count(), 0);
         assert!(prod.contains("fn try_continue(entry: &mut AgeEntry, settings: &mut LocalSettingsState) {\n    let (Some(month), Some(year)) = (entry.month, entry.year) else { return };\n    let Some((today_y, today_m, _)) = shared::civil_date::civil_today() else { return };\n    entry.month = None; entry.year = None;\n    if shared::civil_date::is_adult(today_y, today_m, year, u32::from(month)) {\n        settings.inner.confirm_age(); settings.mark_and_persist(); entry.close = true;\n    } else { entry.denied = true; }\n}"));
         for needle in ["words(AGE_GATE_HEADING, 22.0, TITLE_TEXT_PRIMARY)", "words(AGE_GATE_ASK, 15.0, TITLE_TEXT_SECONDARY)", "words(label, 16.0, TITLE_BTN_FG)", "words(\"\", 16.0, TITLE_TEXT_PRIMARY)", "words(AGE_GATE_NOTE, 13.0, TITLE_TEXT_SECONDARY)", "words(AGE_GATE_UNDER, 18.0, TITLE_TEXT_PRIMARY)", "chip(row, \"-\", AgeBtn::MonthDec)", "chip(row, \"+\", AgeBtn::MonthInc)", "chip(row, \"-\", AgeBtn::YearDec)", "chip(row, \"+\", AgeBtn::YearInc)", "fn age_gate_schedule_blocks_fresh_enter_then_remembers()", r#"\"age_confirmed\": true"#, "fn pad_only_boot_clears_age_gate_then_plays()", "the A that clears the gate does not also play"] { assert!(src.contains(needle), "{needle}"); }
@@ -392,6 +394,14 @@ mod tests {
         let copy = { let mut texts = world.query::<&Text>(); texts.iter(world).map(|t| t.as_str().to_string()).collect::<Vec<_>>().join("\n") };
         for line in [AGE_GATE_HEADING, AGE_GATE_ASK, AGE_GATE_CONTINUE, AGE_GATE_NOTE, AGE_GATE_UNDER, AGE_GATE_QUIT, "-", "+"] { assert!(copy.contains(line), "{line}"); }
         if std::env::var_os("AGL1_TRACE").is_some() { let mut faces = world.query::<(&Text, Option<&MonthFace>, Option<&YearFace>)>(); for (text, month, year) in faces.iter(world) { if month.is_some() || year.is_some() { eprintln!("AGL1 rest face month={} year={} {:?}", month.is_some(), year.is_some(), text.as_str()); } } }
+    }
+    /// AGS1 (AGE-SCREEN-CLARITY-1, Sherif t2907u "1a 2a"): the first screen names the age, "adults (18 or older)", and
+    /// keeps its ask; the refusal says "18 or older", not "18 and over"; no line on the age screen is a bare "18+".
+    #[test] fn ags1_age_screen_names_18_or_older_on_the_ask_and_the_refusal() {
+        assert!(AGE_GATE_ASK.starts_with("Powrush is made for adults (18 or older). ") && AGE_GATE_ASK.ends_with(" Please enter your month and year of birth."), "{AGE_GATE_ASK}");
+        assert!(AGE_GATE_UNDER.starts_with("Sorry \u{2014} ") && AGE_GATE_UNDER.ends_with("18 or older.") && !AGE_GATE_UNDER.contains("18 and over"), "{AGE_GATE_UNDER}");
+        for line in [AGE_GATE_HEADING, AGE_GATE_ASK, AGE_GATE_CONTINUE, AGE_GATE_NOTE, AGE_GATE_UNDER, AGE_GATE_QUIT] { assert!(!line.contains("18+"), "{line}"); }
+        assert_eq!([AGE_GATE_ASK, AGE_GATE_UNDER].iter().filter(|l| l.contains("18 or older")).count(), 2, "both lines name the same age words");
     }
     fn agf1_scales() -> [f32; 2] { [0.85, shared::local_settings::TEXT_SCALE_MAX] }
     fn agf1_put(app: &mut App, month: Option<u8>, year: Option<i32>) {
