@@ -732,4 +732,16 @@ pub(crate) mod tests {
             assert!(!body(src).contains("standing_of(") && !body(src).contains("lift_of("), "{file} stays on the base standing");
         }
     }
+
+    /// FT6 — the rulings doc labels what the lift card chose, found by row: the cap on a saved offset is a COUNCIL CHOICE (G2 and LC7,
+    /// not Sherif's word), and LC5 says the offset is built and the remnant count is not.
+    #[test]
+    fn ft6_the_rulings_doc_labels_the_lift_cap_and_the_unbuilt_remnant_count() {
+        let doc = include_str!("../../docs/LOOT_RULINGS.md");
+        let row = |id: &str| doc.lines().find(|l| l.starts_with(id)).unwrap_or_else(|| panic!("row {id}"));
+        for id in ["| G2 |", "| LC7 |"] { assert!(row(id).contains("COUNCIL CHOICE") && row(id).contains("TEMPER_MAX"), "{id} labels the cap a council choice"); }
+        let lc5 = row("| LC5 |");
+        assert!(lc5.contains("Temper offset") && lc5.contains("built: LOOT-FIND-TEMPER-1"), "LC5: the offset is built");
+        assert!(lc5.contains("remnant count") && lc5.contains("not built"), "LC5: the remnant count is not");
+    }
 }

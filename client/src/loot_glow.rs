@@ -1,5 +1,5 @@
-//! LOOT-GLOW-1 (loot-design-1 §7.2). Sherif's word is "2b" (3:08 PM ET Dec 5, docs/LOOT_RULINGS.md:15); the council's reading of it,
-//! docs/LOOT_RULINGS.md:34, is a glow plus a standing-height pillar.
+//! LOOT-GLOW-1 (loot-design-1 §7.2). Sherif's word is "2b" (docs/LOOT_RULINGS.md §1, the 3:08 PM ET Dec 5 line); the council's reading
+//! of it, docs/LOOT_RULINGS.md §2 (the Q2 row), is a glow plus a standing-height pillar.
 //! When a new named find lands, a soft ground disc and a thin light pillar mark the defeat spot. The pillar's height follows the
 //! find's standing (Worn none, Kept short, Proven medium, Storied tall with a slow, quiet pulse); the colour is the standing face's.
 //! Look only: this reads `FoundFinds`, `HexTravelState`, `CombatState` and the settings, and writes none of them. No text, no
@@ -28,7 +28,7 @@ pub const PILLAR_ALPHA: f32 = 0.45;
 pub const PULSE_SECS: f32 = 4.0;
 pub const PULSE_DEPTH: f32 = 0.2;
 
-/// COUNCIL CHOICE (the metres are ours; docs/LOOT_RULINGS.md:34 reads only "a standing-height pillar"): Worn none, Kept short, Proven medium, Storied tall.
+/// COUNCIL CHOICE (the metres are ours; docs/LOOT_RULINGS.md §2, the Q2 row, reads only "a standing-height pillar"): Worn none, Kept short, Proven medium, Storied tall.
 pub const fn pillar_height(s: Standing) -> f32 {
     match s { Standing::Worn => 0.0, Standing::Kept => 1.2, Standing::Proven => 2.4, Standing::Storied => 4.0 }
 }
@@ -330,18 +330,22 @@ mod tests {
         assert_eq!(include_str!("combat_core.rs").matches("loot_glow").count(), 0, "the defeat wire is not touched");
     }
 
-    /// GL11 — the cites in this file's comments are true: line 15 of the rulings is Sherif's own "2b" and line 34 is the council's
-    /// reading; the quote the pillar comment used ("pillar height by standing") is not in the rulings. If the doc moves, fix the cites.
+    /// GL11 — the cites in this file's comments are true, found by content and section, not by line number: §1 of the rulings holds
+    /// Sherif's own 3:08 PM ET "2b" line and §2 holds the council's Q2 row; the quote the pillar comment used ("pillar height by
+    /// standing") is not in the rulings; and no comment here cites a line number of that doc, so an edit above them breaks nothing.
     #[test]
     fn gl11_the_comment_cites_match_the_rulings_doc() {
         let doc = include_str!("../../docs/LOOT_RULINGS.md");
-        let line = |n: usize| doc.lines().nth(n - 1).expect("line");
-        assert!(line(15).contains("3:08 PM ET") && line(15).contains(r#""1b 2b "#), "docs/LOOT_RULINGS.md:15 is Sherif's 3:08 PM word");
-        assert!(line(34).starts_with("| Q2 | b |") && line(34).contains("standing-height pillar"), "docs/LOOT_RULINGS.md:34 is the Q2 reading");
+        let section = |start: &str, end: &str| { let s = doc.split_once(start).expect(start).1; s.split_once(end).expect(end).0 };
+        let (one, two) = (section("\n## 1. Rulings, verbatim", "\n## 2. "), section("\n## 2. What each answer means", "\n## 3. "));
+        assert!(one.lines().any(|l| l.starts_with(r#"- 2026-12-05, 3:08 PM ET: "1b 2b "#)), "§1 holds Sherif's 3:08 PM word");
+        assert!(two.lines().any(|l| l.starts_with("| Q2 | b |") && l.contains("standing-height pillar")), "§2 holds the Q2 reading");
         assert!(!doc.contains("pillar height by standing"), "that phrase is not in the rulings");
         let (head, rest) = include_str!("loot_glow.rs").split_once("use bevy::prelude").expect("header");
-        assert!(head.contains(r#"Sherif's word is "2b""#) && head.contains("LOOT_RULINGS.md:15") && head.contains("LOOT_RULINGS.md:34"));
-        assert!(!head.contains("Q2 b") && !rest.split("#[cfg(test)]").next().expect("prefix").contains("Q2 b"), "no Q2 b framed as Sherif's words");
-        assert!(!rest.split("#[cfg(test)]").next().expect("prefix").contains("pillar height by standing"));
+        let prod = rest.split("#[cfg(test)]").next().expect("prefix");
+        assert!(head.contains(r#"Sherif's word is "2b""#) && head.contains("LOOT_RULINGS.md §1") && head.contains("LOOT_RULINGS.md §2"));
+        assert!(!head.contains("LOOT_RULINGS.md:") && !prod.contains("LOOT_RULINGS.md:"), "no line-number cite of the rulings doc");
+        assert!(!head.contains("Q2 b") && !prod.contains("Q2 b"), "no Q2 b framed as Sherif's words");
+        assert!(!prod.contains("pillar height by standing"));
     }
 }
