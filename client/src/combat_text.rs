@@ -157,8 +157,6 @@ fn combat_text_post(
     win: Query<&Window, With<PrimaryWindow>>, mut floaters: Query<(Entity, &CombatFloater, &mut Node)>,
     mut roots: Query<(Entity, &mut Visibility, &Children), With<CombatLogRoot>>, mut log_root: Local<Option<Entity>>,
 ) {
-    #[cfg(test)]
-    take_pending(&mut queue);
     let Some(settings) = settings else { queue.events.clear(); return; };
     let (s, now) = (settings.inner.clone(), time.elapsed_secs_f64());
     let (font_px, color) = (combat_text_font_px(&s), combat_text_color(&s));
@@ -234,6 +232,14 @@ mod tests {
     use crate::droid::{DroidState, DROID_HIT, DROID_SHOT_SECS};
     use crate::difficulty::{enemy_hit, DifficultyTier};
 
+    /// COMBAT-TEXT-FLAKE-1 — every test that pushes to or takes from the test-only `PENDING` holds the crate test lock
+    /// for its whole body and starts from an empty `PENDING`, so parallel tests can't add or steal each other's events.
+    fn pending_lock() -> crate::test_env::UserDirEnvGuard {
+        let guard = crate::test_env::lock();
+        if let Ok(mut p) = PENDING.lock() { p.clear(); }
+        guard
+    }
+
     #[test] fn combat_text_acceptance_t1_defaults() {
         let s = LocalSettings::default();
         assert!(s.combat_floating_on && !s.combat_log_on && !s.combat_tip_shown);
@@ -261,6 +267,7 @@ mod tests {
         assert_eq!(q.events[0].amount, enemy_hit(DifficultyTier::Unbroken, DROID_HIT));
     }
     #[test] fn combat_text_acceptance_t6_tip_reload_and_droid_name() {
+        let _guard = pending_lock();
         let mut locked = LocalSettings::from_json(r#"{"schema":"powrush_settings_v1","combat_tip_shown":true}"#).unwrap();
         let mut q = CombatTextQueue::default(); assert!(!hook_combat_tip(&mut locked, Vec3::ZERO, DROID_NAME));
         let mut fresh = LocalSettings::default();
@@ -283,7 +290,7 @@ mod tests {
         assert_eq!(q.events[0].kind, CombatTextKind::EnemyMissed);
     }
     #[test] fn combat_text_pending_cross_thread() {
-        let mut sink = CombatTextQueue::default(); take_pending(&mut sink); sink.events.clear();
+        let _guard = pending_lock();
         let ev = ev(CombatTextKind::Dealt, 1, Vec3::ZERO, PREDATOR_NAME);
         std::thread::spawn(move || pending_push(ev)).join().unwrap();
         let mut q = CombatTextQueue::default();
@@ -291,6 +298,7 @@ mod tests {
         assert_eq!(q.events.len(), 1);
     }
     #[test] fn combat_text_cmd_queue_before_post_drain() {
+        let _guard = pending_lock();
         let mut app = App::new();
         app.init_resource::<CombatTextQueue>();
         app.add_systems(Update, |mut cmd: Commands| {
@@ -359,5 +367,25 @@ mod tests {
         let name_len = PREDATOR_NAME.len().max(DROID_NAME.len());
         assert!(PLACEHOLDER_TIP_FLOAT.len() + 1 + name_len <= 40);
         assert!(PLACEHOLDER_TIP_LOG.len() <= 40);
+    }
+
+    /// CTF1 (COMBAT-TEXT-FLAKE-1) — the live `combat_text_post` system never reads the test-only `PENDING`, so a test App
+    /// running the plugin in parallel can't take another test's event; only the three locked tests above use it.
+    #[test]
+    fn ctf1_post_system_leaves_test_pending_alone() {
+        let _guard = pending_lock();
+        pending_push(ev(CombatTextKind::Dealt, 1, Vec3::ZERO, PREDATOR_NAME));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CombatTextQueue>().init_resource::<CombatTextLog>().init_resource::<CombatTextFloaters>().init_resource::<CombatLogRendered>()
+            .add_systems(Update, combat_text_post);
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        assert!(app.world().resource::<CombatTextQueue>().events.is_empty());
+        let mut q = CombatTextQueue::default();
+        take_pending(&mut q);
+        assert_eq!(q.events.len(), 1, "the post system left the pending event where it was");
+        let prod = include_str!("combat_text.rs").split("#[cfg(test)]\nmod tests {").next().unwrap();
+        assert_eq!(prod.matches("take_pending(").count(), 1, "only the take_pending definition, no caller outside tests");
     }
 }
