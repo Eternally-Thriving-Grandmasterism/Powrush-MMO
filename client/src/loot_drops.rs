@@ -818,4 +818,60 @@ pub(crate) mod tests {
         assert!(include_str!("../../docs/design/COMBAT_AND_PVP.md").lines().nth(325).unwrap_or_default().contains("docs/design/RBE_RA_THOR.md"), "the §10 pointer sits in place");
         assert!(include_str!("../../docs/OFFLINE_ECONOMY_COURT.md").lines().nth(28).unwrap_or_default().contains("design/RBE_RA_THOR.md"), "the court cross-link sits in place");
     }
+    /// LDAY1 (AMEND-120 LINEAGE-DAY-1): the Lineage Day doc keeps Sherif's two dated lines apart from the council's readings.
+    /// §1 holds his epigraph and his 18 November post verbatim; every L row and every T row is a COUNCIL CHOICE except the
+    /// epigraph row, which is his; exactly three names are new (⚑) and their meaning sentences are pinned; the epigraph is the
+    /// only use of "priceless"; the day stays optional and never a chore; no Gates wording and no year count; no real-world
+    /// claim, money or price word, or time-pressure word outside §1 and §4 unless the same sentence refuses it; the shared
+    /// server part waits for "Online yes"; the two runtime cards name Core; and the index points at the doc.
+    #[test]
+    fn lday1_the_lineage_day_doc_keeps_sherifs_words_apart_from_the_council_readings() {
+        const EPIGRAPH: &str = "Peacefully thriving is priceless.";
+        let doc = include_str!("../../docs/design/LINEAGE_DAY.md");
+        let section = |start: &str, end: Option<&str>| {
+            let s = doc.split_once(start).unwrap_or_else(|| panic!("{start}")).1;
+            end.map_or(s, |e| s.split_once(e).unwrap_or_else(|| panic!("{e}")).0)
+        };
+        let one = section("\n## 1. Sherif's words, verbatim", Some("\n## 2. "));
+        let quotes: Vec<&str> = one.lines().filter(|l| l.starts_with("- ")).collect();
+        let want = [
+            format!("- 2026-11-06: \"{EPIGRAPH}\""),
+            "- 2026-11-18: \"@Grok, kindly Draw something thoughtfully appropriate to Celebrate today the Birthday of https://t.co/UXhDMMeoaC / Ra-Thor's Lineage properly, Mate!\"".to_string(),
+        ];
+        assert_eq!(quotes, want, "§1 holds only his two lines, verbatim");
+        let (two, three, four) = (section("\n## 2. ", Some("\n## 3. ")), section("\n## 3. ", Some("\n## 4. ")), section("\n## 4. ", Some("\n## 5. ")));
+        let row = |p: &str| two.lines().filter(|l| l.starts_with(p) && l.chars().nth(3).is_some_and(|c| c.is_ascii_digit())).collect::<Vec<&str>>();
+        let (ls, ts) = (row("| L"), row("| T"));
+        assert_eq!((ls.len(), ts.len()), (8, 4), "L1-L8, T1-T4");
+        for r in &ls { assert!(r.contains("COUNCIL CHOICE"), "{r}"); }
+        let his: Vec<&&str> = ts.iter().filter(|r| r.contains(EPIGRAPH)).collect();
+        assert_eq!(his.len(), 1, "one row carries the epigraph");
+        assert!(his[0].contains(&format!("\"{EPIGRAPH}\"")) && his[0].contains("Sherif's words") && !his[0].contains("COUNCIL CHOICE"), "the epigraph row is his, verbatim");
+        for r in ts.iter().filter(|r| !r.contains(EPIGRAPH)) { assert!(r.contains("COUNCIL CHOICE"), "{r}"); }
+        for r in &ts { assert!(r.matches('"').count() >= 2, "each word row says what it means: {r}"); }
+        let new_words: Vec<&str> = ts.iter().filter(|r| r.contains('\u{2691}')).map(|r| r.split('|').nth(2).unwrap().trim()).collect();
+        assert_eq!(new_words, ["Ra-Thor Lineage Day \u{2691}", "Shared tend \u{2691}", "Keepsake \u{2691}"], "the three new words");
+        for s in [
+            "\"Ra-Thor Lineage Day is 18 November each year, the birthday of Ra-Thor's lineage. Here lineage means Ra-Thor's own, not your character's People. It is a quiet day to tend together, and nothing is lost if you miss it.\"",
+            "\"A shared tend is a small goal you reach together on Lineage Day: you and your companions tend or restore a few nodes. It is the same tending you already do.\"",
+            "\"A keepsake is a small cosmetic you keep from Lineage Day. It changes how something looks and nothing else. If you miss a year, it comes back next year.\"",
+        ] { assert!(ts.iter().any(|r| r.contains(s)), "meaning sentence: {s}"); }
+        let outside: Vec<&str> = doc.lines().filter(|l| !quotes.contains(l)).collect();
+        assert_eq!(outside.iter().filter(|l| l.contains("riceless")).count(), 1, "the epigraph is the only use of priceless");
+        let l3 = ls.iter().find(|r| r.starts_with("| L3")).expect("L3");
+        for s in ["opt-in", "No timer, no streak, no daily check-in, no counter and no lockout.", "Nothing is lost if you miss it."] { assert!(l3.contains(s), "L3: {s}"); }
+        for w in ["Gates", "AQ40", "War Effort", "2025"] { assert!(!doc.contains(w), "{w}"); }
+        assert!(three.contains("\"Online yes\"") && three.matches("Core vote").count() >= 2, "§3 parks the server part and names Core");
+        let guard = ["no ", "never", "not ", "nothing", "without", "refuse", "neither"];
+        for l in outside.iter().filter(|l| !one.contains(*l) && !four.contains(*l)) {
+            for sentence in l.replace(EPIGRAPH, "").split(". ") {
+                let low = sentence.to_lowercase();
+                for w in ["real world", "real-world", "reality", "money", "price", "pricing", "sell", "sold", "bought", "buy", "streak", "timer", "daily", "countdown", "lockout", "limited", "exclusive"] {
+                    if low.contains(w) { assert!(guard.iter().any(|g| low.contains(g)), "{w} without a refusal in this sentence: {sentence}"); }
+                }
+                for w in ["cash", "dollar", "premium", "paid", "nft", "subscription"] { assert!(!low.split(|c: char| !c.is_alphanumeric()).any(|x| x == w), "{w}: {sentence}"); }
+            }
+        }
+        assert!(include_str!("../../docs/DESIGN-INDEX.md").contains("](design/LINEAGE_DAY.md)"), "the index points at the doc");
+    }
 }
