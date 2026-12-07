@@ -874,6 +874,84 @@ pub(crate) mod tests {
         }
         assert!(include_str!("../../docs/DESIGN-INDEX.md").contains("](design/LINEAGE_DAY.md)"), "the index points at the doc");
     }
+    /// RNS1 (AMEND-123 RENAME-STYLE-1): `docs/RATHORAI_NAME_RULE.md` carries the owner line word for word, the trademark-sign-only
+    /// rule (the circle-R sign and "registered" appear only in N7, which says never), "pending" only next to RATHORAI, rows N1-N21
+    /// each naming its source (Legal Mate's style rows N15-N21 included), the meaning line once, the former-name note at most once,
+    /// Q1-Q10 all COUNCIL CHOICE with the forms pinned, and the kept save keys, which still exist. Outside
+    /// code spans, quotes and headings it writes the name only as Rathor.ai or RATHORAI. DOC_CANON points at it.
+    #[test]
+    fn rns1_the_name_rule_page_keeps_the_owner_line_the_tm_rule_and_the_kept_identifiers() {
+        let doc = include_str!("../../docs/RATHORAI_NAME_RULE.md");
+        assert!(doc.contains("It sets the rule and renames nothing."), "the page renames nothing");
+        let owner = "\"RATHOR.AI\u{2122} is a trademark of Autonomicity Games Inc.\"";
+        assert_eq!(doc.matches(owner).count(), 1, "the owner line, word for word, once");
+        let rows = |p: &str| doc.lines().filter(|l| l.starts_with(p) && l.chars().nth(p.len()).is_some_and(|c| c.is_ascii_digit())).collect::<Vec<&str>>();
+        let (ns, qs) = (rows("| N"), rows("| Q"));
+        assert_eq!((ns.len(), qs.len()), (21, 10), "N1-N21, Q1-Q10");
+        for r in &qs { assert!(r.contains("COUNCIL CHOICE"), "{r}"); }
+        for r in &ns { assert!(["Sherif", "Legal Mate", "COUNCIL CHOICE", "standing rule"].iter().any(|s| r.rsplit('|').nth(1).unwrap_or_default().contains(s)), "each rule names its source: {r}"); }
+        let by = |id: &str| ns.iter().chain(qs.iter()).find(|r| r.starts_with(&format!("| {id} |"))).copied().unwrap_or_else(|| panic!("{id}"));
+        for (id, s) in [
+            ("N1", "| \"Rathor.ai\" | Sherif, t2926u (1b) |"),
+            ("N2", "| \"RATHOR.AI\" | Sherif, t2926u (1b);"),
+            ("N3", "| \"Rathor.ai's\" |"),
+            ("N4", "\"Rathor.ai-derived\""),
+            ("N5", "ends in \"Rathor.ai\""),
+            ("N6", "Where web addresses are banned (the KDP description and similar)"),
+            ("N6", "| \"RATHORAI\" | Sherif, t656u |"),
+            ("N7", "\u{2122} only. Never \u{ae}, and never the word \"registered\"."),
+            ("N8", "\"Trademark application pending\" may be said of RATHORAI, and of nothing else."),
+            ("N8", "Allowed but not needed; not in the KDP description."),
+            ("N10", "One styling everywhere"),
+            ("N11", "Sherif, t2926u (2a)"),
+            ("N12", "\"Rathor.ai (formerly Ra-Thor)\""),
+            ("N12", "RENAME-LEGAL-1"),
+            ("N13", "Never changed"),
+            ("N15", "One unbroken word. THOR is never set apart"),
+            ("N15", "colour, size or weight that splits it off. No bolt inside the word."),
+            ("N16", "At most once per document"),
+            ("N17", "Retired: \"Ra (source light) + Thor (mercy thunder)\" and any + or = formula of the name"),
+            ("N18", "| \"RATHOR.AI \u{2014} source light, mercy thunder, crafted intelligence.\" |"),
+            ("N19", "No factual claim that Rathor.ai is AGI (artificial general intelligence), anywhere."),
+            ("N19", "The brand 'AGi' may appear in public copy only as Artificial Godly Intelligence with Sherif's approved disclaimer (2026-11-13)."),
+            ("N19", "Legal, licence, contract and EULA copy uses 'AI' only, with no AGI or AGi."),
+            ("N19", "No working-legal-system or 'mercy-gated UN Treaty' wording. | Sherif, 2026-11-13; Legal Mate |"),
+            ("N20", "Never edited in place. Add a dated supersede note next to them instead."),
+            ("N21", "Prefix only, everywhere: \"Rathor.ai Divine Whisper\", not \"Rathor.ai Whisper\""),
+            ("Q1", "the possessive \"Rathor.ai's\""),
+            ("Q2", "\"Rathor.ai Lineage Day\""),
+            ("Q3", "left untouched for now"),
+            ("Q4", "signoffs are records, and they are kept as written"),
+            ("Q6", "\"Rathor.ai Sovereign Identity Lattice\""),
+            ("Q7", "they stay until Wild renames the repo"),
+            ("Q9", "existing file names stay"),
+            ("Q10", "Legal Mate's, in RENAME-LEGAL-1"),
+        ] { assert!(by(id).contains(s), "{id}: {s}"); }
+        for l in doc.lines() {
+            let low = l.to_lowercase();
+            if l.contains('\u{ae}') || low.contains("registered") { assert!(l.starts_with("| N7 |"), "the circle-R sign and \"registered\" appear only in N7: {l}"); }
+            if low.contains("pending") { assert!(l.contains("RATHORAI"), "pending only next to RATHORAI: {l}"); }
+        }
+        assert!(!doc.to_lowercase().contains("(r)"), "no (R) either");
+        assert_eq!(doc.matches("\"RATHOR.AI \u{2014} source light, mercy thunder, crafted intelligence.\"").count(), 1, "the meaning line, word for word, once");
+        assert!(doc.matches("formerly Ra-Thor").count() <= 1, "the former-name note at most once in this page too");
+        let kept = doc.split_once("\n## 3. Kept identifiers").expect("§3").1.split_once("\n## 4. ").expect("§4").0;
+        for id in ["`StoryProvider::RathorOfflineShard`", "`StoryProvider::RathorOnline`", "`nevc_rathor`", "`RBE-RA-THOR-DIRECTION-1`", "`docs/design/RBE_RA_THOR.md`", "`legacy_rathor_offline_shard_hidden_and_labels_omit_ai_words`"] { assert!(kept.contains(id), "kept: {id}"); }
+        assert!(kept.contains("would break existing saves"), "the save keys say why they stay");
+        let persona = include_str!("../../shared/persona.rs");
+        assert!(persona.lines().any(|l| l == "    RathorOfflineShard,") && persona.lines().any(|l| l == "    RathorOnline,"), "the kept save keys still exist");
+        let mut prose = String::new();
+        for l in doc.lines().filter(|l| !l.starts_with('#')) {
+            let (mut code, mut quote) = (false, false);
+            for c in l.chars() {
+                match c { '`' if !quote => code = !code, '"' if !code => quote = !quote, _ if !code && !quote => prose.push(c), _ => {} }
+            }
+            assert!(!code && !quote, "balanced code spans and quotes: {l}");
+            prose.push('\n');
+        }
+        for bad in ["Ra-Thor", "RaThor", "Ra Thor", "RATHOR.AI", "Rathor.AI", "RathorAI", "rathor.ai", "Rathor ", "Rathor,", "RATHOR AI", "RATHOR-AI", "RA-THOR"] { assert!(!prose.contains(bad), "outside code and quotes the page writes the name only as Rathor.ai or RATHORAI: {bad}"); }
+        assert!(include_str!("../../docs/DOC_CANON.md").contains("docs/RATHORAI_NAME_RULE.md"), "DOC_CANON points at the page");
+    }
     /// TRB1 (AMEND-121 TEND-REST-BONUS-1): the Rested doc keeps Sherif's two lines apart from the council's readings.
     /// §1 holds his t2899u line and his 2026-10-27 reward line verbatim; the Status quotes his delegation exactly, t2890u ending
     /// "Mate:" and t2915u ending "Mate!"; every RB and T row is a COUNCIL CHOICE; exactly two names are new (⚑) and their meaning

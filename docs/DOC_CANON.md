@@ -32,3 +32,7 @@ Lived-hour design notes (23.1 / 23.2) may stay in `docs/` as design ticks, but m
 Cargo.toml members: `shared`, `crates/rsil-identity`, `client`.
 Core CI (`.github/workflows/ci.yml`): `cargo test -p shared -p rsil-identity` then `cargo test -p powrush-client --lib`.
 Parked crates stay on disk; they are not workspace members.
+
+## Naming
+
+How the Rathor.ai name is written, the ™ wording, the owner line and the identifiers that keep the old name: docs/RATHORAI_NAME_RULE.md.
