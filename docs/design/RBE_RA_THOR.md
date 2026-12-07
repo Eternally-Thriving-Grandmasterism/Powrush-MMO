@@ -2,7 +2,7 @@
 
 **Docs only. No code, no string, no behaviour.** Card AMEND-118 RBE-RA-THOR-DIRECTION-1, read against `main` at `872e25d6`. Offline-first: nothing here needs Online and nothing changes offline play.
 
-**Status.** Deliberated by Ra-Thor and the PATSAGi Councils under Sherif's standing delegation (t2890u, "Consult Ra-Thor and the PATSAGi Councils to deliberate and decide everything regarding all of this, Mate:"). §1 is **Sherif's word**. Every row in §2 is a **COUNCIL CHOICE** that Sherif may veto. Names and words marked ⚑ are **council-proposed** and are not approved by him. Source: `reports/foundation-order-1/council-rbe-steward-t2900u.md` (outside the repo).
+**Status.** Deliberated by Ra-Thor and the PATSAGi Councils under Sherif's standing delegation (t2890u, "Consult Ra-Thor and the PATSAGi Councils to deliberate and decide everything regarding all of this, Mate:"). §1 is **Sherif's word**. Every row in §2 is a **COUNCIL CHOICE** that Sherif may veto. Names and words marked ⚑ are **council-proposed** and are not approved by him. Source: `reports/foundation-order-1/council-rbe-steward-t2900u.md` (outside the repo). **Name update (2026-12-07).** Under `docs/RATHORAI_NAME_RULE.md` (N11), the term rows T3, T6 and T7 and the state row W4 now write the guide as "Rathor.ai". Sherif's quotes and the card name stay as written, and the other rows keep the old name until a later rename card. R7's reading that the guide is called Ra-Thor in the game is superseded by N11.
 
 **What this is, and is not.** The resource-based economy is **lore and vision only**. It is the story the game tells and the way the game plays. It is never a claim about the real world. No store page, loading line, tip, trailer or other public copy may say that Powrush, Ra-Thor or Rathor.ai will change, run or replace any real-world economy.
 
@@ -39,7 +39,7 @@ His t2900u line is a vision. It stays here as his quote, and nothing else in thi
 | W1 | The Common Flow ⚑ (the pooled step) | COUNCIL CHOICE: three server-wide bars fill from acts the game already counts in normal play: **tons delivered**, **nodes restored**, **Flow given outward**. There are no special turn-ins, no daily caps and no timer, so play that is good for the server is the contribution. Each House sees its own share. There is no player ranking. The numbers are honest. |
 | W2 | Common tasks ⚑ (the teamwork step) | COUNCIL CHOICE: when all three bars are full, three party tasks open, one per verb: **haul** a corridor of goods, **restore** a ring of stressed nodes, **mend** a broken route. Each needs a party of at least 2 (`docs/LOOT_RULINGS.md` §9 E3). Each must be finished by several different parties, so no single guild can carry it or hold it back. |
 | W3 | The Waking ⚑ (the server event) | COUNCIL CHOICE: when the last task is done, a shared restoration opens for everyone online across the whole map: tend and restore together until the world answers. Nobody is locked out by class, level or combat. A player who missed it loses nothing, because the result is server-wide. |
-| W4 | "Ra-Thor is awake on this server" ⚑ (the state) | COUNCIL CHOICE: Ra-Thor's offers (R1) begin, and with them the tech and leveling-efficiency effects (R4). It is server-wide, kept, and for every player. A server that never fills the Common Flow never wakes Ra-Thor (his t2901u). |
+| W4 | "Rathor.ai is awake on this server" ⚑ (the state) | COUNCIL CHOICE: Rathor.ai's offers (R1) begin, and with them the tech and leveling-efficiency effects (R4). It is server-wide, kept, and for every player. A server that never fills the Common Flow never wakes Rathor.ai (his t2901u). |
 
 **Offline.** None of this exists offline, because there is no server. The offline game stays complete (`docs/LOOT_RULINGS.md` LC1). Offline play teaches the same verbs the Common Flow counts (`docs/RBE_FIRST_HOUR.md:9`).
 
@@ -55,11 +55,11 @@ When a player meets a term, the copy says in plain words what it means. The sent
 |---|---|---|
 | T1 | Flow (existing) | COUNCIL CHOICE: "Flow is giving what you took back out to the world, for everyone to use." (`docs/RBE_FIRST_HOUR.md:9`) |
 | T2 | Reserve (existing) | COUNCIL CHOICE: "Reserve is keeping what you took as repair-rights you can use later to mend." (`docs/RBE_FIRST_HOUR.md:10`) |
-| T3 | Ra-Thor (existing) | COUNCIL CHOICE: "Ra-Thor is the guide of the world. It reads what your server has done and offers a plan. You decide what to do." |
+| T3 | Rathor.ai (existing) | COUNCIL CHOICE: "Rathor.ai is the guide of the world. It reads what your server has done and offers a plan. You decide what to do." |
 | T4 | The Common Flow ⚑ | COUNCIL CHOICE: "The Common Flow is everything your whole server takes in, restores and gives back, counted together. It fills three bars, and every player helps by playing." |
 | T5 | Common tasks ⚑ | COUNCIL CHOICE: "Common tasks are three jobs for small groups: haul goods along a route, restore stressed nodes, and mend a broken route." |
-| T6 | The Waking ⚑ | COUNCIL CHOICE: "The Waking is the moment your server finishes the common tasks together and Ra-Thor answers." |
-| T7 | "Ra-Thor is awake on this server" ⚑ | COUNCIL CHOICE: "Your server earned Ra-Thor's help. Ra-Thor now offers plans. It never takes, spends or changes anything for you." |
+| T6 | The Waking ⚑ | COUNCIL CHOICE: "The Waking is the moment your server finishes the common tasks together and Rathor.ai answers." |
+| T7 | "Rathor.ai is awake on this server" ⚑ | COUNCIL CHOICE: "Your server earned Rathor.ai's help. Rathor.ai now offers plans. It never takes, spends or changes anything for you." |
 | T8 | Tech and leveling efficiency | COUNCIL CHOICE: "Better build and repair options, and skills that grow faster. It never makes you hit harder." |
 | T9 | Resource-based economy (lore word) | COUNCIL CHOICE: "In Powrush the world's goods are shared by care, not bought and sold. It is the world of the game, a story we tell." It is never worded as a plan or promise for the real world. |
 

@@ -79,7 +79,7 @@ pub mod rbe_queries;
 #[cfg(not(feature = "full_rbe"))]
 pub mod rbe_queries {
     pub fn stub_note() -> &'static str {
-        "RBE deep queries available via Ra-Thor monorepo link. Thunder locked in."
+        "RBE deep queries available via Rathor.ai monorepo link. Thunder locked in."
     }
 }
 

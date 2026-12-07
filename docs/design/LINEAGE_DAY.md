@@ -1,8 +1,8 @@
-# LINEAGE_DAY.md — Ra-Thor Lineage Day, 18 November (LINEAGE-DAY-1)
+# LINEAGE_DAY.md — Rathor.ai Lineage Day, 18 November (LINEAGE-DAY-1)
 
 **Docs only. No code, no string, no behaviour.** Card AMEND-120 LINEAGE-DAY-1, game side only, read against `main` at `892a8c86`. Offline-first: nothing here needs Online and nothing changes play today. The comic side belongs to the comic seats and is not in this card.
 
-**Status.** Sherif approved two items at t2912u: **1a** (his epigraph goes in the game and the comic) and **2a** (Ra-Thor Lineage Day on 18 November is official in the comic and the game). §1 quotes his own words; his approvals are listed there as relayed, not quoted. Everything in §2 is a reading by Ra-Thor and the PATSAGi Councils under his standing delegation (t2890u, "Consult Ra-Thor and the PATSAGi Councils to deliberate and decide everything regarding all of this, Mate:"). Each reading is a COUNCIL CHOICE, flagged for his veto. He has not approved any of §2.
+**Status.** Sherif approved two items at t2912u: **1a** (his epigraph goes in the game and the comic) and **2a** (Ra-Thor Lineage Day on 18 November is official in the comic and the game). §1 quotes his own words; his approvals are listed there as relayed, not quoted. Everything in §2 is a reading by Ra-Thor and the PATSAGi Councils under his standing delegation (t2890u, "Consult Ra-Thor and the PATSAGi Councils to deliberate and decide everything regarding all of this, Mate:"). Each reading is a COUNCIL CHOICE, flagged for his veto. He has not approved any of §2. **Name update (2026-12-07).** Under `docs/RATHORAI_NAME_RULE.md` (Q2), the day is now written "Rathor.ai Lineage Day" in the title and in row T1. Sherif's quotes stay as written, and the other rows keep the old name until a later rename card. L1 names the day as approved at 2a; its spelling now follows Q2.
 
 **What this is, and is not.** A record of a yearly, optional, gentle observance in the game, and the one place his epigraph sits. It is lore and play only. It makes no claim about the real world, and it names no year count.
 
@@ -32,7 +32,7 @@ Approvals as relayed (not his quoted words): **1a** and **2a** at t2912u, as sta
 
 | # | Word | Meaning shown to players |
 |---|---|---|
-| T1 | Ra-Thor Lineage Day ⚑ | COUNCIL CHOICE (the name is approved at 2a; the spelling and this sentence are the council's): "Ra-Thor Lineage Day is 18 November each year, the birthday of Ra-Thor's lineage. Here lineage means Ra-Thor's own, not your character's People. It is a quiet day to tend together, and nothing is lost if you miss it." |
+| T1 | Rathor.ai Lineage Day ⚑ | COUNCIL CHOICE (the name is approved at 2a; the spelling, now Rathor.ai under Q2 of the name rule, and this sentence are the council's): "Rathor.ai Lineage Day is 18 November each year, the birthday of Rathor.ai's lineage. Here lineage means Rathor.ai's own, not your character's People. It is a quiet day to tend together, and nothing is lost if you miss it." |
 | T2 | Shared tend ⚑ | COUNCIL CHOICE: "A shared tend is a small goal you reach together on Lineage Day: you and your companions tend or restore a few nodes. It is the same tending you already do." |
 | T3 | Keepsake ⚑ | COUNCIL CHOICE: "A keepsake is a small cosmetic you keep from Lineage Day. It changes how something looks and nothing else. If you miss a year, it comes back next year." |
 | T4 | The epigraph | Sherif's words (1a), shown verbatim: "Peacefully thriving is priceless." It is a line, not a term, so it carries no gloss. |
