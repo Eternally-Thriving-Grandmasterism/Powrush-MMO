@@ -922,6 +922,9 @@ pub(crate) mod tests {
             ("RB7", "only when something is banked"),
             ("RB8", "makes no health claim"),
         ] { assert!(by(id).contains(s), "{id}: {s}"); }
+        assert!(by("RB3").contains("`tend_restores`, `client/src/first_harvest_epiphany.rs:295`"), "RB3 cites the predicate");
+        assert!(doc.contains("is not the well state Resting (`shared/climate_node.rs:24`") && doc.contains("not the Wellsworn vow Rest (`client/src/wellsworn.rs:74`)"), "Rested is kept apart from Resting and Rest");
+        assert!(doc.contains("a paraphrase of his rule and not his quote"), "the t2905u caption is labelled a paraphrase");
         for w in ["Gates", "AQ40", "War Effort", "%"] { assert!(!doc.contains(w), "{w}"); }
         assert!(three.contains("\"Online yes\"") && three.matches("Core vote").count() >= 3, "§3 parks the server part and names Core on each runtime card");
         let outside: Vec<&str> = doc.lines().filter(|l| !quotes.contains(l)).collect();
@@ -936,5 +939,123 @@ pub(crate) mod tests {
             }
         }
         assert!(include_str!("../../docs/DESIGN-INDEX.md").contains("](design/TEND_REST.md)"), "the index points at the doc");
+    }
+
+    /// CTR1 (AMEND-122 CONSUMABLE-TRADEOFFS-1): `docs/design/CONSUMABLE_TRADEOFFS.md` keeps Sherif's two lines verbatim (the same two
+    /// that TEND_REST pins), labels every CT and T row a COUNCIL CHOICE, flags exactly three new words (Gives, Costs, Use) with their
+    /// meaning sentences pinned, and has one item line for each row of COMBAT_AND_PVP §15: built only from that row's numbers, with
+    /// its Use time and Surge fill, "Costs: nothing" only where §15 says extra doses do nothing harmful, and no stamina word. It
+    /// checks the arithmetic the doc states (one Catalyst Draught alone stays under the crash line), that every dip is 30 s or
+    /// less, that every percentage is §15's, that the held rename adds no wording, that no real-world, health-claim, money or
+    /// time-pressure word appears outside §1 and §4 without a refusal in its own sentence or table cell, and that the index points at the doc.
+    #[test]
+    fn ctr1_the_consumable_doc_shows_every_cost_as_a_number_and_stays_inside_section_15() {
+        fn nums(s: &str) -> Vec<String> {
+            let c: Vec<char> = s.chars().collect();
+            let (mut out, mut i) = (Vec::new(), 0);
+            while i < c.len() {
+                if c[i].is_ascii_digit() {
+                    let st = i;
+                    while i < c.len() && (c[i].is_ascii_digit() || (c[i] == '.' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit()))) { i += 1; }
+                    out.push(c[st..i].iter().collect());
+                } else { i += 1; }
+            }
+            out
+        }
+        let doc = include_str!("../../docs/design/CONSUMABLE_TRADEOFFS.md");
+        let combat = include_str!("../../docs/design/COMBAT_AND_PVP.md");
+        let rest = include_str!("../../docs/design/TEND_REST.md");
+        let section = |d: &'static str, start: &str, end: Option<&str>| {
+            let s = d.split_once(start).unwrap_or_else(|| panic!("{start}")).1;
+            end.map_or(s, |e| s.split_once(e).unwrap_or_else(|| panic!("{e}")).0)
+        };
+        let lines_of = |t: &'static str| t.lines().filter(|l| l.starts_with("- ")).collect::<Vec<&str>>();
+        let one = section(doc, "\n## 1. Sherif's words, verbatim", Some("\n## 2. "));
+        let quotes = one.lines().filter(|l| l.starts_with("- ")).collect::<Vec<&str>>();
+        assert_eq!(quotes, lines_of(section(rest, "\n## 1. Sherif's words, verbatim", Some("\n## 2. "))), "§1 holds only his two lines, the same bytes TEND_REST pins");
+        assert_eq!(quotes.len(), 2);
+        let (two, three, four) = (section(doc, "\n## 2. ", Some("\n## 3. ")), section(doc, "\n## 3. ", Some("\n## 4. ")), section(doc, "\n## 4. ", Some("\n## 5. ")));
+        let _ = (section(doc, "\n## 5. ", Some("\n## 6. ")), section(doc, "\n## 6. ", None));
+        let row = |p: &str| two.lines().filter(|l| l.starts_with(p) && l.chars().nth(p.len()).is_some_and(|c| c.is_ascii_digit())).collect::<Vec<&str>>();
+        let (cts, ts, ls) = (row("| CT"), row("| T"), row("| L"));
+        assert_eq!((cts.len(), ts.len(), ls.len()), (10, 9, 7), "CT1-CT10, T1-T9, L1-L7");
+        for r in cts.iter().chain(ts.iter()) { assert!(r.contains("COUNCIL CHOICE"), "{r}"); }
+        for r in &ts { assert!(r.matches('"').count() >= 2, "each word row says what it means: {r}"); }
+        let new_words: Vec<&str> = ts.iter().filter(|r| r.contains('\u{2691}')).map(|r| r.split('|').nth(2).unwrap().trim()).collect();
+        assert_eq!(new_words, ["Gives \u{2691}", "Costs \u{2691}", "Use \u{2691}"], "the three new words");
+        for s in [
+            "\"Gives is what the item does for you.\"",
+            "\"Costs is what the item takes back, and for how long. Costs: nothing means it takes nothing back.\"",
+            "\"Use is how long you spend using the item. If you are hit during that time, the item stops and is still spent.\"",
+            "\"Surge is the boost meter, from 0 to 100. Drinks and stims fill it. While it is above 0 it drains and gives a little health back and a little speed.\"",
+            "\"A crash is a short slow-down that comes when a big boost runs out. It ends by itself.\"",
+            "\"Tolerance means the same kind of item fills less each time you use it again within 10 minutes. After 10 minutes without that kind, it fills in full again.\"",
+            "\"A cramp is a short slow-down from taking electrolyte packs too fast. It ends by itself.\"",
+            "\"A tremor is a short spell of wider aim after an adrenaline stim. It ends by itself.\"",
+            "\"A tunnel is a short spell after a focus stim when the place-name chip hides. Your own mark stays.\"",
+        ] { assert!(ts.iter().any(|r| r.contains(s)), "meaning sentence: {s}"); }
+        let by = |id: &str| cts.iter().find(|r| r.starts_with(&format!("| {id} |"))).copied().unwrap_or_else(|| panic!("{id}"));
+        for (id, s) in [
+            ("CT1", "There is no lecture text"),
+            ("CT2", "on its own it carries no crash"),
+            ("CT3", "The Hydration pack costs nothing at all"),
+            ("CT4", "No stamina word appears in an item line"),
+            ("CT5", "never lower anything"),
+            ("CT5", "this card adds none"),
+            ("CT6", "ends by itself within 30 s"),
+            ("CT7", "makes no health claim"),
+            ("CT8", "An item cannot be bought with money or match points"),
+            ("CT9", "not in the first hour"),
+            ("CT10", "No pop-up, no warning, no confirm step and no new screen"),
+        ] { assert!(by(id).contains(s), "{id}: {s}"); }
+        for w in ["Gates", "AQ40", "War Effort"] { assert!(!doc.contains(w), "{w}"); }
+        assert!(!doc.to_lowercase().replace("author", "").contains("thor"), "this card adds no wording of the held rename");
+        assert!(three.contains("\"Online yes\"") && three.matches("Core").count() >= 3 && three.contains("Core vote"), "§3 parks the server part and names Core on each later card");
+        let c15 = section(combat, "\n## 15. Consumables", Some("\n## 16. "));
+        let rows15: Vec<Vec<&str>> = c15.lines().filter(|l| l.starts_with("| **")).map(|l| l.split('|').map(str::trim).collect()).collect();
+        assert_eq!(rows15.len(), 7, "§15 still lists seven consumables; add an item line (L) for any new one");
+        assert!(c15.contains("10-minute window"), "tolerance window");
+        let mut pct15: Vec<String> = Vec::new();
+        for w in c15.split('%').collect::<Vec<&str>>().windows(2) { pct15.extend(nums(w[0]).last().cloned()); }
+        let mut pct_doc: Vec<String> = Vec::new();
+        for w in doc.split('%').collect::<Vec<&str>>().windows(2) { pct_doc.extend(nums(w[0]).last().cloned()); }
+        assert!(!pct_doc.is_empty() && pct_doc.iter().all(|p| pct15.contains(p)), "every percentage is one §15 already has: {pct_doc:?} vs {pct15:?}");
+        let mut longest = 0u32;
+        for r in &rows15 {
+            let name = r[1].trim_matches('*');
+            let mine: Vec<&&str> = ls.iter().filter(|l| l.split('|').nth(2).is_some_and(|c| c.trim() == name)).collect();
+            assert_eq!(mine.len(), 1, "one item line for {name}");
+            let line = mine[0].split('|').nth(3).unwrap().trim();
+            assert!(line.starts_with(&format!("{name} \u{b7} Gives: ")), "{name}: starts with its name and Gives");
+            let (g, c, u) = (line.find("Gives: ").unwrap(), line.find(" \u{b7} Costs: ").expect("Costs"), line.find(" \u{b7} Use: ").expect("Use"));
+            assert!(g < c && c < u && line.ends_with(&format!("Use: {}", r[4])), "{name}: Gives, Costs, then Use: {}", r[4]);
+            let have = nums(&r[1..].join(" "));
+            for n in nums(line) { assert!(have.contains(&n), "{name}: {n} is not in its §15 row"); }
+            if r[5] == "0" { assert!(!line.contains("Surge "), "{name}: no Surge in the line"); } else { assert!(line.contains(&format!("Surge {}", r[5].trim_start_matches('+'))), "{name}: Surge fill"); }
+            assert_eq!(line.contains("Costs: nothing"), r[6].contains("nothing harmful"), "{name}: Costs: nothing only where §15 says nothing harmful");
+            assert!(!line.to_lowercase().contains("stamina"), "{name}: breath, not stamina");
+            for seg in r[6].split("for ").skip(1) {
+                let n = nums(seg).first().cloned().unwrap_or_default();
+                if seg.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(" s") { longest = longest.max(n.parse().unwrap()); }
+            }
+        }
+        assert!(longest > 0 && longest <= 30, "every dip in §15 is 30 s or less, longest {longest}");
+        let cat = rows15.iter().find(|r| r[1] == "**Catalyst Draught**").expect("Catalyst Draught");
+        let adr = rows15.iter().find(|r| r[1] == "**Adrenaline stim**").expect("Adrenaline stim");
+        let (fill, line60, stim): (u32, u32, u32) = (nums(cat[5])[0].parse().unwrap(), nums(cat[6])[0].parse().unwrap(), nums(adr[5])[0].parse().unwrap());
+        assert!(fill < line60 && fill + stim > line60, "one draught alone is under the crash line; a stim on top is over it");
+        assert!(by("CT2").contains(&format!("fills Surge to {fill}")) && by("CT2").contains(&format!("below the {line60} line")), "CT2 states those numbers");
+        let outside: Vec<&str> = doc.lines().filter(|l| !quotes.contains(l)).collect();
+        let guard = ["no ", "never", "not ", "nothing", "without", "refuse", "neither"];
+        for l in outside.iter().filter(|l| !one.contains(*l) && !four.contains(*l)) {
+            for sentence in l.split('|').flat_map(|cell| cell.split(". ")) {
+                let low = sentence.to_lowercase();
+                for w in ["real world", "real-world", "reality", "money", "price", "pricing", "sell", "sold", "bought", "buy", "medical", "therapy", "burnout", "penalt", "punish", "debuff", "fatigue", "streak", "timer", "daily", "countdown", "deadline", "expiry", "decay", "hurry", "tomorrow", "come back", "limited", "exclusive", "healthy", "junk", "diet", "nutrition", "calorie", "addict", "sugar", "drug", "alcohol"] {
+                    if low.contains(w) { assert!(guard.iter().any(|g| low.contains(g)), "{w} without a refusal in this sentence: {sentence}"); }
+                }
+                for w in ["cash", "dollar", "premium", "paid", "nft", "subscription"] { assert!(!low.split(|c: char| !c.is_alphanumeric()).any(|x| x == w), "{w}: {sentence}"); }
+            }
+        }
+        assert!(include_str!("../../docs/DESIGN-INDEX.md").contains("](design/CONSUMABLE_TRADEOFFS.md)"), "the index points at the doc");
     }
 }

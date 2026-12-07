@@ -19,7 +19,7 @@ His t2899u line is the bar for every row below: it makes sense, and it never bec
 |---|---|---|
 | RB1 | What is rested? | COUNCIL CHOICE: a small **gift for tending**. What tending banks is a little extra skill growth for next time. It is never a bar that empties, never a penalty for a player who did not tend, and never shown as something you are missing. |
 | RB2 | Who is tired? | COUNCIL CHOICE: only wells. Tired stays the world's word for a well that has given a lot (`client/src/first_harvest_epiphany.rs:281`). The game never calls the player tired, never lowers anything because a well is tired or because a player has played long, and never says a player should stop. |
-| RB3 | What earns it? | COUNCIL CHOICE: a tend that restores a tired well (the shape at `client/src/first_harvest_epiphany.rs:302`), which the game already counts and already pays Tending experience for (`client/src/skill_xp.rs:15`). Standing still, sitting or waiting earns nothing, so there is nothing to leave running and no rest button to press. |
+| RB3 | What earns it? | COUNCIL CHOICE: a tend that restores a tired well (`tend_restores`, `client/src/first_harvest_epiphany.rs:295`; the line's shape is at `:302`), which the game already counts and already pays Tending experience for (`client/src/skill_xp.rs:15`). Standing still, sitting or waiting earns nothing, so there is nothing to leave running and no rest button to press. |
 | RB4 | How big, and can it be exploited? (his 2026-10-27 line) | COUNCIL CHOICE: small and capped, with the size and the cap left to playtest. Each restoring tend banks a little, up to a small cap, and experience gained from Rested never banks more Rested. It cannot be bought, traded or handed on. A take-and-tend loop gains no more than the cap. |
 | RB5 | What does it do next time? | COUNCIL CHOICE: Gathering and Tending experience grow a little faster until the bank is used up. It never touches Combat experience, loot or drop odds, Temper, Lumen or Ward, or any power (`docs/design/LEVELS_CANON.md` R1 and R3). |
 | RB6 | How long does it last? | COUNCIL CHOICE: no timer, no expiry and no decay. It keeps however long a player is away and is never lost, so there is no reason to hurry back and no daily, streak or "come back" copy. It does not use the UTC day key that Combat experience pacing uses (`client/src/skill_xp.rs:99`), because that is a clock. Keeping it between sessions means one saved number on the existing session save (the pattern at `client/src/local_session_persist.rs:38-44`), which is a later card (§3). |
@@ -29,7 +29,7 @@ His t2899u line is the bar for every row below: it makes sense, and it never bec
 
 ### 2.1 Words players see (⚑ marks a new name or string)
 
-⚑ marks a name or string that is new to the game and council-proposed. Each row says what the word means in plain words (t2905u).
+⚑ marks a name or string that is new to the game and council-proposed. Each row says what the word means in plain words. That plain-words rule is the councils' extension of t2905u, whose own words are about age, so it is a paraphrase of his rule and not his quote.
 
 | # | Word | Meaning shown to players |
 |---|---|---|
@@ -53,6 +53,8 @@ Whether this card goes ahead at all. The size, the cap and what Rested speeds up
 ## 5. Open (none is invented here)
 
 How much each tend banks and where the cap sits. How much faster the skills grow. Whether Walking and Sprinting ever count (the council leans no). Whether Rested stacks with the leveling efficiency of The Waking (`docs/design/RBE_RA_THOR.md` R4). Whether the line also shows when a player quits from Title. A native-speaker check of the words. Trademark clearance of the new names is not done.
+
+Rested, the player's gift, is not the well state Resting (`shared/climate_node.rs:24`, `client/src/climate_visible.rs:976`) and not the Wellsworn vow Rest (`client/src/wellsworn.rs:74`); whether another word avoids the mix-up is his.
 
 ## 6. Where this meets existing law
 
