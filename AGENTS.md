@@ -15,7 +15,7 @@ The outer loop does not write code. This seat codes one named slice on a feature
 **Fetch `origin/main` at the start of every seat.** Never trust a tip SHA written in this file. Cite [`docs/AGENT_AUTONOMY_COURT_2026-09-22.md`](docs/AGENT_AUTONOMY_COURT_2026-09-22.md) §3 CARD Q3 + [`docs/CURSOR_GROK_MODEL_SEAT.md`](docs/CURSOR_GROK_MODEL_SEAT.md).
 BRIEF-P1 locks walked Hour 2/3 fail verbs in `--lib` tests. PLAYTEST-1 locks the stranger hour note in [`docs/FIRST_HOUR_PLAYTEST.md`](docs/FIRST_HOUR_PLAYTEST.md). A human fills OS / GPU / minutes (felt column only).
 Title Online stays grey. `playable-preview` stays `11c577e`. Floor `2163551`.
-Ra-Thor does not drive WASD. Powrush-MMO-Simulator is a third repo.
+Rathor.ai does not drive WASD. Powrush-MMO-Simulator is a third repo.
 Do not rebuild U0–U8 or H-2026-09-15-H2-TAB / Q / L / RESUME / H3-FAB / H3-SEAT.
 Core gate: `cargo test -p shared -p rsil-identity` then `cargo test -p powrush-client --lib`.
 Default play: `cargo run -p powrush-client`. Contact: [info@Rathor.ai](mailto:info@Rathor.ai).
@@ -30,7 +30,7 @@ Any card touching locomotion must run the MOVE-FEEL fixtures. Any card spawning 
 |------|------|----------|
 | **Steward (Sherif)** | Steers STEER and **HOLD**. One-liner, then continue or stop. Fills **felt** playtest blanks when he chooses. | Rubber-stamp AUTO. Merge law changes without a HOLD ticket. |
 | **Powrush Cursor / Hands** | Codes **this** repo on a feature branch. One slice per PR. Fills the ballot. If Next already names PATHS, opens the next CARD without a new steward brief. **Model:** Agents may use Grok or Claude (or other approved models), choosing whichever is strongest for the task. If either Grok or the other models run out of tokens, agents may fall back to using only the one still available. (Old Grok-only rule was temporary; retired by Sherif 2026-10-24.) | Push `main`. Edit Ra-Thor. Enable Title Online. Add a listen or public bind. Retag `playable-preview`. Touch Pages / Deployments / Secrets. |
-| **Ra-Thor Cursor** | Lattice only (Ra-Thor repo). May **read** `data/powrush_lived_tick.json`. | Drive WASD. Drive Title Online. Drive this repo’s slice PRs. Drive keys. |
+| **Rathor.ai Cursor** | Lattice only (Ra-Thor repo). May **read** `data/powrush_lived_tick.json`. | Drive WASD. Drive Title Online. Drive this repo’s slice PRs. Drive keys. |
 | **Grok Bots** | Design + machine QA tape + **one** feature-branch PR via GitHub. Still no direct push to `main`. `patsgi-auto` only when ballot is AUTO and deny-list clean. | Push `main` directly. Invent PATHS. Light Online. |
 
 Steward steers HOLD. Steward does not rubber-stamp AUTO.

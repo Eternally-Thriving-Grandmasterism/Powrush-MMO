@@ -1,18 +1,18 @@
 # Powrush-MMO
 
-Human game in the Ra-Thor constellation (Autonomicity Games Inc.).
+Human game in the Rathor.ai (formerly Ra-Thor) constellation (Autonomicity Games Inc.).
 
 Walk a climate. Harvest with mercy. Learn a resource-based economy by playing. Earn later by sharing abundance, not by extracting.
 
-**Default:** one human, one machine. Offline first. No dedicated server required. No “12 players online.” Title Online stays grey until a real net mode exists. Ra-Thor may *read* `data/powrush_lived_tick.json`. It does not drive the keys.
+**Default:** one human, one machine. Offline first. No dedicated server required. No “12 players online.” Title Online stays grey until a real net mode exists. Rathor.ai may *read* `data/powrush_lived_tick.json`. It does not drive the keys.
 
 **Floor:** stranger/play floor `2163551`; `playable-preview` tag @ walked SHA `11c577e` (steward preview yes; not the glow commit; later tip `3fc46c9` is welcome-back breath only — comfort, not a second launch); L1 hex sign on `7ea48328` is a sign after Settled + book, default off, not a second launch; Online grey; comfort + canons live; not a launch candidate.
 
-**Agent landing (2026-09-09):** Steam Offline first. Title Online stays grey (no listen). LAN default off. `playable-preview` stays `11c577e` until a named Steam retag. Floor `2163551`. Hour-two minutes are human-only — do not invent them. Ra-Thor does not drive WASD. Core gate: `cargo test -p shared -p rsil-identity` and `cargo test -p powrush-client --lib`. Merge only if that Core is green and do-not-ship holds. PATSAGi + Ra-Thor council decides cuts. Agents collaborate; they do not freelance a new product. SKU law: `docs/OFFLINE_SKU.md`. Read `AGENTS.md` and `docs/PATSAGI_MERGE_COURT.md` before any slice. Fill the PR ballot. Label `patsgi-auto` only for AUTO. Steward steers STEER/HOLD. Title Online stays grey.
+**Agent landing (2026-09-09):** Steam Offline first. Title Online stays grey (no listen). LAN default off. `playable-preview` stays `11c577e` until a named Steam retag. Floor `2163551`. Hour-two minutes are human-only — do not invent them. Rathor.ai does not drive WASD. Core gate: `cargo test -p shared -p rsil-identity` and `cargo test -p powrush-client --lib`. Merge only if that Core is green and do-not-ship holds. PATSAGi + Rathor.ai council decides cuts. Agents collaborate; they do not freelance a new product. SKU law: `docs/OFFLINE_SKU.md`. Read `AGENTS.md` and `docs/PATSAGI_MERGE_COURT.md` before any slice. Fill the PR ballot. Label `patsgi-auto` only for AUTO. Steward steers STEER/HOLD. Title Online stays grey.
 
 Already walked — do not rebuild: U0 docs #298 `65458c4`; U1 user-dir saves #299 `a5755e2`; U2 local hex travel #300 `5c754ad` (no-book Places closed, yard Sanctuary); U2 book-survives return #301 `0121433`; U3 Heartwood lamp spatial #302 `76adebe` (no buildings in water or lamp disk); U4 audio #303 `0b73734` (mute silences bed + well sting; no ALSA hang); U5 Deck Title #304 `789529e` (1280x800 click-clean); U6 Heartwood lip #305 `6759b80` (ribs outside disk, water is a bath, book stays); U7 Threshold shelf #307 `c269a89` (look + tend only, session-local); U8 Heartwood Wards #308 `11bc62ee` (Well/Grove/Ember posts outside lamp disk and water; session look/tend only); #306 Cloud Agent env (bootstrap only: `.cursor` install/xvfb/lavapipe, no secrets, no listen); #309 Lived-hour SP HourTwoHeld + NetMode `25aaf575` (Offline default; `title_online_enabled` always false). Human playtest of the Hour-two held card is still owed.
 
-No Always allow. No public bind. No Title Online on. No Depths as boot. No Market. No Threshold as a second product. No second HUD / F-row. No Heartwood mesh on Sanctuary. Isolation gamma 0. Sanctuary isolated. Empty lamp disk is law. Three surfaces stay separate: this human game, Ra-Thor lattice, Powrush-MMO-Simulator browser. Do not fold the player loop into Ra-Thor.
+No Always allow. No public bind. No Title Online on. No Depths as boot. No Market. No Threshold as a second product. No second HUD / F-row. No Heartwood mesh on Sanctuary. Isolation gamma 0. Sanctuary isolated. Empty lamp disk is law. Three surfaces stay separate: this human game, Rathor.ai lattice, Powrush-MMO-Simulator browser. Do not fold the player loop into Rathor.ai.
 
 **Status (2026-09-06):** Hours one and two are code-complete. Hours 1–3 on main. Hours 1–3 + Q + R. Standing at `data/powrush_shard_standing.json` — see `docs/PHASE_R.md`. Lived first hour remains the product. This repo compiles without a sibling Ra-Thor checkout (NEVC Mode B). Default binary is the lived hour: `cargo run -p powrush-client`. Title: Play / Continue / Settings — Continue shows House name or *Unnamed House* + *the yard remembers* when local persist exists; House naming is skippable. WASD / E / I / H / R. One card teaches walk · tend · satchel · allocate. Wells speak Idle / Glowing / Tended / Resting / Stressed. After allocate, Tab steps Frontier; Q founds a House; L Bind settles. Quit and rerun: Welcome slab *Welcome back · Hour two held · the yard remembers*. The yard remembers in `data/powrush_hour_two.json`. Not a public launch candidate. Core CI: `shared` + `rsil-identity` + `powrush-client --lib`.
 
@@ -39,10 +39,10 @@ RBE oxygen demo (`simulation --bin rbe_oxygen_demo`) stays on disk. `simulation`
 | Surface | Repo | Role |
 |---|---|---|
 | **Game (this repo)** | [Powrush-MMO](https://github.com/Eternally-Thriving-Grandmasterism/Powrush-MMO) | Hands, feel, first hour |
-| Lattice | [Ra-Thor](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor) | PATSAGi, TOLC 8, policy hints |
+| Lattice | [Rathor.ai](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor) | PATSAGi, TOLC 8, policy hints |
 | Browser client | [Powrush-MMO-Simulator](https://github.com/Eternally-Thriving-Grandmasterism/Powrush-MMO-Simulator) | Web view, not the lived hour |
 
-Shared across repos: NEVC + telemetry JSON + policy hints only. Do not fold the player loop into Ra-Thor.
+Shared across repos: NEVC + telemetry JSON + policy hints only. Do not fold the player loop into Rathor.ai.
 
 **NEVC class (Contributor / Zombie).** `RbeAction` lifts alignment onto the valence floor; grief decides class — **Contributor** or **Zombie**; Compassion-gate recovery stays **Open**. This is a harvest teaching signal, not wages: it is not an abundance score and not in-world pay.
 
@@ -57,8 +57,8 @@ Workspace Core members: `shared`, `crates/rsil-identity`, `client`. Parked on di
 | Use | Path |
 |-----|------|
 | This repository's licence | [AG-SML v1.1](LICENSE) — Autonomicity Games Sovereign Mercy License |
-| Personal / research / evaluation play | Contact for terms; constellation governed with Ra-Thor under PATSAGi / TOLC 8 |
-| **Commercial / organizational / revenue use** | Paid arrangement — see [Ra-Thor COMMERCIAL_LICENSE](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor/blob/main/COMMERCIAL_LICENSE.md) and [Constellation commercial map](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor/blob/main/docs/CONSTELLATION_COMMERCIAL.md) |
+| Personal / research / evaluation play | Contact for terms; constellation governed with Rathor.ai under PATSAGi / TOLC 8 |
+| **Commercial / organizational / revenue use** | Paid arrangement — see [Rathor.ai COMMERCIAL_LICENSE](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor/blob/main/COMMERCIAL_LICENSE.md) and [Constellation commercial map](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor/blob/main/docs/CONSTELLATION_COMMERCIAL.md) |
 | Pilots | Fixed-fee pilots via the same path |
 
 **Contact:** [info@Rathor.ai](mailto:info@Rathor.ai)
