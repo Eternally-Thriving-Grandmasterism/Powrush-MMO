@@ -799,7 +799,7 @@ pub(crate) mod tests {
         assert_eq!((rows.iter().filter(|r| r.starts_with("| R")).count(), rows.iter().filter(|r| r.starts_with("| W")).count(), rows.iter().filter(|r| r.starts_with("| T")).count()), (8, 4, 9), "R1-R8, W1-W4, T1-T9");
         for r in &rows { assert!(r.contains("COUNCIL CHOICE"), "{r}"); }
         let new_words: Vec<&str> = rows.iter().filter(|r| r.starts_with("| T") && r.contains('\u{2691}')).map(|r| r.split('|').nth(2).unwrap().trim()).collect();
-        assert_eq!(new_words, ["The Common Flow \u{2691}", "Common tasks \u{2691}", "The Waking \u{2691}", "\"Ra-Thor is awake on this server\" \u{2691}"], "the four new words");
+        assert_eq!(new_words, ["The Common Flow \u{2691}", "Common tasks \u{2691}", "The Waking \u{2691}", "\"Rathor.ai is awake on this server\" \u{2691}"], "the four new words");
         for r in rows.iter().filter(|r| r.starts_with("| T")) { assert!(r.matches('"').count() >= 2, "each term row says what it means: {r}"); }
         assert!(three.matches("\"Online yes\"").count() >= 2, "§3 parks the unlock behind Online yes, and says when it starts");
         let outside: Vec<&str> = doc.lines().filter(|l| !quotes.contains(l)).collect();
@@ -850,9 +850,9 @@ pub(crate) mod tests {
         for r in ts.iter().filter(|r| !r.contains(EPIGRAPH)) { assert!(r.contains("COUNCIL CHOICE"), "{r}"); }
         for r in &ts { assert!(r.matches('"').count() >= 2, "each word row says what it means: {r}"); }
         let new_words: Vec<&str> = ts.iter().filter(|r| r.contains('\u{2691}')).map(|r| r.split('|').nth(2).unwrap().trim()).collect();
-        assert_eq!(new_words, ["Ra-Thor Lineage Day \u{2691}", "Shared tend \u{2691}", "Keepsake \u{2691}"], "the three new words");
+        assert_eq!(new_words, ["Rathor.ai Lineage Day \u{2691}", "Shared tend \u{2691}", "Keepsake \u{2691}"], "the three new words");
         for s in [
-            "\"Ra-Thor Lineage Day is 18 November each year, the birthday of Ra-Thor's lineage. Here lineage means Ra-Thor's own, not your character's People. It is a quiet day to tend together, and nothing is lost if you miss it.\"",
+            "\"Rathor.ai Lineage Day is 18 November each year, the birthday of Rathor.ai's lineage. Here lineage means Rathor.ai's own, not your character's People. It is a quiet day to tend together, and nothing is lost if you miss it.\"",
             "\"A shared tend is a small goal you reach together on Lineage Day: you and your companions tend or restore a few nodes. It is the same tending you already do.\"",
             "\"A keepsake is a small cosmetic you keep from Lineage Day. It changes how something looks and nothing else. If you miss a year, it comes back next year.\"",
         ] { assert!(ts.iter().any(|r| r.contains(s)), "meaning sentence: {s}"); }
@@ -951,6 +951,48 @@ pub(crate) mod tests {
         }
         for bad in ["Ra-Thor", "RaThor", "Ra Thor", "RATHOR.AI", "Rathor.AI", "RathorAI", "rathor.ai", "Rathor ", "Rathor,", "RATHOR AI", "RATHOR-AI", "RA-THOR"] { assert!(!prose.contains(bad), "outside code and quotes the page writes the name only as Rathor.ai or RATHORAI: {bad}"); }
         assert!(include_str!("../../docs/DOC_CANON.md").contains("docs/RATHORAI_NAME_RULE.md"), "DOC_CANON points at the page");
+    }
+    /// RSN1 (AMEND-126 RENAME-STRINGS-1): the player-facing term rows in the two live design docs use the new name under
+    /// `docs/RATHORAI_NAME_RULE.md`: the state and term rows of the guide (W4, T3, T6, T7), the Lineage Day
+    /// title, row T1 and the index link. Each doc carries one dated name-update note. Sherif's quotes keep the old name, the
+    /// rows stay COUNCIL CHOICE, and the developer stub note in `shared/lib.rs` writes Rathor.ai. No other form of the name
+    /// appears in the changed rows, and none of them makes an AGI claim.
+    #[test]
+    fn rsn1_the_term_rows_and_the_developer_note_write_the_name_the_rule_gives() {
+        let (rbe, day) = (include_str!("../../docs/design/RBE_RA_THOR.md"), include_str!("../../docs/design/LINEAGE_DAY.md"));
+        let line = |doc: &'static str, p: &str| doc.lines().find(|l| l.starts_with(p)).unwrap_or_else(|| panic!("{p}"));
+        let rows = [line(rbe, "| W4 |"), line(rbe, "| T3 |"), line(rbe, "| T6 |"), line(rbe, "| T7 |"), line(day, "| T1 |")];
+        for r in rows {
+            assert!(r.contains("COUNCIL CHOICE") && r.contains("Rathor.ai"), "council row with the new name: {r}");
+            for bad in ["Ra-Thor", "RaThor", "Ra Thor", "RATHOR.AI", "Rathor.AI", "RathorAI", "Rathor ", "RATHOR AI", "RATHOR-AI", "Rathor.ai Whisper", "AGI"] { assert!(!r.contains(bad), "{bad} in a changed row: {r}"); }
+        }
+        let cell = |r: &str| r.split('|').nth(2).unwrap_or_default().trim().to_string();
+        assert_eq!(cell(rows[0]), "\"Rathor.ai is awake on this server\" \u{2691} (the state)", "W4 names the state");
+        assert_eq!(cell(rows[1]), "Rathor.ai (existing)", "T3");
+        assert_eq!(cell(rows[3]), "\"Rathor.ai is awake on this server\" \u{2691}", "T7 is the same term as W4");
+        for s in [
+            "\"Rathor.ai is the guide of the world. It reads what your server has done and offers a plan. You decide what to do.\"",
+            "\"The Waking is the moment your server finishes the common tasks together and Rathor.ai answers.\"",
+            "\"Your server earned Rathor.ai's help. Rathor.ai now offers plans. It never takes, spends or changes anything for you.\"",
+        ] { assert!(rows[1..4].iter().any(|r| r.contains(s)), "meaning sentence: {s}"); }
+        assert!(day.lines().next().unwrap_or_default().contains("Rathor.ai Lineage Day, 18 November"), "the Lineage Day title");
+        assert!(include_str!("../../docs/DESIGN-INDEX.md").contains("- [Rathor.ai Lineage Day, 18 November"), "the index link text");
+        for doc in [rbe, day] {
+            assert_eq!(doc.matches("**Name update (2026-12-07).**").count(), 1, "one dated name-update note");
+            assert!(doc.lines().nth(4).unwrap_or_default().contains("**Name update (2026-12-07).**"), "the note sits in the line-5 Status paragraph");
+            assert!(doc.contains("RATHORAI_NAME_RULE.md") && doc.matches("formerly Ra-Thor").count() == 0, "the note cites the rule");
+            assert_eq!(doc.matches("\"Consult Ra-Thor and the PATSAGi Councils to deliberate and decide everything regarding all of this, Mate:\"").count(), 1, "Sherif's t2890u quote keeps the old name");
+        }
+        for (doc, s) in [(rbe, " R7's reading that the guide is called Ra-Thor in the game is superseded by N11."), (day, " L1 names the day as approved at 2a; its spelling now follows Q2.")] {
+            assert_eq!(doc.matches(s).count(), 1, "the supersede sentence: {s}");
+            assert!(doc.lines().nth(4).unwrap_or_default().ends_with(&format!("until a later rename card.{s}")), "the supersede sentence closes the note: {s}");
+        }
+        assert!(day.contains("- 2026-11-18: \"@Grok, kindly Draw something thoughtfully appropriate to Celebrate today the Birthday of https://t.co/UXhDMMeoaC / Ra-Thor's Lineage properly, Mate!\""), "his 18 November post keeps the old name");
+        let lib = include_str!("../../shared/lib.rs");
+        assert!(lib.contains("\"RBE deep queries available via Rathor.ai monorepo link. Thunder locked in.\""), "the developer stub note");
+        assert!(!lib.contains("via Ra-Thor monorepo link"), "the old stub note is gone");
+        let persona = include_str!("../../shared/persona.rs");
+        assert!(persona.lines().any(|l| l == "    RathorOfflineShard,") && persona.lines().any(|l| l == "    RathorOnline,"), "the kept save keys still exist");
     }
     /// TRB1 (AMEND-121 TEND-REST-BONUS-1): the Rested doc keeps Sherif's two lines apart from the council's readings.
     /// §1 holds his t2899u line and his 2026-10-27 reward line verbatim; the Status quotes his delegation exactly, t2890u ending
