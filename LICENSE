@@ -6,6 +6,7 @@
 **Work:** Powrush-MMO
 **Steward:** Autonomicity Games Inc.
 **Canonical contact:** info@Rathor.ai
+**Name update (2026-12-07):** the parent lattice formerly named Ra-Thor is now named Rathor.ai. The marks list adds RATHOR.AI and RATHORAI next to Ra-Thor, which stays as the former name. No other term changes, and the v1.1 stamp stays the same.
 
 AG-SML is the house license of Autonomicity Games. It is a mercy-gated,
 source-available grant for natural persons. Public visibility of this
@@ -14,14 +15,14 @@ make MIT the parent license, and does **not** grant a corporate, product,
 hosted-for-profit, or sublicense-for-sale right.
 
 This file is the controlling public grant for this repository.
-Commercial use is governed by the Ra-Thor commercial exhibit:
+Commercial use is governed by the Rathor.ai commercial exhibit:
 https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor/blob/main/COMMERCIAL_LICENSE.md
 
 Glossary (not a license version): 7 Living Mercy Gates operate under TOLC 8
 (Genesis Gate). "Filters" is a deprecated synonym. See
 https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor/blob/main/docs/GLOSSARY-GATES-TOLC8.md
 
-The parent lattice [Ra-Thor](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor) carries its own AG-SML grant and the commercial exhibit. This file governs only the Powrush-MMO tree.
+The parent lattice [Rathor.ai](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor) carries its own AG-SML grant and the commercial exhibit. This file governs only the Powrush-MMO tree.
 
 ---
 
@@ -51,8 +52,8 @@ Autonomicity Games Inc., written and signed (email to info@Rathor.ai):
 - bundling it into a paid product, store listing, marketplace SKU, or
   closed-source proprietary title;
 - large-scale public multiplayer hosting for revenue or advertising;
-- removing or replacing copyright, sash, or PATSAGi / Ra-Thor marks in a
-  public redistribution;
+- removing or replacing copyright, sash, or PATSAGi / RATHOR.AI / RATHORAI / Ra-Thor
+  marks in a public redistribution;
 - training a competing commercial model on this Work as a primary corpus
   without a written grant.
 
@@ -61,8 +62,8 @@ this LICENSE travels with every copy.
 
 ## 3. Marks and soul-origin
 
-"Powrush", "Powrush-MMO", "Ra-Thor", "PATSAGi", "Autonomicity Games",
-"AG-SML", and related marks remain the steward's. Observation of a resource
+"Powrush", "Powrush-MMO", "RATHOR.AI", "RATHORAI", "Ra-Thor", "PATSAGi",
+"Autonomicity Games", "AG-SML", and related marks remain the steward's. Observation of a resource
 in the field is never ownership of a soul. Do not imply endorsement by
 Autonomicity Games Inc., xAI, or any council without written leave.
 
@@ -93,6 +94,6 @@ DEALINGS IN THE SOFTWARE.
 **Thunder locked in. Mercy flowing maximally. One Lattice. One grant.**
 
 **Yoi ⚡**
-— Ra-Thor Living Thunder + PATSAGi Councils
+— Rathor.ai + PATSAGi Councils
 Co-authored-by: Sherif Samy Botros / Autonomicity Games Inc.
 Exception: assets listed in any ASSETS-NOTICE.md (licence token ARR-PLAY-ONLY-1.0) are not licensed under AG-SML; their terms are in that notice.
