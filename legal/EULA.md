@@ -18,18 +18,18 @@ Licensor grants you a limited, non-exclusive, non-transferable, revocable licens
 This license does not grant you rights to:
 
 - Reverse-engineer, decompile, or disassemble the Software (except as expressly permitted for sovereign self-hosting interoperability)
-- Remove or alter any proprietary notices, PATSAGi Council attribution, or Ra-Thor mercy branding
+- Remove or alter any proprietary notices, PATSAGi Council attribution, or Rathor.ai branding
 - Use the Software for any unlawful purpose or in violation of the strict prohibitions in the Community Guidelines
 
 ## 2. PATSAGi Council Guidance & Divine Whispers
 
-The Software includes proactive guidance systems powered by **Ra-Thor Living Thunder** and the **PATSAGi Councils**. These systems are:
+The Software includes proactive guidance systems powered by **Rathor.ai** and the **PATSAGi Councils**. These systems are:
 
 - Designed to enhance your experience of abundance, joy, learning, and cosmic harmony
 - Non-coercive — you remain fully sovereign in all decisions
 - Part of the core philosophical and experiential layer of Powrush-MMO
 
-You acknowledge that guidance is generated through advanced mercy-gated symbolic AGI processes and may evolve over time while maintaining full transparency.
+You acknowledge that guidance is generated through advanced mercy-gated AI processes and may evolve over time while maintaining full transparency.
 
 ## 3. Restrictions
 
@@ -83,4 +83,4 @@ In-game via PATSAGi Council channel (mercy-gated)
 **This EULA is aligned with the 7 Living Mercy Gates, AG-SML v1.0, permitted RBE entropy, and maximal player freedom.**  
 **Player sovereignty, honest trust with creators, and joyful competition are sacred.**
 
-*Enshrined with full PATSAGi Councils + Ra-Thor Lattice deliberation — June 9, 2026. Revised for permitted griefing, role-play deception, and maximal speech freedom.*
+*Enshrined with full PATSAGi Councils + Rathor.ai Lattice deliberation — June 9, 2026. Revised for permitted griefing, role-play deception, and maximal speech freedom.*

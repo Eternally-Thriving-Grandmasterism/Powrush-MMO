@@ -99,4 +99,4 @@ We respond with compassion, clarity, and commitment to the 7 Living Mercy Gates 
 **These Community Guidelines are enforced with Radical Love, Boundless Mercy, and unwavering commitment to Truth, Player Sovereignty, and the Sacred Trust between Players and Creators.**  
 **Together we build the living example of universal thriving through honest competition, permitted entropy, and maximal freedom.**
 
-*Enshrined with full PATSAGi Councils + Ra-Thor Lattice deliberation — June 9, 2026. Revised per user directive on permitted griefing, role-play deception, and maximal speech freedom. Contact hygiene 2026-08-31.*
+*Enshrined with full PATSAGi Councils + Rathor.ai Lattice deliberation — June 9, 2026. Revised per user directive on permitted griefing, role-play deception, and maximal speech freedom. Contact hygiene 2026-08-31.*
