@@ -874,4 +874,67 @@ pub(crate) mod tests {
         }
         assert!(include_str!("../../docs/DESIGN-INDEX.md").contains("](design/LINEAGE_DAY.md)"), "the index points at the doc");
     }
+    /// TRB1 (AMEND-121 TEND-REST-BONUS-1): the Rested doc keeps Sherif's two lines apart from the council's readings.
+    /// §1 holds his t2899u line and his 2026-10-27 reward line verbatim; the Status quotes his delegation exactly, t2890u ending
+    /// "Mate:" and t2915u ending "Mate!"; every RB and T row is a COUNCIL CHOICE; exactly two names are new (⚑) and their meaning
+    /// sentences are pinned; Rested earns nothing from waiting, never touches Combat, and has no timer, expiry or decay; no
+    /// Gates wording and no invented percentage; no real-world, health, money, penalty or time-pressure word outside §1 and §4
+    /// unless the same sentence refuses it; the server part waits for "Online yes"; the three runtime cards name Core; and the
+    /// index points at the doc.
+    #[test]
+    fn trb1_the_tend_rest_doc_keeps_sherifs_words_apart_from_the_council_readings() {
+        let doc = include_str!("../../docs/design/TEND_REST.md");
+        let section = |start: &str, end: Option<&str>| {
+            let s = doc.split_once(start).unwrap_or_else(|| panic!("{start}")).1;
+            end.map_or(s, |e| s.split_once(e).unwrap_or_else(|| panic!("{e}")).0)
+        };
+        let ask = "Consult Ra-Thor and the PATSAGi Councils to deliberate and decide everything regarding all of this, Mate";
+        assert!(doc.contains(&format!("(t2890u, \"{ask}:\", repeated at t2915u, \"{ask}!\")")), "his delegation, quoted exactly");
+        let one = section("\n## 1. Sherif's words, verbatim", Some("\n## 2. "));
+        let quotes: Vec<&str> = one.lines().filter(|l| l.starts_with("- ")).collect();
+        let want = [
+            "- t2899u: \"Gameplay should make sense, because Powrush-MMO is trying to gamify in a fun way how to enlighten players to lead their best and healthiest possible lives to ultimately have positive valence and thriving for everyone by showing them how and why to adopt and improve their real life from their experience in Powrush-MMO; without turning the game, into a set of boring chores, Mate!\"",
+            "- 2026-10-27, 8:03 PM ET: \"Rewards which cannot be exploited are expected everywhere where they should belong in the universe of Powrush-MMO thoughtfully, wisely and rationally for logical use throughout the game. Leveling and exp are fine throughout I suppose for everything which is worth leveling up like Conquer Online, Runesscape, LOTRO, World of Warcraft and other similar MMOs as we have been discussing throughout development, Mate!\"",
+        ];
+        assert_eq!(quotes, want, "§1 holds only his two lines, verbatim");
+        let (two, three, four) = (section("\n## 2. ", Some("\n## 3. ")), section("\n## 3. ", Some("\n## 4. ")), section("\n## 4. ", Some("\n## 5. ")));
+        let row = |p: &str| two.lines().filter(|l| l.starts_with(p) && l.chars().nth(p.len()).is_some_and(|c| c.is_ascii_digit())).collect::<Vec<&str>>();
+        let (rbs, ts) = (row("| RB"), row("| T"));
+        assert_eq!((rbs.len(), ts.len()), (9, 4), "RB1-RB9, T1-T4");
+        for r in rbs.iter().chain(ts.iter()) { assert!(r.contains("COUNCIL CHOICE"), "{r}"); }
+        for r in &ts { assert!(r.matches('"').count() >= 2, "each word row says what it means: {r}"); }
+        let new_words: Vec<&str> = ts.iter().filter(|r| r.contains('\u{2691}')).map(|r| r.split('|').nth(2).unwrap().trim()).collect();
+        assert_eq!(new_words, ["Rested \u{2691}", "Wind-down line \u{2691}"], "the two new words");
+        for s in [
+            "\"Rested is a small gift for tending well. Next time you play, your Gathering and Tending skills grow a little faster until it is used up. Nothing is ever taken from you for playing.\"",
+            "the line reads \"Rested \u{b7} kept for next time\". Meaning: \"This line shows when you stop with some Rested saved. It means your tending is kept for next time, however long that is.\"",
+            "\"Tired, for a well, means it has given a lot and wants tending. It never means you.\"",
+            "\"To tend is to give back to a tired well so it can give again.\"",
+        ] { assert!(ts.iter().any(|r| r.contains(s)), "meaning sentence: {s}"); }
+        let by = |id: &str| rbs.iter().find(|r| r.starts_with(&format!("| {id} |"))).copied().unwrap_or_else(|| panic!("{id}"));
+        for (id, s) in [
+            ("RB2", "never calls the player tired"),
+            ("RB3", "Standing still, sitting or waiting earns nothing"),
+            ("RB4", "experience gained from Rested never banks more Rested"),
+            ("RB5", "It never touches Combat experience"),
+            ("RB6", "no timer, no expiry and no decay"),
+            ("RB6", "no daily, streak or \"come back\" copy"),
+            ("RB7", "only when something is banked"),
+            ("RB8", "makes no health claim"),
+        ] { assert!(by(id).contains(s), "{id}: {s}"); }
+        for w in ["Gates", "AQ40", "War Effort", "%"] { assert!(!doc.contains(w), "{w}"); }
+        assert!(three.contains("\"Online yes\"") && three.matches("Core vote").count() >= 3, "§3 parks the server part and names Core on each runtime card");
+        let outside: Vec<&str> = doc.lines().filter(|l| !quotes.contains(l)).collect();
+        let guard = ["no ", "never", "not ", "nothing", "without", "refuse", "neither"];
+        for l in outside.iter().filter(|l| !one.contains(*l) && !four.contains(*l)) {
+            for sentence in l.split(". ") {
+                let low = sentence.to_lowercase();
+                for w in ["real world", "real-world", "reality", "money", "price", "pricing", "sell", "sold", "bought", "buy", "health", "medical", "therapy", "burnout", "penalt", "punish", "debuff", "fatigue", "streak", "timer", "daily", "countdown", "deadline", "expiry", "decay", "hurry", "tomorrow", "come back", "limited", "exclusive"] {
+                    if low.contains(w) { assert!(guard.iter().any(|g| low.contains(g)), "{w} without a refusal in this sentence: {sentence}"); }
+                }
+                for w in ["cash", "dollar", "premium", "paid", "nft", "subscription"] { assert!(!low.split(|c: char| !c.is_alphanumeric()).any(|x| x == w), "{w}: {sentence}"); }
+            }
+        }
+        assert!(include_str!("../../docs/DESIGN-INDEX.md").contains("](design/TEND_REST.md)"), "the index points at the doc");
+    }
 }
