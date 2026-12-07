@@ -323,7 +323,7 @@ There is no kill term. A kill matters only when it changes who holds the pole, t
 
 **Who may enter.** Guild members, plus a solo player who signs on as escort, scout, or mender for one guild for that window. Companions are barred from every war role (`docs/LAYERED_GAMES_AND_SERVER.md` §6.1): fighter, hauler, holder, scout.
 
-**Scale target,** already stated in §8 P9: 2×100 first, 2×250 stretch. Those are targets, not measurements.
+**Scale target,** already stated in §8 P9: 2×100 first, 2×250 stretch. Those are targets, not measurements. A weekly cross-server layer, server against server and scored in the same family, is recorded in `docs/design/RBE_RA_THOR.md` (R6). It is Online only and parked.
 
 ### 10.1 Maps
 

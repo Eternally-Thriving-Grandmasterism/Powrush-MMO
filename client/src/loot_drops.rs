@@ -771,4 +771,51 @@ pub(crate) mod tests {
         for r in &rows { assert!(r.contains("| COUNCIL CHOICE: "), "{r}"); }
         assert!(!nine.to_lowercase().contains("gate"), "no gate wording in the council answers");
     }
+    /// RBES1 (AMEND-118 RBE-RA-THOR-DIRECTION-1): the Ra-Thor direction doc keeps Sherif's four words apart from the council's
+    /// readings. §1 holds t2899u, t2900u, t2901u and t2902u verbatim; every R, W and T row is a COUNCIL CHOICE; exactly four
+    /// words are new (⚑); §3 names "Online yes"; "Gates", "AQ40" and "War Effort" appear only in his quote; no real-world claim and
+    /// no money or price word outside §1 and §4 unless the same line refuses it; and the two pointer lines sit in place.
+    #[test]
+    fn rbes1_the_ra_thor_doc_keeps_sherifs_words_apart_from_the_council_readings() {
+        let doc = include_str!("../../docs/design/RBE_RA_THOR.md");
+        let section = |start: &str, end: Option<&str>| {
+            let s = doc.split_once(start).unwrap_or_else(|| panic!("{start}")).1;
+            end.map_or(s, |e| s.split_once(e).unwrap_or_else(|| panic!("{e}")).0)
+        };
+        let one = section("\n## 1. Sherif's words, verbatim", Some("\n## 2. "));
+        let quotes: Vec<&str> = one.lines().filter(|l| l.starts_with("- ")).collect();
+        assert_eq!(quotes.len(), 4, "§1 holds only his four lines");
+        for (i, tag) in ["t2899u", "t2900u", "t2901u", "t2902u"].into_iter().enumerate() {
+            let want = [
+                "Gameplay should make sense, because Powrush-MMO is trying to gamify in a fun way how to enlighten players to lead their best and healthiest possible lives to ultimately have positive valence and thriving for everyone by showing them how and why to adopt and improve their real life from their experience in Powrush-MMO; without turning the game, into a set of boring chores, Mate!",
+                "It is likely that will lead to a world without money and instead have an Artificial Godly intelligence like Rathor.ai manage a Resource Based Economy to offer players in game and eventually humans in reality the best possible economic systems to serve everyone optimally and perfectly everything, Mate!",
+                "To get Rathor.ai in the game, players have to earn it in a logical and rational way through teamwork, and getting access to it is a privilege which can become server wide for all to benefit together, while other servers may have immature humans who squabble and never achieve high tech; which affects their performance at the server wars weekly events since they'll have less tech and leveling efficiency to perform and compete for examples.",
+                "It can be an event similar to unlocking the AQ40 Gates of World of Warcraft through the War Effort quests and event, but best designed for our unique case instead.",
+            ][i];
+            assert_eq!(quotes[i], format!("- {tag}: \"{want}\""), "{tag} is verbatim");
+        }
+        let (two, three) = (section("\n## 2. ", Some("\n## 3. ")), section("\n## 3. ", Some("\n## 4. ")));
+        let rows: Vec<&str> = two.lines().filter(|l| ["| R", "| W", "| T"].iter().any(|p| l.starts_with(p)) && l.chars().nth(3).is_some_and(|c| c.is_ascii_digit())).collect();
+        assert_eq!((rows.iter().filter(|r| r.starts_with("| R")).count(), rows.iter().filter(|r| r.starts_with("| W")).count(), rows.iter().filter(|r| r.starts_with("| T")).count()), (8, 4, 9), "R1-R8, W1-W4, T1-T9");
+        for r in &rows { assert!(r.contains("COUNCIL CHOICE"), "{r}"); }
+        let new_words: Vec<&str> = rows.iter().filter(|r| r.starts_with("| T") && r.contains('\u{2691}')).map(|r| r.split('|').nth(2).unwrap().trim()).collect();
+        assert_eq!(new_words, ["The Common Flow \u{2691}", "Common tasks \u{2691}", "The Waking \u{2691}", "\"Ra-Thor is awake on this server\" \u{2691}"], "the four new words");
+        for r in rows.iter().filter(|r| r.starts_with("| T")) { assert!(r.matches('"').count() >= 2, "each term row says what it means: {r}"); }
+        assert!(three.matches("\"Online yes\"").count() >= 2, "§3 parks the unlock behind Online yes, and says when it starts");
+        let outside: Vec<&str> = doc.lines().filter(|l| !quotes.contains(l)).collect();
+        for l in &outside { for w in ["Gates", "AQ40", "War Effort"] { assert!(!l.contains(w), "{w} outside his quote: {l}"); } }
+        let guard = ["no ", "never", "not ", "nothing", "without", "refuse", "neither"];
+        let four = section("\n## 4. ", Some("\n## 5. "));
+        for l in outside.iter().filter(|l| !four.contains(*l)) {
+            for sentence in l.split(". ") {
+                let low = sentence.to_lowercase();
+                for w in ["real world", "real-world", "reality", "money", "price", "pricing", "sell", "sold", "bought", "buy"] {
+                    if low.contains(w) { assert!(guard.iter().any(|g| low.contains(g)), "{w} without a refusal in this sentence: {sentence}"); }
+                }
+                for w in ["cash", "dollar", "premium", "paid", "nft", "subscription"] { assert!(!low.split(|c: char| !c.is_alphanumeric()).any(|x| x == w), "{w}: {sentence}"); }
+            }
+        }
+        assert!(include_str!("../../docs/design/COMBAT_AND_PVP.md").lines().nth(325).unwrap_or_default().contains("docs/design/RBE_RA_THOR.md"), "the §10 pointer sits in place");
+        assert!(include_str!("../../docs/OFFLINE_ECONOMY_COURT.md").lines().nth(28).unwrap_or_default().contains("design/RBE_RA_THOR.md"), "the court cross-link sits in place");
+    }
 }
