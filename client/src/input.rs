@@ -308,7 +308,8 @@ fn track_last_pointer_kind(
         return;
     }
     // Any connected pad activity → Pad (hot-plug: first query hit is P1).
-    for gamepad in &gamepads {
+    // INPUT-CLIPPY-LOOPS-1. Read the first pad directly instead of a loop that always breaks.
+    if let Some(gamepad) = gamepads.iter().next() {
         let active_btn = [
             GamepadButton::South,
             GamepadButton::East,
@@ -331,9 +332,7 @@ fn track_last_pointer_kind(
         let ly = gamepad.get(GamepadAxis::LeftStickY).unwrap_or(0.0);
         if lx.abs() > STICK_DEADZONE || ly.abs() > STICK_DEADZONE {
             *last = LastPointerKind::Pad;
-            return;
         }
-        break; // Player 1 = first connected
     }
 }
 
@@ -362,9 +361,9 @@ pub(crate) fn handle_player_input(
     }
 
     // Gamepad left stick — Player 1 = first connected (hot-plug safe).
-    let mut pad = None;
-    for gamepad in &gamepads {
-        pad = Some(gamepad);
+    // INPUT-CLIPPY-LOOPS-1. The first pad, read directly instead of a loop that always breaks.
+    let pad = gamepads.iter().next();
+    if let Some(gamepad) = pad {
         let lx = gamepad.get(GamepadAxis::LeftStickX).unwrap_or(0.0);
         let ly = gamepad.get(GamepadAxis::LeftStickY).unwrap_or(0.0);
         if lx.abs() > STICK_DEADZONE {
@@ -373,7 +372,6 @@ pub(crate) fn handle_player_input(
         if ly.abs() > STICK_DEADZONE {
             movement.y += ly;
         }
-        break;
     }
 
     if movement.length_squared() > 1.0 {
@@ -981,6 +979,47 @@ mod tests {
         send_click(&mut app);
         app.update();
         assert_eq!(*app.world().resource::<LastPointerKind>(), LastPointerKind::Mouse);
+    }
+
+    /// INPUT-CLIPPY-LOOPS-1. Two pads: only the first connected one is P1. Its stick moves the
+    /// player and marks the pointer Pad; a second pad's stick or buttons do neither.
+    fn icl1_two_pads(first_x: f32, second_x: f32, second_south: bool) -> (Vec2, LastPointerKind) {
+        let mut app = input_app();
+        app.add_message::<MouseButtonInput>()
+            .add_message::<TouchInput>()
+            .insert_resource(LastPointerKind::Mouse)
+            .add_systems(Update, track_last_pointer_kind);
+        let mut first = Gamepad::default();
+        first.analog_mut().set(GamepadAxis::LeftStickX, first_x);
+        let mut second = Gamepad::default();
+        second.analog_mut().set(GamepadAxis::LeftStickX, second_x);
+        if second_south {
+            second.digital_mut().press(GamepadButton::South);
+        }
+        app.world_mut().spawn(first);
+        app.world_mut().spawn(second);
+        app.update();
+        (
+            app.world().resource::<PlayerInput>().movement,
+            *app.world().resource::<LastPointerKind>(),
+        )
+    }
+
+    #[test]
+    fn icl1_first_pad_drives_movement_and_pointer_kind() {
+        let (movement, kind) = icl1_two_pads(0.9, 0.0, false);
+        assert!((movement.x - 0.9).abs() < 1e-6 && movement.y == 0.0, "{movement:?}");
+        assert_eq!(kind, LastPointerKind::Pad);
+    }
+
+    #[test]
+    fn icl1_second_pad_is_ignored() {
+        let (movement, kind) = icl1_two_pads(0.0, 0.9, true);
+        assert_eq!(movement, Vec2::ZERO);
+        assert_eq!(kind, LastPointerKind::Mouse);
+        let (movement, kind) = icl1_two_pads(0.1, 0.9, false);
+        assert_eq!(movement, Vec2::ZERO, "first pad inside the deadzone; second pad ignored");
+        assert_eq!(kind, LastPointerKind::Mouse);
     }
 
     fn input_app() -> App {

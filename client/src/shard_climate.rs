@@ -139,11 +139,10 @@ fn paint_climate_feel(
             if let Ok((_, mut node)) = nodes.get_mut(e) {
                 node.pulse = (node.pulse + 0.45).min(1.0);
             }
-        } else {
-            for (_, mut node) in &mut nodes {
-                node.pulse = (node.pulse + 0.25).min(1.0);
-                break;
-            }
+        } else if let Some((_, mut node)) = nodes.iter_mut().next() {
+            // CLIMATE-STING-FIRST-NODE-1. The first node, read directly instead of a loop that
+            // always breaks.
+            node.pulse = (node.pulse + 0.25).min(1.0);
         }
     }
 
@@ -273,6 +272,56 @@ mod tests {
         app.update();
         let brightness = app.world().resource::<GlobalAmbientLight>().brightness;
         assert!((brightness - 333.5).abs() < 1e-3, "{brightness}");
+    }
+
+    /// CLIMATE-STING-FIRST-NODE-1. One `paint_climate_feel` frame with a stress spike of 0.5 and
+    /// harmony 0 (no thriving breath). Returns each node's pulse in spawn order.
+    fn csfn1_sting(nodes: usize, nearby: Option<usize>, frames: usize) -> Vec<f32> {
+        use bevy::prelude::*;
+        let env = crate::test_env::lock();
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins);
+        app.init_resource::<GlobalAmbientLight>();
+        app.init_resource::<super::ClimateFeelMemory>();
+        app.init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>();
+        let mut bind = crate::lived_hour_bind::LivedHourBind::default();
+        bind.climate.harmony = 0.0;
+        bind.climate.stress = 0.5;
+        app.insert_resource(bind);
+        app.add_systems(Update, super::paint_climate_feel);
+        let ids: Vec<Entity> = (0..nodes)
+            .map(|i| {
+                app.world_mut()
+                    .spawn(crate::mercy_harvest_nodes::MercyHarvestNode {
+                        name: "csfn1",
+                        climate_id: i as u32,
+                        vitality: 1.0,
+                        harvests: 0,
+                        pulse: 0.0,
+                    })
+                    .id()
+            })
+            .collect();
+        app.world_mut().resource_mut::<crate::mercy_harvest_nodes::NearbyMercyNode>().entity = nearby.map(|i| ids[i]);
+        drop(env);
+        for _ in 0..frames {
+            app.update();
+        }
+        ids.iter()
+            .map(|e| app.world().get::<crate::mercy_harvest_nodes::MercyHarvestNode>(*e).unwrap().pulse)
+            .collect()
+    }
+
+    #[test]
+    fn csfn1_spike_with_no_nearby_node_pulses_only_the_first() {
+        assert_eq!(csfn1_sting(3, None, 1), [0.25, 0.0, 0.0]);
+        assert_eq!(csfn1_sting(3, None, 3), [0.25, 0.0, 0.0], "one spike, one sting: later frames see no new spike");
+        assert_eq!(csfn1_sting(0, None, 1), Vec::<f32>::new());
+    }
+
+    #[test]
+    fn csfn1_spike_near_a_node_pulses_that_node() {
+        assert_eq!(csfn1_sting(3, Some(2), 1), [0.0, 0.0, 0.45]);
     }
 
     #[test]
