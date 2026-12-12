@@ -500,4 +500,213 @@ mod tests {
         assert!(!default_client_listens());
         assert_eq!(ISOLATION_GAMMA, 0.0);
     }
+    const HLS_PLACES: [PlaceId; 3] = [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths];
+    const HLS_EPS: f32 = 1e-4;
+
+    /// hls1: `dist_xz` is zero on a point, symmetric, and exact on axis-aligned
+    /// 3-4-5 offsets; `in_disk` is inclusive at the rim, a zero radius holds only
+    /// the center, and a negative radius holds nothing.
+    #[test]
+    fn hls1_dist_and_disk_basics() {
+        assert_eq!(dist_xz(1.5, -2.0, 1.5, -2.0), 0.0);
+        assert_eq!(dist_xz(0.0, 0.0, 3.0, 4.0), 5.0);
+        assert_eq!(dist_xz(3.0, 4.0, 0.0, 0.0), 5.0);
+        assert_eq!(dist_xz(-3.0, -4.0, 0.0, 0.0), 5.0);
+        assert!(in_disk(5.0, 0.0, [0.0, 0.0], 5.0));
+        assert!(!in_disk(5.0 + HLS_EPS, 0.0, [0.0, 0.0], 5.0));
+        assert!(in_disk(2.0, 2.0, [2.0, 2.0], 0.0));
+        assert!(!in_disk(2.0 + HLS_EPS, 2.0, [2.0, 2.0], 0.0));
+        assert!(!in_disk(0.0, 0.0, [0.0, 0.0], -1.0));
+    }
+
+    /// hls2: the lamp disk and the pond are closed disks. On Heartwood the rim
+    /// point refuses with its own reason and a step just past the rim is buildable.
+    #[test]
+    fn hls2_heartwood_rims_are_inclusive() {
+        const DIRS: [[f32; 2]; 4] = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]];
+        let [lx, lz] = LAMP_DISK_CENTER;
+        for [dx, dz] in DIRS {
+            let (x, z) = (lx + dx * LAMP_DISK_RADIUS, lz + dz * LAMP_DISK_RADIUS);
+            assert!(in_heartwood_lamp_disk(x, z), "{x},{z}");
+            assert_eq!(try_place_building(PlaceId::Heartwood, x, z), Err(BuildRefuse::LampDisk));
+            let r = LAMP_DISK_RADIUS + HLS_EPS;
+            let (ox, oz) = (lx + dx * r, lz + dz * r);
+            assert!(!in_heartwood_lamp_disk(ox, oz), "{ox},{oz}");
+            assert_eq!(try_place_building(PlaceId::Heartwood, ox, oz), Ok(()));
+        }
+        let [px, pz] = WATER_POND_CENTER;
+        for [dx, dz] in DIRS {
+            let (x, z) = (px + dx * WATER_POND_RADIUS, pz + dz * WATER_POND_RADIUS);
+            assert!(in_heartwood_water(x, z), "{x},{z}");
+            assert_eq!(ground_at(PlaceId::Heartwood, x, z), GroundKind::Water);
+            assert_eq!(try_place_building(PlaceId::Heartwood, x, z), Err(BuildRefuse::Water));
+            assert_eq!(heartwood_bath_return(PlaceId::Heartwood, x, z), Some(HEARTWOOD_BATH_RETURN));
+            let r = WATER_POND_RADIUS + HLS_EPS;
+            let (ox, oz) = (px + dx * r, pz + dz * r);
+            assert!(!in_heartwood_water(ox, oz), "{ox},{oz}");
+            assert_eq!(ground_at(PlaceId::Heartwood, ox, oz), GroundKind::Land);
+            assert_eq!(try_place_building(PlaceId::Heartwood, ox, oz), Ok(()));
+            assert_eq!(heartwood_bath_return(PlaceId::Heartwood, ox, oz), None);
+        }
+    }
+
+    /// hls3: Sanctuary and Depths have no water and no lamp disk, so the Heartwood
+    /// lamp center and pond center are buildable there, with no bath return.
+    #[test]
+    fn hls3_sanctuary_and_depths_have_no_lamp_or_pond() {
+        for place in [PlaceId::Sanctuary, PlaceId::Depths] {
+            for [x, z] in [LAMP_DISK_CENTER, WATER_POND_CENTER, LIP_BUILD_POINT] {
+                assert!(!in_water(place, x, z), "{place:?}");
+                assert!(!in_lamp_disk(place, x, z), "{place:?}");
+                assert_eq!(ground_at(place, x, z), GroundKind::Land);
+                assert_eq!(try_place_building(place, x, z), Ok(()), "{place:?}");
+                assert_eq!(heartwood_bath_return(place, x, z), None);
+            }
+        }
+        assert!(in_water(PlaceId::Heartwood, WATER_POND_CENTER[0], WATER_POND_CENTER[1]));
+        assert!(in_lamp_disk(PlaceId::Heartwood, LAMP_DISK_CENTER[0], LAMP_DISK_CENTER[1]));
+    }
+
+    /// hls4: `refuse_ground` trusts the ground it is given. Water wins over the lamp
+    /// disk on every hex, and Land passed for a pond point is accepted.
+    #[test]
+    fn hls4_refuse_ground_order_and_trusted_ground() {
+        for place in HLS_PLACES {
+            assert_eq!(refuse_ground(place, GroundKind::Water, 0.0, 0.0), Err(BuildRefuse::Water));
+            assert_eq!(refuse_ground(place, GroundKind::Water, 50.0, 50.0), Err(BuildRefuse::Water));
+            assert_eq!(
+                refuse_ground(place, GroundKind::Land, WATER_POND_CENTER[0], WATER_POND_CENTER[1]),
+                Ok(())
+            );
+        }
+        assert_eq!(refuse_ground(PlaceId::Heartwood, GroundKind::Land, 0.0, 0.0), Err(BuildRefuse::LampDisk));
+        assert_eq!(refuse_ground(PlaceId::Sanctuary, GroundKind::Land, 0.0, 0.0), Ok(()));
+        assert_eq!(refuse_ground(PlaceId::Depths, GroundKind::Land, 0.0, 0.0), Ok(()));
+    }
+
+    /// hls5: DESIGN QUESTION, pinned as it is today. Non-finite coordinates fall
+    /// outside every disk (NaN compares false; infinity is far away), so they are
+    /// buildable, the yard stores them, and `lamp_disk_empty` stays true.
+    #[test]
+    fn hls5_non_finite_coordinates_are_buildable() {
+        let odd = [
+            [f32::NAN, 0.0],
+            [0.0, f32::NAN],
+            [f32::NAN, f32::NAN],
+            [f32::INFINITY, 0.0],
+            [0.0, f32::NEG_INFINITY],
+        ];
+        let mut yard = HeartwoodYard::default();
+        for [x, z] in odd {
+            assert!(!in_heartwood_lamp_disk(x, z));
+            assert!(!in_heartwood_water(x, z));
+            assert_eq!(try_place_building(PlaceId::Heartwood, x, z), Ok(()));
+            assert_eq!(heartwood_bath_return(PlaceId::Heartwood, x, z), None);
+            assert_eq!(yard.try_place(x, z), Ok(()));
+        }
+        assert_eq!(yard.buildings.len(), odd.len());
+        assert!(yard.lamp_disk_empty());
+        // Huge finite values overflow the square to infinity and are also outside.
+        assert!(!in_heartwood_lamp_disk(1e20, 1e20));
+        assert_eq!(try_place_building(PlaceId::Heartwood, -1e30, 0.0), Ok(()));
+    }
+
+    /// hls6: the yard only grows on success, keeps insertion order, accepts the
+    /// same point twice, and `lamp_disk_empty` reads the stored points itself.
+    #[test]
+    fn hls6_yard_push_order_duplicates_and_empty_check() {
+        let mut yard = HeartwoodYard::default();
+        assert!(yard.lamp_disk_empty());
+        assert_eq!(yard.try_place(0.0, 0.0), Err(BuildRefuse::LampDisk));
+        assert_eq!(yard.try_place(WATER_POND_CENTER[0], WATER_POND_CENTER[1]), Err(BuildRefuse::Water));
+        assert!(yard.buildings.is_empty());
+        assert_eq!(yard.try_place(LIP_BUILD_POINT[0], LIP_BUILD_POINT[1]), Ok(()));
+        assert_eq!(yard.try_place(-6.0, -6.0), Ok(()));
+        assert_eq!(yard.try_place(LIP_BUILD_POINT[0], LIP_BUILD_POINT[1]), Ok(()));
+        assert_eq!(yard.buildings, vec![LIP_BUILD_POINT, [-6.0, -6.0], LIP_BUILD_POINT]);
+        assert!(yard.lamp_disk_empty());
+        let before = yard.clone();
+        assert_eq!(yard.try_place(1.0, 1.0), Err(BuildRefuse::LampDisk));
+        assert_eq!(yard, before);
+        // The field is public; a point pushed around the gate is still seen.
+        let mut forced = HeartwoodYard { buildings: vec![[1.0, -1.0]] };
+        assert!(!forced.lamp_disk_empty());
+        forced.buildings.clear();
+        assert!(forced.lamp_disk_empty());
+        // A pond point pushed directly does not affect the lamp check.
+        let pond = HeartwoodYard { buildings: vec![WATER_POND_CENTER] };
+        assert!(pond.lamp_disk_empty());
+    }
+
+    /// hls7: Lip footprint checks are strict (a footprint tangent to the lamp disk
+    /// or pond counts as touching it) and ignore height (`center[1]`).
+    #[test]
+    fn hls7_lip_footprint_tangent_and_height() {
+        let tangent_lamp = HeartwoodLipInstance {
+            kind: HeartwoodLipKind::HangingRib,
+            center: [0.0, 2.0, 5.0],
+            footprint_radius: 2.0,
+        };
+        assert!(!lip_instance_outside_lamp(&tangent_lamp));
+        let clear_lamp = HeartwoodLipInstance { footprint_radius: 2.0 - 0.01, ..tangent_lamp };
+        assert!(lip_instance_outside_lamp(&clear_lamp));
+        let high_over_lamp = HeartwoodLipInstance { center: [0.0, 100.0, 0.0], ..tangent_lamp };
+        assert!(!lip_instance_outside_lamp(&high_over_lamp));
+
+        let tangent_pond = HeartwoodLipInstance {
+            kind: HeartwoodLipKind::WalkwayCapsule,
+            center: [WATER_POND_CENTER[0], 0.3, WATER_POND_CENTER[1] + 3.0],
+            footprint_radius: 1.0,
+        };
+        assert!(!lip_instance_outside_water(&tangent_pond));
+        let clear_pond = HeartwoodLipInstance { footprint_radius: 1.0 - 0.01, ..tangent_pond };
+        assert!(lip_instance_outside_water(&clear_pond));
+        // A zero footprint is a point; just past the rim it is outside.
+        let point = HeartwoodLipInstance {
+            center: [LAMP_DISK_RADIUS + 0.01, 0.0, 0.0],
+            footprint_radius: 0.0,
+            ..tangent_pond
+        };
+        assert!(lip_instance_outside_lamp(&point));
+    }
+
+    /// hls8: DESIGN QUESTION, pinned as it is today. Footprint radius is not
+    /// validated: a negative radius makes an origin inside the lamp disk read as
+    /// "outside", and a NaN radius reads as "inside" both disks. Only
+    /// `heartwood_lip_is_valid`'s extra origin check catches the first case.
+    #[test]
+    fn hls8_negative_or_nan_footprint_radius() {
+        let negative = HeartwoodLipInstance {
+            kind: HeartwoodLipKind::HangingRib,
+            center: [0.0, 2.0, 2.0],
+            footprint_radius: -2.0,
+        };
+        assert!(in_heartwood_lamp_disk(negative.center[0], negative.center[2]));
+        assert!(lip_instance_outside_lamp(&negative));
+        assert!(lip_instance_outside_water(&negative));
+        assert_eq!(
+            try_place_building(PlaceId::Heartwood, negative.center[0], negative.center[2]),
+            Err(BuildRefuse::LampDisk)
+        );
+        let nan = HeartwoodLipInstance { center: [0.0, 2.0, 20.0], footprint_radius: f32::NAN, ..negative };
+        assert!(!lip_instance_outside_lamp(&nan));
+        assert!(!lip_instance_outside_water(&nan));
+    }
+
+    /// hls9: the shipped Lip dress has 7 pieces with finite centers and positive
+    /// finite footprints, and the bath-return point is buildable dry Lip ground
+    /// that does not itself trigger a bath return.
+    #[test]
+    fn hls9_shipped_dress_and_return_point() {
+        assert_eq!(HEARTWOOD_LIP_INSTANCES.len(), 7);
+        for instance in HEARTWOOD_LIP_INSTANCES {
+            assert!(instance.footprint_radius.is_finite() && instance.footprint_radius > 0.0);
+            assert!(instance.center.iter().all(|c| c.is_finite()));
+        }
+        let [rx, rz] = HEARTWOOD_BATH_RETURN;
+        assert_eq!(ground_at(PlaceId::Heartwood, rx, rz), GroundKind::Land);
+        assert_eq!(try_place_building(PlaceId::Heartwood, rx, rz), Ok(()));
+        assert_eq!(heartwood_bath_return(PlaceId::Heartwood, rx, rz), None);
+        assert!(heartwood_lip_is_valid());
+    }
 }

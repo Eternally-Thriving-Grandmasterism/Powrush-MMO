@@ -367,4 +367,429 @@ mod tests {
         let deer = app.world_mut().query::<(&Name, &Transform)>().iter(app.world()).find(|(n, _)| n.as_str() == "ResonantDeer").unwrap().1.translation;
         assert!((deer.y - crate::living_ecology::DEER_STAND_Y).abs() <= 1e-4, "deer y {}", deer.y);
     }
+
+    // COMPANION-BOND-EDGE-TESTS-1
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Duration;
+
+    const CB1_DEER: &str = "ResonantDeer";
+
+    fn cb1_answer_world(kind: AnswerKind, trust: f32, mounted: bool) -> World {
+        let mut world = World::new();
+        world.insert_resource(WorldAnswer {
+            kind,
+            ..Default::default()
+        });
+        world.insert_resource(CompanionBond {
+            trust,
+            mounted,
+            nearby: false,
+        });
+        world
+    }
+
+    fn cb1_care(kind: AnswerKind, trust: f32, mounted: bool) -> (f32, bool) {
+        let mut world = cb1_answer_world(kind, trust, mounted);
+        world.run_system_once(note_care).unwrap();
+        let bond = world.resource::<CompanionBond>();
+        (bond.trust, bond.mounted)
+    }
+
+    #[test]
+    fn cb1_a_new_bond_neither_follows_nor_lets_you_mount_until_cared_for() {
+        let bond = CompanionBond::default();
+        assert!(
+            bond.trust > 0.0 && bond.trust < FOLLOW_TRUST,
+            "a new bond does not follow yet"
+        );
+        assert!(!bond.mounted && !bond.nearby);
+        assert!(FOLLOW_TRUST < MOUNT_TRUST && MOUNT_TRUST < 1.0);
+        assert!(MOUNT_REACH > 0.0);
+    }
+
+    #[test]
+    fn cb1_idle_and_reserve_answers_leave_the_bond_alone() {
+        for kind in [AnswerKind::Idle, AnswerKind::Reserve] {
+            assert_eq!(cb1_care(kind, 0.6, true), (0.6, true), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn cb1_tend_and_flow_raise_trust_by_the_same_step_and_cap_at_one() {
+        let (tend, _) = cb1_care(AnswerKind::Tend, 0.30, false);
+        let (flow, _) = cb1_care(AnswerKind::Flow, 0.30, false);
+        assert_eq!(tend, flow, "Tend and Flow are the same care");
+        assert!(
+            tend > 0.30 && tend - 0.30 < 0.25,
+            "a step up, not a leap: {tend}"
+        );
+        for kind in [AnswerKind::Tend, AnswerKind::Flow] {
+            assert_eq!(cb1_care(kind, 0.99, false).0, 1.0, "{kind:?} caps at 1.0");
+            assert_eq!(cb1_care(kind, 1.0, false).0, 1.0, "{kind:?} stays at 1.0");
+        }
+    }
+
+    #[test]
+    fn cb1_care_never_dismounts_a_rider() {
+        for kind in [AnswerKind::Tend, AnswerKind::Flow] {
+            assert!(cb1_care(kind, 0.7, true).1, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn cb1_take_lowers_trust_and_floors_at_zero() {
+        let (after, _) = cb1_care(AnswerKind::Take, 0.9, false);
+        assert!(
+            after < 0.9 && 0.9 - after < 0.25,
+            "a step down, not a drop: {after}"
+        );
+        assert_eq!(
+            cb1_care(AnswerKind::Take, 0.01, false).0,
+            0.0,
+            "floors at 0.0"
+        );
+        assert_eq!(cb1_care(AnswerKind::Take, 0.0, false).0, 0.0);
+    }
+
+    #[test]
+    fn cb1_a_take_that_drops_trust_below_mount_trust_dismounts_but_a_small_one_does_not() {
+        let (trust, mounted) = cb1_care(AnswerKind::Take, MOUNT_TRUST, true);
+        assert!(trust < MOUNT_TRUST);
+        assert!(
+            !mounted,
+            "trust fell under the mount line, so the rider is set down"
+        );
+        let (trust, mounted) = cb1_care(AnswerKind::Take, 0.95, true);
+        assert!(trust >= MOUNT_TRUST);
+        assert!(mounted, "still trusted enough, so still mounted");
+        assert!(
+            !cb1_care(AnswerKind::Take, 0.0, true).1,
+            "zero trust never rides"
+        );
+    }
+
+    #[test]
+    fn cb1_one_tend_outweighs_one_take() {
+        let (up, _) = cb1_care(AnswerKind::Tend, 0.5, false);
+        let (net, _) = cb1_care(AnswerKind::Take, up, false);
+        assert!(net > 0.5, "tend then take still nets up: {net}");
+    }
+
+    #[test]
+    fn cb1_an_unchanged_answer_is_applied_once_not_every_frame() {
+        let mut world = cb1_answer_world(AnswerKind::Tend, 0.30, false);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(note_care);
+        schedule.run(&mut world);
+        let once = world.resource::<CompanionBond>().trust;
+        assert!(once > 0.30);
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!(
+            world.resource::<CompanionBond>().trust,
+            once,
+            "no change, no second step"
+        );
+        world.resource_mut::<WorldAnswer>().kind = AnswerKind::Tend;
+        schedule.run(&mut world);
+        assert!(
+            world.resource::<CompanionBond>().trust > once,
+            "a fresh write counts again"
+        );
+    }
+
+    fn cb1_follow_world(realm: Option<u8>, trust: f32, mounted: bool, dt_secs: u64) -> World {
+        let mut world = World::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_secs(dt_secs));
+        world.insert_resource(time);
+        world.insert_resource(crate::human_presence::SoftPresence {
+            position: Vec3::new(10.0, 0.9, 10.0),
+            ..Default::default()
+        });
+        world.insert_resource(SoftPlayerRealm { current: realm });
+        world.insert_resource(CompanionBond {
+            trust,
+            mounted,
+            nearby: false,
+        });
+        world
+    }
+
+    fn cb1_deer_at(world: &mut World, at: Vec3) -> Entity {
+        world
+            .spawn((Name::new(CB1_DEER), Transform::from_translation(at)))
+            .id()
+    }
+
+    fn cb1_at(world: &World, e: Entity) -> Vec3 {
+        world.get::<Transform>(e).unwrap().translation
+    }
+
+    #[test]
+    fn cb1_outside_the_sanctuary_and_the_second_realm_the_bond_lets_go() {
+        for realm in [Some(1), Some(3), Some(7)] {
+            let mut world = cb1_follow_world(realm, 0.9, true, 1);
+            world.resource_mut::<CompanionBond>().nearby = true;
+            let deer = cb1_deer_at(&mut world, Vec3::new(10.5, 0.7, 10.5));
+            world.run_system_once(follow_or_wait).unwrap();
+            let bond = world.resource::<CompanionBond>();
+            assert!(!bond.mounted && !bond.nearby, "realm {realm:?}");
+            assert_eq!(
+                cb1_at(&world, deer),
+                Vec3::new(10.5, 0.7, 10.5),
+                "the deer is not moved"
+            );
+        }
+        for realm in [None, Some(0), Some(2)] {
+            let mut world = cb1_follow_world(realm, 0.9, false, 1);
+            cb1_deer_at(&mut world, Vec3::new(10.5, 0.7, 10.5));
+            world.run_system_once(follow_or_wait).unwrap();
+            assert!(
+                world.resource::<CompanionBond>().nearby,
+                "realm {realm:?} still runs"
+            );
+        }
+    }
+
+    #[test]
+    fn cb1_nearby_is_true_up_to_mount_reach_and_false_beyond() {
+        for (gap, want) in [
+            (0.0, true),
+            (MOUNT_REACH - 0.05, true),
+            (MOUNT_REACH + 0.05, false),
+        ] {
+            let mut world = cb1_follow_world(Some(2), 0.1, false, 0);
+            cb1_deer_at(&mut world, Vec3::new(10.0 + gap, 0.9, 10.0));
+            world.run_system_once(follow_or_wait).unwrap();
+            assert_eq!(world.resource::<CompanionBond>().nearby, want, "gap {gap}");
+        }
+    }
+
+    #[test]
+    fn cb1_only_the_resonant_deer_is_moved() {
+        let mut world = cb1_follow_world(Some(2), 0.9, false, 1);
+        let other = world
+            .spawn((Name::new("Wolf"), Transform::from_xyz(30.0, 0.5, 30.0)))
+            .id();
+        let unnamed = world.spawn(Transform::from_xyz(-30.0, 0.5, 30.0));
+        let unnamed = unnamed.id();
+        world.run_system_once(follow_or_wait).unwrap();
+        assert_eq!(cb1_at(&world, other), Vec3::new(30.0, 0.5, 30.0));
+        assert_eq!(
+            world.get::<Transform>(unnamed).unwrap().translation,
+            Vec3::new(-30.0, 0.5, 30.0)
+        );
+        assert!(
+            !world.resource::<CompanionBond>().nearby,
+            "no deer, never nearby"
+        );
+    }
+
+    #[test]
+    fn cb1_a_deer_below_follow_trust_stays_put() {
+        let mut world = cb1_follow_world(Some(2), FOLLOW_TRUST - 0.01, false, 1);
+        let deer = cb1_deer_at(&mut world, Vec3::new(30.0, 0.3, 30.0));
+        world.run_system_once(follow_or_wait).unwrap();
+        assert_eq!(
+            cb1_at(&world, deer),
+            Vec3::new(30.0, 0.3, 30.0),
+            "no follow, no snap"
+        );
+    }
+
+    #[test]
+    fn cb1_a_trusting_deer_far_off_walks_to_the_player_side_and_a_close_one_holds() {
+        let mut world = cb1_follow_world(Some(2), FOLLOW_TRUST, false, 1);
+        let far = cb1_deer_at(&mut world, Vec3::new(30.0, 0.3, 30.0));
+        world.run_system_once(follow_or_wait).unwrap();
+        let at = cb1_at(&world, far);
+        assert!(
+            (at.x - 11.1).abs() < 1e-4 && (at.z - 11.0).abs() < 1e-4,
+            "a full-second lerp lands beside the player: {at:?}"
+        );
+        assert!(
+            (at.y - crate::living_ecology::DEER_STAND_Y).abs() < 1e-5,
+            "standing height off the terrace"
+        );
+        let mut world = cb1_follow_world(Some(2), 0.9, false, 1);
+        let close = cb1_deer_at(&mut world, Vec3::new(11.0, 0.3, 10.0));
+        world.run_system_once(follow_or_wait).unwrap();
+        let at = cb1_at(&world, close);
+        assert_eq!(
+            (at.x, at.z),
+            (11.0, 10.0),
+            "within 2.4 it stays where it is"
+        );
+        assert!((at.y - crate::living_ecology::DEER_STAND_Y).abs() < 1e-5);
+    }
+
+    #[test]
+    fn cb1_a_mounted_deer_is_carried_to_the_seat_under_the_player() {
+        let mut world = cb1_follow_world(Some(2), 0.9, true, 1);
+        let deer = cb1_deer_at(&mut world, Vec3::new(10.5, 0.2, 10.5));
+        world.run_system_once(follow_or_wait).unwrap();
+        assert!(
+            cb1_at(&world, deer).abs_diff_eq(Vec3::new(10.0, 1.05, 10.0), 1e-4),
+            "seat is the player plus 0.15 up"
+        );
+        assert!(
+            world.resource::<CompanionBond>().mounted,
+            "following never dismounts"
+        );
+        let mut half = cb1_follow_world(Some(2), 0.9, true, 0);
+        let still = cb1_deer_at(&mut half, Vec3::new(10.5, 0.2, 10.5));
+        half.run_system_once(follow_or_wait).unwrap();
+        assert_eq!(
+            cb1_at(&half, still),
+            Vec3::new(10.5, 0.2, 10.5),
+            "no time, no motion"
+        );
+    }
+
+    fn cb1_mount_world(trust: f32, nearby: bool, mounted: bool) -> World {
+        let mut world = World::new();
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(PlayerInput::default());
+        world.insert_resource(NearbyMercyNode::default());
+        world.insert_resource(CompanionBond {
+            trust,
+            mounted,
+            nearby,
+        });
+        world
+    }
+
+    fn cb1_e(world: &mut World) {
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(soft_play_bindings::INTERACT);
+    }
+
+    fn cb1_try(world: &mut World) -> (bool, bool) {
+        world.run_system_once(try_mount).unwrap();
+        let bond = world.resource::<CompanionBond>();
+        (bond.mounted, bond.nearby)
+    }
+
+    #[test]
+    fn cb1_no_press_no_change() {
+        for mounted in [false, true] {
+            let mut world = cb1_mount_world(0.9, true, mounted);
+            assert_eq!(cb1_try(&mut world).0, mounted);
+        }
+    }
+
+    #[test]
+    fn cb1_the_use_key_or_the_use_flag_each_mount_a_trusted_nearby_deer() {
+        let mut keyed = cb1_mount_world(0.9, true, false);
+        cb1_e(&mut keyed);
+        assert!(cb1_try(&mut keyed).0, "E mounts");
+        let mut flagged = cb1_mount_world(0.9, true, false);
+        flagged.resource_mut::<PlayerInput>().interact = true;
+        assert!(cb1_try(&mut flagged).0, "the pad Use flag mounts");
+        let mut other = cb1_mount_world(0.9, true, false);
+        other
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyQ);
+        assert!(!cb1_try(&mut other).0, "another key does not");
+    }
+
+    #[test]
+    fn cb1_mounting_needs_mount_trust_and_a_deer_within_reach() {
+        for (trust, nearby, want, what) in [
+            (MOUNT_TRUST, true, true, "exactly at the line"),
+            (MOUNT_TRUST - 0.01, true, false, "just under the line"),
+            (1.0, false, false, "trusted but far"),
+            (0.0, false, false, "neither"),
+        ] {
+            let mut world = cb1_mount_world(trust, nearby, false);
+            cb1_e(&mut world);
+            assert_eq!(cb1_try(&mut world).0, want, "{what}");
+        }
+    }
+
+    #[test]
+    fn cb1_a_press_while_mounted_dismounts_whatever_the_trust_or_distance() {
+        let mut world = cb1_mount_world(0.0, false, true);
+        cb1_e(&mut world);
+        assert!(!cb1_try(&mut world).0);
+    }
+
+    #[test]
+    fn cb1_a_node_in_range_owns_the_use_key() {
+        for mounted in [false, true] {
+            let mut world = cb1_mount_world(0.9, true, mounted);
+            world.resource_mut::<NearbyMercyNode>().in_range = true;
+            cb1_e(&mut world);
+            assert_eq!(
+                cb1_try(&mut world).0,
+                mounted,
+                "harvest beats mount, mounted={mounted}"
+            );
+        }
+    }
+
+    #[test]
+    fn cb1_a_menu_that_owns_the_keyboard_blocks_mounting_and_dismounting() {
+        use crate::title_screen::LaunchDoor;
+        for (mounted, what) in [(false, "mount"), (true, "dismount")] {
+            let mut title = cb1_mount_world(0.9, true, mounted);
+            title.insert_resource(LaunchDoor::Title);
+            cb1_e(&mut title);
+            assert_eq!(cb1_try(&mut title).0, mounted, "Title door blocks {what}");
+            let mut places = cb1_mount_world(0.9, true, mounted);
+            let mut plate = crate::hex_travel::PlacesPlate::default();
+            plate.open = true;
+            places.insert_resource(plate);
+            cb1_e(&mut places);
+            assert_eq!(cb1_try(&mut places).0, mounted, "open Places blocks {what}");
+        }
+        let mut yard = cb1_mount_world(0.9, true, false);
+        yard.insert_resource(LaunchDoor::InYard);
+        yard.insert_resource(crate::hex_travel::PlacesPlate::default());
+        cb1_e(&mut yard);
+        assert!(
+            cb1_try(&mut yard).0,
+            "the yard with Places closed lets E through"
+        );
+    }
+
+    #[test]
+    fn cb1_the_plugin_registers_the_bond_and_runs_care_follow_and_mount_in_one_chain() {
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins)
+            .init_resource::<NearbyMercyNode>()
+            .init_resource::<PlayerInput>()
+            .init_resource::<SoftPlayerRealm>()
+            .init_resource::<crate::human_presence::SoftPresence>()
+            .init_resource::<WorldAnswer>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins(CompanionBondPlugin);
+        assert!(
+            app.world().get_resource::<CompanionBond>().is_some(),
+            "bond registered"
+        );
+        app.world_mut()
+            .spawn((Name::new(CB1_DEER), Transform::default()));
+        let before = app.world().resource::<CompanionBond>().trust;
+        app.world_mut().resource_mut::<WorldAnswer>().kind = AnswerKind::Tend;
+        app.update();
+        let bond = app.world().resource::<CompanionBond>();
+        assert!(bond.trust > before, "note_care ran");
+        assert!(
+            bond.nearby,
+            "follow_or_wait ran, deer within reach of the origin"
+        );
+        assert!(!bond.mounted);
+        app.world_mut().resource_mut::<CompanionBond>().trust = 1.0;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(soft_play_bindings::INTERACT);
+        app.update();
+        assert!(
+            app.world().resource::<CompanionBond>().mounted,
+            "try_mount ran after follow"
+        );
+    }
 }

@@ -584,4 +584,381 @@ mod tests {
             assert!(!low.contains("online"));
         }
     }
+
+    // PERSONA-TEMPLATES-EDGE-TESTS-1: labels and caps, exact soft-cap edges, draft
+    // and provider fills, built-in packs, the path filter table and disk refusals.
+    // Tests only; disk tests use their own unique temp dir and never write the env.
+
+    fn pack(id: &str) -> LocalTemplate {
+        LocalTemplate {
+            id: id.into(),
+            tone: StoryTone::Plain,
+            names: vec!["Ana".into()],
+            people_blurb: "blurb".into(),
+            story_draft: "story".into(),
+            questions_for_player: vec!["q?".into()],
+        }
+    }
+
+    /// PT1: labels, wire names, provider flags and the cap constants.
+    #[test]
+    fn pt1_labels_wire_names_and_caps() {
+        assert_eq!(OfflineStoryProvider::None.as_str(), "None");
+        assert_eq!(
+            OfflineStoryProvider::LocalTemplate.as_str(),
+            "LocalTemplate"
+        );
+        for p in [
+            OfflineStoryProvider::None,
+            OfflineStoryProvider::LocalTemplate,
+        ] {
+            assert!(p.works_with_title_online_grey());
+            assert!(!p.is_network());
+            assert_eq!(
+                serde_json::to_string(&p).unwrap(),
+                format!("\"{}\"", p.as_str())
+            );
+        }
+        for (t, s) in [
+            (StoryTone::Quiet, "Quiet"),
+            (StoryTone::Plain, "Plain"),
+            (StoryTone::Lyrical, "Lyrical"),
+        ] {
+            assert_eq!(t.as_str(), s);
+            assert_eq!(serde_json::to_string(&t).unwrap(), format!("\"{s}\""));
+            assert_eq!(
+                serde_json::from_str::<StoryTone>(&format!("\"{s}\"")).unwrap(),
+                t
+            );
+        }
+        assert!(serde_json::from_str::<StoryTone>("\"quiet\"").is_err());
+        assert_eq!(LOCAL_TEMPLATE_DIR_NAME, "persona_templates");
+        assert_eq!(LOCAL_TEMPLATE_SUFFIX, ".json");
+        assert_eq!(
+            (
+                TEMPLATE_ID_MAX,
+                TEMPLATE_NAME_MAX,
+                TEMPLATE_QUESTION_MAX,
+                MAX_TEMPLATE_NAMES,
+                MAX_TEMPLATE_QUESTIONS
+            ),
+            (64, GIVEN_NAME_MAX, 160, 8, 6)
+        );
+        assert_eq!(pack("abc").model_id(), "local-template:abc");
+        assert_eq!(pack("").model_id(), "local-template:");
+    }
+
+    /// PT2: soft caps keep exact-limit values, cut one past by chars, and keep order.
+    #[test]
+    fn pt2_soft_cap_exact_edges_by_chars_and_order() {
+        let mut at = LocalTemplate {
+            id: "a".repeat(TEMPLATE_ID_MAX),
+            tone: StoryTone::Lyrical,
+            names: (0..MAX_TEMPLATE_NAMES)
+                .map(|i| format!("{i}{}", "n".repeat(TEMPLATE_NAME_MAX - 1)))
+                .collect(),
+            people_blurb: "b".repeat(CUSTOMS_NOTE_MAX),
+            story_draft: "s".repeat(STORY_TEXT_MAX),
+            questions_for_player: (0..MAX_TEMPLATE_QUESTIONS)
+                .map(|i| format!("{i}{}", "q".repeat(TEMPLATE_QUESTION_MAX - 1)))
+                .collect(),
+        };
+        let before = at.clone();
+        at.apply_soft_caps();
+        assert_eq!(at, before, "exactly at every cap changes nothing");
+        // One past every cap, with multi-byte chars: cut by chars, not bytes.
+        let over = LocalTemplate {
+            id: "é".repeat(TEMPLATE_ID_MAX + 1),
+            tone: StoryTone::Quiet,
+            names: (0..=MAX_TEMPLATE_NAMES)
+                .map(|i| format!("{i}{}", "ñ".repeat(TEMPLATE_NAME_MAX)))
+                .collect(),
+            people_blurb: "ü".repeat(CUSTOMS_NOTE_MAX + 1),
+            story_draft: "ø".repeat(STORY_TEXT_MAX + 1),
+            questions_for_player: (0..=MAX_TEMPLATE_QUESTIONS)
+                .map(|i| format!("{i}{}", "ç".repeat(TEMPLATE_QUESTION_MAX)))
+                .collect(),
+        };
+        let capped = over.clone().soft_capped();
+        assert_eq!(capped.id, "é".repeat(TEMPLATE_ID_MAX));
+        assert_eq!(capped.people_blurb, "ü".repeat(CUSTOMS_NOTE_MAX));
+        assert_eq!(capped.story_draft, "ø".repeat(STORY_TEXT_MAX));
+        assert_eq!(capped.tone, StoryTone::Quiet);
+        assert_eq!(capped.names.len(), MAX_TEMPLATE_NAMES);
+        for (i, n) in capped.names.iter().enumerate() {
+            assert_eq!(
+                *n,
+                format!("{i}{}", "ñ".repeat(TEMPLATE_NAME_MAX - 1)),
+                "name {i}"
+            );
+        }
+        assert_eq!(capped.questions_for_player.len(), MAX_TEMPLATE_QUESTIONS);
+        for (i, q) in capped.questions_for_player.iter().enumerate() {
+            assert_eq!(
+                *q,
+                format!("{i}{}", "ç".repeat(TEMPLATE_QUESTION_MAX - 1)),
+                "q {i}"
+            );
+        }
+        let mut applied = over.clone();
+        applied.apply_soft_caps();
+        assert_eq!(applied, capped);
+        // Empty lists and strings stay empty.
+        let empty = LocalTemplate {
+            id: String::new(),
+            tone: StoryTone::Plain,
+            names: vec![],
+            people_blurb: String::new(),
+            story_draft: String::new(),
+            questions_for_player: vec![],
+        };
+        assert_eq!(empty.clone().soft_capped(), empty);
+        // A draft from an over-cap pack uses the capped id and story; the pack is not changed.
+        let d = over.into_story_draft(StoryShare::Spoken);
+        assert_eq!(
+            d.model_id,
+            Some(format!("local-template:{}", "é".repeat(TEMPLATE_ID_MAX)))
+        );
+        assert_eq!(d.player_text.chars().count(), STORY_TEXT_MAX);
+    }
+
+    /// PT3: exact drafts, accept, provider fill and persona apply touch only the story.
+    #[test]
+    fn pt3_drafts_accept_provider_and_persona_apply() {
+        let p = pack("x");
+        for share in [StoryShare::Private, StoryShare::Spoken, StoryShare::Book] {
+            let before = p.clone();
+            let d = p.into_story_draft(share);
+            assert_eq!(p, before, "drafting never edits the pack");
+            assert_eq!(
+                d,
+                StoryDraft {
+                    player_text: "story".into(),
+                    ai_assist_used: true,
+                    model_id: Some("local-template:x".into()),
+                    player_accepted: false,
+                    shared_in_world: share,
+                }
+            );
+            let mut prior = StoryDraft {
+                player_text: "mine".into(),
+                ai_assist_used: false,
+                model_id: None,
+                player_accepted: false,
+                shared_in_world: StoryShare::Private,
+            };
+            p.accept_into(&mut prior, share);
+            assert_eq!(
+                prior,
+                StoryDraft {
+                    player_accepted: true,
+                    ..d.clone()
+                }
+            );
+            assert_eq!(
+                fill_from_provider(OfflineStoryProvider::None, Some(&p), share),
+                StoryDraft::default()
+            );
+            assert_eq!(
+                fill_from_provider(OfflineStoryProvider::LocalTemplate, None, share),
+                StoryDraft::default()
+            );
+            assert_eq!(
+                fill_from_provider(OfflineStoryProvider::LocalTemplate, Some(&p), share),
+                d
+            );
+            for accept in [false, true] {
+                let mut persona = Persona::nameless_steward();
+                persona.mechanical_race = MechanicalRace::Quellorian;
+                let mut want = persona.clone();
+                want.presentation.story = StoryDraft {
+                    player_accepted: accept,
+                    ..d.clone()
+                };
+                apply_pack_to_persona(&mut persona, &p, share, accept);
+                assert_eq!(persona, want, "share {share:?} accept {accept}");
+            }
+        }
+    }
+
+    /// PT4: the three built-in packs, their order, tones, honesty and lookup.
+    #[test]
+    fn pt4_builtin_packs_order_tones_and_lookup() {
+        let packs = builtin_packs();
+        let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["quiet-steward", "river-people", "nameless-hour"]);
+        let tones: Vec<StoryTone> = packs.iter().map(|p| p.tone).collect();
+        assert_eq!(
+            tones,
+            vec![StoryTone::Quiet, StoryTone::Lyrical, StoryTone::Plain]
+        );
+        for p in &packs {
+            assert!(p.is_honest(), "{}", p.id);
+            assert_eq!(p.clone().soft_capped(), *p, "{} already within caps", p.id);
+            assert_eq!(pack_by_id(&p.id).as_ref(), Some(p));
+        }
+        for missing in [
+            "",
+            "Quiet-Steward",
+            "quiet-steward ",
+            "quiet",
+            "persona_templates",
+        ] {
+            assert_eq!(pack_by_id(missing), None, "{missing:?}");
+        }
+        // The nameless pack drafts an empty story, still marked as template assist.
+        let d = pack_by_id("nameless-hour")
+            .unwrap()
+            .into_story_draft(StoryShare::Private);
+        assert_eq!(d.player_text, "");
+        assert!(d.ai_assist_used);
+        assert_eq!(d.model_id.as_deref(), Some("local-template:nameless-hour"));
+        // Honesty checks every field, one at a time.
+        let base = pack("ok");
+        assert!(base.is_honest());
+        let dirty = "GOLD shop";
+        let mut v = vec![];
+        let mut x = base.clone();
+        x.id = dirty.into();
+        v.push(x);
+        let mut x = base.clone();
+        x.people_blurb = dirty.into();
+        v.push(x);
+        let mut x = base.clone();
+        x.story_draft = dirty.into();
+        v.push(x);
+        let mut x = base.clone();
+        x.names.push(dirty.into());
+        v.push(x);
+        let mut x = base.clone();
+        x.questions_for_player.push(dirty.into());
+        v.push(x);
+        for (i, x) in v.iter().enumerate() {
+            assert!(!x.is_honest(), "field {i}");
+        }
+    }
+
+    /// PT5: the pure path tables for pack_dir_is_safe and path_filter (no disk).
+    #[test]
+    fn pt5_pack_dir_and_path_filter_tables() {
+        for (dir, ok) in [
+            ("packs", true),
+            ("packs/", true),
+            ("/tmp/packs", true),
+            ("a/b/c", true),
+            ("", false),
+            ("/", false),
+            (".", false),
+            ("..", false),
+            ("a/..", false),
+            ("../packs", false),
+            ("a/../b", false),
+        ] {
+            assert_eq!(pack_dir_is_safe(Path::new(dir)), ok, "{dir:?}");
+        }
+        let d = Path::new("packs");
+        for (cand, ok) in [
+            ("packs/a.json", true),
+            ("packs/ a.json", true),
+            ("packs/a.b.json", true),
+            ("packs/.a.json", false),
+            ("packs/.json", false),
+            ("packs/a.JSON", false),
+            ("packs/a.json.bak", false),
+            ("packs/a", false),
+            ("packs/sub/a.json", false),
+            ("other/a.json", false),
+            ("a.json", false),
+            ("packs/../packs/a.json", false),
+            ("packs/a\\b.json", false),
+            ("packs", false),
+            ("/", false),
+            ("", false),
+        ] {
+            assert_eq!(path_filter(d, Path::new(cand)), ok, "{cand:?}");
+        }
+        // An unsafe dir refuses even a well-formed child.
+        assert!(!path_filter(Path::new("/"), Path::new("/a.json")));
+        assert!(!path_filter(Path::new("x/.."), Path::new("x/../a.json")));
+        assert!(path_filter(
+            Path::new("/tmp/packs"),
+            Path::new("/tmp/packs/a.json")
+        ));
+        assert!(!path_filter(
+            Path::new("/tmp/packs"),
+            Path::new("tmp/packs/a.json")
+        ));
+    }
+
+    /// PT6: disk load refusals in order, soft caps on load, and the one-level listing.
+    #[test]
+    fn pt6_disk_load_refusals_and_listing() {
+        let dir = unique_pack_dir();
+        let good = serde_json::to_string(&pack("good")).unwrap();
+        // Refused path comes before any read: a real file outside the dir is refused.
+        let outside_dir = unique_pack_dir();
+        let outside = write_json(&outside_dir, "a.json", &good);
+        assert_eq!(
+            load_pack_file(&dir, &outside),
+            Err(TemplateError::PathRefused)
+        );
+        assert_eq!(
+            load_pack_file(&dir, &dir.join("missing.json")),
+            Err(TemplateError::Unreadable)
+        );
+        let bad = write_json(&dir, "bad.json", "{not json");
+        assert_eq!(load_pack_file(&dir, &bad), Err(TemplateError::InvalidJson));
+        let mut short = serde_json::to_value(pack("short")).unwrap();
+        short
+            .as_object_mut()
+            .unwrap()
+            .remove("questions_for_player");
+        let short = write_json(&dir, "short.json", &short.to_string());
+        assert_eq!(
+            load_pack_file(&dir, &short),
+            Err(TemplateError::InvalidJson)
+        );
+        let mut liar = pack("liar");
+        liar.questions_for_player.push("Buy Gold?".into());
+        let liar = write_json(&dir, "liar.json", &serde_json::to_string(&liar).unwrap());
+        assert_eq!(
+            load_pack_file(&dir, &liar),
+            Err(TemplateError::DishonestCopy)
+        );
+        // Honest but over cap: loads, soft-capped.
+        let mut long = pack("long");
+        long.id = "L".repeat(TEMPLATE_ID_MAX + 5);
+        long.names = (0..MAX_TEMPLATE_NAMES + 2)
+            .map(|i| format!("n{i}"))
+            .collect();
+        let long_path = write_json(&dir, "long.json", &serde_json::to_string(&long).unwrap());
+        assert_eq!(load_pack_file(&dir, &long_path), Ok(long.soft_capped()));
+        let ok_path = write_json(&dir, "good.json", &good);
+        assert_eq!(load_pack_file(&dir, &ok_path), Ok(pack("good")));
+        // Listing: sorted regular direct-child .json only.
+        write_json(&dir, ".hidden.json", &good);
+        write_json(&dir, "notes.txt", "x");
+        fs::create_dir_all(dir.join("folder.json")).unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        write_json(&dir.join("sub"), "deep.json", &good);
+        let listed: Vec<String> = list_pack_paths(&dir)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                "bad.json",
+                "good.json",
+                "liar.json",
+                "long.json",
+                "short.json"
+            ]
+        );
+        assert!(list_pack_paths(&dir.join("does-not-exist")).is_empty());
+        assert!(list_pack_paths(Path::new("/")).is_empty());
+        assert!(list_pack_paths(&dir.join("..")).is_empty());
+        fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&outside_dir).ok();
+    }
 }
