@@ -332,7 +332,7 @@ pub(crate) mod tests {
             assert_eq!((mat.metallic, mat.perceptual_roughness, mat.flip_normal_map_y), (0.0, STONE_ROUGHNESS, false));
         }
         assert_eq!(yard_vis(&mut app), Visibility::Hidden);
-        for (realm, want) in [(2u8, Color::srgb(0.20, 0.15, 0.07)), (3, Color::srgb(0.04, 0.08, 0.09))] {
+        for (realm, want) in [(2u8, Color::srgb(0.10, 0.36, 0.26)), (3, Color::srgb(0.04, 0.08, 0.09))] {
             app.world_mut().resource_mut::<SoftPlayerRealm>().current = Some(realm);
             app.update();
             assert!(stone_hidden(&mut app), "{realm}");

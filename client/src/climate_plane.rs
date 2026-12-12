@@ -28,8 +28,9 @@
  * L/M/H held (no Ultra). Cite PEAK_MEMORY_LAW: walked to a well · tended
  * it · week was the bill · yard remembered. No new Place. No `.glb`.
  *
- * CARD FLESH-HEARTWOOD-DRESS — Heartwood fog is living-wood haze.
- * The amber lamp stays the one accent. Lamp hush bed stays the banked
+ * CARD FLESH-HEARTWOOD-DRESS — Heartwood fog is one haze family (a vivid
+ * dusk since HEARTWOOD-VIVID-1; it was bark brown). The amber lamp stays the
+ * one accent. Lamp hush bed stays the banked
  * BED_GAIN_HEARTWOOD (client peace_audio); this file does not retune the
  * mixer. Comfort L/M/H held (no Ultra). Same peak memory. No new Place.
  * No `.glb`.
@@ -227,14 +228,18 @@ pub(crate) const HEARTWOOD_AMBER_LAMP: Color = Color::srgb(0.91, 0.59, 0.27);
 /// (one material family — PLACE_DRESS_SPEC).
 const HEARTWOOD_WOOD_ROUGHNESS: f32 = 0.82;
 
-/// CARD FLESH-HEARTWOOD-DRESS — living-wood haze (one family).
-/// Bark-warm canopy and fog so the amber lamp is the hush, not a lawn
-/// second biome. Cite PLACE_DRESS Heartwood live/seal · ART_BIBLE amber
-/// lamp · DRIVE_PLACE_CITE Heartwood amber lamp · PEAK_MEMORY_LAW.
+/// CARD HEARTWOOD-VIVID-1 — the Heartwood haze is a vivid indigo-violet dusk, not bark-brown.
+/// The room rendered brown, olive and mustard: 88 to 93 percent of the real boot frame was warm mud and 46 to 73 percent sat in
+/// the banned brown/beige family. ART_BIBLE (Heartwood colour) keeps Heartwood living-wood in shape and vivid in colour, drawn
+/// from the powrush.com plates (lavender and violet; jade is a council addition for the floor only; one amber lamp). The haze stays dark enough that the amber lamp and
+/// the combat tells keep their 3.0 contrast floor (pinned in the readability tests). Cite PLACE_DRESS Heartwood live/seal.
 /// Not Sanctuary graphite yard. Not Depths night.
-const HEARTWOOD_WOOD_SKY: Color = Color::srgb(0.44, 0.32, 0.16);
-const HEARTWOOD_WOOD_FOG: Color = Color::srgba(0.36, 0.25, 0.12, 1.0);
-/// Lamp disk stays clear. Wood haze closes sooner than the open yard.
+const HEARTWOOD_GLADE_SKY: Color = Color::srgb(0.32, 0.24, 0.60);
+const HEARTWOOD_GLADE_FOG: Color = Color::srgba(0.28, 0.20, 0.56, 1.0);
+/// CARD HEARTWOOD-VIVID-1 — jade floor. Ground037 (mean sRGB 0.598, 0.576, 0.343, olive-khaki) lit by the 12,000 lux gold
+/// sun renders mustard; this linear tint (red cut, green held, blue lifted) turns the floor jade. Heartwood only.
+pub const HEARTWOOD_GROUND_TINT: Color = Color::linear_rgb(0.06, 1.0, 1.4);
+/// Lamp disk stays clear. The haze closes sooner than the open yard.
 const HEARTWOOD_FOG_START: f32 = 12.0;
 const HEARTWOOD_FOG_END: f32 = 30.0;
 
@@ -305,9 +310,13 @@ pub(crate) const GROUND_TEX_TINT: Color = Color::srgb(0.98, 0.98, 0.97);
 /// as neutral grey stone (Core ruled the neutral value over the periwinkle one).
 /// Sanctuary only. Other Places keep [`GROUND_TEX_TINT`].
 pub const SANCTUARY_STONE_TINT: Color = Color::linear_rgb(0.45, 0.80, 1.60);
-/// Tint for a textured ground: the stone tint in Sanctuary, the near-white tint elsewhere.
+/// Tint for a textured ground: the stone tint in Sanctuary, the jade tint in Heartwood, the near-white tint elsewhere.
 pub(crate) fn ground_tint_for(look: &ClimateLook) -> Color {
-    if look.name == "Sanctuary Prime" { SANCTUARY_STONE_TINT } else { GROUND_TEX_TINT }
+    match look.name {
+        "Sanctuary Prime" => SANCTUARY_STONE_TINT,
+        "Verdant Heartwood" => HEARTWOOD_GROUND_TINT,
+        _ => GROUND_TEX_TINT,
+    }
 }
 const GROUND_UV_TILE: f32 = 14.0;
 
@@ -405,19 +414,20 @@ struct ClimateLook {
 fn look_for(realm: Option<u8>) -> ClimateLook {
     match realm {
         // Verdant Heartwood — live / seal room (PLACE_DRESS_SPEC).
-        // One material family: living-wood bark ground + sapwood ring paths;
-        // sky and fog are the same bark haze (FLESH-HEARTWOOD-DRESS). Well
-        // node is the single amber-lamp accent (ART_BIBLE). Not Sanctuary
-        // warm-gold carpet, not lawn green second biome, not Market chrome.
+        // One vivid family (HEARTWOOD-VIVID-1, ART_BIBLE Heartwood colour): jade
+        // floor + violet ring paths; sky and fog are the same indigo dusk. Living
+        // wood stays a shape (logs, ribs), never a brown. Well node is the single
+        // amber-lamp accent (ART_BIBLE). Not Sanctuary warm-gold carpet, not
+        // Market chrome.
         Some(2) => ClimateLook {
             name: "Verdant Heartwood",
-            ground: Color::srgb(0.20, 0.15, 0.07),
+            ground: Color::srgb(0.10, 0.36, 0.26),
             ground_tex: Some(GroundSet::Ground037),
-            sky: HEARTWOOD_WOOD_SKY,
-            fog: HEARTWOOD_WOOD_FOG,
-            ambient: Color::srgb(0.62, 0.58, 0.42),
+            sky: HEARTWOOD_GLADE_SKY,
+            fog: HEARTWOOD_GLADE_FOG,
+            ambient: Color::srgb(0.78, 0.74, 1.0),
             node: HEARTWOOD_AMBER_LAMP,
-            stone: Color::srgb(0.30, 0.22, 0.11),
+            stone: Color::srgb(0.36, 0.26, 0.62),
             fog_start: HEARTWOOD_FOG_START,
             fog_end: HEARTWOOD_FOG_END,
             ambient_bright: 260.0,
@@ -688,7 +698,7 @@ pub fn place_dress_still_readable(scale: f32) -> bool {
         && is_valley_earth(s.ground)
         && is_valley_stone(s.stone)
         && is_warm_gold_well(s.node)
-        && is_living_wood_earth(h.ground)
+        && is_heartwood_glade(h.ground)
         && is_pipe_edge_iron(t.ground)
         && is_wet_stone_earth(d.ground)
         && s.name == "Sanctuary Prime"
@@ -2201,15 +2211,12 @@ fn is_warm_gold_well(c: Color) -> bool {
     r > g && g > b && r > 0.7 && (r - b) > 0.35 && (r - g) <= 0.28 && g > 0.55
 }
 
-/// Living-wood / ring earth: warm bark–sapwood (R > G > B), not Sanctuary
-/// grey-gold yard and not lawn where G strongly dominates.
-fn is_living_wood_earth(c: Color) -> bool {
+/// CARD HEARTWOOD-VIVID-1 — Heartwood glade colour: cool-leaning (blue at least red), saturated (spread at least 0.12),
+/// never the banned brown/beige family and never Sanctuary warm-yard earth. Replaces the former living-wood earth
+/// (warm R > G > B) pin, which required brown.
+fn is_heartwood_glade(c: Color) -> bool {
     let (r, g, b) = srgb3(c);
-    r > g + 0.015
-        && g > b
-        && (r - b) > 0.08
-        && r >= 0.14
-        && !is_warm_yard_earth(c)
+    b >= r && (r.max(g).max(b) - r.min(g).min(b)) >= 0.12 && !is_brown_beige_family(c) && !is_warm_yard_earth(c)
 }
 
 /// Amber lamp accent: warmer/orange than Sanctuary well gold (ART_BIBLE).
@@ -2228,7 +2235,7 @@ fn is_pipe_edge_iron(c: Color) -> bool {
         && r >= 0.08
         && r <= 0.32
         && !is_warm_yard_earth(c)
-        && !is_living_wood_earth(c)
+        && !is_heartwood_glade(c)
 }
 
 /// Tend-seam accent: dry bronze / iron-tend (ART_BIBLE). Not Sanctuary
@@ -2260,7 +2267,7 @@ fn is_wet_stone_earth(c: Color) -> bool {
         && (g - r) >= 0.02
         && chroma >= 0.035
         && !is_warm_yard_earth(c)
-        && !is_living_wood_earth(c)
+        && !is_heartwood_glade(c)
         && !is_pipe_edge_iron(c)
 }
 
@@ -2301,7 +2308,9 @@ mod tests {
         for realm in [None, Some(0)] {
             assert_eq!(ground_tint_for(&look_for(realm)), SANCTUARY_STONE_TINT, "{realm:?}");
         }
-        for realm in 1..=4u8 {
+        // HEARTWOOD-VIVID-1: Heartwood (realm 2) takes the jade tint; the rest keep the near-white tint.
+        assert_eq!(ground_tint_for(&look_for(Some(2))), HEARTWOOD_GROUND_TINT);
+        for realm in [1u8, 3, 4] {
             assert_eq!(ground_tint_for(&look_for(Some(realm))), GROUND_TEX_TINT, "realm {realm}");
         }
     }
@@ -2343,6 +2352,59 @@ mod tests {
         assert_eq!(GROUND_TEX_TINT, Color::srgb(0.98, 0.98, 0.97));
         assert_eq!(look_for(Some(0)).ground, SANCTUARY_VALLEY_EARTH);
         assert_eq!(look_for(Some(0)).ground_tex, Some(GroundSet::PavingStones070));
+    }
+
+    /// CARD HEARTWOOD-VIVID-1 — mean sRGB of Ground037 `color.png` (measured on the box); olive-khaki.
+    const GROUND037_MEAN_SRGB: [f32; 3] = [0.598, 0.576, 0.343];
+
+    fn lit_ground037(tint: Color) -> Color {
+        let tex = Color::srgb(GROUND037_MEAN_SRGB[0], GROUND037_MEAN_SRGB[1], GROUND037_MEAN_SRGB[2]).to_linear();
+        let sun = SANCTUARY_SUN.color.to_linear();
+        let t = tint.to_linear();
+        Color::linear_rgb(
+            (tex.red * t.red * sun.red).min(1.0),
+            (tex.green * t.green * sun.green).min(1.0),
+            (tex.blue * t.blue * sun.blue).min(1.0),
+        )
+    }
+
+    #[test]
+    fn hv1_only_heartwood_takes_the_jade_tint_and_it_changes_the_floor() {
+        assert_eq!(ground_tint_for(&look_for(Some(2))), HEARTWOOD_GROUND_TINT);
+        assert_ne!(HEARTWOOD_GROUND_TINT, GROUND_TEX_TINT);
+        assert_ne!(HEARTWOOD_GROUND_TINT, SANCTUARY_STONE_TINT);
+        // Today's floor, for the record: Ground037 under the gold sun with the near-white tint is the banned warm family.
+        let before = lit_ground037(GROUND_TEX_TINT);
+        assert!(is_brown_beige_family(before), "{:?}", srgb3(before));
+        // The jade tint: green leads and blue beats red (sun-only prediction, no sky ambient), nowhere in the banned family
+        // or warm yard earth. Measured on this value: lit sRGB (0.147, 0.462, 0.208).
+        let lit = lit_ground037(HEARTWOOD_GROUND_TINT);
+        let (r, g, b) = srgb3(lit);
+        assert!(g > r + 0.2 && g > b + 0.15 && b > r, "jade, not mustard: {:?}", (r, g, b));
+        assert!(!is_brown_beige_family(lit) && !is_warm_yard_earth(lit), "{:?}", (r, g, b));
+        let t = HEARTWOOD_GROUND_TINT.to_linear();
+        assert!(t.blue > t.green && t.green > t.red && t.red <= 0.1, "{t:?}");
+    }
+
+    #[test]
+    fn hv1_the_heartwood_room_has_no_brown_and_the_lamp_is_the_one_warm_accent() {
+        use crate::heartwood_lip::{HEARTWOOD_LOG, HEARTWOOD_RIB, HEARTWOOD_SHELF};
+        let h = look_for(Some(2));
+        let room = [h.ground, h.stone, h.sky, h.fog, h.ambient, HEARTWOOD_LOG, HEARTWOOD_RIB, HEARTWOOD_SHELF];
+        for c in room {
+            assert!(is_heartwood_glade(c), "not a vivid glade colour: {:?}", srgb3(c));
+            assert!(!is_brown_beige_family(c) && !is_warm_yard_earth(c), "banned family: {:?}", srgb3(c));
+            // Nothing in the room is warm: blue stays at or above red. The amber lamp is the one warm accent.
+            let (r, _, b) = srgb3(c);
+            assert!(b >= r, "warm colour in the room: {:?}", srgb3(c));
+        }
+        assert!(is_amber_lamp(h.node));
+        // The room is a deep dusk: the dusk haze keeps the lamp and the tells over the 3.0 floor (pinned in the readability tests).
+        let lum = |c: Color| { let l = c.to_linear(); 0.2126 * l.red + 0.7152 * l.green + 0.0722 * l.blue };
+        assert!(lum(h.fog) < 0.09 && lum(h.sky) < 0.10, "haze too bright for the lamp: {} {}", lum(h.fog), lum(h.sky));
+        // Presentation only: the sun and the other Places are unchanged.
+        assert_eq!(SANCTUARY_SUN.color, Color::srgb(1.0, 0.81, 0.55));
+        assert_eq!((HEARTWOOD_FOG_START, HEARTWOOD_FOG_END), (12.0, 30.0));
     }
 
     /// REALM-NAMES-1 F1: the Z/F3 panel table equals the look_for names, ids 0–4.
@@ -2606,11 +2668,11 @@ mod tests {
         // the same family, and Sanctuary must not wear Heartwood dress.
         let h = look_for(Some(2));
         assert!(
-            is_living_wood_earth(h.ground),
-            "Heartwood must stay living-wood, got {:?}",
+            is_heartwood_glade(h.ground),
+            "Heartwood must stay a vivid glade colour, got {:?}",
             srgb3(h.ground)
         );
-        assert!(!is_living_wood_earth(s.ground));
+        assert_ne!(srgb3(s.ground), srgb3(look_for(Some(2)).ground));
         assert_ne!(srgb3(s.ground), srgb3(h.ground));
         assert_ne!(srgb3(s.node), srgb3(h.node));
         assert!(!is_amber_lamp(s.node));
@@ -2742,13 +2804,13 @@ mod tests {
         let h = look_for(Some(2));
         assert_eq!(h.name, "Verdant Heartwood");
         assert!(
-            is_living_wood_earth(h.ground),
-            "Heartwood ground must read living-wood, got {:?}",
+            is_heartwood_glade(h.ground),
+            "Heartwood ground must read as a vivid glade colour, got {:?}",
             srgb3(h.ground)
         );
         assert!(
-            is_living_wood_earth(h.stone),
-            "Heartwood ring paths must share living-wood family, got {:?}",
+            is_heartwood_glade(h.stone),
+            "Heartwood ring paths must share the vivid glade family, got {:?}",
             srgb3(h.stone)
         );
         assert!(
@@ -2768,10 +2830,8 @@ mod tests {
             s_lum > g_lum,
             "ring paths should sit slightly above ground luminance"
         );
-        assert!(
-            (sr - gr).abs() < 0.14 && (sg - gg).abs() < 0.14 && (sb - gb).abs() < 0.14,
-            "stone drifted out of the living-wood family"
-        );
+        // HEARTWOOD-VIVID-1: ground (jade) and ring paths (violet) are both glade colours, never the banned family.
+        assert!(!is_brown_beige_family(h.ground) && !is_brown_beige_family(h.stone));
         // Not Sanctuary warm-yard carpet pasted over.
         let s = look_for(Some(0));
         assert!(!is_warm_yard_earth(h.ground));
@@ -2786,8 +2846,8 @@ mod tests {
         // Nameable from presentation alone: living-wood + amber lamp + name.
         let h = look_for(Some(2));
         assert_eq!(h.name, "Verdant Heartwood");
-        assert!(is_living_wood_earth(h.ground));
-        assert!(is_living_wood_earth(h.stone));
+        assert!(is_heartwood_glade(h.ground));
+        assert!(is_heartwood_glade(h.stone));
         assert!(is_amber_lamp(h.node));
         assert!(h.fog_end > h.fog_start);
         assert!(climate_dress_copy_is_honest(h.name));
@@ -2807,25 +2867,25 @@ mod tests {
         let h = look_for(Some(2));
         let s = look_for(Some(0));
         assert_eq!(h.name, "Verdant Heartwood");
-        assert_eq!(srgb3(h.sky), srgb3(HEARTWOOD_WOOD_SKY));
-        assert_eq!(srgb3(h.fog), srgb3(HEARTWOOD_WOOD_FOG));
+        assert_eq!(srgb3(h.sky), srgb3(HEARTWOOD_GLADE_SKY));
+        assert_eq!(srgb3(h.fog), srgb3(HEARTWOOD_GLADE_FOG));
         assert!(
-            is_living_wood_earth(h.fog),
-            "Heartwood fog must read living-wood, got {:?}",
+            is_heartwood_glade(h.fog),
+            "Heartwood fog must read as the vivid dusk haze, got {:?}",
             srgb3(h.fog)
         );
         assert!(
-            is_living_wood_earth(h.sky),
-            "Heartwood sky must stay in the living-wood family, got {:?}",
+            is_heartwood_glade(h.sky),
+            "Heartwood sky must stay in the vivid glade family, got {:?}",
             srgb3(h.sky)
         );
-        assert!(is_living_wood_earth(h.ground));
-        assert!(is_living_wood_earth(h.stone));
-        assert!(is_living_wood_earth(h.ambient));
+        assert!(is_heartwood_glade(h.ground));
+        assert!(is_heartwood_glade(h.stone));
+        assert!(is_heartwood_glade(h.ambient));
         assert!(is_amber_lamp(h.node));
         assert_eq!(srgb3(h.node), srgb3(HEARTWOOD_AMBER_LAMP));
-        assert_eq!(srgb3(h.ground), (0.20, 0.15, 0.07));
-        assert_eq!(srgb3(h.stone), (0.30, 0.22, 0.11));
+        assert_eq!(srgb3(h.ground), (0.10, 0.36, 0.26));
+        assert_eq!(srgb3(h.stone), (0.36, 0.26, 0.62));
         assert_eq!(h.roughness, HEARTWOOD_WOOD_ROUGHNESS);
         // Lawn green and Sanctuary graphite are other families.
         assert!(!is_warm_yard_earth(h.fog));
@@ -2842,7 +2902,7 @@ mod tests {
         let lamp_lum = (nr + ng + nb) / 3.0;
         assert!(
             lamp_lum > fog_lum + 0.20,
-            "amber lamp must read above living-wood fog ({lamp_lum} vs {fog_lum})"
+            "amber lamp must read above the vivid haze ({lamp_lum} vs {fog_lum})"
         );
         // Lamp disk stays clear. Haze closes sooner than the open yard, not Depths night.
         assert!((h.fog_start - HEARTWOOD_FOG_START).abs() < f32::EPSILON);
@@ -2881,9 +2941,9 @@ mod tests {
         for preset in GraphicsPreset::ALL {
             assert!(place_dress_still_readable(place_dress_lod_scale(preset)));
         }
-        assert!(!is_living_wood_earth(s.fog));
-        assert!(!is_living_wood_earth(look_for(Some(1)).fog));
-        assert!(!is_living_wood_earth(look_for(Some(3)).fog));
+        assert_ne!(srgb3(s.fog), srgb3(look_for(Some(2)).fog));
+        assert_ne!(srgb3(look_for(Some(1)).fog), srgb3(look_for(Some(2)).fog));
+        assert_ne!(srgb3(look_for(Some(3)).fog), srgb3(look_for(Some(2)).fog));
     }
 
     #[test]
@@ -2947,7 +3007,7 @@ mod tests {
         let s = look_for(Some(0));
         let h = look_for(Some(2));
         assert!(!is_warm_yard_earth(t.ground));
-        assert!(!is_living_wood_earth(t.ground));
+        assert_ne!(srgb3(t.ground), srgb3(look_for(Some(2)).ground));
         assert!(!is_warm_gold_well(t.node));
         assert!(!is_amber_lamp(t.node));
         assert_ne!(srgb3(t.ground), srgb3(s.ground));
@@ -3047,8 +3107,8 @@ mod tests {
         assert!(!is_graphite_warm_earth(t.sky));
         assert!(!is_warm_yard_earth(t.fog));
         assert!(!is_warm_yard_earth(t.sky));
-        assert!(!is_living_wood_earth(t.fog));
-        assert!(!is_living_wood_earth(t.sky));
+        assert_ne!(srgb3(t.fog), srgb3(look_for(Some(2)).fog));
+        assert_ne!(srgb3(t.sky), srgb3(look_for(Some(2)).sky));
         assert!(!is_wet_stone_earth(t.fog));
         assert!(!is_wet_stone_earth(t.sky));
         assert!(!is_pipe_edge_iron(s.fog));
@@ -3138,7 +3198,7 @@ mod tests {
         assert!(climate_dress_copy_is_honest(t.name));
         // F1 / F2 dress stays intact under F3.
         assert!(is_valley_earth(s.ground));
-        assert!(is_living_wood_earth(h.ground));
+        assert!(is_heartwood_glade(h.ground));
         assert_eq!(s.roughness, SANCTUARY_YARD_ROUGHNESS);
         assert_eq!(h.roughness, HEARTWOOD_WOOD_ROUGHNESS);
     }
@@ -3187,7 +3247,7 @@ mod tests {
         let h = look_for(Some(2));
         let t = look_for(Some(1));
         assert!(!is_warm_yard_earth(d.ground));
-        assert!(!is_living_wood_earth(d.ground));
+        assert_ne!(srgb3(d.ground), srgb3(look_for(Some(2)).ground));
         assert!(!is_pipe_edge_iron(d.ground));
         assert!(!is_warm_gold_well(d.node));
         assert!(!is_amber_lamp(d.node));
@@ -3260,8 +3320,8 @@ mod tests {
         assert!(!is_graphite_warm_earth(d.sky));
         assert!(!is_warm_yard_earth(d.fog));
         assert!(!is_warm_yard_earth(d.sky));
-        assert!(!is_living_wood_earth(d.fog));
-        assert!(!is_living_wood_earth(d.sky));
+        assert_ne!(srgb3(d.fog), srgb3(look_for(Some(2)).fog));
+        assert_ne!(srgb3(d.sky), srgb3(look_for(Some(2)).sky));
         assert!(!is_pipe_edge_iron(d.fog));
         assert!(!is_pipe_edge_iron(d.sky));
         assert_ne!(srgb3(d.fog), srgb3(s.fog));
@@ -3331,9 +3391,9 @@ mod tests {
         assert_eq!(srgb3(s.fog), srgb3(SANCTUARY_VALLEY_FOG));
         assert!(is_valley_haze(s.fog));
         assert!(is_valley_sky(s.sky));
-        assert!(is_living_wood_earth(h.ground));
-        assert!(is_living_wood_earth(h.fog));
-        assert!(is_living_wood_earth(h.sky));
+        assert!(is_heartwood_glade(h.ground));
+        assert!(is_heartwood_glade(h.fog));
+        assert!(is_heartwood_glade(h.sky));
         assert!(is_pipe_edge_iron(t.ground));
         assert!(is_pipe_edge_iron(t.fog));
         assert!(is_pipe_edge_iron(t.sky));
@@ -3368,7 +3428,7 @@ mod tests {
         assert!(climate_dress_copy_is_honest(d.name));
         // F1 / F2 / F3 dress stays intact under F4.
         assert!(is_valley_earth(s.ground));
-        assert!(is_living_wood_earth(h.ground));
+        assert!(is_heartwood_glade(h.ground));
         assert!(is_pipe_edge_iron(t.ground));
         assert_eq!(s.roughness, SANCTUARY_YARD_ROUGHNESS);
         assert_eq!(h.roughness, HEARTWOOD_WOOD_ROUGHNESS);
@@ -5916,7 +5976,7 @@ mod tests {
         let want: [(&str, u8, [[f32; 4]; 2]); 4] = [
             ("Sanctuary", 0, [[10.22, 3.94, 4.13, 1.27], [8.32, 3.20, 3.36, 1.04]]),
             ("Threshold", 1, [[6.18, 13.44, 10.27, 3.03], [4.56, 9.93, 7.58, 2.24]]),
-            ("Heartwood", 2, [[4.05, 8.83, 6.75, 4.05], [3.06, 6.66, 5.09, 3.05]]),
+            ("Heartwood", 2, [[4.16, 9.06, 6.92, 4.15], [3.58, 7.80, 5.96, 3.57]]),
             ("Depths", 3, [[7.83, 17.04, 13.01, 11.90], [7.64, 16.64, 12.71, 11.62]]),
         ];
         let mut below = Vec::new();
@@ -5972,7 +6032,7 @@ mod tests {
     fn readability_cleared_disc_on_heartwood_ground_and_stone() {
         const FLOOR: f32 = 3.0;
         let hw = look_for(Some(2));
-        for (bg_name, bg, pinned) in [("ground", hw.ground, 6.22), ("stone", hw.stone, 4.69)] {
+        for (bg_name, bg, pinned) in [("ground", hw.ground, 3.36), ("stone", hw.stone, 3.25)] {
             let r = rr_ratio(HEARTWOOD_AMBER_LAMP, bg, 2);
             assert!(r >= FLOOR, "cleared disc on Heartwood {bg_name} under floor: {r:.3}");
             assert!((r - pinned).abs() <= 0.02, "cleared disc on {bg_name}: {r:.3} vs pinned {pinned}");
@@ -6065,7 +6125,7 @@ mod tests {
                 for (realm, want) in [
                     (None, SANCTUARY_VALLEY_EARTH),
                     (Some(1), Color::srgb(0.12, 0.12, 0.15)),
-                    (Some(2), Color::srgb(0.20, 0.15, 0.07)),
+                    (Some(2), Color::srgb(0.10, 0.36, 0.26)),
                     (Some(3), Color::srgb(0.04, 0.08, 0.09)),
                     (Some(4), Color::srgb(0.12, 0.12, 0.15)),
                 ] {
