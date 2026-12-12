@@ -12379,4 +12379,16 @@ mod tests {
         assert_eq!(rows(&mut yard)[1].1, Visibility::Hidden, "pause Dismiss clears save-failed");
         assert_eq!(yard.world().resource::<SettingsNotice>().current(), Some(SettingsNoticeKind::FromBackup), "the load notice is still there for the title plate");
     }
+
+    /// GQ1 (GAP-AUDIT-QUIT-1) — the gap audit must not say Pause Quit skips the saves: `quit_to_desktop` runs
+    /// `persist_in_yard_hour` (house file + lived-hour bind) before `AppExit`, as `pause_quit_from_yard_runs_both_saves` pins.
+    #[test]
+    fn gq1_gap_audit_says_pause_quit_persists_the_yard_hour() {
+        let doc = include_str!("../../docs/PLAYABLE_GAP_AUDIT.md");
+        assert!(!doc.contains("Pause Quit sends `AppExit` and does not call `persist`"), "stale claim");
+        assert!(doc.contains("Pause Quit sends `AppExit` after the same InYard saves as Pause Title"), "restated");
+        let src = include_str!("title_screen.rs");
+        assert!(src.contains("persist_in_yard_hour(door, label, bind);
+    exit.write(AppExit::Success);"), "the code the doc cites: saves, then exit");
+    }
 }

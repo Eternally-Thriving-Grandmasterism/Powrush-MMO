@@ -70,12 +70,19 @@ impl AbundanceJourneyEcho {
             text: text.into(),
             kind,
         });
-        if self.lines.len() > 24 {
-            self.lines.remove(0);
-        }
+        self.cap_lines();
         self.dirty = true;
     }
+
+    /// JOURNEY-CAP-1. Keep the newest `JOURNEY_LINES_MAX` lines, however long the list came in.
+    fn cap_lines(&mut self) {
+        let extra = self.lines.len().saturating_sub(JOURNEY_LINES_MAX);
+        self.lines.drain(..extra);
+    }
 }
+
+/// Lines the journey keeps (and saves). Older lines drop off the front.
+const JOURNEY_LINES_MAX: usize = 24;
 
 fn persist_path() -> PathBuf {
     shared::user_persist::persist_path(PERSIST_PATH)
@@ -173,6 +180,7 @@ fn load_journey_persist(
     let loaded = if let Some((blob, raw)) = load_blob() {
         if blob.schema.starts_with("powrush_abundance_journey") {
             echo.lines = blob.lines;
+            echo.cap_lines();
             echo.last_practice_sealed = blob.practice_sealed;
             echo.last_choices_seen = blob.choices_made;
             allocate.flow_total = blob.flow_total;
@@ -756,6 +764,38 @@ mod tests {
             assert_eq!((a.flow_total, a.reserve_total, a.choices_made), (1.0, 1.0, 2));
             assert_eq!(std::fs::read_to_string(journey_file(scratch.path())).unwrap(), raw, "boot leaves the tag bytes as written");
             assert!(!journey_sibling(scratch.path(), ".bak").exists());
+        });
+    }
+
+    fn thirty_lines() -> Vec<JourneyLine> {
+        (0..30).map(|i| JourneyLine { text: format!("n{i}"), kind: JourneyKind::Note }).collect()
+    }
+
+    /// JOURNEY-CAP-1 (JC1): a push onto an over-full list lands back at the 24-line cap, newest last.
+    #[test]
+    fn jc1_push_onto_an_overfull_list_returns_to_the_cap() {
+        let mut e = AbundanceJourneyEcho { lines: thirty_lines(), ..Default::default() };
+        e.push(JourneyKind::Note, "new");
+        assert_eq!(e.lines.len(), 24, "30 lines + 1 push is cut to the cap, not to 30");
+        assert_eq!((e.lines[0].text.as_str(), e.lines[23].text.as_str()), ("n7", "new"));
+    }
+
+    /// JC2: a saved journey with more than 24 lines (another build, a hand edit) loads capped to its newest 24,
+    /// and the next save writes 24.
+    #[test]
+    fn jc2_oversize_saved_journey_loads_capped_and_saves_capped() {
+        let scratch = ScratchDir::new("jc2");
+        let blob = JourneyPersistBlob { schema: "powrush_abundance_journey_v1".into(), lines: thirty_lines(), ..Default::default() };
+        std::fs::write(journey_file(scratch.path()), serde_json::to_string_pretty(&blob).unwrap()).unwrap();
+        with_user_dir(scratch.path(), || {
+            let mut app = journey_app();
+            for _ in 0..4 {
+                app.update();
+            }
+            let echo = app.world().resource::<AbundanceJourneyEcho>();
+            assert_eq!((echo.lines.len(), echo.lines[0].text.as_str(), echo.lines[23].text.as_str()), (24, "n6", "n29"));
+            let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(journey_file(scratch.path())).unwrap()).unwrap();
+            assert_eq!(saved["lines"].as_array().unwrap().len(), 24, "the next save writes the capped list");
         });
     }
 }
