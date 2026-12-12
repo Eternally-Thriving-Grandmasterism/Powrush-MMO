@@ -361,4 +361,173 @@ mod tests {
             Ok(PlaceId::Sanctuary)
         );
     }
+
+    const TS_FACES: [NodeState; 3] = [NodeState::Idle, NodeState::Tended, NodeState::Stressed];
+
+    /// Compares two f32 values at run time, so a changed constant fails the test rather than the build.
+    fn ts_lt(a: f32, b: f32) -> bool {
+        a < b
+    }
+
+    fn ts_node(sigma: f32) -> ThresholdPeaceNode {
+        ThresholdPeaceNode { sigma, tends: 0 }
+    }
+
+    /// ts1: the face is chosen from sigma alone with inclusive lower edges:
+    /// under 0.30 Idle, 0.30 up to under 0.55 Tended, 0.55 and over Stressed.
+    /// Out-of-range sigma follows the same ladder, and NaN reads Idle (every
+    /// comparison is false).
+    #[test]
+    fn ts1_face_ladder_edges_are_inclusive() {
+        for (sigma, face) in [
+            (0.0, NodeState::Idle), (0.15, NodeState::Idle), (0.2999, NodeState::Idle), (-1.0, NodeState::Idle),
+            (THRESHOLD_TENDED_SIGMA, NodeState::Tended), (0.4, NodeState::Tended), (0.5499, NodeState::Tended),
+            (THRESHOLD_STRESSED_SIGMA, NodeState::Stressed), (0.65, NodeState::Stressed), (1.0, NodeState::Stressed), (9.0, NodeState::Stressed),
+            (f32::NAN, NodeState::Idle), (f32::INFINITY, NodeState::Stressed), (f32::NEG_INFINITY, NodeState::Idle),
+        ] {
+            assert_eq!(ts_node(sigma).face(), face, "sigma {sigma}");
+        }
+        assert_eq!((THRESHOLD_TENDED_SIGMA, THRESHOLD_STRESSED_SIGMA), (0.30, 0.55));
+        assert!(ts_lt(THRESHOLD_TENDED_SIGMA, THRESHOLD_STRESSED_SIGMA));
+        // The default node starts Idle with a spare margin under the Tended line.
+        let d = ThresholdPeaceNode::default();
+        assert_eq!((d.sigma, d.tends, d.face()), (0.15, 0, NodeState::Idle));
+    }
+
+    /// ts2: the speech is "Threshold node · <face> · Tend / Flow / Reserve /
+    /// Mend" for every face, naming the face label and the four peace verbs in
+    /// that order.
+    #[test]
+    fn ts2_speech_names_face_and_four_verbs_in_order() {
+        assert_eq!(THRESHOLD_PEACE_VERBS, ["Tend", "Flow", "Reserve", "Mend"]);
+        for (sigma, face) in [(0.0, NodeState::Idle), (0.4, NodeState::Tended), (0.9, NodeState::Stressed)] {
+            assert_eq!(ts_node(sigma).speech(), format!("Threshold node · {} · Tend / Flow / Reserve / Mend", face.label()));
+        }
+        assert!(TS_FACES.iter().all(|f| !f.label().is_empty()));
+    }
+
+    /// ts3: one Tend adds the step to sigma, counts one, clamps at 1.0 and
+    /// returns the new speech. The default node needs exactly two Tends to
+    /// reach Stressed (0.15 -> 0.40 -> 0.65), and it never recovers on its
+    /// own (this node has no tick or restore).
+    #[test]
+    fn ts3_tend_step_clamp_and_count() {
+        assert_eq!(THRESHOLD_TEND_SIGMA_STEP, 0.25);
+        assert!(ts_lt(THRESHOLD_TENDED_SIGMA, 0.15 + THRESHOLD_TEND_SIGMA_STEP), "the first Tend leaves Idle");
+        let mut n = ThresholdPeaceNode::default();
+        let mut faces = Vec::new();
+        for i in 1..=6u32 {
+            let said = n.tend();
+            assert_eq!(said, n.speech());
+            assert_eq!(n.tends, i);
+            assert!((0.0..=1.0).contains(&n.sigma), "sigma {}", n.sigma);
+            faces.push(n.face());
+        }
+        assert_eq!(faces, [NodeState::Tended, NodeState::Stressed, NodeState::Stressed, NodeState::Stressed, NodeState::Stressed, NodeState::Stressed]);
+        assert_eq!(n.sigma, 1.0, "clamped at the top");
+        let mut low = ts_node(-5.0);
+        low.tend();
+        assert_eq!(low.sigma, 0.0, "a tend from below zero clamps to 0 first");
+        let mut max = ThresholdPeaceNode { sigma: 0.0, tends: u32::MAX };
+        max.tend();
+        assert_eq!(max.tends, u32::MAX, "tends saturates");
+    }
+
+    /// ts4: use reach. Only Heartwood reaches, within 2.4 of the shelf centre
+    /// (the edge is inclusive, 2.41 is out) in every direction; Sanctuary and
+    /// the Depths landing never do, at the very same spot.
+    #[test]
+    fn ts4_use_reach_boundary_and_places() {
+        let (cx, cz) = (THRESHOLD_SHELF_CENTER[0], THRESHOLD_SHELF_CENTER[2]);
+        assert_eq!(THRESHOLD_SHELF_USE_RADIUS, 2.4);
+        for (dx, dz, want) in [
+            (0.0, 0.0, true), (2.39, 0.0, true), (2.4, 0.0, true), (2.41, 0.0, false),
+            (-2.39, 0.0, true), (-2.4, 0.0, true), (-2.41, 0.0, false),
+            (0.0, 2.39, true), (0.0, 2.4, true), (0.0, 2.41, false),
+            (0.0, -2.39, true), (0.0, -2.41, false),
+            (1.6, 1.6, true), (1.8, 1.8, false), (100.0, 100.0, false),
+        ] {
+            assert_eq!(threshold_use_in_reach(PlaceId::Heartwood, cx + dx, cz + dz), want, "dx {dx} dz {dz}");
+        }
+        for place in [PlaceId::Sanctuary, PlaceId::Depths] {
+            assert!(!threshold_use_in_reach(place, cx, cz), "{place:?}");
+        }
+        assert!(!threshold_use_in_reach(PlaceId::Heartwood, f32::NAN, cz), "NaN is out of reach");
+        assert_eq!(resolve_threshold_use(true), ThresholdUse::Tend);
+        assert_eq!(resolve_threshold_use(false), ThresholdUse::HarvestTake);
+    }
+
+    /// ts5: the shelf and node constants agree with each other: the footprint
+    /// covers the shelf's half length, the Use reach covers the footprint, the
+    /// node centre sits above the shelf and inside the reach, and the shelf is
+    /// on the roof side (z beyond the lamp disk and water, centred in x).
+    #[test]
+    fn ts5_shelf_and_node_constants_agree() {
+        assert!(!ts_lt(THRESHOLD_SHELF_FOOTPRINT_RADIUS, THRESHOLD_SHELF_SIZE[0] / 2.0));
+        assert!(ts_lt(THRESHOLD_SHELF_FOOTPRINT_RADIUS, THRESHOLD_SHELF_USE_RADIUS));
+        assert!(ts_lt(THRESHOLD_SHELF_CENTER[1], THRESHOLD_NODE_CENTER[1]));
+        assert_eq!((THRESHOLD_NODE_CENTER[0], THRESHOLD_NODE_CENTER[2]), (THRESHOLD_SHELF_CENTER[0], THRESHOLD_SHELF_CENTER[2]));
+        assert!(threshold_use_in_reach(PlaceId::Heartwood, THRESHOLD_NODE_CENTER[0], THRESHOLD_NODE_CENTER[2]));
+        assert!(ts_lt(LAMP_DISK_RADIUS, THRESHOLD_SHELF_CENTER[2] - THRESHOLD_SHELF_FOOTPRINT_RADIUS), "clear of the lamp disk");
+        assert!(ts_lt(0.0, THRESHOLD_NODE_RADIUS) && ts_lt(THRESHOLD_NODE_RADIUS, THRESHOLD_SHELF_SIZE[2]));
+        assert!(THRESHOLD_SHELF_SIZE.iter().all(|d| ts_lt(0.0, *d)));
+        assert!(!in_heartwood_lamp_disk(THRESHOLD_SHELF_CENTER[0], THRESHOLD_SHELF_CENTER[2]));
+        assert!(!in_heartwood_water(THRESHOLD_SHELF_CENTER[0], THRESHOLD_SHELF_CENTER[2]));
+    }
+
+    /// ts6: shelf verbs. Look sets `looked` and says the E-tend hint without
+    /// counting; Tend sets `looked` too, counts one and says the tended line;
+    /// the counter saturates; the verb list is exactly Look then Tend.
+    #[test]
+    fn ts6_shelf_state_apply() {
+        assert_eq!(THRESHOLD_VERBS, [ThresholdVerb::Look, ThresholdVerb::Tend]);
+        let mut s = ThresholdShelfState::default();
+        assert_eq!((s.looked, s.tends), (false, 0));
+        assert_eq!(s.apply(ThresholdVerb::Look), "Threshold shelf · E tend");
+        assert_eq!((s.looked, s.tends), (true, 0));
+        assert_eq!(s.apply(ThresholdVerb::Look), "Threshold shelf · E tend");
+        assert_eq!(s.tends, 0, "looking never counts");
+        assert_eq!(s.apply(ThresholdVerb::Tend), "Threshold tended · the roof holds");
+        assert_eq!((s.looked, s.tends), (true, 1));
+
+        let mut cold = ThresholdShelfState::default();
+        cold.apply(ThresholdVerb::Tend);
+        assert_eq!((cold.looked, cold.tends), (true, 1), "a Tend with no Look still marks looked");
+        let mut full = ThresholdShelfState { looked: true, tends: u32::MAX };
+        full.apply(ThresholdVerb::Tend);
+        assert_eq!(full.tends, u32::MAX);
+    }
+
+    /// ts7: `visit_threshold` reports the house flags as they are and never
+    /// changes the house: all four combinations of the two flags are copied
+    /// through, for both verbs.
+    #[test]
+    fn ts7_visit_reports_house_flags_and_writes_nothing() {
+        for (h3, seated) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut house = HourTwoPack { hour_three_complete: h3, ..HourTwoPack::default() };
+            house.embassy.seated = seated;
+            let before = house.clone();
+            let mut shelf = ThresholdShelfState::default();
+            for verb in THRESHOLD_VERBS {
+                let r = visit_threshold(&mut shelf, verb, &house);
+                assert_eq!((r.hour_three_complete, r.embassy_seated), (h3, seated), "{verb:?}");
+                assert_eq!(r.line, ThresholdShelfState::default().apply(verb), "{verb:?}");
+            }
+            assert_eq!(house, before);
+            assert_eq!((shelf.looked, shelf.tends), (true, 1));
+        }
+    }
+
+    /// ts8: the two "never" switches stay false, and the placement checks pass
+    /// on the same spot they are written for (shelf and node valid together).
+    #[test]
+    fn ts8_never_switches_and_placement_hold_together() {
+        assert!(!threshold_is_market());
+        assert!(!threshold_is_socket_or_public_bind());
+        assert!(threshold_shelf_is_valid() && threshold_node_is_valid());
+        assert!(crate::heartwood_lamp::try_place_building(PlaceId::Heartwood, THRESHOLD_SHELF_CENTER[0], THRESHOLD_SHELF_CENTER[2]).is_ok());
+        for (x, z) in [(LAMP_DISK_CENTER[0], LAMP_DISK_CENTER[1]), (WATER_POND_CENTER[0], WATER_POND_CENTER[1])] {
+            assert!(!threshold_use_in_reach(PlaceId::Heartwood, x, z));
+        }
+    }
 }

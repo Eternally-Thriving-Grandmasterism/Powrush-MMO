@@ -123,4 +123,124 @@ mod tests {
         for _ in 0..12 { g.service(e); g.close_week(); }
         assert_eq!(g.edges[e].ceiling, CEILING_MAX_PM, "care earns the same 0.99 cap on every tier");
     }
+
+    // TRANSPORT-TIER-EDGE-TESTS-1 (Lane B, tests only): exact tier table, per-grade figures, floor order,
+    // saturation, the edge written and the wire names. Every number pinned is a COUNCIL CHOICE placeholder.
+
+    use crate::flow_graph::FlowEdge;
+
+    /// One tiered route on a fresh two-node graph.
+    fn tt_one(cap: u64, upkeep: u64, tier: TransportTier, grade: u8) -> FlowEdge {
+        let mut g = FlowGraph::default();
+        let (a, b) = (g.node(0, 10), g.node(0, 10));
+        let e = tier_edge(&mut g, a, b, cap, upkeep, tier, grade);
+        g.edges[e].clone()
+    }
+
+
+    #[test]
+    fn tt1_spec_table_and_tier_order_are_pinned() {
+        let want = [(1000, 1000, 1000, 0), (2000, 1500, 3500, 10), (1500, 2500, 5000, 20), (1500, 4000, 9000, 30)];
+        for (t, w) in TransportTier::ALL.into_iter().zip(want) {
+            let s = t.spec();
+            assert_eq!((s.capacity_pm, s.speed_pm, s.upkeep_pm, s.reliability_bonus_pm), w, "{t:?}");
+        }
+        assert_eq!(TransportTier::ALL, [TransportTier::Road, TransportTier::Railroad, TransportTier::Monorail, TransportTier::Maglev]);
+        assert_eq!((MAX_GRADE, GRADE_THROUGHPUT_PM, GRADE_UPKEEP_PM, GRADE_RELIABILITY_PM), (3, 100, 150, 10));
+        let s = TransportTier::Road.spec();
+        assert_eq!(s, TierSpec { capacity_pm: 1000, speed_pm: 1000, upkeep_pm: 1000, reliability_bonus_pm: 0 }, "Road is x1 everywhere");
+    }
+
+    #[test]
+    fn tt2_every_tier_and_grade_gives_its_exact_figures() {
+        // (cap, upkeep, reliability) at grades 1, 2, 3 from base 1000 / 1000.
+        let want = [
+            [(1000, 1000, 900), (1100, 1150, 910), (1200, 1300, 920)],
+            [(3000, 3500, 910), (3300, 4025, 920), (3600, 4550, 930)],
+            [(3750, 5000, 920), (4125, 5750, 930), (4500, 6500, 940)],
+            [(6000, 9000, 930), (6600, 10350, 940), (7200, 11700, 950)],
+        ];
+        for (t, rows) in TransportTier::ALL.into_iter().zip(want) {
+            for (grade, w) in (1u8..=3).zip(rows) {
+                let e = tt_one(1000, 1000, t, grade);
+                assert_eq!((e.cap_mt_s, e.upkeep, e.reliability), w, "{t:?} grade {grade}");
+                assert_eq!(e.ceiling, e.reliability, "{t:?} grade {grade}: starts at its own ceiling");
+            }
+            assert_eq!(tt_one(1000, 1000, t, 0), tt_one(1000, 1000, t, 1), "{t:?}: grade 0 reads as 1");
+            assert_eq!(tt_one(1000, 1000, t, u8::MAX), tt_one(1000, 1000, t, MAX_GRADE), "{t:?}: grade 255 reads as 3");
+        }
+    }
+
+    #[test]
+    fn tt3_each_step_floors_in_order_capacity_then_speed_then_grade() {
+        // (cap, upkeep) at grades 1, 2, 3 from base 1 / 1 and 7 / 3: each scale floors before the next.
+        let one = [[(1, 1), (1, 1), (1, 1)], [(3, 3), (3, 3), (3, 3)], [(2, 5), (2, 5), (2, 6)], [(4, 9), (4, 10), (4, 11)]];
+        let seven = [[(7, 3), (7, 3), (8, 3)], [(21, 10), (23, 11), (25, 13)], [(25, 15), (27, 17), (30, 19)], [(40, 27), (44, 31), (48, 35)]];
+        for (i, t) in TransportTier::ALL.into_iter().enumerate() {
+            for g in 0..3 {
+                let (a, b) = (tt_one(1, 1, t, g as u8 + 1), tt_one(7, 3, t, g as u8 + 1));
+                assert_eq!(((a.cap_mt_s, a.upkeep), (b.cap_mt_s, b.upkeep)), (one[i][g], seven[i][g]), "{t:?} grade {}", g + 1);
+            }
+        }
+        assert_eq!(tt_one(1, 1, TransportTier::Monorail, 1).cap_mt_s, 2, "1 x 1.5 floors to 1 before x 2.5, not 3.75 -> 3");
+        assert_eq!(tt_one(1, 1, TransportTier::Maglev, 1).cap_mt_s, 4, "capacity floors first: 1 -> 1 -> 4, not 4 -> 6");
+        for t in TransportTier::ALL {
+            for grade in 1..=MAX_GRADE {
+                let e = tt_one(0, 0, t, grade);
+                assert_eq!((e.cap_mt_s, e.upkeep), (0, 0), "{t:?} grade {grade}: nothing in, nothing out");
+            }
+        }
+    }
+
+    #[test]
+    fn tt4_huge_bases_saturate_and_never_wrap_or_panic() {
+        for base in [u64::MAX, u64::MAX / 2 + 1, 1u64 << 62] {
+            for t in TransportTier::ALL {
+                for grade in [0, 1, MAX_GRADE, u8::MAX] {
+                    let e = tt_one(base, base, t, grade);
+                    assert!(e.cap_mt_s >= u64::MAX / 1000 && e.upkeep >= u64::MAX / 1000, "{t:?} grade {grade} base {base}: saturates high, never wraps low");
+                }
+            }
+        }
+        let below = u64::MAX / 1_000_000_000;
+        let e = tt_one(below, below, TransportTier::Road, 1);
+        assert_eq!((e.cap_mt_s, e.upkeep), (below, below), "below the saturation knee Road grade 1 is the base exactly");
+    }
+
+    #[test]
+    fn tt5_the_written_edge_is_new_last_and_otherwise_a_plain_edge() {
+        let mut g = FlowGraph::default();
+        let (a, b, c) = (g.node(0, 10), g.node(0, 10), g.node(0, 10));
+        g.edge(a, b, 5, 5);
+        g.edge(b, c, 5, 5);
+        let before = g.edges.clone();
+        let e = tier_edge(&mut g, c, a, 1000, 1000, TransportTier::Maglev, MAX_GRADE);
+        assert_eq!((e, g.edges.len()), (2, 3), "returns the index of the edge it just added");
+        assert_eq!(&g.edges[..2], &before[..], "earlier edges are untouched");
+        let mut plain = FlowGraph::default();
+        plain.edge(c, a, 7200, 11700);
+        let want = FlowEdge { reliability: 950, ceiling: 950, ..plain.edges[0].clone() };
+        assert_eq!(g.edges[e], want, "from/to kept, figures rescaled, both reliability and ceiling raised, the rest a plain edge");
+        assert_eq!(g.nodes.len(), 3, "no node is added");
+    }
+
+    #[test]
+    fn tt6_head_starts_stay_below_the_cap_and_serde_names_round_trip() {
+        let mut top = 0;
+        for t in TransportTier::ALL {
+            for grade in 0..=u8::MAX {
+                let e = tt_one(1, 1, t, grade);
+                assert!(e.reliability >= RELIABILITY_START_PM && e.reliability <= CEILING_MAX_PM);
+                top = top.max(e.reliability);
+            }
+        }
+        assert_eq!(top, 950, "the best head start (Maglev grade 3) sits 40 below the 0.99 cap");
+        for (t, name) in TransportTier::ALL.into_iter().zip(["Road", "Railroad", "Monorail", "Maglev"]) {
+            let json = serde_json::to_string(&t).unwrap();
+            assert_eq!(json, format!("\"{name}\""));
+            assert_eq!(serde_json::from_str::<TransportTier>(&json).unwrap(), t);
+        }
+        assert!(serde_json::from_str::<TransportTier>("\"road\"").is_err(), "names are case-exact");
+        assert!(serde_json::from_str::<TransportTier>("\"Hyperloop\"").is_err());
+    }
 }

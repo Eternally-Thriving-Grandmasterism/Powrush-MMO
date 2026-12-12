@@ -226,4 +226,239 @@ mod tests {
         app.world_mut().resource_mut::<EmbassyYard>().embassy.seated = true;
         assert_eq!(cs_run(&mut app, 2), vec![(v, true), (v, false)], "CS2 reseat: Visible changed once, then quiet");
     }
+
+    /// CARD CROWNSTONE-SLAB-EDGE-TESTS-1 — `stone_live` gates, `mark_crownstone_near`, `handle_crownstone`
+    /// reveal/witness/menus and `update_crownstone_slab`, through a real `App`. Yards are built directly,
+    /// so no hour-two file is read.
+    mod cs1 {
+        use super::super::*;
+        use shared::embassy::Embassy;
+        use shared::ledger_bind::LedgerBoard;
+        use shared::space_law::{CharterKind, HexFlag, SpaceSession};
+        use std::time::Duration;
+
+        fn hour(three: bool, charter: bool) -> HourSacred {
+            let session = if charter {
+                SpaceSession { charter_id: Some("house-local".into()), hex: HexFlag::Frontier, kind: CharterKind::House, ..Default::default() }
+            } else {
+                SpaceSession::default()
+            };
+            HourSacred { session, complete: true, hour_three_complete: three }
+        }
+        fn embassy(seated: bool) -> EmbassyYard { EmbassyYard { embassy: Embassy { seated, ..Default::default() } } }
+        fn voice(open: bool) -> VoiceYard { VoiceYard { voice: Default::default(), sash_open: open } }
+        fn ledger(open: bool) -> LedgerYard { LedgerYard { board: LedgerBoard::default(), sash_open: open } }
+        fn base(live: bool) -> App {
+            let mut app = App::new();
+            app.insert_resource(hour(live, live)).insert_resource(embassy(live)).insert_resource(voice(false)).insert_resource(ledger(false));
+            app.init_resource::<CrownstoneYard>().init_resource::<FirstHarvestEpiphany>().init_resource::<ThrivingMoments>().init_resource::<ButtonInput<KeyCode>>();
+            let mut t = Time::<()>::default();
+            t.advance_by(Duration::from_secs_f64(8.5));
+            app.insert_resource(t);
+            app
+        }
+        fn near_app(live: bool) -> App { let mut app = base(live); app.add_systems(Update, mark_crownstone_near); app }
+        fn press_app(live: bool) -> App { let mut app = base(live); app.add_systems(Update, handle_crownstone); app }
+        fn near(app: &App) -> bool { app.world().resource::<FirstHarvestEpiphany>().crownstone_near }
+        fn stone(app: &App) -> &CrownstoneState { &app.world().resource::<CrownstoneYard>().stone }
+        fn press_e(app: &mut App) {
+            let mut kb = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            kb.release_all();
+            kb.clear();
+            kb.press(soft_play_bindings::INTERACT);
+            app.update();
+        }
+        fn revealed() -> String { let mut s = CrownstoneState::default(); s.reveal(); s.last_line }
+        fn seen() -> String { let mut s = CrownstoneState::default(); s.witness(); s.last_line }
+
+        #[test]
+        fn cs1_stone_needs_hour_three_charter_and_a_seat() {
+            let _env = crate::test_env::lock();
+            assert!(stone_live(&hour(true, true), &embassy(true)), "all three: live");
+            assert!(!stone_live(&hour(false, true), &embassy(true)), "no hour three");
+            assert!(!stone_live(&hour(true, false), &embassy(true)), "no charter skin (Peace)");
+            assert!(!stone_live(&hour(true, true), &embassy(false)), "no embassy seat");
+        }
+
+        #[test]
+        fn cs1_near_only_while_live_unwitnessed_and_no_sash() {
+            let _env = crate::test_env::lock();
+            let mut app = near_app(true);
+            app.update();
+            assert!(near(&app), "live, unwitnessed, sashes shut: near");
+            app.world_mut().resource_mut::<CrownstoneYard>().stone.witnessed = true;
+            app.update();
+            assert!(!near(&app), "a witnessed stone is no longer near");
+            app.world_mut().resource_mut::<CrownstoneYard>().stone.witnessed = false;
+            app.world_mut().resource_mut::<VoiceYard>().sash_open = true;
+            app.update();
+            assert!(!near(&app), "voice sash open");
+            app.world_mut().resource_mut::<VoiceYard>().sash_open = false;
+            app.world_mut().resource_mut::<LedgerYard>().sash_open = true;
+            app.update();
+            assert!(!near(&app), "ledger sash open");
+        }
+
+        #[test]
+        fn cs1_near_is_cleared_when_the_stone_is_not_live() {
+            let _env = crate::test_env::lock();
+            let mut app = near_app(false);
+            app.world_mut().resource_mut::<FirstHarvestEpiphany>().crownstone_near = true;
+            app.update();
+            assert!(!near(&app), "a stale near is written back to false");
+        }
+
+        #[test]
+        fn cs1_dead_stone_neither_reveals_nor_witnesses() {
+            let _env = crate::test_env::lock();
+            let mut app = press_app(false);
+            press_e(&mut app);
+            assert!(stone(&app).last_line.is_empty() && !stone(&app).witnessed);
+            assert!(app.world().resource::<ThrivingMoments>().fired.is_empty());
+        }
+
+        #[test]
+        fn cs1_live_stone_reveals_without_a_press() {
+            let _env = crate::test_env::lock();
+            let mut app = press_app(true);
+            app.update();
+            assert_eq!(stone(&app).last_line, revealed());
+            assert!(!stone(&app).witnessed, "revealing is not witnessing");
+        }
+
+        #[test]
+        fn cs1_e_witnesses_and_fires_the_first_crownstone_moment() {
+            let _env = crate::test_env::lock();
+            let mut app = press_app(true);
+            press_e(&mut app);
+            assert!(stone(&app).witnessed);
+            assert_eq!(stone(&app).last_line, seen());
+            let m = app.world().resource::<ThrivingMoments>();
+            assert_eq!(m.fired, vec![ThrivingKind::FirstCrownstone]);
+            assert_eq!(m.queue, vec![(ThrivingKind::FirstCrownstone, 8.5)], "queued at the frame time");
+        }
+
+        #[test]
+        fn cs1_pad_or_buffered_use_witnesses_too() {
+            let _env = crate::test_env::lock();
+            let mut app = press_app(true);
+            app.insert_resource(crate::input::PlayerInput { interact: true, ..Default::default() });
+            app.update();
+            assert!(stone(&app).witnessed, "PlayerInput.interact witnesses without a key");
+        }
+
+        #[test]
+        fn cs1_no_press_and_other_keys_do_not_witness() {
+            let _env = crate::test_env::lock();
+            let mut app = press_app(true);
+            app.insert_resource(crate::input::PlayerInput::default());
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyQ);
+            app.update();
+            assert!(!stone(&app).witnessed);
+        }
+
+        #[test]
+        fn cs1_a_second_press_fires_nothing_new() {
+            let _env = crate::test_env::lock();
+            let mut app = press_app(true);
+            press_e(&mut app);
+            app.world_mut().resource_mut::<ThrivingMoments>().fired.clear();
+            press_e(&mut app);
+            assert!(app.world().resource::<ThrivingMoments>().fired.is_empty(), "witness is idle once seen, so no second moment");
+            assert_eq!(stone(&app).last_line, seen());
+        }
+
+        #[test]
+        fn cs1_open_sashes_reveal_but_block_the_witness() {
+            let _env = crate::test_env::lock();
+            for which in 0..2 {
+                let mut app = press_app(true);
+                if which == 0 { app.world_mut().resource_mut::<VoiceYard>().sash_open = true; } else { app.world_mut().resource_mut::<LedgerYard>().sash_open = true; }
+                press_e(&mut app);
+                assert_eq!(stone(&app).last_line, revealed(), "sash {which}: the stone still reveals");
+                assert!(!stone(&app).witnessed, "sash {which}: E belongs to the sash");
+            }
+        }
+
+        #[test]
+        fn cs1_open_menus_block_the_witness() {
+            use crate::title_screen::{HouseLabel, LaunchDoor};
+            let _env = crate::test_env::lock();
+            let cases: [(&str, fn(&mut App)); 5] = [
+                ("title door", |a| { a.insert_resource(LaunchDoor::Title); }),
+                ("name house door", |a| { a.insert_resource(LaunchDoor::NameHouse); }),
+                ("pause plate", |a| { a.init_resource::<HouseLabel>(); a.world_mut().resource_mut::<HouseLabel>().settings_open = true; }),
+                ("licences", |a| { a.init_resource::<crate::licences_screen::LicencesScreen>(); a.world_mut().resource_mut::<crate::licences_screen::LicencesScreen>().open = true; }),
+                ("places plate", |a| { a.init_resource::<crate::hex_travel::PlacesPlate>(); a.world_mut().resource_mut::<crate::hex_travel::PlacesPlate>().open = true; }),
+            ];
+            for (name, set) in cases {
+                let mut app = press_app(true);
+                set(&mut app);
+                press_e(&mut app);
+                assert!(!stone(&app).witnessed, "{name} keeps E");
+            }
+            let mut app = press_app(true);
+            app.insert_resource(LaunchDoor::InYard);
+            press_e(&mut app);
+            assert!(stone(&app).witnessed, "fixture: in the yard with menus shut, E witnesses");
+        }
+
+        fn slab_app(live: bool) -> (App, Entity, Entity) {
+            let mut app = base(live);
+            app.add_systems(Startup, spawn_crownstone_slab).add_systems(Update, update_crownstone_slab);
+            app.update();
+            let root = app.world_mut().query_filtered::<Entity, With<CrownstoneSlabRoot>>().single(app.world()).unwrap();
+            let text = app.world_mut().query_filtered::<Entity, With<CrownstoneSlabText>>().single(app.world()).unwrap();
+            (app, root, text)
+        }
+        fn shown(app: &App, e: Entity) -> Visibility { *app.world().get::<Visibility>(e).unwrap() }
+        fn line(app: &App, e: Entity) -> String { app.world().get::<Text>(e).unwrap().as_str().to_string() }
+
+        #[test]
+        fn cs1_slab_hidden_and_blank_while_the_stone_is_dead() {
+            let _env = crate::test_env::lock();
+            let (mut app, root, text) = slab_app(false);
+            app.update();
+            assert_eq!(shown(&app, root), Visibility::Hidden);
+            assert_eq!(line(&app, text), "", "a dead stone writes no line");
+        }
+
+        #[test]
+        fn cs1_slab_shows_the_stone_line_and_follows_the_witness() {
+            let _env = crate::test_env::lock();
+            let (mut app, root, text) = slab_app(true);
+            assert_eq!(shown(&app, root), Visibility::Visible);
+            assert_eq!(line(&app, text), CrownstoneState::default().slab_line(), "unrevealed stone shows its default line");
+            app.world_mut().resource_mut::<CrownstoneYard>().stone.witness();
+            app.update();
+            assert_eq!(line(&app, text), seen(), "the slab follows the stone");
+        }
+
+        #[test]
+        fn cs1_slab_hides_again_when_the_seat_is_lost() {
+            let _env = crate::test_env::lock();
+            let (mut app, root, text) = slab_app(true);
+            app.world_mut().resource_mut::<EmbassyYard>().embassy.seated = false;
+            app.world_mut().resource_mut::<CrownstoneYard>().stone.witness();
+            app.update();
+            assert_eq!(shown(&app, root), Visibility::Hidden);
+            assert_eq!(line(&app, text), CrownstoneState::default().slab_line(), "hidden: the text is left as it was");
+        }
+
+        #[test]
+        fn cs1_plugin_inits_the_yard_and_spawns_a_hidden_slab() {
+            let _env = crate::test_env::lock();
+            let mut app = base(false);
+            app.world_mut().remove_resource::<CrownstoneYard>();
+            app.add_plugins(CrownstonePlugin);
+            app.update();
+            assert!(app.world().get_resource::<CrownstoneYard>().is_some());
+            let root = app.world_mut().query_filtered::<Entity, With<CrownstoneSlabRoot>>().single(app.world()).unwrap();
+            assert_eq!(shown(&app, root), Visibility::Hidden);
+            app.insert_resource(hour(true, true)).insert_resource(embassy(true));
+            app.update();
+            assert!(near(&app) && shown(&app, root) == Visibility::Visible, "the plugin schedules near, handle and slab");
+        }
+    }
 }

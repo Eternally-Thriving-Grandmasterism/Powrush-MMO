@@ -701,4 +701,484 @@ mod tests {
             assert!(temper_copy_is_honest(l.word()) && !l.word().to_lowercase().contains("loot"), "{l:?}");
         }
     }
+
+    // TEMPER-EDGE-TESTS-1
+    const SLOT_TABLE: [u8; 13] = [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 0, 0, 0];
+
+    /// TM1: slot counts for every temper, including out of range, and what the loop does with them.
+    #[test]
+    fn tm1_slots_table_and_temper_steps() {
+        for (t, want) in SLOT_TABLE.iter().enumerate() {
+            assert_eq!(lumen_slots(t as u8), *want, "temper {t}");
+        }
+        assert_eq!(
+            lumen_slots(255),
+            0,
+            "out of range has no slots (a design gap: +10 would read as none)"
+        );
+        assert_eq!((TEMPER_MAX, TEMPER_LOOP_ENABLED), (9, true));
+        assert_eq!(MERCY_VALENCE_FLOOR, 0.999);
+        // can_temper: resting wins over a full item; 8 is open; 9 and above are full.
+        let mut item = hook(9);
+        assert_eq!(can_temper(&item), Err(TemperError::AlreadyNine));
+        item.resting = true;
+        assert_eq!(
+            can_temper(&item),
+            Err(TemperError::ToolResting),
+            "resting is checked first"
+        );
+        for t in 0..TEMPER_MAX {
+            assert_eq!(can_temper(&hook(t)), Ok(()), "temper {t}");
+        }
+        for t in [10u8, 200, 255] {
+            let mut over = hook(0);
+            over.temper = t;
+            assert_eq!(
+                can_temper(&over),
+                Err(TemperError::AlreadyNine),
+                "temper {t}"
+            );
+        }
+        assert_ne!(TemperError::WellStressed, TemperError::ToolResting);
+    }
+
+    /// TM2: a success or failure changes only what it says it does.
+    #[test]
+    fn tm2_apply_temper_keeps_wards_and_never_shrinks() {
+        // Success from +5 with a seated ward: slot 2 opens with index 1, the first ward stays.
+        let mut item = hook(5);
+        seat_ward(&mut item, WardKind::Reserve).unwrap();
+        apply_temper(&mut item, true);
+        assert_eq!(item.temper, 6);
+        assert_eq!(
+            item.lumens,
+            vec![
+                Lumen {
+                    index: 0,
+                    ward: Some(WardKind::Reserve)
+                },
+                Lumen {
+                    index: 1,
+                    ward: None
+                }
+            ]
+        );
+        // A success that crosses no line adds nothing.
+        apply_temper(&mut item, true);
+        assert_eq!((item.temper, item.lumens.len()), (7, 2));
+        // A failure rests the tool and adds nothing; a second failure changes nothing more.
+        let before = item.clone();
+        apply_temper(&mut item, false);
+        apply_temper(&mut item, false);
+        assert_eq!(
+            item,
+            TemperedItem {
+                resting: true,
+                ..before.clone()
+            }
+        );
+        // A success wakes it again.
+        apply_temper(&mut item, true);
+        assert_eq!((item.resting, item.temper), (false, 8));
+        // The lumen list is never trimmed, even when it holds more than the slots call for.
+        let mut extra = hook(3);
+        extra.lumens = (0..3)
+            .map(|i| Lumen {
+                index: i,
+                ward: None,
+            })
+            .collect();
+        apply_temper(&mut extra, true);
+        assert_eq!((extra.temper, extra.lumens.len()), (4, 3));
+        // From nine a success stays at nine and keeps three lumens.
+        let mut nine = hook(9);
+        apply_temper(&mut nine, true);
+        assert_eq!((nine.temper, nine.lumens.len()), (9, 3));
+        // From a high out-of-range value the cap still holds.
+        let mut high = hook(0);
+        high.temper = 100;
+        apply_temper(&mut high, true);
+        assert_eq!(high.temper, TEMPER_MAX);
+        assert_eq!(
+            high.lumens.len(),
+            3,
+            "grows to the slots of the capped temper"
+        );
+        // A list that already holds the slots the new temper wants is left as it is.
+        let mut odd = hook(0);
+        odd.temper = 2;
+        odd.lumens = vec![Lumen {
+            index: 0,
+            ward: None,
+        }];
+        apply_temper(&mut odd, true);
+        assert_eq!(
+            odd.lumens.len(),
+            1,
+            "already holds the one slot temper 3 wants"
+        );
+    }
+
+    /// TM3: seating fills the first empty lumen in list order; unseating goes by the lumen's own index.
+    #[test]
+    fn tm3_seat_and_unseat_by_index() {
+        let mut item = hook(9);
+        for w in [WardKind::Shell, WardKind::Current, WardKind::Reserve] {
+            seat_ward(&mut item, w).unwrap();
+        }
+        assert_eq!(
+            item.lumens.iter().map(|l| l.ward).collect::<Vec<_>>(),
+            [
+                Some(WardKind::Shell),
+                Some(WardKind::Current),
+                Some(WardKind::Reserve)
+            ]
+        );
+        assert_eq!(
+            seat_ward(&mut item, WardKind::Dawn),
+            Err(TemperError::NoEmptyLumen)
+        );
+        // Unseat the middle one: the others stay, and the next seat fills the hole.
+        assert_eq!(unseat_ward(&mut item, 1), Some(WardKind::Current));
+        assert_eq!(item.lumens[0].ward, Some(WardKind::Shell));
+        assert_eq!(item.lumens[2].ward, Some(WardKind::Reserve));
+        assert_eq!(unseat_ward(&mut item, 1), None, "already empty");
+        seat_ward(&mut item, WardKind::Book).unwrap();
+        assert_eq!(item.lumens[1].ward, Some(WardKind::Book));
+        // No lumens, no seat.
+        assert_eq!(
+            seat_ward(&mut hook(2), WardKind::Shell),
+            Err(TemperError::NoEmptyLumen)
+        );
+        // The index is the lumen's own field, not its position in the list.
+        let mut odd = hook(0);
+        odd.lumens = vec![
+            Lumen {
+                index: 5,
+                ward: Some(WardKind::Dawn),
+            },
+            Lumen {
+                index: 7,
+                ward: Some(WardKind::Book),
+            },
+        ];
+        assert_eq!(unseat_ward(&mut odd, 1), None, "position 1 is not index 1");
+        assert_eq!(unseat_ward(&mut odd, 7), Some(WardKind::Book));
+        assert_eq!(odd.lumens[0].ward, Some(WardKind::Dawn));
+        assert_eq!(unseat_ward(&mut odd, 5), Some(WardKind::Dawn));
+    }
+
+    /// TM4: the temper line, the hands item and the wire names.
+    #[test]
+    fn tm4_temper_line_hands_and_wire_names() {
+        assert_eq!(TemperedItem::hands(1, "x").temper_line(), "+0 · Lumen 0/0");
+        assert_eq!(hook(3).temper_line(), "+3 · Lumen 0/1");
+        let mut one = hook(3);
+        seat_ward(&mut one, WardKind::Shell).unwrap();
+        assert_eq!(one.temper_line(), "+3 · Lumen 1/1");
+        let mut nine = hook(9);
+        seat_ward(&mut nine, WardKind::Shell).unwrap();
+        seat_ward(&mut nine, WardKind::Dawn).unwrap();
+        assert_eq!(nine.temper_line(), "+9 · Lumen 2/3");
+        // Resting hides the lumen count, seated or not.
+        nine.resting = true;
+        assert_eq!(nine.temper_line(), "+9 · resting");
+        assert_eq!(
+            TemperedItem {
+                resting: true,
+                ..hook(4)
+            }
+            .temper_line(),
+            "+4 · resting"
+        );
+        // The count of seated wards is not clamped to the slots (a design gap, pinned).
+        let mut crowded = hook(3);
+        crowded.lumens = (0..3)
+            .map(|i| Lumen {
+                index: i,
+                ward: Some(WardKind::Shell),
+            })
+            .collect();
+        assert_eq!(crowded.temper_line(), "+3 · Lumen 3/1");
+        // The hands item.
+        let h = TemperedItem::hands(42, String::from("Ada"));
+        assert_eq!(
+            (h.id, h.tier, h.temper, h.resting),
+            (42, ToolTier::Hands, 0, false)
+        );
+        assert_eq!(
+            h.lineage,
+            Lineage {
+                steward_label: "Ada".into(),
+                restored_hex_at_craft: 0,
+                proof_pack: false
+            }
+        );
+        // Tier ids and wire names.
+        let tiers = [
+            ToolTier::Hands,
+            ToolTier::TendHook,
+            ToolTier::LaneCrateMk1,
+            ToolTier::ClimatePick,
+            ToolTier::MendSpindle,
+            ToolTier::HarmonyLoom,
+        ];
+        for (i, t) in tiers.iter().enumerate() {
+            assert_eq!(*t as usize, i);
+        }
+        assert_eq!(
+            serde_json::to_string(&ToolTier::LaneCrateMk1).unwrap(),
+            "\"LaneCrateMk1\""
+        );
+        assert_eq!(serde_json::to_string(&WardKind::Book).unwrap(), "\"Book\"");
+        assert_eq!(
+            serde_json::to_string(&Lumen {
+                index: 2,
+                ward: None
+            })
+            .unwrap(),
+            r#"{"index":2,"ward":null}"#
+        );
+    }
+
+    /// TM5: the copy guard, one banned word at a time, in any case and inside longer words.
+    #[test]
+    fn tm5_copy_guard_per_word() {
+        for (s, honest) in [
+            ("", true),
+            ("Temper +1", true),
+            ("gold", false),
+            ("GOLD", false),
+            ("mall", false),
+            ("p2w", false),
+            ("P2W", false),
+            ("pay to win", false),
+            ("Pay To Win", false),
+            ("pay-to-win", true),
+            ("cash shop", false),
+            ("cash-shop", false),
+            ("Cash-Shop", false),
+            ("cashshop", true),
+            ("market", false),
+            ("Marketing", false),
+            ("nft", false),
+            ("price", false),
+            ("Priceless", false),
+            ("sell", false),
+            ("Seller", false),
+            // Substring matches catch ordinary words (a design gap, pinned).
+            ("small", false),
+            ("golden", false),
+            ("shelf", true),
+        ] {
+            assert_eq!(temper_copy_is_honest(s), honest, "{s:?}");
+        }
+    }
+
+    /// TM6: standing boundaries, the capped temper and the seated clamp.
+    #[test]
+    fn tm6_standing_boundaries() {
+        for (t, seated, slots, want) in [
+            (0, 0, 0, Standing::Worn),
+            (1, 1, 0, Standing::Worn),
+            (2, 0, 0, Standing::Worn),
+            (2, 1, 1, Standing::Kept),
+            (3, 0, 1, Standing::Kept),
+            (5, 0, 1, Standing::Kept),
+            (4, 1, 1, Standing::Kept),
+            (5, 1, 1, Standing::Proven),
+            (6, 0, 2, Standing::Proven),
+            (8, 0, 2, Standing::Proven),
+            (7, 1, 2, Standing::Proven),
+            (7, 2, 2, Standing::Storied),
+            (8, 1, 2, Standing::Storied),
+            (9, 0, 3, Standing::Storied),
+            (9, 3, 3, Standing::Storied),
+            (10, 3, 3, Standing::Kept),
+            (255, 0, 0, Standing::Worn),
+        ] {
+            assert_eq!(
+                shown_standing(t, seated, slots),
+                want,
+                "temper {t} seated {seated} slots {slots}"
+            );
+        }
+        // Seated wards past the slots do not count.
+        assert_eq!(shown_standing(2, 200, 0), Standing::Worn);
+        assert_eq!(shown_standing(2, 200, 1), Standing::Kept);
+        // NamedFind standing and lift: the named finds' own standings, and a lift capped at nine.
+        assert_eq!(
+            NAMED_FINDS.map(|f| f.standing()),
+            [
+                Standing::Kept,
+                Standing::Kept,
+                Standing::Proven,
+                Standing::Proven,
+                Standing::Storied,
+                Standing::Storied
+            ]
+        );
+        assert_eq!(
+            NAMED_FINDS.map(|f| (f.temper, f.seated)),
+            [(3, 1), (4, 0), (5, 1), (6, 1), (8, 2), (9, 3)]
+        );
+        assert_eq!(
+            NAMED_FINDS.map(|f| f.name),
+            [
+                "Yard-Worn Tend Hook",
+                "Steady Climate Pick",
+                "Dawn-Fair Lane Crate",
+                "Neighbour's Mend Spindle",
+                "Quiet Harmony Loom",
+                "Bookkeeper's Hook"
+            ]
+        );
+        assert_eq!(
+            NAMED_FINDS.map(|f| f.ward),
+            [
+                Some(WardKind::Shell),
+                None,
+                Some(WardKind::Dawn),
+                Some(WardKind::Reserve),
+                Some(WardKind::Current),
+                Some(WardKind::Book)
+            ]
+        );
+        // A lift reads the lifted temper's own slots: +1 on the pick opens its first Lumen, which stays empty.
+        let pick = &NAMED_FINDS[1];
+        assert_eq!(pick.standing_at(0), Standing::Kept);
+        assert_eq!(pick.standing_at(1), Standing::Kept);
+        assert_eq!(pick.standing_at(2), Standing::Proven);
+        assert_eq!(pick.standing_at(255), Standing::Storied, "a huge lift is capped at nine");
+        // The vendor ceiling and the faces.
+        assert_eq!(VENDOR_STANDING_CEILING, Standing::Worn);
+        assert_eq!(
+            STANDING_FACES.map(|f| (f.word, f.shape)),
+            [
+                ("Worn", "dot"),
+                ("Kept", "triangle"),
+                ("Proven", "diamond"),
+                ("Storied", "star")
+            ]
+        );
+        assert_eq!(STANDING_FACES[0].rgb, [0.42, 0.40, 0.38]);
+        assert_eq!(STANDING_FACES[3].rgb, [1.0, 0.97, 0.86]);
+        // Luminance: black, white, each channel's weight, and both sides of the curve's knee.
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert_eq!(standing_luminance([0.0; 3]), 0.0);
+        assert!(near(standing_luminance([1.0; 3]), 1.0));
+        assert!(near(standing_luminance([1.0, 0.0, 0.0]), 0.2126));
+        assert!(near(standing_luminance([0.0, 1.0, 0.0]), 0.7152));
+        assert!(near(standing_luminance([0.0, 0.0, 1.0]), 0.0722));
+        assert!(
+            near(standing_luminance([0.04, 0.04, 0.04]), 0.04 / 12.92),
+            "below the knee is linear"
+        );
+        assert!(
+            near(standing_luminance([0.5; 3]), 0.2140),
+            "above the knee is the 2.4 curve"
+        );
+        assert!(standing_luminance([0.05; 3]) > standing_luminance([0.04; 3]));
+    }
+
+    /// TM7: the upgrade meter at its edges, and the exact stakes numbers.
+    #[test]
+    fn tm7_upgrade_edges_and_stakes() {
+        assert_eq!(
+            (UPGRADE_BPS, UPGRADE_METER_FULL, UPGRADE_PROGRESS_WORD),
+            (10_000, 6, "Progress")
+        );
+        assert_eq!(
+            UpgradeStance::ALL,
+            [UpgradeStance::Bold, UpgradeStance::Careful]
+        );
+        assert_eq!(
+            UpgradeStance::ALL.map(|s| (s.word(), s.odds_bps(), s.cost(), s.fill())),
+            [("Bold", 5_000, 37, 2), ("Careful", 2_500, 30, 3)]
+        );
+        assert_eq!(UpgradeStance::ALL.map(|s| s.worst_case_attempts()), [4, 3]);
+        assert_eq!(
+            upgrade_expected_cost(UpgradeStance::Bold),
+            (37 * 1_875_000_000_000, 1_000_000_000_000)
+        );
+        assert_eq!(
+            upgrade_expected_cost(UpgradeStance::Careful),
+            (6_937_500_000, 100_000_000)
+        );
+        // A fail on a Bold run fills 2 a time, 2, 4, 6, and the next try wins whatever the roll.
+        let item = hook(3);
+        let mut m = UpgradeMeter::default();
+        for want in [2u16, 4, 6] {
+            assert_eq!(
+                attempt_upgrade(&mut m, &item, UpgradeStance::Bold, 9_999),
+                UpgradeOutcome::MeterFilled {
+                    cost: 37,
+                    progress: want
+                }
+            );
+            assert_eq!(m.progress, want);
+        }
+        assert_eq!(
+            attempt_upgrade(&mut m, &item, UpgradeStance::Bold, 9_999),
+            UpgradeOutcome::Upgraded { cost: 37 }
+        );
+        assert_eq!(m, UpgradeMeter { progress: 0 });
+        // A lucky roll also empties a part-filled meter.
+        m.progress = 4;
+        assert_eq!(
+            attempt_upgrade(&mut m, &item, UpgradeStance::Bold, 0),
+            UpgradeOutcome::Upgraded { cost: 37 }
+        );
+        assert_eq!(m.progress, 0);
+        // The meter never passes full: 5 + 3 reads 6, and 6 pays out on a roll that would fail.
+        let mut c = UpgradeMeter { progress: 5 };
+        assert_eq!(
+            attempt_upgrade(&mut c, &item, UpgradeStance::Careful, 9_999),
+            UpgradeOutcome::MeterFilled {
+                cost: 30,
+                progress: 6
+            }
+        );
+        assert_eq!(
+            attempt_upgrade(&mut c, &item, UpgradeStance::Careful, 9_999),
+            UpgradeOutcome::Upgraded { cost: 30 }
+        );
+        // The roll just under the odds wins and the odds themselves lose, for each stance.
+        for s in UpgradeStance::ALL {
+            let mut a = UpgradeMeter::default();
+            assert_eq!(
+                attempt_upgrade(&mut a, &item, s, s.odds_bps() - 1),
+                UpgradeOutcome::Upgraded { cost: s.cost() }
+            );
+            assert_eq!(
+                attempt_upgrade(&mut a, &item, s, s.odds_bps()),
+                UpgradeOutcome::MeterFilled {
+                    cost: s.cost(),
+                    progress: s.fill()
+                }
+            );
+        }
+        // At the cap, and past it, nothing is spent or moved, even with a full meter and a winning roll.
+        for t in [9u8, 10, 255] {
+            let mut capped = hook(0);
+            capped.temper = t;
+            let mut full = UpgradeMeter { progress: 3 };
+            assert_eq!(
+                attempt_upgrade(&mut full, &capped, UpgradeStance::Bold, 0),
+                UpgradeOutcome::AtMax,
+                "temper {t}"
+            );
+            assert_eq!(full.progress, 3);
+        }
+        // Eight is still upgradable.
+        assert_eq!(
+            attempt_upgrade(
+                &mut UpgradeMeter::default(),
+                &hook(8),
+                UpgradeStance::Bold,
+                0
+            ),
+            UpgradeOutcome::Upgraded { cost: 37 }
+        );
+    }
 }
