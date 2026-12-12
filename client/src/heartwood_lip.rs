@@ -30,6 +30,12 @@ use crate::climate_plane::{PropMesh, PropMeshFit};
 
 const STAND_HEIGHT: f32 = 0.90;
 
+/// CARD HEARTWOOD-VIVID-1 — the Lip props stay living-wood in shape (capsule logs, ribs, shelf) and read vivid orchid and
+/// plum, not bark-brown. Props only; no body or character uses these colours.
+pub(crate) const HEARTWOOD_LOG: Color = Color::srgb(0.48, 0.26, 0.62);
+pub(crate) const HEARTWOOD_RIB: Color = Color::srgb(0.34, 0.20, 0.52);
+pub(crate) const HEARTWOOD_SHELF: Color = Color::srgb(0.55, 0.34, 0.70);
+
 #[derive(Component)]
 struct HeartwoodLipProp;
 
@@ -115,12 +121,12 @@ fn sync_heartwood_lip(
     let walkway_mesh = meshes.add(Capsule3d::new(0.32, 2.0));
     let rib_mesh = meshes.add(Cuboid::new(0.16, 0.16, 3.0));
     let walkway_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.26, 0.15, 0.07),
+        base_color: HEARTWOOD_LOG,
         perceptual_roughness: 0.94,
         ..default()
     });
     let rib_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.16, 0.09, 0.04),
+        base_color: HEARTWOOD_RIB,
         perceptual_roughness: 0.95,
         ..default()
     });
@@ -166,7 +172,7 @@ fn sync_heartwood_lip(
                 THRESHOLD_SHELF_SIZE[2],
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::srgb(0.30, 0.18, 0.08),
+                base_color: HEARTWOOD_SHELF,
                 emissive: LinearRgba::new(0.016, 0.007, 0.002, 1.0),
                 perceptual_roughness: 0.93,
                 ..default()

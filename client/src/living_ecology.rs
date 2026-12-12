@@ -975,11 +975,14 @@ mod tests {
             let m = c.red.max(c.green).max(c.blue).max(1e-6);
             [c.red / m, c.green / m, c.blue / m]
         };
-        let tint_hue = hue(crate::climate_plane::SANCTUARY_STONE_TINT.to_linear());
+        // HEARTWOOD-VIVID-1: the Heartwood jade floor tint is checked the same way (no rig wears the room's floor hue).
+        let tint_hues = [crate::climate_plane::SANCTUARY_STONE_TINT, crate::climate_plane::HEARTWOOD_GROUND_TINT].map(|t| hue(t.to_linear()));
         let near_tint = |c: Color| {
             let h = hue(c.to_linear());
-            c.to_linear().red.max(c.to_linear().green).max(c.to_linear().blue) > 0.02 && h.iter().zip(&tint_hue).all(|(a, b)| (a - b).abs() < 0.03)
+            c.to_linear().red.max(c.to_linear().green).max(c.to_linear().blue) > 0.02
+                && tint_hues.iter().any(|th| h.iter().zip(th).all(|(a, b)| (a - b).abs() < 0.03))
         };
+        assert!(near_tint(Color::linear_rgb(0.03, 0.5, 0.7)), "and a half-brightness Heartwood floor tint");
         assert!(near_tint(Color::linear_rgb(0.225, 0.40, 0.80)), "the hue check can match a half-brightness tint");
         assert!(!near_tint(Color::linear_rgb(0.5, 0.4, 0.2)), "and rejects brown");
         let bad = |c: Color| is_leaf_or_green_skin(c) || is_bark(c) || near_tint(c);
