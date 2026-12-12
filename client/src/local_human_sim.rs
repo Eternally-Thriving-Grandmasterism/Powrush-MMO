@@ -245,8 +245,16 @@ fn write_practice_peer(time: Res<Time>, mut sim: ResMut<LocalHumanSim>) {
         mercy_note: "Practice file — not a live shard".into(),
         exported_at_secs: now,
     };
-    if let Ok(json) = serde_json::to_string_pretty(&env) {
-        let _ = shared::user_persist::write_named(PEER_PATH, json);
+    save_practice_peer(&env);
+}
+
+/// PRACTICE-PEER-WARN-1. Writes the practice peer file. True when written. False when it did not serialize or the write
+/// failed (a `warn!` line, never player text). Callers may ignore it.
+fn save_practice_peer(env: &LatticeFlowShareEnvelope) -> bool {
+    let Ok(json) = serde_json::to_string_pretty(env) else { return false };
+    match shared::user_persist::write_named(PEER_PATH, json) {
+        Ok(()) => true,
+        Err(e) => { warn!(target: "powrush::practice", "practice peer write failed: {e}"); false }
     }
 }
 
@@ -551,5 +559,196 @@ mod tests {
             }
         }
         assert!(checked > 0);
+    }
+
+    /// PPW1 — `save_practice_peer` says whether the practice peer file was written: true after a write, false when the
+    /// write failed (the failure is logged, not shown to the player).
+    #[test]
+    fn ppw1_save_practice_peer_reports_whether_it_wrote() {
+        let tmp = std::env::temp_dir().join(format!("powrush-ppw1-{}", std::process::id()));
+        let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+        let _env = crate::test_env::lock();
+        let prev = std::env::var(key).ok();
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let env = LatticeFlowShareEnvelope {
+            schema: "powrush_lattice_flow_share_v1".into(),
+            flow_total: 2.0,
+            reserve_total: 1.1,
+            choices_made: 1,
+            last_path: Some("Practice traveler".into()),
+            mercy_note: "Practice file".into(),
+            exported_at_secs: 1.0,
+        };
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::env::set_var(key, tmp.join("ok"));
+            let wrote = save_practice_peer(&env);
+            let on_disk = shared::user_persist::read_named(PEER_PATH).is_ok();
+            let blocker = tmp.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(key, blocker.join("sub"));
+            (wrote, on_disk, save_practice_peer(&env))
+        }));
+        match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (wrote, on_disk, failed) = ran.unwrap();
+        assert!(wrote && on_disk, "a good dir writes the file");
+        assert!(!failed, "a dir that cannot be made means no write");
+    }
+
+    // LOCAL-HUMAN-SIM-EDGE-TESTS-1
+    mod lhs1 {
+        use super::super::*;
+        use bevy::ecs::system::RunSystemOnce;
+
+        const NOW: u64 = 10;
+
+        fn inhale_world(player: Vec3, travelers: &[Vec3], awe_until: f64) -> World {
+            let mut world = World::new();
+            let mut time = Time::<()>::default();
+            time.advance_by(Duration::from_secs(NOW));
+            world.insert_resource(time);
+            world.insert_resource(SoftPresence {
+                position: player,
+                ..Default::default()
+            });
+            let mut weather = FlowWeather::default();
+            weather.awe_until = awe_until;
+            world.insert_resource(weather);
+            world.insert_resource(LocalHumanSim::default());
+            for at in travelers {
+                world.spawn((
+                    Transform::from_translation(*at),
+                    PracticeTraveler {
+                        well: 0,
+                        phase: 0.0,
+                        walk_rate: 1.0,
+                    },
+                ));
+            }
+            world
+        }
+
+        fn inhale(world: &mut World) -> (u32, f64) {
+            world.run_system_once(share_inhale).unwrap();
+            (
+                world.resource::<LocalHumanSim>().pocket,
+                world.resource::<FlowWeather>().awe_until,
+            )
+        }
+
+        #[test]
+        fn lhs1_the_pocket_counts_every_traveler_within_reach_and_no_one_else() {
+            let p = Vec3::new(3.0, 0.9, -2.0);
+            let near = [p + Vec3::X * (POCKET - 0.01), p - Vec3::Z * 1.0, p];
+            let far = [p + Vec3::X * (POCKET + 0.01), p + Vec3::splat(10.0)];
+            let all: Vec<Vec3> = near.iter().chain(far.iter()).copied().collect();
+            let mut world = inhale_world(p, &all, 0.0);
+            world.spawn(Transform::from_translation(p));
+            assert_eq!(
+                inhale(&mut world).0,
+                3,
+                "three inside, two outside, one non-traveler"
+            );
+        }
+
+        #[test]
+        fn lhs1_the_pocket_is_recounted_every_frame() {
+            let p = Vec3::ZERO;
+            let mut world = inhale_world(p, &[Vec3::X], 0.0);
+            assert_eq!(inhale(&mut world).0, 1);
+            world.resource_mut::<SoftPresence>().position = Vec3::splat(50.0);
+            assert_eq!(inhale(&mut world).0, 0, "walking away empties the pocket");
+        }
+
+        #[test]
+        fn lhs1_a_shared_pocket_during_an_inhale_lengthens_the_awe() {
+            let now = NOW as f64;
+            let (_, awe) = inhale(&mut inhale_world(Vec3::ZERO, &[Vec3::X], now + 1.0));
+            assert!(
+                awe > now + 1.0 && awe <= now + 5.0,
+                "lengthened by a short beat: {awe}"
+            );
+            let (_, kept) = inhale(&mut inhale_world(Vec3::ZERO, &[Vec3::X], now + 30.0));
+            assert_eq!(kept, now + 30.0, "a longer awe is never shortened");
+        }
+
+        #[test]
+        fn lhs1_no_inhale_or_an_empty_pocket_leaves_the_awe_alone() {
+            let now = NOW as f64;
+            for (awe, travelers, what) in [
+                (0.0, vec![Vec3::X], "no awe running"),
+                (now, vec![Vec3::X], "awe ends exactly now"),
+                (now + 1.0, vec![Vec3::splat(40.0)], "inhaling but alone"),
+                (now + 1.0, vec![], "no travelers at all"),
+            ] {
+                let (_, after) = inhale(&mut inhale_world(Vec3::ZERO, &travelers, awe));
+                assert_eq!(after, awe, "{what}");
+            }
+        }
+
+        fn walk_world(well: usize, phase: f32, dt_ms: u64) -> (World, Entity) {
+            let mut world = World::new();
+            let mut time = Time::<()>::default();
+            time.advance_by(Duration::from_millis(dt_ms));
+            world.insert_resource(time);
+            let e = world
+                .spawn((
+                    Transform::from_xyz(-20.0, 0.3, 20.0),
+                    PracticeTraveler {
+                        well,
+                        phase,
+                        walk_rate: 0.5,
+                    },
+                ))
+                .id();
+            (world, e)
+        }
+
+        #[test]
+        fn lhs1_the_phase_advances_with_time_and_wraps_onto_the_next_well() {
+            let (mut world, e) = walk_world(1, 0.25, 1000);
+            world.run_system_once(walk_wells).unwrap();
+            let t = world.get::<PracticeTraveler>(e).unwrap();
+            assert_eq!(t.well, 1);
+            assert!(t.phase > 0.25 && t.phase < 0.5, "a slow walk: {}", t.phase);
+            let step = t.phase - 0.25;
+            for (well, next) in [(0, 1), (1, 2), (2, 0)] {
+                let (mut world, e) = walk_world(well, 1.0 - step / 2.0, 1000);
+                world.run_system_once(walk_wells).unwrap();
+                let t = world.get::<PracticeTraveler>(e).unwrap();
+                assert_eq!(t.well, next, "well {well} wraps to {next}");
+                assert!(
+                    (t.phase - step / 2.0).abs() < 1e-4,
+                    "keeps the overshoot: {}",
+                    t.phase
+                );
+            }
+        }
+
+        #[test]
+        fn lhs1_a_full_second_lands_on_the_path_point_between_the_two_wells() {
+            let (mut world, e) = walk_world(2, 0.5, 1000);
+            world.run_system_once(walk_wells).unwrap();
+            let t = world.get::<PracticeTraveler>(e).unwrap();
+            let want = traveler_root(WELLS[2].lerp(WELLS[0], t.phase) + Vec3::new(1.2, 0.0, 0.4));
+            let at = world.get::<Transform>(e).unwrap().translation;
+            assert!(at.abs_diff_eq(want, 1e-3), "{at:?} vs {want:?}");
+            assert_ne!(
+                world.get::<PracticeTraveler>(e).unwrap().walk_rate,
+                0.5,
+                "moving sets a walk rate"
+            );
+        }
+
+        #[test]
+        fn lhs1_no_time_no_step_no_turn_and_no_rate_change() {
+            let (mut world, e) = walk_world(0, 0.4, 0);
+            let before = *world.get::<Transform>(e).unwrap();
+            world.run_system_once(walk_wells).unwrap();
+            let t = world.get::<PracticeTraveler>(e).unwrap();
+            assert_eq!((t.well, t.phase, t.walk_rate), (0, 0.4, 0.5));
+            assert_eq!(*world.get::<Transform>(e).unwrap(), before);
+        }
     }
 }
