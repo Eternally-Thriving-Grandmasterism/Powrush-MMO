@@ -132,4 +132,174 @@ mod tests {
         assert_eq!(a.next().next(), ResonanceFlavor::AdaptiveHorizon);
         assert_eq!(a.next().next().next(), ResonanceFlavor::BalancedFlow);
     }
+
+    // RESONANCE-FLAVORS-EDGE-TESTS-1: defaults, the three-cycle, accents, the soft hints and the
+    // practice-strip tint (change-gated, highlight kept). Tests only.
+    const ALL: [ResonanceFlavor; 3] = [
+        ResonanceFlavor::BalancedFlow,
+        ResonanceFlavor::DurableSteward,
+        ResonanceFlavor::AdaptiveHorizon,
+    ];
+    const HIGHLIGHT: Color = Color::srgb(1.0, 0.95, 0.55);
+
+    #[test]
+    fn rfe1_defaults_start_balanced_with_no_shifts() {
+        assert_eq!(ResonanceFlavor::default(), ResonanceFlavor::BalancedFlow);
+        let state = ResonanceState::default();
+        assert_eq!(
+            (state.current, state.shifts),
+            (ResonanceFlavor::BalancedFlow, 0)
+        );
+    }
+
+    #[test]
+    fn rfe1_next_is_a_single_three_cycle() {
+        for f in ALL {
+            assert_ne!(f.next(), f, "{f:?} never maps to itself");
+            assert_eq!(f.next().next().next(), f, "{f:?} returns after three steps");
+            assert_ne!(f.next().next(), f, "{f:?} is not a two-cycle");
+        }
+        let mut seen = vec![];
+        let mut f = ResonanceFlavor::BalancedFlow;
+        for _ in 0..3 {
+            seen.push(f);
+            f = f.next();
+        }
+        assert_eq!(
+            seen,
+            ALL.to_vec(),
+            "visits every flavor once, in declared order"
+        );
+    }
+
+    #[test]
+    fn rfe1_each_flavor_has_its_own_words_and_hint() {
+        for (i, a) in ALL.iter().enumerate() {
+            for texts in [a.title(), a.line(), a.soft_allocate_hint()] {
+                assert!(!texts.trim().is_empty());
+            }
+            for b in &ALL[i + 1..] {
+                assert_ne!(a.title(), b.title());
+                assert_ne!(a.line(), b.line());
+                assert_ne!(a.soft_allocate_hint(), b.soft_allocate_hint());
+            }
+        }
+        // The hints keep the choice free for the two path-leaning flavors.
+        assert!(ResonanceFlavor::BalancedFlow
+            .soft_allocate_hint()
+            .contains("still fully free"));
+        assert!(ResonanceFlavor::DurableSteward
+            .soft_allocate_hint()
+            .contains("still fully free"));
+    }
+
+    #[test]
+    fn rfe1_accents_are_pinned_distinct_and_never_the_highlight() {
+        assert_eq!(
+            ResonanceFlavor::BalancedFlow.accent(),
+            Color::srgb(0.72, 0.98, 0.86)
+        );
+        assert_eq!(
+            ResonanceFlavor::DurableSteward.accent(),
+            Color::srgb(0.78, 0.88, 1.0)
+        );
+        assert_eq!(
+            ResonanceFlavor::AdaptiveHorizon.accent(),
+            Color::srgb(1.0, 0.92, 0.70)
+        );
+        for (i, a) in ALL.iter().enumerate() {
+            assert_ne!(a.accent(), HIGHLIGHT, "{a:?} would be skipped by the tint");
+            for b in &ALL[i + 1..] {
+                assert_ne!(a.accent(), b.accent());
+            }
+        }
+    }
+
+    fn strip_world(current: ResonanceFlavor) -> (World, Vec<Entity>, Entity) {
+        let mut world = World::new();
+        world.insert_resource(ResonanceState { current, shifts: 0 });
+        let lines: Vec<Entity> = [Color::WHITE, Color::srgb(0.2, 0.3, 0.4), HIGHLIGHT]
+            .into_iter()
+            .map(|c| world.spawn((LivingPracticeText, TextColor(c))).id())
+            .collect();
+        let other = world.spawn(TextColor(Color::BLACK)).id();
+        (world, lines, other)
+    }
+
+    fn tint_of(world: &World, e: Entity) -> Color {
+        world.get::<TextColor>(e).unwrap().0
+    }
+
+    #[test]
+    fn rfe1_tint_paints_strip_lines_but_keeps_the_highlight_and_other_text() {
+        let (mut world, lines, other) = strip_world(ResonanceFlavor::DurableSteward);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(tint_practice_strip_by_resonance);
+        schedule.run(&mut world);
+        let accent = ResonanceFlavor::DurableSteward.accent();
+        assert_eq!(tint_of(&world, lines[0]), accent);
+        assert_eq!(tint_of(&world, lines[1]), accent);
+        assert_eq!(
+            tint_of(&world, lines[2]),
+            HIGHLIGHT,
+            "the bright line is left alone"
+        );
+        assert_eq!(
+            tint_of(&world, other),
+            Color::BLACK,
+            "text outside the strip is untouched"
+        );
+    }
+
+    #[test]
+    fn rfe1_tint_runs_only_when_the_state_changed() {
+        let (mut world, lines, _) = strip_world(ResonanceFlavor::BalancedFlow);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(tint_practice_strip_by_resonance);
+        schedule.run(&mut world);
+        assert_eq!(
+            tint_of(&world, lines[0]),
+            ResonanceFlavor::BalancedFlow.accent()
+        );
+        // Something else recolors a line; with no state change the next frame must not fight it.
+        let theirs = Color::srgb(0.9, 0.1, 0.1);
+        world.get_mut::<TextColor>(lines[0]).unwrap().0 = theirs;
+        schedule.run(&mut world);
+        assert_eq!(
+            tint_of(&world, lines[0]),
+            theirs,
+            "unchanged state: no repaint"
+        );
+        // A real shift repaints it with the new accent.
+        world.resource_mut::<ResonanceState>().current = ResonanceFlavor::AdaptiveHorizon;
+        schedule.run(&mut world);
+        assert_eq!(
+            tint_of(&world, lines[0]),
+            ResonanceFlavor::AdaptiveHorizon.accent()
+        );
+        assert_eq!(tint_of(&world, lines[2]), HIGHLIGHT);
+    }
+
+    #[test]
+    fn rfe1_cycle_resonance_leaves_state_alone() {
+        // Charter G is the Voice sash now; the system must not shift flavors or count shifts.
+        let mut world = World::new();
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(HourSacred::default());
+        world.insert_resource(ResonanceState {
+            current: ResonanceFlavor::DurableSteward,
+            shifts: 4,
+        });
+        world.insert_resource(AbundanceJourneyEcho::default());
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyG);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(cycle_resonance);
+        schedule.run(&mut world);
+        let state = world.resource::<ResonanceState>();
+        assert_eq!(
+            (state.current, state.shifts),
+            (ResonanceFlavor::DurableSteward, 4)
+        );
+    }
 }

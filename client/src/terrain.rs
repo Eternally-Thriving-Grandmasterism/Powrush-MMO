@@ -596,4 +596,92 @@ mod tests {
         }
         assert!(stepped > 400, "only {stepped} probes off the court");
     }
+
+    /// TERRAIN-SHELF-EDGE-TESTS-1. Each shelf owns its outer rim (inclusive); a hair past it is
+    /// the next shelf, and everything past the last rim stays on the last shelf.
+    #[test]
+    fn tse1_shelf_rims_are_inclusive_and_the_last_shelf_is_open() {
+        assert_eq!(terrace_shelf(0.0, 0.0), 0);
+        for (ix, outer) in SHELF_OUTER.iter().enumerate() {
+            assert_eq!(terrace_shelf(*outer, 0.0), ix, "on rim {outer}");
+            assert_eq!(terrace_shelf(0.0, -*outer), ix, "on rim {outer}, -z");
+            assert_eq!(terrace_shelf(outer + 0.01, 0.0), (ix + 1).min(SHELF_COUNT - 1), "past rim {outer}");
+        }
+        assert_eq!(terrace_shelf(1.0e5, 0.0), SHELF_COUNT - 1);
+        for ix in 0..SHELF_COUNT {
+            assert_eq!(shelf_offset(SHELF_OUTER[ix], 0.0), SHELF_Y[ix] - PLAY_FLOOR_Y);
+        }
+        assert!(SHELF_Y.windows(2).all(|w| w[0] > w[1]), "each tread is lower");
+    }
+
+    /// TERRAIN-SHELF-EDGE-TESTS-1. The yard plate is inclusive at ±PLAY_HALF on both axes and
+    /// sits wholly inside the court.
+    #[test]
+    fn tse1_play_footprint_edges() {
+        for (x, z) in [(PLAY_HALF, 0.0), (-PLAY_HALF, 0.0), (0.0, PLAY_HALF), (0.0, -PLAY_HALF), (PLAY_HALF, -PLAY_HALF)] {
+            assert!(play_footprint(x, z), "{x},{z}");
+        }
+        for (x, z) in [(PLAY_HALF + 0.01, 0.0), (0.0, -PLAY_HALF - 0.01), (PLAY_HALF + 0.01, PLAY_HALF)] {
+            assert!(!play_footprint(x, z), "{x},{z}");
+        }
+        assert!((PLAY_HALF * PLAY_HALF * 2.0).sqrt() <= COURT_RADIUS, "corner inside the court");
+    }
+
+    /// TERRAIN-SHELF-EDGE-TESTS-1. `seat_clear` bands are closed at both ends, and a wider
+    /// footprint only ever loses seats.
+    #[test]
+    fn tse1_seat_bands_are_closed_and_margin_only_shrinks() {
+        let chord = (std::f32::consts::PI / 12.0).cos();
+        for rim in [COURT_RADIUS, 70.0, 110.0] {
+            let lo = rim * chord;
+            assert!(!seat_clear(lo + 0.001, 0.0, 0.0), "inside band {rim}");
+            assert!(!seat_clear(rim, 0.0, 0.0), "rim {rim}");
+            assert!(seat_clear(lo - 0.05, 0.0, 0.0), "just inside band {rim}");
+            assert!(seat_clear(rim + 0.05, 0.0, 0.0) || (rim + 0.05 >= crate::water::BATH_INNER && rim + 0.05 <= crate::water::BATH_OUTER), "just past {rim}");
+            assert!(!seat_clear(rim + 0.5, 0.0, 1.0), "margin reaches past the rim");
+            assert!(!seat_clear(lo - 0.5, 0.0, 1.0), "margin reaches into the band");
+        }
+        assert!(!seat_clear(crate::water::BATH_INNER, 0.0, 0.0) && !seat_clear(crate::water::BATH_OUTER, 0.0, 0.0), "moat edges");
+        for i in 0..400 {
+            let r = i as f32 * 0.5;
+            let wide = seat_clear(r, 0.0, 2.0);
+            assert!(!wide || seat_clear(r, 0.0, 0.0), "r={r}: wide seat clear but bare seat not");
+        }
+    }
+
+    /// TERRAIN-SHELF-EDGE-TESTS-1. `rim_radius` at the origin is the nominal rim, floors the ring at
+    /// 3 segments, and on an unwobbled ring is R on a vertex and R·cos(π/n) at a chord midpoint.
+    #[test]
+    fn tse1_rim_radius_origin_floor_vertex_and_chord() {
+        let plan = terrain_plan(GraphicsPreset::Medium);
+        for ix in 0..SHELF_COUNT {
+            assert_eq!(rim_radius(0.0, 0.0, ix, plan), SHELF_OUTER[ix]);
+        }
+        for segments in [0, 1, 2] {
+            let a = rim_radius(10.0, 1.0, 1, TerrainPlan { segments, ..plan });
+            let b = rim_radius(10.0, 1.0, 1, TerrainPlan { segments: 3, ..plan });
+            assert_eq!(a.to_bits(), b.to_bits(), "segments {segments}");
+        }
+        let n = plan.segments;
+        for ix in [0usize, 1, 2, 5] {
+            let rim = SHELF_OUTER[ix];
+            let v = rim_radius(1.0, 0.0, ix, plan);
+            assert!((v - rim).abs() < 1e-3 * rim, "vertex ix {ix}: {v}");
+            let mid = std::f32::consts::PI / n as f32;
+            let m = rim_radius(mid.cos(), mid.sin(), ix, plan);
+            assert!((m - rim * mid.cos()).abs() < 1e-3 * rim, "chord ix {ix}: {m}");
+        }
+    }
+
+    /// TERRAIN-SHELF-EDGE-TESTS-1. No settings means the Medium plan; the triangle count is
+    /// segments × 21 (court + 5 × (annulus 2 + riser 2)).
+    #[test]
+    fn tse1_live_plan_default_and_triangle_formula() {
+        assert_eq!(live_plan(None), terrain_plan(GraphicsPreset::Medium));
+        for preset in GraphicsPreset::ALL {
+            let plan = terrain_plan(preset);
+            assert_eq!(plan.triangles(), plan.segments * 21, "{preset:?}");
+            assert_eq!(plan.vertices(), plan.triangles() * 3);
+        }
+    }
 }

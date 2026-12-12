@@ -317,4 +317,91 @@ mod tests {
             "Depths Peace owns the ordinary Use edge before harvest"
         );
     }
+
+    /// DEPTHS-USE-EDGE-TESTS-1. One `mark_depths_node_near` frame with the body at `pos` on `place`.
+    /// Returns (`near`, `epiphany.depths_near`).
+    fn duet1_near(place: PlaceId, pos: Vec3) -> (bool, bool) {
+        let mut app = App::new();
+        app.insert_resource(HexTravelState { current: place });
+        app.insert_resource(SoftPresence { position: pos, velocity: Vec3::ZERO, grounded: true, ..Default::default() });
+        app.init_resource::<DepthsPeaceTend>();
+        app.init_resource::<FirstHarvestEpiphany>();
+        app.add_systems(PreUpdate, mark_depths_node_near);
+        app.update();
+        (app.world().resource::<DepthsPeaceTend>().near, app.world().resource::<FirstHarvestEpiphany>().depths_near)
+    }
+
+    /// DEPTHS-USE-EDGE-TESTS-1. The Use ring is inclusive at `DEPTHS_USE_RADIUS` on the ground
+    /// plane; height is not part of it.
+    #[test]
+    fn duet1_use_ring_is_inclusive_and_flat() {
+        let r = DEPTHS_USE_RADIUS;
+        assert_eq!(duet1_near(PlaceId::Depths, Vec3::new(r, 0.9, 0.0)), (true, true), "on the ring");
+        assert_eq!(duet1_near(PlaceId::Depths, Vec3::new(0.0, 0.9, -r)), (true, true), "on the ring, -z");
+        assert_eq!(duet1_near(PlaceId::Depths, Vec3::new(r + 0.01, 0.9, 0.0)), (false, true), "just outside");
+        let d = r / 2f32.sqrt() - 0.001;
+        assert_eq!(duet1_near(PlaceId::Depths, Vec3::new(d, 0.9, d)), (true, true), "diagonal inside");
+        assert_eq!(duet1_near(PlaceId::Depths, Vec3::new(0.0, 50.0, 0.0)), (true, true), "height ignored");
+    }
+
+    /// DEPTHS-USE-EDGE-TESTS-1. Off Depths, standing on the node's spot is not near, and the
+    /// Peace claim on Use is released.
+    #[test]
+    fn duet1_off_depths_is_never_near() {
+        for place in [PlaceId::Sanctuary, PlaceId::Heartwood] {
+            assert_eq!(duet1_near(place, Vec3::new(0.0, 0.9, 0.0)), (false, false), "{place:?}");
+        }
+    }
+
+    /// DEPTHS-USE-EDGE-TESTS-1. `use_depths_peace_node` writes nothing and counts nothing when
+    /// any gate is shut: not near, no Use edge, an open plate capturing keys, or no bind.
+    #[test]
+    fn duet1_use_gates_write_nothing() {
+        let dir = std::env::temp_dir().join(format!("powrush-duet1-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let _hold = UserDirEnvHold::set(&dir);
+        for gate in 0..5 {
+            let mut app = App::new();
+            if gate != 3 {
+                app.insert_resource(depths_bind());
+            }
+            app.insert_resource(PlayerInput { interact: gate != 1, ..default() });
+            app.insert_resource(DepthsPeaceTend { near: gate != 0, ..default() });
+            match gate {
+                2 => {
+                    let mut plate = crate::hex_travel::PlacesPlate::default();
+                    plate.open = true;
+                    app.insert_resource(plate);
+                }
+                4 => { app.insert_resource(crate::title_screen::LaunchDoor::Title); }
+                _ => {}
+            }
+            app.add_systems(Update, use_depths_peace_node);
+            crate::test_env::single_thread(&mut app);
+            app.update();
+            let tend = app.world().resource::<DepthsPeaceTend>();
+            assert_eq!((tend.tends, tend.last_line.as_str()), (0, ""), "gate {gate}");
+            if let Some(bind) = app.world().get_resource::<LivedHourBind>() {
+                assert_eq!(bind.climate.restored_count, depths_bind().climate.restored_count, "gate {gate}: no room tend");
+            }
+            assert!(read_hex_named(PlaceId::Depths).is_none(), "gate {gate}: no Depths file");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// DEPTHS-USE-EDGE-TESTS-1. Leaving Depths clears the tend state: near, the count and the line.
+    #[test]
+    fn duet1_leaving_depths_clears_the_tend_state() {
+        let mut app = App::new();
+        app.insert_resource(HexTravelState { current: PlaceId::Sanctuary });
+        app.insert_resource(SoftPresence::default());
+        app.insert_resource(DepthsPeaceTend { near: true, tends: 3, last_line: "x".into() });
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.add_systems(Update, sync_depths_landing);
+        app.update();
+        let tend = app.world().resource::<DepthsPeaceTend>();
+        assert_eq!((tend.near, tend.tends, tend.last_line.as_str()), (false, 0, ""));
+    }
 }

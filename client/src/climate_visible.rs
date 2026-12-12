@@ -2046,4 +2046,129 @@ mod tests {
         assert_eq!(slab_state(&mut app, NodeState::Glowing), kb_glow.replacen("[F]", "[A]", 1), "F5 glow");
         assert_eq!(pad_tend, kb_tend.replace("N 1 flow", "D-pad Up D-pad Left flow").replacen("[F]", "[A]", 1), "F5 {pad_tend}");
     }
+
+    // WARDS-NOTICE-GLOW-EDGE-TESTS-1
+    mod wng1 {
+        use super::super::*;
+        use bevy::ecs::system::RunSystemOnce;
+        use std::time::Duration;
+
+        const DT_MS: u64 = 100;
+
+        fn dt() -> f32 {
+            Duration::from_millis(DT_MS).as_secs_f32()
+        }
+
+        fn world(session: Option<(bool, u32)>, glow: WardsNoticeGlow) -> World {
+            let mut world = World::new();
+            let mut time = Time::<()>::default();
+            time.advance_by(Duration::from_millis(DT_MS));
+            world.insert_resource(time);
+            world.insert_resource(glow);
+            if let Some((near, tends)) = session {
+                let mut wards = WardSession::default();
+                wards.near = near;
+                wards.dress.tends = tends;
+                world.insert_resource(wards);
+            }
+            world
+        }
+
+        fn glow_of(glow: f32, last_near: bool, last_tends: u32) -> WardsNoticeGlow {
+            WardsNoticeGlow {
+                glow,
+                last_near,
+                last_tends,
+            }
+        }
+
+        fn step(world: &mut World) -> (f32, bool, u32) {
+            world.run_system_once(tick_wards_notice_glow).unwrap();
+            let g = world.resource::<WardsNoticeGlow>();
+            (g.glow, g.last_near, g.last_tends)
+        }
+
+        fn flashed() -> f32 {
+            tick_well_glow_breath(1.0, dt())
+        }
+
+        #[test]
+        fn wng1_a_flash_is_one_breath_below_full_and_quiet_decays() {
+            assert!(
+                flashed() > 0.0 && flashed() < 1.0,
+                "a flash then one decay step"
+            );
+            let mut w = world(None, glow_of(0.5, false, 0));
+            assert_eq!(step(&mut w), (tick_well_glow_breath(0.5, dt()), false, 0));
+            let mut w = world(None, glow_of(0.0, false, 0));
+            assert_eq!(step(&mut w).0, 0.0, "a dark notice stays dark");
+        }
+
+        #[test]
+        fn wng1_walking_up_to_the_wards_flashes_on_the_edge_only() {
+            let mut w = world(Some((true, 0)), WardsNoticeGlow::default());
+            assert_eq!(step(&mut w), (flashed(), true, 0), "the near edge flashes");
+            let after = flashed();
+            assert_eq!(
+                step(&mut w),
+                (tick_well_glow_breath(after, dt()), true, 0),
+                "staying near does not reflash"
+            );
+        }
+
+        #[test]
+        fn wng1_walking_away_never_flashes_and_coming_back_flashes_again() {
+            let mut w = world(Some((false, 0)), glow_of(0.3, true, 0));
+            assert_eq!(
+                step(&mut w),
+                (tick_well_glow_breath(0.3, dt()), false, 0),
+                "leaving is quiet"
+            );
+            w.resource_mut::<WardSession>().near = true;
+            assert_eq!(step(&mut w).0, flashed(), "back again flashes");
+        }
+
+        #[test]
+        fn wng1_any_change_in_tends_flashes_even_away_from_the_wards() {
+            for (last, now) in [(0, 1), (3, 4), (4, 2)] {
+                let mut w = world(Some((false, now)), glow_of(0.0, false, last));
+                assert_eq!(
+                    step(&mut w),
+                    (flashed(), false, now),
+                    "tends {last} -> {now}"
+                );
+            }
+            let mut w = world(Some((false, 2)), glow_of(0.0, false, 2));
+            assert_eq!(step(&mut w), (0.0, false, 2), "same tends, no flash");
+        }
+
+        #[test]
+        fn wng1_a_near_edge_and_a_tend_on_the_same_frame_flash_once_to_the_same_level() {
+            let mut w = world(Some((true, 1)), WardsNoticeGlow::default());
+            assert_eq!(step(&mut w), (flashed(), true, 1));
+        }
+
+        #[test]
+        fn wng1_no_ward_session_reads_as_away_with_no_tends() {
+            let mut w = world(None, glow_of(0.0, true, 0));
+            assert_eq!(
+                step(&mut w),
+                (0.0, false, 0),
+                "a missing session is not near"
+            );
+            let mut w = world(None, glow_of(0.0, false, 3));
+            assert_eq!(
+                step(&mut w),
+                (flashed(), false, 0),
+                "losing a session with tends reads as a tends change and flashes"
+            );
+        }
+
+        #[test]
+        fn wng1_no_time_means_the_flash_holds_at_full() {
+            let mut w = world(Some((true, 0)), WardsNoticeGlow::default());
+            *w.resource_mut::<Time>() = Time::<()>::default();
+            assert_eq!(step(&mut w), (1.0, true, 0));
+        }
+    }
 }
