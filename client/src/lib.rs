@@ -81,6 +81,7 @@ pub mod combat_text;
 pub mod run_ledger;
 pub mod loot_drops;
 pub mod loot_glow;
+pub mod waypoint;
 pub mod living_freshness;
 pub mod living_day;
 pub mod companion_bond;
@@ -448,6 +449,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(droid::DroidPlugin);
         app.add_plugins(combat_text::CombatTextPlugin);
         app.add_plugins(loot_glow::LootGlowPlugin);
+        app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(run_ledger::RunLedgerPlugin);
         app.add_plugins(first_whisper::FirstWhisperPlugin);
         app.add_plugins(first_hour_camera::FirstHourCameraPlugin);
