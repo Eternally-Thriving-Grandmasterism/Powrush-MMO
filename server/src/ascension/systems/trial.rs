@@ -1,1 +1,0 @@
-POLISHED_TRIAL_EOF content here - but actually read it
