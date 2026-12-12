@@ -621,7 +621,10 @@ fn spawn_sky_backdrop(
     // (the court is GROUND_Y). Segments follow the preset.
     spawn(
         crate::terrain::terrace_mesh(crate::terrain::terrain_plan(preset)),
-        BackdropShade::Plain(lit(VALLEY_EARTH, 0.95)),
+        // CARD VIS-TERRAIN-2 — the colour is in the mesh's vertices (the court
+        // vertex is VALLEY_EARTH, each shelf its own tread, risers the stone),
+        // so the material is white and the vertex colour leads.
+        BackdropShade::Plain(lit([1.0, 1.0, 1.0], 0.95)),
         SkyBackdropPart::Ground,
         Transform::IDENTITY,
     );
@@ -1244,7 +1247,7 @@ mod tests {
         let mut ridge = false;
         for (part, mesh, color, roughness) in &rows {
             let c = color.to_srgba();
-            let earth = Color::srgb(VALLEY_EARTH[0], VALLEY_EARTH[1], VALLEY_EARTH[2]).to_srgba();
+            let earth = Color::srgb(VALLEY_EARTH[0], VALLEY_EARTH[1], VALLEY_EARTH[2]).to_linear().to_f32_array();
             let bark = Color::srgb(CONIFER_BARK[0], CONIFER_BARK[1], CONIFER_BARK[2]).to_srgba();
             let snow = Color::srgb(RIDGE_SNOW[0], RIDGE_SNOW[1], RIDGE_SNOW[2]).to_srgba();
             let needle_rgb = crate::painterly_mat::painterly_srgb(
@@ -1258,7 +1261,12 @@ mod tests {
             );
             let rock = Color::srgb(rock_rgb[0], rock_rgb[1], rock_rgb[2]).to_srgba();
             if *part == SkyBackdropPart::Ground {
-                assert_eq!(c, earth, "VP-MAT-1 leaves valley earth");
+                // VIS-TERRAIN-2: white material; the valley earth is the court's vertex colour (first triangle).
+                assert_eq!(c, Color::srgb(1.0, 1.0, 1.0).to_srgba(), "ground material is white so the vertex colours lead");
+                match meshes.get(mesh).unwrap().attribute(Mesh::ATTRIBUTE_COLOR) {
+                    Some(bevy::mesh::VertexAttributeValues::Float32x4(v)) => assert_eq!(v[0], earth, "VP-MAT-1 leaves valley earth on the court"),
+                    other => panic!("ground mesh has no vertex colours: {other:?}"),
+                }
                 assert_eq!(*roughness, 0.95);
                 let verts = meshes.get(mesh).unwrap().count_vertices();
                 assert_eq!(
@@ -1597,6 +1605,36 @@ mod tests {
                 let mobile = crate::terrain::terrace_mesh(crate::terrain::terrain_plan(GraphicsPreset::Mobile));
                 assert_eq!(pos(app.world().resource::<Assets<Mesh>>().get(&handle).unwrap()), pos(&mobile), "{arm:?} -> Mobile");
             }
+        }
+    }
+
+    /// CARD VIS-TERRAIN-2 — the retessellating swap carries the colours: the ground mesh the swap writes has the same
+    /// per-vertex colours as `terrace_mesh` for the live plan, at boot and after a Comfort change to Mobile.
+    #[test]
+    fn vt2_the_preset_swap_carries_the_colours() {
+        let col = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x4(v)) => v.clone(),
+            other => panic!("no vertex colours: {other:?}"),
+        };
+        for p in GraphicsPreset::ALL {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>();
+            let mut inner = shared::local_settings::LocalSettings::default();
+            inner.set_graphics_preset(p);
+            app.insert_resource(LocalSettingsState { inner, dirty: false });
+            // A placeholder with no colours at all: only the swap can give it any.
+            let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Cuboid::default()));
+            let ground: Mesh3d = handle.clone().into(); // not a new Mesh3d site (entity_policy::mesh3d_site_count_guard)
+            app.world_mut().spawn((SkyBackdropPart::Ground, ground));
+            app.add_systems(Update, sync_terrace_mesh);
+            crate::test_env::single_thread(&mut app);
+            app.update();
+            let want = col(&crate::terrain::terrace_mesh(crate::terrain::terrain_plan(p)));
+            assert_eq!(col(app.world().resource::<Assets<Mesh>>().get(&handle).unwrap()), want, "{p:?}");
+            app.world_mut().resource_mut::<LocalSettingsState>().inner.set_graphics_preset(GraphicsPreset::Mobile);
+            app.update();
+            let mobile = col(&crate::terrain::terrace_mesh(crate::terrain::terrain_plan(GraphicsPreset::Mobile)));
+            assert_eq!(col(app.world().resource::<Assets<Mesh>>().get(&handle).unwrap()), mobile, "{p:?} -> Mobile");
         }
     }
 }

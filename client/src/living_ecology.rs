@@ -934,6 +934,76 @@ mod tests {
         assert_eq!(tree_leaf, 5 + 5 + 4);
     }
 
+    /// CARD VIS-TERRAIN-2 — Sherif's no-tree-people rule for a card that adds a colour. The terrace now carries green
+    /// treads as vertex colours. No rig (the player person and the three travelers) may wear leaf, bark or green-skin
+    /// in its material or its vertex colours, wear any terrace tread or riser colour, or draw the terrace mesh.
+    #[test]
+    fn vt2_no_rig_wears_leaf_bark_green_skin_or_a_terrace_colour() {
+        use crate::human_presence::{HumanPresence, HumanPresencePlugin};
+        use crate::local_human_sim::LocalHumanSimPlugin;
+        use crate::sky_backdrop::{SkyBackdropPart, SkyBackdropPlugin};
+        use crate::terrain::{RISER_SRGB, SHELF_TREAD_SRGB};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_resource::<crate::climate_plane::AmbientcgTexCache>()
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>()
+            .add_plugins((LivingEcologyPlugin, SkyBackdropPlugin, HumanPresencePlugin, LocalHumanSimPlugin));
+        app.finish();
+        app.cleanup();
+        app.world_mut().run_schedule(Startup);
+        let world = app.world_mut();
+        let mut rigs = std::collections::HashSet::new();
+        let mut roots = world.query_filtered::<Entity, With<HumanPresence>>();
+        let mut stack: Vec<Entity> = roots.iter(world).collect();
+        assert!(!stack.is_empty(), "player rig spawned");
+        while let Some(e) = stack.pop() {
+            rigs.insert(e);
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+        let mut named = world.query::<(Entity, &Name)>();
+        for (e, n) in named.iter(world) {
+            if ["Mira", "Ko", "Ren"].contains(&n.as_str()) {
+                rigs.insert(e);
+            }
+        }
+        assert!(rigs.len() > 3, "rigs found: {}", rigs.len());
+        let mut ground = world.query::<(&SkyBackdropPart, &Mesh3d)>();
+        let ground_mesh = ground.iter(world).find(|(p, _)| **p == SkyBackdropPart::Ground).map(|(_, m)| m.0.id()).expect("terrace ground mesh");
+        let terrace: Vec<[f32; 3]> = SHELF_TREAD_SRGB.iter().copied().chain([RISER_SRGB]).collect();
+        let near = |c: Color| {
+            let c = c.to_srgba();
+            terrace.iter().any(|t| (c.red - t[0]).abs() < 0.02 && (c.green - t[1]).abs() < 0.02 && (c.blue - t[2]).abs() < 0.02)
+        };
+        let bad = |c: Color| is_leaf_or_green_skin(c) || is_bark(c) || near(c);
+        let mut checked = 0;
+        for e in &rigs {
+            if let Some(mat) = world.get::<MeshMaterial3d<StandardMaterial>>(*e) {
+                let c = world.resource::<Assets<StandardMaterial>>().get(&mat.0).expect("material").base_color;
+                assert!(!bad(c), "rig material {:?}", c.to_srgba());
+                checked += 1;
+            }
+            if let Some(mat) = world.get::<MeshMaterial3d<crate::painterly_shader::PainterlyMaterial>>(*e) {
+                let c = world.resource::<Assets<crate::painterly_shader::PainterlyMaterial>>().get(&mat.0).expect("painted").base.base_color;
+                assert!(!bad(c), "rig painted material {:?}", c.to_srgba());
+                checked += 1;
+            }
+            if let Some(mesh) = world.get::<Mesh3d>(*e) {
+                assert_ne!(mesh.0.id(), ground_mesh, "a rig draws the terrace mesh");
+                if let Some(bevy::mesh::VertexAttributeValues::Float32x4(cols)) = world.resource::<Assets<Mesh>>().get(&mesh.0).and_then(|m| m.attribute(Mesh::ATTRIBUTE_COLOR)) {
+                    for v in cols {
+                        assert!(!bad(Color::linear_rgba(v[0], v[1], v[2], v[3])), "rig vertex colour {v:?}");
+                    }
+                }
+            }
+        }
+        assert!(checked >= 4, "rig materials checked: {checked}");
+    }
+
     #[test]
     fn place_mood_dress_maps_realm_to_four_places() {
         assert_eq!(place_for_realm(Some(0)), SchedulePlace::Sanctuary);

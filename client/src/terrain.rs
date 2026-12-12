@@ -47,6 +47,28 @@ pub const SHELF_Y: [f32; SHELF_COUNT] = [-0.02, -1.40, -2.90, -4.50, -6.00, -7.2
 /// Mobile, Low, and Medium terrace meshes stay at or under this.
 pub const CHEAP_VERTEX_CAP: usize = 1008;
 
+/// CARD VIS-TERRAIN-2 — tread colour per shelf, sRGB. Index 0 is the court
+/// and is the Sanctuary valley earth (`sky_backdrop::VALLEY_EARTH`), so the
+/// ground the yard already shows does not move. Each shelf out is a little
+/// greener, cooler and lighter, so the steps read as bands and the far shelf
+/// meets the blue haze. All green or blue-green: no brown, no beige.
+pub const SHELF_TREAD_SRGB: [[f32; 3]; SHELF_COUNT] = [
+    [0.33, 0.40, 0.20],
+    [0.30, 0.45, 0.22],
+    [0.27, 0.48, 0.27],
+    [0.30, 0.50, 0.36],
+    [0.36, 0.54, 0.46],
+    [0.46, 0.60, 0.62],
+];
+/// CARD VIS-TERRAIN-2 — the vertical face of a step: pale cool granite, the
+/// same family as the Sanctuary path stone. Blue leads red, so never beige.
+pub const RISER_SRGB: [f32; 3] = [0.64, 0.66, 0.72];
+
+/// sRGB to the linear RGBA a vertex colour holds.
+fn vertex_colour(c: [f32; 3]) -> [f32; 4] {
+    Color::srgb(c[0], c[1], c[2]).to_linear().to_f32_array()
+}
+
 /// Preset → rim resolution. The shelf steps themselves do not change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerrainPlan {
@@ -129,10 +151,12 @@ pub fn shelf_offset(x: f32, z: f32) -> f32 {
 }
 
 /// One mesh: a flat court, then a vertical riser and a flat annulus per
-/// lower shelf. Vertex Y is only ever a [`SHELF_Y`] entry.
+/// lower shelf. Vertex Y is only ever a [`SHELF_Y`] entry. CARD VIS-TERRAIN-2:
+/// every vertex also carries its colour, the shelf's tread or the riser stone.
 pub fn terrace_mesh(plan: TerrainPlan) -> Mesh {
     let n = plan.segments.max(3);
     let mut positions = Vec::with_capacity(plan.vertices() as usize);
+    let mut colours: Vec<[f32; 4]> = Vec::with_capacity(plan.vertices() as usize);
     let court_y = SHELF_Y[0];
     let court_r = SHELF_OUTER[0];
     let center = [0.0, court_y, 0.0];
@@ -145,6 +169,8 @@ pub fn terrace_mesh(plan: TerrainPlan) -> Mesh {
         // Decreasing angle so the face points up (Y-up, right-handed).
         push_tri(
             &mut positions,
+            &mut colours,
+            vertex_colour(SHELF_TREAD_SRGB[0]),
             center,
             ring(court_r, court_y, i + 1, n),
             ring(court_r, court_y, i, n),
@@ -160,14 +186,14 @@ pub fn terrace_mesh(plan: TerrainPlan) -> Mesh {
             let b1 = ring(wobble(shelf - 1, inner_r, i + 1), y, i + 1, n);
             let t0 = ring(wobble(shelf - 1, inner_r, i), y_top, i, n);
             let t1 = ring(wobble(shelf - 1, inner_r, i + 1), y_top, i + 1, n);
-            push_tri(&mut positions, b0, t0, t1);
-            push_tri(&mut positions, b0, t1, b1);
+            push_tri(&mut positions, &mut colours, vertex_colour(RISER_SRGB), b0, t0, t1);
+            push_tri(&mut positions, &mut colours, vertex_colour(RISER_SRGB), b0, t1, b1);
             let i0 = ring(wobble(shelf - 1, inner_r, i), y, i, n);
             let i1 = ring(wobble(shelf - 1, inner_r, i + 1), y, i + 1, n);
             let o0 = ring(wobble(shelf, outer_r, i), y, i, n);
             let o1 = ring(wobble(shelf, outer_r, i + 1), y, i + 1, n);
-            push_tri(&mut positions, i0, o1, o0);
-            push_tri(&mut positions, i0, i1, o1);
+            push_tri(&mut positions, &mut colours, vertex_colour(SHELF_TREAD_SRGB[shelf]), i0, o1, o0);
+            push_tri(&mut positions, &mut colours, vertex_colour(SHELF_TREAD_SRGB[shelf]), i0, i1, o1);
         }
     }
     let count = positions.len() as u32;
@@ -176,6 +202,7 @@ pub fn terrace_mesh(plan: TerrainPlan) -> Mesh {
         RenderAssetUsages::default(),
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
     mesh.insert_indices(Indices::U32((0..count).collect()));
     mesh.duplicate_vertices();
     mesh.compute_flat_normals();
@@ -281,10 +308,18 @@ fn ring(radius: f32, y: f32, index: u32, segments: u32) -> [f32; 3] {
     [angle.cos() * radius, y, angle.sin() * radius]
 }
 
-fn push_tri(positions: &mut Vec<[f32; 3]>, a: [f32; 3], b: [f32; 3], c: [f32; 3]) {
+fn push_tri(
+    positions: &mut Vec<[f32; 3]>,
+    colours: &mut Vec<[f32; 4]>,
+    colour: [f32; 4],
+    a: [f32; 3],
+    b: [f32; 3],
+    c: [f32; 3],
+) {
     positions.push(a);
     positions.push(b);
     positions.push(c);
+    colours.extend([colour; 3]);
 }
 
 #[cfg(test)]
@@ -682,6 +717,155 @@ mod tests {
             let plan = terrain_plan(preset);
             assert_eq!(plan.triangles(), plan.segments * 21, "{preset:?}");
             assert_eq!(plan.vertices(), plan.triangles() * 3);
+        }
+    }
+
+    // ---- CARD VIS-TERRAIN-2: the terrace mesh carries a colour per vertex ----
+
+    fn colours(mesh: &Mesh) -> Vec<[f32; 4]> {
+        match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x4(v)) => v.clone(),
+            other => panic!("terrace colour attribute missing or not Float32x4: {other:?}"),
+        }
+    }
+
+    /// (kind, shelf, linear colour) for every triangle: kind `T` is a tread
+    /// (the normal points up, shelf is the SHELF_Y entry it sits at), `R` is
+    /// a riser (the normal is level, shelf is the shelf it drops to).
+    fn classified(mesh: &Mesh) -> Vec<(char, usize, [f32; 4])> {
+        let (p, n, c) = (positions(mesh), normals(mesh), colours(mesh));
+        let shelf_at = |y: f32| SHELF_Y.iter().position(|s| (s - y).abs() < 1e-4).expect("a SHELF_Y height");
+        let mut out = Vec::new();
+        for t in 0..p.len() / 3 {
+            let at = t * 3;
+            assert_eq!(c[at], c[at + 1], "one colour per triangle");
+            assert_eq!(c[at], c[at + 2], "one colour per triangle");
+            if n[at][1] > 0.99 {
+                out.push(('T', shelf_at(p[at][1]), c[at]));
+            } else {
+                assert!(n[at][1].abs() < 1e-4, "a riser is vertical, got {:?}", n[at]);
+                let low = p[at][1].min(p[at + 1][1]).min(p[at + 2][1]);
+                out.push(('R', shelf_at(low), c[at]));
+            }
+        }
+        out
+    }
+
+    fn lin(c: [f32; 3]) -> [f32; 4] {
+        Color::srgb(c[0], c[1], c[2]).to_linear().to_f32_array()
+    }
+
+    /// Every preset gives every vertex one colour, and the vertex count is
+    /// the same as before (the cheap-vertex cap and the draw cost do not move).
+    #[test]
+    fn vt2_every_preset_colours_every_vertex() {
+        for preset in GraphicsPreset::ALL {
+            let plan = terrain_plan(preset);
+            let mesh = terrace_mesh(plan);
+            assert_eq!(mesh.count_vertices(), plan.vertices() as usize, "{preset:?}");
+            assert_eq!(colours(&mesh).len(), plan.vertices() as usize, "{preset:?}");
+            assert_eq!(positions(&mesh).len(), plan.vertices() as usize, "{preset:?}");
+            if plan.cheap {
+                assert!(mesh.count_vertices() <= CHEAP_VERTEX_CAP, "{preset:?}");
+            }
+        }
+    }
+
+    /// The colour work moves no vertex and no normal: FNV-1a over the position
+    /// and normal bits of each preset's mesh, measured on the base (afda158b)
+    /// before the colour attribute existed. The walk reads the same geometry.
+    #[test]
+    fn vt2_the_walk_geometry_is_unchanged() {
+        let want: [(GraphicsPreset, usize, u64); 5] = [
+            (GraphicsPreset::Mobile, 504, 0xbc84_fd02_5413_3325),
+            (GraphicsPreset::Low, 756, 0xac1c_d7ee_86af_2765),
+            (GraphicsPreset::Medium, 1008, 0x02b3_9edb_08b4_4750),
+            (GraphicsPreset::High, 2016, 0x9dbc_96c1_1dd9_6ecd),
+            (GraphicsPreset::Ultra, 3024, 0x507f_062b_c488_ef85),
+        ];
+        for (preset, verts, hash) in want {
+            let mesh = terrace_mesh(terrain_plan(preset));
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            for v in positions(&mesh).iter().chain(normals(&mesh).iter()) {
+                for c in v {
+                    for b in c.to_bits().to_le_bytes() {
+                        h ^= u64::from(b);
+                        h = h.wrapping_mul(0x0100_0000_01b3);
+                    }
+                }
+            }
+            assert_eq!((mesh.count_vertices(), h), (verts, hash), "{preset:?}");
+        }
+    }
+
+    /// Treads wear their own shelf's colour and risers the stone, on every
+    /// preset, and nothing else is on the mesh.
+    #[test]
+    fn vt2_treads_wear_their_shelf_colour_and_risers_the_stone() {
+        for preset in GraphicsPreset::ALL {
+            let tris = classified(&terrace_mesh(terrain_plan(preset)));
+            let mut treads = [0usize; SHELF_COUNT];
+            let mut risers = [0usize; SHELF_COUNT];
+            for (kind, shelf, col) in tris {
+                if kind == 'T' {
+                    assert_eq!(col, lin(SHELF_TREAD_SRGB[shelf]), "{preset:?} tread {shelf}");
+                    treads[shelf] += 1;
+                } else {
+                    assert!(shelf >= 1, "{preset:?}: no riser drops to the court");
+                    assert_eq!(col, lin(RISER_SRGB), "{preset:?} riser to shelf {shelf}");
+                    risers[shelf] += 1;
+                }
+            }
+            let n = terrain_plan(preset).segments as usize;
+            assert_eq!(treads[0], n, "{preset:?} court fan");
+            for shelf in 1..SHELF_COUNT {
+                assert_eq!((treads[shelf], risers[shelf]), (2 * n, 2 * n), "{preset:?} shelf {shelf}");
+            }
+        }
+    }
+
+    /// The court is the valley earth the yard already shows, to the bit, so
+    /// the pixels around the plate corners do not change.
+    #[test]
+    fn vt2_the_court_keeps_the_valley_earth_the_yard_shows() {
+        assert_eq!(SHELF_TREAD_SRGB[0], crate::sky_backdrop::VALLEY_EARTH);
+        for preset in GraphicsPreset::ALL {
+            for (kind, shelf, col) in classified(&terrace_mesh(terrain_plan(preset))) {
+                if kind == 'T' && shelf == 0 {
+                    assert_eq!(col, lin(crate::sky_backdrop::VALLEY_EARTH), "{preset:?}");
+                }
+            }
+        }
+    }
+
+    /// Sherif's look rules: no muddy brown or beige; vivid colour. Every
+    /// tread has green or blue leading red; the riser is a cool stone; none
+    /// is the warm family `R >= G >= B`.
+    #[test]
+    fn vt2_no_brown_or_beige_and_the_risers_are_cool() {
+        let warm_family = |c: [f32; 3]| c[0] >= c[1] && c[1] >= c[2] && c[0] - c[2] >= 0.03;
+        for (i, c) in SHELF_TREAD_SRGB.iter().enumerate() {
+            assert!(!warm_family(*c), "tread {i} is brown/beige: {c:?}");
+            assert!(c[1] > c[0], "tread {i}: green leads red: {c:?}");
+            let sat = (c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])) / c[0].max(c[1]).max(c[2]);
+            assert!(sat >= 0.20, "tread {i} is washed out (saturation {sat}): {c:?}");
+        }
+        assert!(!warm_family(RISER_SRGB), "riser is beige: {RISER_SRGB:?}");
+        assert!(RISER_SRGB[2] > RISER_SRGB[0] && RISER_SRGB[1] >= RISER_SRGB[0], "riser stone is cool: {RISER_SRGB:?}");
+        assert!((RISER_SRGB[0] + RISER_SRGB[1] + RISER_SRGB[2]) / 3.0 >= 0.55, "riser stone is pale: {RISER_SRGB:?}");
+    }
+
+    /// Neighbouring shelves differ by at least 0.04 in some channel (so the
+    /// bands read), and each shelf out is no darker and no less blue than the
+    /// one inside it (aerial recession, never a reversal).
+    #[test]
+    fn vt2_neighbouring_shelves_are_told_apart() {
+        for w in SHELF_TREAD_SRGB.windows(2) {
+            let gap = (0..3).map(|k| (w[1][k] - w[0][k]).abs()).fold(0.0_f32, f32::max);
+            assert!(gap >= 0.04, "{:?} then {:?} gap {gap}", w[0], w[1]);
+            assert!(w[1][2] >= w[0][2], "blue never falls going out: {:?} then {:?}", w[0], w[1]);
+            let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            assert!(lum(w[1]) >= lum(w[0]), "lighter going out: {:?} then {:?}", w[0], w[1]);
         }
     }
 }
