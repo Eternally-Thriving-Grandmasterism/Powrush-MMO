@@ -329,7 +329,9 @@ fn touch_stick_drag(
 
     for (interaction, node, gt) in &zones {
         let mut pointer: Option<Vec2> = None;
-        if *interaction == Interaction::Pressed || *interaction == Interaction::Hovered {
+        // STICK-HOVER-1. A mouse that only hovers the zone does not steer: only a pressed button
+        // (or a touch, below) does.
+        if *interaction == Interaction::Pressed {
             pointer = cursor;
         }
         // Only a touch that started on this zone drives it; a press on a button elsewhere does not.
@@ -636,5 +638,64 @@ mod tests {
             .open = false;
         press_touch_pause(&mut app);
         assert!(app.world().resource::<HouseLabel>().settings_open);
+    }
+
+    /// STICK-HOVER-1. The stick zone with the mouse state set by hand: the zone's `Interaction`
+    /// and the window cursor (logical px, scale 1; the zone's centre is (100, 700)).
+    fn set_zone_mouse(app: &mut App, interaction: Interaction, cursor: Vec2) {
+        {
+            let mut windows = app.world_mut().query::<&mut Window>();
+            windows.single_mut(app.world_mut()).unwrap().set_cursor_position(Some(cursor));
+        }
+        let mut zones = app.world_mut().query_filtered::<&mut Interaction, With<TouchStickZone>>();
+        *zones.single_mut(app.world_mut()).unwrap() = interaction;
+    }
+
+    /// STICK-HOVER-1. A mouse that only hovers the right half of the zone leaves the stick still.
+    #[test]
+    fn sh1_a_hovering_mouse_does_not_steer_the_stick() {
+        let (mut app, _win) = stick_app();
+        set_zone_mouse(&mut app, Interaction::Hovered, Vec2::new(150.0, 700.0));
+        app.update();
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(!stick.active && stick.axis == Vec2::ZERO, "a hovering mouse steered the stick: {stick:?}");
+    }
+
+    /// STICK-HOVER-1. A pressed mouse button on the right half pushes the stick right, and when the
+    /// button comes up (the zone is only hovered again) the stick stops.
+    #[test]
+    fn sh1_a_pressed_mouse_button_steers_until_it_is_released() {
+        let (mut app, _win) = stick_app();
+        set_zone_mouse(&mut app, Interaction::Pressed, Vec2::new(150.0, 700.0));
+        app.update();
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(stick.active, "a pressed mouse button on the zone did not move the stick: {stick:?}");
+        assert!(stick.axis.x > 0.5 && stick.axis.y.abs() < 0.01, "axis {:?}", stick.axis);
+        set_zone_mouse(&mut app, Interaction::Hovered, Vec2::new(150.0, 700.0));
+        app.update();
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(!stick.active && stick.axis == Vec2::ZERO, "the stick kept steering after the release: {stick:?}");
+    }
+
+    /// STICK-HOVER-1. A touch that started off the zone, with the mouse hovering the zone, does not steer.
+    #[test]
+    fn sh1_hover_plus_a_touch_elsewhere_leaves_the_stick_still() {
+        let (mut app, win) = stick_app();
+        set_zone_mouse(&mut app, Interaction::Hovered, Vec2::new(150.0, 700.0));
+        touch_down(&mut app, win, Vec2::new(1000.0, 300.0));
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(!stick.active && stick.axis == Vec2::ZERO, "hover plus a touch elsewhere steered the stick: {stick:?}");
+    }
+
+    /// STICK-HOVER-1. A touch that started on the zone still steers, from the touch position and not
+    /// the cursor, whatever the mouse is doing.
+    #[test]
+    fn sh1_a_zone_touch_steers_from_the_touch_not_the_cursor() {
+        let (mut app, win) = stick_app();
+        set_zone_mouse(&mut app, Interaction::Hovered, Vec2::new(50.0, 700.0));
+        touch_down(&mut app, win, Vec2::new(150.0, 700.0));
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(stick.active, "a zone touch did not move the stick: {stick:?}");
+        assert!(stick.axis.x > 0.5 && stick.axis.y.abs() < 0.01, "axis {:?}", stick.axis);
     }
 }
