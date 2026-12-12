@@ -661,4 +661,18 @@ mod tests {
             assert_eq!(serde_json::from_str::<AllocKind>(&serde_json::to_string(&k).unwrap()).unwrap(), k);
         }
     }
+
+    /// LEAD-ADDED (AMEND-134 add-on `CN-REST-EDGE-1`; not a Partner-2 test, no Partner-2 trailer).
+    /// Pins the `<= 0.20` edge in `tick` for a Resting node: 0.23 - 0.03 is exactly 0.20 in f32
+    /// and a node that reaches 0.20 glows; one step higher (0.24 to 0.21) still rests. Kills the
+    /// `<= 0.20` to `< 0.20` mutant at `tick`'s Resting arm (cargo-mutants survivor, AMEND-132).
+    #[test]
+    fn cn11_lead_added_resting_tick_glows_at_exactly_0_20() {
+        let mut n = cn_node(NodeState::Resting, 0.23);
+        n.tick();
+        assert_eq!((n.fatigue, n.state), (0.20, NodeState::Glowing));
+        let mut m = cn_node(NodeState::Resting, 0.24);
+        m.tick();
+        assert_eq!(m.state, NodeState::Resting, "0.21 is still above the edge: {}", m.fatigue);
+    }
 }
