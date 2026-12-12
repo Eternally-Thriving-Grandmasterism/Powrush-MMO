@@ -934,6 +934,120 @@ mod tests {
         assert_eq!(tree_leaf, 5 + 5 + 4);
     }
 
+    /// CARD SANCTUARY-STONE-1 — Sherif's no-tree-people rule for a card that adds a material colour. The Sanctuary stone tint is a
+    /// cool-tinted neutral-grey result, not leaf, bark or green-skin. No rig (the player person and the three travelers, walked through
+    /// every child mesh) wears leaf, bark or green-skin in a material or a vertex colour, or the stone tint's hue. The traveler glb
+    /// files, which load as child scenes in the game but not in this headless app, are read from disk: no material factor is leaf or
+    /// green-skin, and the Skin material is not bark.
+    #[test]
+    fn ss1_no_rig_wears_leaf_bark_green_skin_or_the_stone_tint() {
+        use crate::human_presence::{HumanPresence, HumanPresencePlugin};
+        use crate::local_human_sim::LocalHumanSimPlugin;
+        use crate::sky_backdrop::SkyBackdropPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_resource::<crate::climate_plane::AmbientcgTexCache>()
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>()
+            .add_plugins((LivingEcologyPlugin, SkyBackdropPlugin, HumanPresencePlugin, LocalHumanSimPlugin));
+        app.finish();
+        app.cleanup();
+        app.world_mut().run_schedule(Startup);
+        let world = app.world_mut();
+        // Roots: the player rig and the three travelers by name. Every root is walked through all its descendants.
+        let mut roots: Vec<(String, Entity)> = Vec::new();
+        let mut player = world.query_filtered::<Entity, With<HumanPresence>>();
+        roots.extend(player.iter(world).map(|e| ("player".to_string(), e)));
+        assert!(!roots.is_empty(), "player rig spawned");
+        let mut named = world.query::<(Entity, &Name)>();
+        for (e, n) in named.iter(world) {
+            if ["Mira", "Ko", "Ren"].contains(&n.as_str()) {
+                roots.push((n.as_str().to_string(), e));
+            }
+        }
+        for who in ["Mira", "Ko", "Ren"] {
+            assert!(roots.iter().any(|(n, _)| n == who), "{who} spawned");
+        }
+        // A colour is "the stone tint" when its normalised linear hue matches the tint's (it can match: the tint's own blue is above 1).
+        let hue = |c: LinearRgba| {
+            let m = c.red.max(c.green).max(c.blue).max(1e-6);
+            [c.red / m, c.green / m, c.blue / m]
+        };
+        let tint_hue = hue(crate::climate_plane::SANCTUARY_STONE_TINT.to_linear());
+        let near_tint = |c: Color| {
+            let h = hue(c.to_linear());
+            c.to_linear().red.max(c.to_linear().green).max(c.to_linear().blue) > 0.02 && h.iter().zip(&tint_hue).all(|(a, b)| (a - b).abs() < 0.03)
+        };
+        assert!(near_tint(Color::linear_rgb(0.225, 0.40, 0.80)), "the hue check can match a half-brightness tint");
+        assert!(!near_tint(Color::linear_rgb(0.5, 0.4, 0.2)), "and rejects brown");
+        let bad = |c: Color| is_leaf_or_green_skin(c) || is_bark(c) || near_tint(c);
+        assert!(!is_leaf_or_green_skin(crate::climate_plane::SANCTUARY_STONE_TINT) && !is_bark(crate::climate_plane::SANCTUARY_STONE_TINT));
+        let mut checked = std::collections::BTreeMap::<String, u32>::new();
+        let mut child_checked = 0u32;
+        let mut stack: Vec<(String, Entity, bool)> = roots.iter().map(|(n, e)| (n.clone(), *e, true)).collect();
+        let mut seen = std::collections::HashSet::new();
+        while let Some((who, e, is_root)) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter().map(|c| (who.clone(), c, false)));
+            }
+            let mut hit = 0u32;
+            if let Some(mat) = world.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                let c = world.resource::<Assets<StandardMaterial>>().get(&mat.0).expect("material").base_color;
+                assert!(!bad(c), "{who} material {:?}", c.to_srgba());
+                hit += 1;
+            }
+            if let Some(mat) = world.get::<MeshMaterial3d<crate::painterly_shader::PainterlyMaterial>>(e) {
+                let c = world.resource::<Assets<crate::painterly_shader::PainterlyMaterial>>().get(&mat.0).expect("painted").base.base_color;
+                assert!(!bad(c), "{who} painted material {:?}", c.to_srgba());
+                hit += 1;
+            }
+            if let Some(mesh) = world.get::<Mesh3d>(e) {
+                if let Some(bevy::mesh::VertexAttributeValues::Float32x4(cols)) = world.resource::<Assets<Mesh>>().get(&mesh.0).and_then(|m| m.attribute(Mesh::ATTRIBUTE_COLOR)) {
+                    for v in cols {
+                        assert!(!bad(Color::linear_rgba(v[0], v[1], v[2], v[3])), "{who} vertex colour {v:?}");
+                    }
+                }
+            }
+            *checked.entry(who).or_default() += hit;
+            if !is_root {
+                child_checked += hit;
+            }
+        }
+        for who in ["player", "Mira", "Ko", "Ren"] {
+            assert!(checked.get(who).copied().unwrap_or(0) >= 1, "{who}: no material reached through its tree: {checked:?}");
+        }
+        // The traveler glb scenes: their materials, read from the file (the headless app cannot load a glb).
+        let glb_bad = |name: &str, f: [f64; 4]| {
+            let c = Color::linear_rgb(f[0] as f32, f[1] as f32, f[2] as f32);
+            is_leaf_or_green_skin(c) || near_tint(c) || (name == "Skin" && is_bark(c))
+        };
+        assert!(glb_bad("Skin", [0.05, 0.40, 0.05, 1.0]), "the glb check flags green skin");
+        assert!(glb_bad("Hair", [0.05, 0.30, 0.04, 1.0]), "and a leaf-green hair");
+        assert!(!glb_bad("Hair", [0.0534, 0.0219, 0.0072, 1.0]), "and passes brown hair");
+        let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../assets/models/quaternius-modular-men");
+        let mut glb_materials = 0;
+        for who in ["mira", "ko", "ren"] {
+            let bytes = std::fs::read(dir.join(format!("{who}-traveler.glb"))).expect("traveler glb on disk");
+            assert_eq!(&bytes[0..4], b"glTF");
+            let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+            let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + len]).expect("glb json chunk");
+            for m in json["materials"].as_array().expect("glb materials") {
+                let name = m["name"].as_str().unwrap_or("");
+                let f = &m["pbrMetallicRoughness"]["baseColorFactor"];
+                let f = if f.is_array() { [f[0].as_f64().unwrap(), f[1].as_f64().unwrap(), f[2].as_f64().unwrap(), 1.0] } else { [1.0; 4] };
+                assert!(!glb_bad(name, f), "{who} glb material {name} {f:?}");
+                glb_materials += 1;
+            }
+        }
+        assert!(glb_materials >= 20, "glb materials checked: {glb_materials}");
+        eprintln!("ss1 rig walk: materials per root {checked:?}, through child entities {child_checked}, glb materials {glb_materials}");
+    }
+
     #[test]
     fn place_mood_dress_maps_realm_to_four_places() {
         assert_eq!(place_for_realm(Some(0)), SchedulePlace::Sanctuary);

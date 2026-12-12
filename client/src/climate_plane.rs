@@ -297,6 +297,18 @@ impl GroundSet {
     }
 }
 pub(crate) const GROUND_TEX_TINT: Color = Color::srgb(0.98, 0.98, 0.97);
+/// CARD SANCTUARY-STONE-1 — the Sanctuary yard stones are lit by a 12,000 lux gold
+/// sun ([`SANCTUARY_SUN`]), so the near-neutral PavingStones070 map (mean sRGB
+/// 0.548, 0.541, 0.509) rendered as tan-brown: 60 to 80 percent of the plate rows
+/// of the boot frame sat in the banned warm family (Sherif: no brown, no beige).
+/// This linear tint (blue above 1.0, red cut) cancels the gold so the stone reads
+/// as neutral grey stone (Core ruled the neutral value over the periwinkle one).
+/// Sanctuary only. Other Places keep [`GROUND_TEX_TINT`].
+pub const SANCTUARY_STONE_TINT: Color = Color::linear_rgb(0.45, 0.80, 1.60);
+/// Tint for a textured ground: the stone tint in Sanctuary, the near-white tint elsewhere.
+pub(crate) fn ground_tint_for(look: &ClimateLook) -> Color {
+    if look.name == "Sanctuary Prime" { SANCTUARY_STONE_TINT } else { GROUND_TEX_TINT }
+}
 const GROUND_UV_TILE: f32 = 14.0;
 
 fn ground_assets_dir() -> PathBuf {
@@ -1904,7 +1916,7 @@ fn apply_climate_look(
     let color_only = preset == GraphicsPreset::Mobile || preset.mesh_lod() == MeshLod::Low;
     for handle in &grounds {
         if let Some(mut mat) = materials.get_mut(handle) {
-            let next = match look.ground_tex {
+            let mut next = match look.ground_tex {
                 Some(set) => ambientcg_tiled_pbr(
                     look.ground,
                     look.roughness,
@@ -1921,6 +1933,10 @@ fn apply_climate_look(
                     ..default()
                 },
             };
+            // Only a textured ground takes the tint; the flat fallback keeps its own colour.
+            if next.base_color_texture.is_some() {
+                next.base_color = ground_tint_for(&look);
+            }
             *mat = next;
         }
     }
@@ -2265,6 +2281,69 @@ fn is_teal_peace(c: Color) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CARD SANCTUARY-STONE-1 — mean sRGB of PavingStones070 `color.png` (measured on the box).
+    const PAVING_MEAN_SRGB: [f32; 3] = [0.548, 0.541, 0.509];
+
+    fn lit_stone(tint: Color) -> Color {
+        let tex = Color::srgb(PAVING_MEAN_SRGB[0], PAVING_MEAN_SRGB[1], PAVING_MEAN_SRGB[2]).to_linear();
+        let sun = SANCTUARY_SUN.color.to_linear();
+        let t = tint.to_linear();
+        Color::linear_rgb(
+            (tex.red * t.red * sun.red).min(1.0),
+            (tex.green * t.green * sun.green).min(1.0),
+            (tex.blue * t.blue * sun.blue).min(1.0),
+        )
+    }
+
+    #[test]
+    fn ss1_only_sanctuary_takes_the_stone_tint() {
+        for realm in [None, Some(0)] {
+            assert_eq!(ground_tint_for(&look_for(realm)), SANCTUARY_STONE_TINT, "{realm:?}");
+        }
+        for realm in 1..=4u8 {
+            assert_eq!(ground_tint_for(&look_for(Some(realm))), GROUND_TEX_TINT, "realm {realm}");
+        }
+    }
+
+    #[test]
+    fn ss1_the_sunlit_yard_stone_is_not_brown_or_beige() {
+        let lit = srgb3(lit_stone(SANCTUARY_STONE_TINT));
+        // The sun-only prediction (no sky ambient) sits on the edge of `is_warm_yard_earth` (r - g = -0.013), so the
+        // brown-family function is not asserted on it; the real renders (boot camera, sun plus ambient) measure a near-neutral
+        // plate mean and a small banned-family share of the plate rows (numbers in the card's stills README). What this
+        // test pins is that the stone leaves the warm R >= G >= B order, stays neutral and keeps blue near red.
+        // Measured on this value: lit sRGB (0.377, 0.390, 0.338), spread 0.052, green over red 0.013, blue over red 0.897
+        // (the periwinkle (0.35, 0.70, 2.2) measures spread 0.060 and blue over red 1.18, so these bounds exclude it).
+        assert!(!(lit.0 >= lit.1 && lit.1 >= lit.2), "left the warm order: {lit:?}");
+        assert!((0.85..=1.05).contains(&(lit.2 / lit.0)), "blue stays near red, not a blue cast: {lit:?}");
+        let spread = lit.0.max(lit.1).max(lit.2) - lit.0.min(lit.1).min(lit.2);
+        assert!(spread <= 0.055, "neutral grey, not tinted: spread {spread} {lit:?}");
+        assert!(!(lit.1 > lit.0 + 0.08 && lit.1 > lit.2 + 0.08), "not green-skin: {lit:?}");
+        // Today's stone, for the record: gold sun on the near-white tint is in the banned family.
+        assert!(is_brown_beige_family(lit_stone(GROUND_TEX_TINT)), "{:?}", srgb3(lit_stone(GROUND_TEX_TINT)));
+        let y = lit_stone(SANCTUARY_STONE_TINT).to_linear();
+        assert!(0.2126 * y.red + 0.7152 * y.green + 0.0722 * y.blue >= 0.10, "not muddy-dark");
+    }
+
+    #[test]
+    fn ss1_the_stone_tint_is_cool_and_not_a_leaf_or_green_skin() {
+        let t = SANCTUARY_STONE_TINT.to_linear();
+        assert!(t.blue > t.green && t.green > t.red, "{t:?}");
+        assert!(t.blue >= 1.5 && t.red <= 0.6, "{t:?}");
+        assert!(!is_brown_beige_family(SANCTUARY_STONE_TINT));
+        let (r, g, b) = srgb3(SANCTUARY_STONE_TINT);
+        assert!(!(g > r + 0.08 && g > b + 0.08), "green-skin family");
+    }
+
+    #[test]
+    fn ss1_the_sun_and_the_other_ground_colours_are_unchanged() {
+        assert_eq!(SANCTUARY_SUN.color, Color::srgb(1.0, 0.81, 0.55));
+        assert_eq!(SANCTUARY_SUN.illuminance, 12_000.0);
+        assert_eq!(GROUND_TEX_TINT, Color::srgb(0.98, 0.98, 0.97));
+        assert_eq!(look_for(Some(0)).ground, SANCTUARY_VALLEY_EARTH);
+        assert_eq!(look_for(Some(0)).ground_tex, Some(GroundSet::PavingStones070));
+    }
 
     /// REALM-NAMES-1 F1: the Z/F3 panel table equals the look_for names, ids 0–4.
     #[test]
