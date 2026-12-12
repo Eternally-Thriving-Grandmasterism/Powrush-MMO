@@ -144,6 +144,15 @@ impl PlacesRoom {
     }
 }
 
+/// HEX-WRITE-WARN-1. Writes one hex file for the travel systems; true when written, and a failed write logs one `warn!` line.
+fn write_hex_logged(file: &shared::hex_travel::HexClimateFile) -> bool {
+    match write_hex_named(file) {
+        Ok(()) => true,
+        Err(e) if shared::hex_travel::hex_write_kept_newer(&e) => false,
+        Err(e) => { warn!(target: "powrush::travel", "hex file not written: {e}"); false }
+    }
+}
+
 /// Leave-this-hex confirm. Same door sentence, then the locked peak.
 fn leave_hex_line(room_name: &str) -> String {
     format!("Leave this hex · enter {room_name}? · {DOOR_PEAK_MEMORY}")
@@ -696,7 +705,7 @@ fn places_plate_clicks(
                             bind.climate.clone(),
                             bind.standing.clone(),
                         );
-                        let _ = shared::hex_travel::write_hex_named(&file);
+                        write_hex_logged(&file);
                     }
                     if let Ok(mut loaded) = apply_travel_named(
                         settled,
@@ -711,7 +720,7 @@ fn places_plate_clicks(
                             let mut file = loaded.clone();
                             if deliver_haul(from, &mut file, &mut yard.fab) {
                                 yard.fab.last_line = crate::fabricator::HAUL_DELIVERED_CUE.into();
-                                let _ = write_hex_named(&file);
+                                write_hex_logged(&file);
                                 loaded = file;
                             }
                         }
@@ -2830,5 +2839,47 @@ mod tests {
         assert!(landed.is_ok(), "travel itself still lands");
         assert_eq!(std::fs::read_to_string(&live).unwrap(), newer, "live kept");
         assert_eq!(std::fs::read_to_string(&bak).unwrap(), v0, ".bak kept");
+    }
+
+    /// HXW1 — `write_hex_logged` says whether the hex file was written: true after a write, false when the write failed
+    /// (the failure is logged, not shown to the player).
+    #[test]
+    fn hxw1_write_hex_logged_reports_whether_it_wrote() {
+        let tmp = std::env::temp_dir().join(format!("powrush-hxw1-{}", std::process::id()));
+        let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+        let _env = crate::test_env::lock();
+        let prev = std::env::var(key).ok();
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let file = shared::hex_travel::HexClimateFile::from_parts(
+            PlaceId::Depths,
+            shared::hex_travel::sanctuary_fresh_climate(),
+            shared::hex_travel::sanctuary_fresh_standing(),
+        );
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::env::set_var(key, tmp.join("ok"));
+            let wrote = write_hex_logged(&file);
+            let on_disk = shared::hex_travel::read_hex_named(PlaceId::Depths).is_some();
+            let blocker = tmp.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(key, blocker.join("sub"));
+            (wrote, on_disk, write_hex_logged(&file))
+        }));
+        match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (wrote, on_disk, failed) = ran.unwrap();
+        assert!(wrote && on_disk, "a good dir writes the hex file");
+        assert!(!failed, "a dir that cannot be made means no write");
+    }
+
+    /// CF1 — the Leave-this-hex comment sits directly above `leave_hex_line`, and `write_hex_logged` has its own one-line comment.
+    #[test]
+    fn cf1_leave_hex_comment_sits_on_its_fn() {
+        let prod = include_str!("hex_travel.rs").split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        assert!(prod.contains("/// Leave-this-hex confirm. Same door sentence, then the locked peak.\nfn leave_hex_line("), "comment above leave_hex_line");
+        let helper = prod.find("fn write_hex_logged(").expect("helper");
+        let above: Vec<&str> = prod[..helper].lines().rev().take_while(|l| l.starts_with("///")).collect();
+        assert_eq!(above.len(), 1, "write_hex_logged has one doc line: {above:?}");
+        assert!(!above[0].contains("Leave-this-hex"));
     }
 }

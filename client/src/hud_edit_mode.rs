@@ -915,6 +915,14 @@ fn stage_reset(
     publish(edit, session, active);
 }
 
+/// HUD-SAVE-WARN-1. Writes the HUD layout file. True when written; a failed write logs one `warn!` line, never player text.
+fn save_hud_logged(file: &HudLayoutFile) -> bool {
+    match save_hud_layout(file) {
+        Ok(()) => true,
+        Err(e) => { warn!(target: "powrush::hud", "hud layout write failed: {e}"); false }
+    }
+}
+
 fn try_save(
     edit: &mut HudEditMode,
     session: &mut HudSessionLayout,
@@ -924,7 +932,7 @@ fn try_save(
         return false;
     }
     let file = layout_file(edit.staged_base, &edit.staged);
-    if save_hud_layout(&file).is_err() {
+    if !save_hud_logged(&file) {
         return false;
     }
     edit.opened = edit.staged.clone();
@@ -2246,6 +2254,22 @@ mod tests {
         assert!(!production.contains("try_cross_people_door"));
         assert!(!production.contains("std::fs"));
         assert!(!production.contains("TcpListener"));
+    }
+
+    /// HSV1 — `save_hud_logged` says whether the layout file was written: true after a write, false when the write failed
+    /// (the failure is logged, not shown to the player).
+    #[test]
+    fn hsv1_save_hud_logged_reports_whether_it_wrote() {
+        let dir = DirGuard::new();
+        let file = hidden_peer_file();
+        let wrote = super::save_hud_logged(&file);
+        let on_disk = dir.layout_file().exists();
+        let blocker = dir.dir.join("blocker");
+        std::fs::write(&blocker, b"a file, not a dir").unwrap();
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, blocker.join("sub"));
+        let failed = super::save_hud_logged(&file);
+        assert!(wrote && on_disk, "a good dir writes the layout file");
+        assert!(!failed, "a dir that cannot be made means no write");
     }
 }
 

@@ -833,6 +833,8 @@ impl HourSacred {
         Self::default()
     }
 
+    /// HOUR-TWO-SAVE-WARN-1. True when the pack was written. False when a newer-stamped file is kept (no log), the pack did not
+    /// serialize, or the write failed (a `warn!` line, never player text). Callers may ignore it.
     pub fn persist_pack(
         &mut self,
         factory: &FactoryYard,
@@ -840,7 +842,7 @@ impl HourSacred {
         ledger: &LedgerYard,
         fab: &FabricatorYard,
         embassy: &EmbassyYard,
-    ) {
+    ) -> bool {
         let mut pack = HourTwoPack {
             v: shared::hour_two::HOUR_TWO_V,
             session: self.session.clone(),
@@ -864,15 +866,19 @@ impl HourSacred {
         if let Ok(json) = serde_json::to_string_pretty(&pack) {
             let json = match read_hour_two_json() {
                 // SAVE-VERSION-8 — a newer stamp on disk is kept; live and .bak are not rewritten.
-                Some(prior) if HourTwoPack::stamp_is_newer(&prior) => return,
+                Some(prior) if HourTwoPack::stamp_is_newer(&prior) => return false,
                 Some(prior) => {
                     let with_seal = preserve_gate_seal_in_hour_two_json(&prior, &json);
                     preserve_stance_in_hour_two_json(&prior, &with_seal)
                 }
                 None => json,
             };
-            let _ = shared::user_persist::write_named(HOUR_TWO_PATH, json);
+            return match shared::user_persist::write_named(HOUR_TWO_PATH, json) {
+                Ok(()) => true,
+                Err(e) => { warn!(target: "powrush::hour_two", "hour two pack write failed: {e}"); false }
+            };
         }
+        false
     }
 
     pub fn charter_skin_live(&self) -> bool {
@@ -2977,5 +2983,37 @@ mod tests {
         assert_eq!((peace.session, peace.complete, peace.hour_three_complete), (SpaceSession::default(), false, false), "newer file is ignored");
         assert_eq!(newer_live.as_deref(), Some(newer.as_str()), "newer live is kept byte-identical");
         assert_eq!(newer_bak.as_deref(), Some(newer.as_str()), "newer .bak is kept byte-identical");
+    }
+
+    /// HSW1 — `persist_pack` says whether the pack was written: true after a write, false when a newer-stamped file is kept
+    /// or the write failed (the failure is logged, not shown to the player).
+    #[test]
+    fn hsw1_persist_pack_reports_whether_it_wrote() {
+        let tmp = std::env::temp_dir().join(format!("powrush-hsw1-{}", std::process::id()));
+        let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+        let _env = crate::test_env::lock();
+        let prev = std::env::var(key).ok();
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let yards = (FactoryYard::default(), EvidenceYard::default(), LedgerYard::default(), FabricatorYard::default(), EmbassyYard::default());
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut hour = HourSacred::default();
+            std::env::set_var(key, tmp.join("ok"));
+            let wrote = hour.persist_pack(&yards.0, &yards.1, &yards.2, &yards.3, &yards.4);
+            let back = read_hour_two_json().is_some();
+            shared::user_persist::write_named(HOUR_TWO_PATH, r#"{"v":99}"#).unwrap();
+            let kept = hour.persist_pack(&yards.0, &yards.1, &yards.2, &yards.3, &yards.4);
+            let blocker = tmp.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(key, blocker.join("sub"));
+            let failed = hour.persist_pack(&yards.0, &yards.1, &yards.2, &yards.3, &yards.4);
+            (wrote, back, kept, failed)
+        }));
+        match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (wrote, back, kept, failed) = ran.unwrap();
+        assert!(wrote && back, "a good dir writes the pack");
+        assert!(!kept, "a newer stamp is kept, nothing written");
+        assert!(!failed, "a dir that cannot be made means no write");
     }
 }
