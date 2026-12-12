@@ -3016,4 +3016,13 @@ mod tests {
         assert!(!kept, "a newer stamp is kept, nothing written");
         assert!(!failed, "a dir that cannot be made means no write");
     }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivor `H2`). A failed hour-two pack write logs exactly one `powrush::hour_two` warning; a good one logs none.
+    #[test]
+    fn lt2_persist_pack_warns_once_on_failure_and_never_on_success() {
+        let yards = (FactoryYard::default(), EvidenceYard::default(), LedgerYard::default(), FabricatorYard::default(), EmbassyYard::default());
+        crate::test_env::failure_logs_once("lt2-hour-two", "powrush::hour_two", true, false, || {
+            HourSacred::default().persist_pack(&yards.0, &yards.1, &yards.2, &yards.3, &yards.4)
+        });
+    }
 }

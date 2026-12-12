@@ -1198,4 +1198,10 @@ pub(crate) mod tests {
             assert!(!save_finds(&two()), "a dir that cannot be made means no write");
         });
     }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivors `F2`, `F3`). A failed finds write logs exactly one `powrush::finds` warning; a good one logs none.
+    #[test]
+    fn lt2_save_finds_warns_once_on_failure_and_never_on_success() {
+        crate::test_env::failure_logs_once("lt2-finds", "powrush::finds", true, false, || save_finds(&two()));
+    }
 }

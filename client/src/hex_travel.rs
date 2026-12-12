@@ -2872,10 +2872,80 @@ mod tests {
         assert!(!failed, "a dir that cannot be made means no write");
     }
 
+    fn lt2_depths_file() -> shared::hex_travel::HexClimateFile {
+        shared::hex_travel::HexClimateFile::from_parts(
+            PlaceId::Depths,
+            shared::hex_travel::sanctuary_fresh_climate(),
+            shared::hex_travel::sanctuary_fresh_standing(),
+        )
+    }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivor `X2`). A failed hex write logs exactly one `powrush::travel` warning; a good one logs none.
+    #[test]
+    fn lt2_write_hex_logged_warns_once_on_failure_and_never_on_success() {
+        let file = lt2_depths_file();
+        crate::test_env::failure_logs_once("lt2-hex", "powrush::travel", true, false, || write_hex_logged(&file));
+    }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivor `X4`). A newer-stamped hex file on disk is kept: `write_hex_logged` returns false and logs
+    /// nothing; the file is untouched.
+    #[test]
+    fn lt2_write_hex_logged_on_a_kept_newer_file_logs_nothing() {
+        let scratch = crate::test_env::UserDirScratch::new("lt2-hex-newer");
+        scratch.good();
+        let name = shared::hex_travel::hex_file_name(PlaceId::Depths);
+        let newer = r#"{"standing":{"v":99}}"#;
+        shared::user_persist::write_named(&name, newer).unwrap();
+        let file = lt2_depths_file();
+        let (kept, warns) = crate::test_env::warn_count("powrush::travel", || write_hex_logged(&file));
+        assert_eq!((kept, warns), (false, 0), "kept newer is false and silent");
+        assert_eq!(shared::user_persist::read_named(&name).unwrap(), newer, "the newer file was kept, not written over");
+    }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivor `X5`). Leaving Depths through the Places plate runs the "Depths save-on-exit" write before the
+    /// body moves. `apply_travel_named` then writes the same departure file itself, so the file on disk cannot tell the two apart;
+    /// what only the save-on-exit write does is log. With a good dir the walk logs nothing and leaves a Depths file; with a dir
+    /// that cannot be made it logs exactly one `powrush::travel` warning (the `apply_travel_named` writes are silent).
+    #[test]
+    fn lt2_leaving_depths_runs_the_save_on_exit_write_and_logs_its_failure() {
+        let scratch = crate::test_env::UserDirScratch::new("lt2-depths-exit");
+        let walk = |blocked: bool| {
+            scratch.good();
+            let mut app = yard_app(PlaceId::Depths);
+            app.insert_resource(LivedHourBind::default());
+            app.update();
+            {
+                let mut plate = app.world_mut().resource_mut::<PlacesPlate>();
+                plate.open = true;
+                select_dest(&mut plate, PlaceId::Depths, PlaceId::Sanctuary);
+            }
+            app.update();
+            assert!(app.world().resource::<PlacesPlate>().confirm_pending);
+            let mut confirm_q = app.world_mut().query_filtered::<Entity, With<PlacesConfirmBtn>>();
+            let confirm = confirm_q.iter(app.world()).next().expect("confirm button");
+            if blocked {
+                scratch.blocked();
+            }
+            let ((), warns) = crate::test_env::warn_count("powrush::travel", || {
+                *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::Pressed;
+                app.update();
+                *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::None;
+                app.update();
+            });
+            (warns, app.world().resource::<HexTravelState>().current)
+        };
+        scratch.good();
+        assert!(shared::hex_travel::read_hex_named(PlaceId::Depths).is_none(), "no Depths file before the walk");
+        assert_eq!(walk(false), (0, PlaceId::Sanctuary), "a good walk out of Depths logs nothing");
+        scratch.good();
+        assert!(shared::hex_travel::read_hex_named(PlaceId::Depths).is_some(), "the walk left a Depths hex file");
+        assert_eq!(walk(true), (1, PlaceId::Sanctuary), "a failed write on the way out logs exactly one warning, and the walk still completes");
+    }
+
     /// CF1 — the Leave-this-hex comment sits directly above `leave_hex_line`, and `write_hex_logged` has its own one-line comment.
     #[test]
     fn cf1_leave_hex_comment_sits_on_its_fn() {
-        let prod = include_str!("hex_travel.rs").split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        let prod = crate::test_env::production_source(include_str!("hex_travel.rs"));
         assert!(prod.contains("/// Leave-this-hex confirm. Same door sentence, then the locked peak.\nfn leave_hex_line("), "comment above leave_hex_line");
         let helper = prod.find("fn write_hex_logged(").expect("helper");
         let above: Vec<&str> = prod[..helper].lines().rev().take_while(|l| l.starts_with("///")).collect();

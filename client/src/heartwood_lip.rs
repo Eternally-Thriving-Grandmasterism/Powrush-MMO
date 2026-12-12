@@ -910,4 +910,39 @@ mod tests {
         assert_eq!(failed, Some(false), "a dir that cannot be made is a real failure");
         assert!(!hex_write_kept_newer(&std::io::Error::other("newer hex standing stamp on disk; kept")), "the message alone is not the marker");
     }
+
+    fn lt2_bind() -> LivedHourBind {
+        LivedHourBind {
+            hour: shared::climate_node::LivedHour::new_demo(),
+            climate: shared::hex_travel::heartwood_stub_climate(),
+            standing: shared::hex_travel::heartwood_stub_standing(),
+            week: shared::week_audit::WeekAudit::default(),
+            last_line: String::new(),
+            guidance_hidden: false,
+            focus_id: None,
+            climate_slab: None,
+        }
+    }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivor `I2`). A failed room-ink write logs exactly one `powrush::threshold` warning; a good one logs none.
+    #[test]
+    fn lt2_ink_room_tend_warns_once_on_failure_and_never_on_success() {
+        crate::test_env::failure_logs_once("lt2-ink", "powrush::threshold", true, false, || ink_room_tend(PlaceId::Heartwood, &mut lt2_bind()));
+    }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivor `I5`). A newer-stamped hex file on disk is kept, so `ink_room_tend` returns false and
+    /// logs nothing; the file is untouched. Without the kept-newer arm the same call would log a write-failure warning.
+    #[test]
+    fn lt2_ink_room_tend_on_a_kept_newer_file_logs_nothing() {
+        let scratch = crate::test_env::UserDirScratch::new("lt2-ink-newer");
+        scratch.good();
+        let name = shared::hex_travel::hex_file_name(PlaceId::Heartwood);
+        let newer = r#"{"standing":{"v":99}}"#;
+        shared::user_persist::write_named(&name, newer).unwrap();
+        let (kept, warns) = crate::test_env::warn_count("powrush::threshold", || ink_room_tend(PlaceId::Heartwood, &mut lt2_bind()));
+        assert_eq!((kept, warns), (false, 0), "kept newer is false and silent");
+        assert_eq!(shared::user_persist::read_named(&name).unwrap(), newer, "the newer file was kept, not written over");
+        let file = HexClimateFile::from_parts(PlaceId::Heartwood, shared::hex_travel::heartwood_stub_climate(), shared::hex_travel::heartwood_stub_standing());
+        assert_eq!(write_hex_named(&file).unwrap_err().to_string(), "newer hex standing stamp on disk; kept", "the kept-newer error still reads as it did before AMEND-139");
+    }
 }

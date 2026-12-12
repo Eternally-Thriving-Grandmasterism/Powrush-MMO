@@ -479,31 +479,6 @@ mod tests {
         }
     }
 
-    /// LEAD-TESTS-1 helper. Runs `f` on this thread under a scoped subscriber and counts WARN events for `target`.
-    fn lt1_warns<R>(target: &'static str, f: impl FnOnce() -> R) -> (R, usize) {
-        struct Count(&'static str, std::sync::Arc<std::sync::atomic::AtomicUsize>);
-        impl tracing::Subscriber for Count {
-            fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
-                *meta.level() == tracing::Level::WARN && meta.target() == self.0
-            }
-            fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-                tracing::span::Id::from_u64(1)
-            }
-            fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-            fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-            fn event(&self, event: &tracing::Event<'_>) {
-                if self.enabled(event.metadata()) {
-                    self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-            fn enter(&self, _span: &tracing::span::Id) {}
-            fn exit(&self, _span: &tracing::span::Id) {}
-        }
-        let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let r = tracing::subscriber::with_default(Count(target, std::sync::Arc::clone(&n)), f);
-        (r, n.load(std::sync::atomic::Ordering::Relaxed))
-    }
-
     /// LEAD-TESTS-1 (Lead add-on; AMEND-137 gaps `lived_sim_bridge.rs:119` and `:123`). A write that fails after the
     /// file opens is a failed append, and a failed append logs exactly one `powrush::lived` warning; a good one logs
     /// none. Linux only (`/dev/full` takes the open and refuses the write).
@@ -511,6 +486,8 @@ mod tests {
     #[test]
     fn lt1_a_write_that_fails_after_open_is_false_and_warns_once() {
         if !std::path::Path::new("/dev/full").exists() {
+            // LEAD-TESTS-2: libtest has no skipped state unless the test is ignored, and none is, so say it. Shown with `--nocapture` and on any failure.
+            eprintln!("lt1_a_write_that_fails_after_open: SKIPPED, /dev/full is not on this box, so the write-after-open gap is NOT exercised");
             return;
         }
         let tmp = std::env::temp_dir().join(format!("powrush-lt1-lsb-{}", std::process::id()));
@@ -521,11 +498,11 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             std::env::set_var(key, tmp.join("ok"));
-            let good = lt1_warns("powrush::lived", || emit_lived_event(7, 1.0, "take", "ok", None));
+            let good = crate::test_env::warn_count("powrush::lived", || emit_lived_event(7, 1.0, "take", "ok", None));
             let path = shared::user_persist::persist_path(EVENTS_PATH);
             std::fs::remove_file(&path).unwrap();
             std::os::unix::fs::symlink("/dev/full", &path).unwrap();
-            let full = lt1_warns("powrush::lived", || emit_lived_event(7, 2.0, "tend", "ok", None));
+            let full = crate::test_env::warn_count("powrush::lived", || emit_lived_event(7, 2.0, "tend", "ok", None));
             (good, full)
         }));
         match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
