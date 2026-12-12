@@ -502,6 +502,71 @@ mod tests {
         assert!(!stick.active && stick.axis == Vec2::ZERO, "a touch off the zone moved the stick: {stick:?}");
     }
 
+    /// TOUCH-STICK-SCALE-1. A phone-like window at scale 2.0. The stick zone is laid out in physical
+    /// px the way bevy_ui lays it out: 240 px square, centre at (200, 1400) physical, which is
+    /// (100, 700) logical. Touch and cursor positions arrive in logical px.
+    fn stick_app_at_scale_2() -> (App, Entity) {
+        let mut app = touch_app(false);
+        let window = Window {
+            resolution: bevy::window::WindowResolution::new(1280, 1600).with_scale_factor_override(2.0),
+            ..default()
+        };
+        let win = app.world_mut().spawn(window).id();
+        app.update();
+        let mut zones = app.world_mut().query_filtered::<Entity, With<TouchStickZone>>();
+        let zone = zones.single(app.world()).unwrap();
+        app.world_mut().entity_mut(zone).insert((
+            ComputedNode { size: Vec2::splat(240.0), inverse_scale_factor: 0.5, ..default() },
+            bevy::ui::UiGlobalTransform::from_translation(Vec2::new(200.0, 1400.0)),
+        ));
+        (app, win)
+    }
+
+    fn touch_phase(app: &mut App, win: Entity, phase: bevy::input::touch::TouchPhase, at: Vec2) {
+        app.world_mut().write_message(bevy::input::touch::TouchInput { phase, position: at, window: win, force: None, id: 9 });
+        app.update();
+    }
+
+    /// TOUCH-STICK-SCALE-1. At scale 2.0 a touch on the right half of the zone (logical (150, 700),
+    /// physical (300, 1400)) pushes the stick right. Unscaled, (150, 700) is off the zone.
+    #[test]
+    fn tss1_scale_2_touch_on_the_zone_moves_the_stick() {
+        let (mut app, win) = stick_app_at_scale_2();
+        touch_phase(&mut app, win, bevy::input::touch::TouchPhase::Started, Vec2::new(150.0, 700.0));
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(stick.active, "a scale-2 touch on the zone did not move the stick: {stick:?}");
+        assert!((stick.axis.x - 100.0 / 120.0).abs() < 0.01 && stick.axis.y.abs() < 0.01, "axis {:?}", stick.axis);
+    }
+
+    /// TOUCH-STICK-SCALE-1. At scale 2.0 a touch that started on the zone and slid off it keeps
+    /// steering; the start is judged in physical px too.
+    #[test]
+    fn tss1_scale_2_drag_off_the_zone_keeps_steering() {
+        let (mut app, win) = stick_app_at_scale_2();
+        touch_phase(&mut app, win, bevy::input::touch::TouchPhase::Started, Vec2::new(100.0, 700.0));
+        touch_phase(&mut app, win, bevy::input::touch::TouchPhase::Moved, Vec2::new(100.0, 600.0));
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(stick.active, "a scale-2 drag that left the zone stopped the stick: {stick:?}");
+        assert!(stick.axis.x.abs() < 0.01 && (stick.axis.y - 1.0).abs() < 0.01, "axis {:?}", stick.axis);
+    }
+
+    /// TOUCH-STICK-SCALE-1. At scale 2.0 the mouse path reads the physical cursor: a press on the
+    /// zone's left half (logical (60, 700)) pushes the stick left.
+    #[test]
+    fn tss1_scale_2_cursor_press_reads_physical_px() {
+        let (mut app, _win) = stick_app_at_scale_2();
+        {
+            let mut windows = app.world_mut().query::<&mut Window>();
+            windows.single_mut(app.world_mut()).unwrap().set_cursor_position(Some(Vec2::new(60.0, 700.0)));
+            let mut zones = app.world_mut().query_filtered::<&mut Interaction, With<TouchStickZone>>();
+            *zones.single_mut(app.world_mut()).unwrap() = Interaction::Pressed;
+        }
+        app.update();
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(stick.active, "a scale-2 cursor press on the zone did not move the stick: {stick:?}");
+        assert!((stick.axis.x + 80.0 / 120.0).abs() < 0.01 && stick.axis.y.abs() < 0.01, "axis {:?}", stick.axis);
+    }
+
     /// Q17. A touch sheet-Q or Use press does not survive the edit-mode clear.
     #[test]
     fn edit_mode_clears_touch_sheet_q_and_use() {
