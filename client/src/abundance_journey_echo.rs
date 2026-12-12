@@ -22,9 +22,21 @@ use crate::living_practice_loop::LivingPracticeLoop;
 use crate::title_screen::{TITLE_BORDER, TITLE_PLATE_BG, TITLE_TEXT_PRIMARY, TITLE_TEXT_SECONDARY};
 use crate::rbe_allocate_choice::{AllocatePath, RbeAllocateChoice};
 use crate::soft_play_bindings;
+use crate::difficulty::{slot, AreaDifficulty};
+use crate::first_session_guidance::FirstSessionGuidance;
+use crate::goals_book::{derive_goals, goals_text, GoalsSnapshot, GOALS_PAD_BUTTON};
+use crate::hex_travel::HexTravelState;
+use crate::hour_sacred::HourSacred;
+use crate::living_practice_loop::SoftPlayerRealm;
+use crate::wellsworn::WellswornState;
+use crate::wood_expedition::{wood_live, WoodView};
+use shared::hex_travel::PlaceId;
 
 const PERSIST_PATH: &str = "data/powrush_abundance_journey.json";
-const JOURNEY_ECHO_FOOTER: &str = "J to close · your journey is kept on this device";
+const JOURNEY_ECHO_FOOTER: &str = "J or right stick to close · kept on this device";
+/// GOALS-BOOK-1 — the plate's heading and the two section labels.
+pub const JOURNEY_HEADING: &str = "GOALS AND JOURNEY";
+const DONE_LABEL: &str = "WHAT YOU HAVE DONE";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JourneyLine {
@@ -132,7 +144,7 @@ fn save_blob(json: &str) -> bool {
 }
 
 /// Lines the Journey body shows before the '+N more' hint.
-const JOURNEY_ECHO_SHOWN: usize = 10;
+const JOURNEY_ECHO_SHOWN: usize = 6;
 
 /// CARD PLAYTEST-HUD-COPY-1 — overflow hint when a list is cut short.
 /// Empty when everything fits, so short lists read exactly as before.
@@ -150,6 +162,10 @@ pub struct JourneyEchoRoot;
 #[derive(Component)]
 pub struct JourneyEchoBody;
 
+/// GOALS-BOOK-1 — the goals text on the Journey plate.
+#[derive(Component)]
+pub struct GoalsBookBody;
+
 pub struct AbundanceJourneyEchoPlugin;
 
 impl Plugin for AbundanceJourneyEchoPlugin {
@@ -163,6 +179,7 @@ impl Plugin for AbundanceJourneyEchoPlugin {
                     toggle_echo_panel,
                     update_echo_visibility,
                     update_echo_body,
+                    update_goals_body,
                     save_journey_persist,
                 ),
             );
@@ -243,7 +260,7 @@ fn spawn_echo_panel(mut commands: Commands) {
                     top: JOURNEY.top(),
                     left: JOURNEY.left(),
                     width: Val::Px(360.0),
-                    max_height: Val::Px(280.0),
+                    max_height: Val::Px(520.0),
                     padding: UiRect::all(Val::Px(14.0)),
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(6.0),
@@ -262,8 +279,21 @@ fn spawn_echo_panel(mut commands: Commands) {
         ))
         .with_children(|p| {
             p.spawn((
-Text::new("ABUNDANCE JOURNEY"),
+Text::new(JOURNEY_HEADING),
 TextFont { font_size: FontSize::Px(15.0 / 1.2), ..default() },
+TextColor(TITLE_TEXT_SECONDARY),
+));
+            p.spawn((
+                (
+Text::new(goals_text(&derive_goals(&GoalsSnapshot::default()))),
+TextFont { font_size: FontSize::Px(12.5 / 1.2), ..default() },
+TextColor(TITLE_TEXT_PRIMARY),
+),
+                GoalsBookBody,
+            ));
+            p.spawn((
+Text::new(DONE_LABEL),
+TextFont { font_size: FontSize::Px(11.0 / 1.2), ..default() },
 TextColor(TITLE_TEXT_SECONDARY),
 ));
             p.spawn((
@@ -319,9 +349,11 @@ fn absorb_practice_and_allocate(
 
 pub(crate) fn toggle_echo_panel(
     keyboard: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
     mut echo: ResMut<AbundanceJourneyEcho>,
 ) {
-    if keyboard.just_pressed(soft_play_bindings::JOURNEY_ECHO) {
+    // GOALS-BOOK-1 — J, or a press of the right stick on any pad.
+    if keyboard.just_pressed(soft_play_bindings::JOURNEY_ECHO) || pads.iter().any(|g| g.just_pressed(GOALS_PAD_BUTTON)) {
         echo.panel_open = !echo.panel_open;
     }
 }
@@ -367,6 +399,35 @@ fn update_echo_body(
     }
 }
 
+/// GOALS-BOOK-1 — rebuild the goals text from live state while the plate is open.
+#[allow(clippy::too_many_arguments)]
+fn update_goals_body(
+    echo: Res<AbundanceJourneyEcho>,
+    guidance: Option<Res<FirstSessionGuidance>>,
+    wood: Option<Res<WoodView>>,
+    hour: Option<Res<HourSacred>>,
+    well: Option<Res<WellswornState>>,
+    diff: Option<Res<AreaDifficulty>>,
+    travel: Option<Res<HexTravelState>>,
+    realm: Option<Res<SoftPlayerRealm>>,
+    mut q: Query<&mut Text, With<GoalsBookBody>>,
+) {
+    if !echo.panel_open { return; }
+    let mut snap = GoalsSnapshot::default();
+    if let Some(g) = guidance.as_deref() { snap.objective = g.objective.clone(); snap.nodes_required = g.nodes_required(); }
+    let place = travel.as_ref().map(|t| t.current);
+    snap.place = place.unwrap_or(PlaceId::Sanctuary);
+    let realm_id = realm.as_ref().and_then(|r| r.current);
+    snap.tree_ready = wood.as_deref().is_some_and(|w| w.standing && w.unit == 0) && wood_live(place, realm_id);
+    if let Some(h) = hour.as_deref() { snap.hour_two_held = h.complete; snap.hour_three_held = h.hour_three_complete && h.complete; }
+    if let Some(w) = well.as_deref() { snap.well_rank = w.rank; snap.well_step = w.step; }
+    if let Some(d) = diff.as_deref() { snap.heartwood_clears = d.clears[slot(PlaceId::Heartwood)]; }
+    let body = goals_text(&derive_goals(&snap));
+    for mut text in &mut q {
+        if text.as_str() != body { **text = body.clone(); }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,8 +436,8 @@ mod tests {
     #[test]
     fn more_hint_names_hidden_count_only_on_overflow() {
         assert_eq!(more_hint(0, JOURNEY_ECHO_SHOWN), "");
-        assert_eq!(more_hint(10, JOURNEY_ECHO_SHOWN), "");
-        assert_eq!(more_hint(13, JOURNEY_ECHO_SHOWN), "\n+3 more");
+        assert_eq!(more_hint(JOURNEY_ECHO_SHOWN, JOURNEY_ECHO_SHOWN), "");
+        assert_eq!(more_hint(JOURNEY_ECHO_SHOWN + 3, JOURNEY_ECHO_SHOWN), "\n+3 more");
         assert_eq!(more_hint(9, 8), "\n+1 more");
     }
 
@@ -396,7 +457,7 @@ mod tests {
             top: Val::Percent(12.0),
             left: Val::Percent(2.0),
             width: Val::Px(360.0),
-            max_height: Val::Px(280.0),
+            max_height: Val::Px(520.0),
             padding: UiRect::all(Val::Px(14.0)),
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(6.0),
@@ -703,7 +764,7 @@ mod tests {
     }
     #[test] fn hud_plate_hp3_d_journey_text_children_carry_no_image_and_one_root() {
         let mut app = hp3_bare(false); let root = hp3_root(&mut app); let w = app.world();
-        assert_eq!(w.get::<Children>(root).unwrap().iter().map(|c| (w.get::<Text>(c).is_some(), w.get::<ImageNode>(c).is_some())).collect::<Vec<_>>(), vec![(true, false); 3], "HP3-d journey");
+        assert_eq!(w.get::<Children>(root).unwrap().iter().map(|c| (w.get::<Text>(c).is_some(), w.get::<ImageNode>(c).is_some())).collect::<Vec<_>>(), vec![(true, false); 5], "HP3-d journey");
         let w = app.world_mut(); assert_eq!(w.query::<&ImageNode>().iter(w).count(), 1, "HP3-d root count");
     }
 
@@ -816,5 +877,125 @@ mod tests {
             app.update();
             assert_eq!(on_disk()["flow_total"].as_f64(), Some(7.5), "a change to the allocate totals alone writes the file again");
         });
+    }
+}
+
+/// GOALS-BOOK-1 tests.
+#[cfg(test)]
+mod goals_tests {
+    use super::*;
+    use bevy::input::gamepad::GamepadButton;
+    use crate::first_session_guidance::GuidanceObjective;
+
+    fn toggle_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<ButtonInput<KeyCode>>().init_resource::<AbundanceJourneyEcho>().add_systems(Update, toggle_echo_panel);
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        (app, pad)
+    }
+    fn open(app: &App) -> bool { app.world().resource::<AbundanceJourneyEcho>().panel_open }
+
+    /// GB11 — J opens and closes the plate; the right stick press does the same on a pad; other pad buttons and keys do not.
+    #[test]
+    fn gb11_j_and_the_right_stick_open_the_list() {
+        let (mut app, pad) = toggle_app();
+        app.update();
+        assert!(!open(&app));
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyJ);
+        app.update();
+        assert!(open(&app), "J opens");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyJ);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(GamepadButton::RightThumb);
+        app.update();
+        assert!(!open(&app), "the right stick press closes it");
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().release(GamepadButton::RightThumb);
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(GamepadButton::RightThumb);
+        app.update();
+        assert!(open(&app), "and opens it");
+    }
+
+    #[test]
+    fn gb12_no_other_pad_button_or_key_opens_it() {
+        for b in [GamepadButton::South, GamepadButton::East, GamepadButton::West, GamepadButton::North, GamepadButton::Start, GamepadButton::Select,
+                  GamepadButton::LeftThumb, GamepadButton::LeftTrigger, GamepadButton::RightTrigger, GamepadButton::DPadUp, GamepadButton::DPadDown] {
+            let (mut app, pad) = toggle_app();
+            app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(b);
+            app.update();
+            assert!(!open(&app), "{b:?}");
+        }
+        let (mut app, _) = toggle_app();
+        for k in [KeyCode::KeyM, KeyCode::KeyH, KeyCode::KeyL, KeyCode::Tab] { app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(k); }
+        app.update();
+        assert!(!open(&app));
+    }
+
+    fn body_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(AbundanceJourneyEcho { panel_open: true, ..default() })
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<HourSacred>()
+            .init_resource::<WellswornState>()
+            .init_resource::<AreaDifficulty>()
+            .insert_resource(HexTravelState { current: PlaceId::Sanctuary })
+            .add_systems(Update, update_goals_body);
+        app.world_mut().spawn((Text::new(""), GoalsBookBody));
+        app
+    }
+    fn goals_now(app: &mut App) -> String {
+        app.update();
+        app.world_mut().query_filtered::<&Text, With<GoalsBookBody>>().single(app.world()).unwrap().0.clone()
+    }
+
+    /// GB13 — the plate's goals come from the live game state: the guidance step, the book, the oath rank, the Heartwood clears and the tree.
+    #[test]
+    fn gb13_the_plate_reads_live_state() {
+        let mut app = body_app();
+        let text = goals_now(&mut app);
+        assert!(text.contains("• Tend a glowing node") && text.contains("Gives: What you tend goes into your satchel"), "{text}");
+        assert!(text.contains("• Draw from the Verdant well") && !text.contains("Prowler"), "{text}");
+        app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::PlantHouse;
+        assert!(goals_now(&mut app).contains("• Plant a House stake"));
+        {
+            let mut h = app.world_mut().resource_mut::<HourSacred>();
+            h.complete = true; h.hour_three_complete = true;
+        }
+        app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::FreeExploration;
+        let text = goals_now(&mut app);
+        assert!(text.contains("• Defeat the Heartwood Prowler") && text.contains("(done) The first hours: the book is yours"), "{text}");
+        app.world_mut().resource_mut::<AreaDifficulty>().clears[slot(PlaceId::Heartwood)] = 1;
+        app.world_mut().resource_mut::<WellswornState>().rank = Some(crate::wellsworn::WellswornRank::Sworn);
+        let text = goals_now(&mut app);
+        assert!(text.starts_with("No goals waiting") && text.contains("(done) Defeated the Heartwood Prowler") && text.contains("(done) Swore the Wellsworn oath"), "{text}");
+        app.insert_resource(WoodView { unit: 0, standing: true });
+        app.world_mut().resource_mut::<WellswornState>().rank = None;
+        assert!(goals_now(&mut app).contains("• Chop your tree for wood"));
+    }
+
+    /// GB14 — the goals text is only rebuilt while the plate is open; closed, nothing runs.
+    #[test]
+    fn gb14_closed_plate_does_no_work() {
+        let mut app = body_app();
+        app.world_mut().resource_mut::<AbundanceJourneyEcho>().panel_open = false;
+        assert_eq!(goals_now(&mut app), "");
+    }
+
+    /// GB15 — the plate is one surface: same slab, heading says goals, footer names both ways to close it.
+    #[test]
+    fn gb15_the_plate_heading_and_footer() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_systems(Startup, spawn_echo_panel);
+        app.update();
+        let texts: Vec<String> = app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.0.clone()).collect();
+        assert!(texts.iter().any(|t| t == JOURNEY_HEADING), "{texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("J or right stick to close")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("Tend") && t.contains("Gives:")), "the goals show before any state is read");
+        assert_eq!(app.world_mut().query::<&JourneyEchoRoot>().iter(app.world()).count(), 1);
+        assert_eq!(app.world_mut().query::<&HudSlab>().iter(app.world()).count(), 1, "no second slab");
+        assert_eq!(include_str!("lib.rs").matches("pub mod goals_book;").count(), 1);
     }
 }

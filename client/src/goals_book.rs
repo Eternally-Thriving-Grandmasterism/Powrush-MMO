@@ -1,0 +1,242 @@
+//! GOALS-BOOK-1 (gameplay-audit-1 card 3). The goals half of the Journey plate that J already opens: up to three things to do next,
+//! each with what it gives, then the goals already finished. Pure derivation over a snapshot of state that already exists; it reads, it
+//! writes nothing, saves nothing and adds no reward, currency or counter. A reward line names a thing the game really gives (an item,
+//! a rank, a door), or says plainly that it is only a number on the week sheet or only opens the next step.
+use shared::hex_travel::PlaceId;
+use crate::first_session_guidance::GuidanceObjective;
+use crate::wellsworn::{DrawStep, WellswornRank};
+
+/// COUNCIL CHOICE: a press of the right stick opens and closes the list. Unused in the yard; View is the ridge, Start is pause, X / Y / D-pad are the sheets.
+pub const GOALS_PAD_BUTTON: bevy::input::gamepad::GamepadButton = bevy::input::gamepad::GamepadButton::RightThumb;
+/// Goals shown at once. COUNCIL CHOICE: three, so the plate stays a short list, not a log.
+pub const GOALS_SHOWN: usize = 3;
+/// Done goals shown under the open ones.
+pub const DONE_SHOWN: usize = 3;
+
+/// Everything the list is derived from, copied out of the game's own state.
+#[derive(Debug, Clone)]
+pub struct GoalsSnapshot {
+    pub objective: GuidanceObjective,
+    /// Glow nodes the current tend step asks for (0 when it asks for none).
+    pub nodes_required: u32,
+    /// The owned tree is standing and ready to chop, in Sanctuary.
+    pub tree_ready: bool,
+    pub place: PlaceId,
+    /// Hour two held (the week's book).
+    pub hour_two_held: bool,
+    /// Hour three held (the book is yours); this opens Places.
+    pub hour_three_held: bool,
+    pub well_rank: Option<WellswornRank>,
+    pub well_step: DrawStep,
+    /// Times the Heartwood Prowler has been cleared on this save.
+    pub heartwood_clears: u8,
+}
+
+impl Default for GoalsSnapshot {
+    fn default() -> Self {
+        Self { objective: GuidanceObjective::MoveAround, nodes_required: 0, tree_ready: false, place: PlaceId::Sanctuary, hour_two_held: false,
+               hour_three_held: false, well_rank: None, well_step: DrawStep::Empty, heartwood_clears: 0 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub title: String,
+    pub how: String,
+    pub reward: String,
+    pub done: bool,
+}
+
+fn goal(title: &str, how: &str, reward: &str) -> Goal { Goal { title: title.into(), how: how.into(), reward: reward.into(), done: false } }
+fn done(title: &str) -> Goal { Goal { title: title.into(), how: String::new(), reward: String::new(), done: true } }
+
+fn count_word(n: u32) -> String {
+    match n { 1 => "one".into(), 2 => "two".into(), 3 => "three".into(), 4 => "four".into(), 5 => "five".into(), n => n.to_string() }
+}
+
+/// The step of the first hours the guidance card is on. None once the hours are done.
+fn step_goal(s: &GoalsSnapshot) -> Option<Goal> {
+    use GuidanceObjective::*;
+    Some(match s.objective {
+        MoveAround | ApproachGlowingNode | HarvestWithInteract | FeelFirstEpiphany | MeetCouncilWhisper => {
+            let title = if s.nodes_required > 1 { format!("Tend {} glowing nodes", count_word(s.nodes_required)) } else { "Tend a glowing node".to_string() };
+            Goal { title, how: "Walk to a glow, then hold E to tend it.".into(), reward: "What you tend goes into your satchel (press I). The yard answers you.".into(), done: false }
+        }
+        OpenInventory => goal("Open your satchel", "Press I.", "You see what you tended. It opens the next step; there is nothing to carry yet."),
+        ShareAbundance => goal("Share what you tended", "Press R, then 1 to give it to the flow or 2 to keep it in reserve.", "Your choice is written in your journey below."),
+        StepCharter => goal("Step out to the ridge", "Press Tab once.", "The ridge opens. There is nothing to carry yet."),
+        PlantHouse => goal("Plant a House stake", "Press Q.", "Your House stake stands in the yard and opens the Ledger."),
+        OpenLedger | BindEscort => goal("Take a contract at the Ledger", "Press L to open it, press E to bind the contract, then escort it to the post.", "Hour two: the week's tons are restored. That is a number on the week sheet; there is nothing to carry yet."),
+        HourTwoHeld | PlantFabricator => goal("Plant the fabricator", "Press Q.", "It mends the week. That is a number on the week sheet; there is nothing to carry yet."),
+        EmbassySeat => goal("Take your seat at the Embassy lamp", "Stand at the lamp and press E.", "Hour three: the book becomes yours to keep, and the Places door opens."),
+        HourThreeHeld | FreeExploration => return None,
+    })
+}
+
+fn tree_goal() -> Goal { goal("Chop your tree for wood", "Walk to your tree in the yard and press E.", "Wood, which you can refine with Q.") }
+
+fn prowler_goal() -> Goal {
+    goal("Defeat the Heartwood Prowler", "Press Esc, open Places, choose Heartwood, then strike with left click.",
+         "A chance at a named find you can carry and equip. Your landed hits also train your combat skill.")
+}
+
+fn oath_goal(s: &GoalsSnapshot) -> Goal {
+    let reward = "The rank Sworn, written in the oath book. There is nothing to carry.";
+    match (s.well_rank, s.well_step) {
+        (_, DrawStep::Poured) => goal("Swear the Wellsworn oath", "Press E at the Stavehold gate or the oath book.", reward),
+        (_, DrawStep::Flask) => goal("Carry the flask to the gate", "Take the flask to the Stavehold gate and pour it on the ninth stave.", reward),
+        _ => goal("Draw from the Verdant well", "Tend at the Verdant well, carry the flask to the Stavehold gate, then pour it on the ninth stave.", reward),
+    }
+}
+
+fn oath_done(s: &GoalsSnapshot) -> bool { matches!(s.well_rank, Some(WellswornRank::Sworn | WellswornRank::Stave | WellswornRank::Wellkeeper)) }
+
+/// Open goals first (at most [GOALS_SHOWN]), then done ones (at most [DONE_SHOWN]).
+pub fn derive_goals(s: &GoalsSnapshot) -> Vec<Goal> {
+    let mut open = Vec::new();
+    if let Some(g) = step_goal(s) { open.push(g); }
+    if s.tree_ready && s.place == PlaceId::Sanctuary { open.push(tree_goal()); }
+    if s.hour_three_held && s.heartwood_clears == 0 { open.push(prowler_goal()); }
+    if !oath_done(s) { open.push(oath_goal(s)); }
+    open.truncate(GOALS_SHOWN);
+    let mut finished = Vec::new();
+    if s.hour_three_held { finished.push(done("The first hours: the book is yours")); }
+    if oath_done(s) { finished.push(done("Swore the Wellsworn oath")); }
+    if s.heartwood_clears > 0 { finished.push(done("Defeated the Heartwood Prowler")); }
+    finished.truncate(DONE_SHOWN);
+    open.extend(finished);
+    open
+}
+
+/// The text of the goals half. Open goals as three short lines each; done goals as one line.
+pub fn goals_text(goals: &[Goal]) -> String {
+    let open: Vec<&Goal> = goals.iter().filter(|g| !g.done).collect();
+    let finished: Vec<&Goal> = goals.iter().filter(|g| g.done).collect();
+    let mut out = String::new();
+    if open.is_empty() { out.push_str("No goals waiting. The yard is yours."); }
+    for g in open {
+        if !out.is_empty() { out.push('\n'); }
+        out.push_str(&format!("• {}\n  {}\n  Gives: {}", g.title, g.how, g.reward));
+    }
+    for g in finished { out.push_str(&format!("\n(done) {}", g.title)); }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use GuidanceObjective as O;
+
+    const ALL: [GuidanceObjective; 16] = [O::MoveAround, O::ApproachGlowingNode, O::HarvestWithInteract, O::OpenInventory, O::ShareAbundance, O::StepCharter, O::PlantHouse,
+        O::OpenLedger, O::BindEscort, O::HourTwoHeld, O::PlantFabricator, O::EmbassySeat, O::HourThreeHeld, O::FeelFirstEpiphany, O::MeetCouncilWhisper, O::FreeExploration];
+    fn snap(objective: GuidanceObjective) -> GoalsSnapshot { GoalsSnapshot { objective, nodes_required: 3, ..Default::default() } }
+    fn open(goals: &[Goal]) -> Vec<&Goal> { goals.iter().filter(|g| !g.done).collect() }
+    fn finished(goals: &[Goal]) -> Vec<&Goal> { goals.iter().filter(|g| g.done).collect() }
+    fn book_held() -> GoalsSnapshot { GoalsSnapshot { objective: O::FreeExploration, hour_two_held: true, hour_three_held: true, ..Default::default() } }
+
+    /// GB1 — a fresh save: the tend step and the well oath are open; nothing is done, no Heartwood goal before the book.
+    #[test]
+    fn gb1_fresh_save_lists_the_tend_step_and_the_oath() {
+        let goals = derive_goals(&snap(O::MoveAround));
+        let titles: Vec<&str> = open(&goals).iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["Tend three glowing nodes", "Draw from the Verdant well"]);
+        assert!(finished(&goals).is_empty());
+    }
+
+    /// GB2 — the first goal follows the step the guidance card is on, through the whole first hours; once the hours are held it is gone.
+    #[test]
+    fn gb2_the_first_goal_follows_the_guidance_step() {
+        let first = |o: GuidanceObjective| derive_goals(&snap(o)).into_iter().find(|g| !g.done).map(|g| g.title);
+        assert_eq!(first(O::OpenInventory).as_deref(), Some("Open your satchel"));
+        assert_eq!(first(O::PlantHouse).as_deref(), Some("Plant a House stake"));
+        assert_eq!(first(O::BindEscort).as_deref(), Some("Take a contract at the Ledger"));
+        assert_eq!(first(O::PlantFabricator).as_deref(), Some("Plant the fabricator"));
+        assert_eq!(first(O::EmbassySeat).as_deref(), Some("Take your seat at the Embassy lamp"));
+        for o in [O::HourThreeHeld, O::FreeExploration] {
+            assert_eq!(first(o.clone()).as_deref(), Some("Draw from the Verdant well"), "{o:?}: the hours are done, so the oath is first");
+        }
+        for o in ALL { assert!(!derive_goals(&snap(o.clone())).is_empty(), "{o:?}"); }
+    }
+
+    /// GB3 — after the book: the Heartwood Prowler goal opens, the book shows as done; not before the book.
+    #[test]
+    fn gb3_the_book_opens_the_prowler_goal() {
+        let goals = derive_goals(&book_held());
+        let titles: Vec<&str> = open(&goals).iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["Defeat the Heartwood Prowler", "Draw from the Verdant well"]);
+        assert_eq!(finished(&goals).iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["The first hours: the book is yours"]);
+        let before = derive_goals(&GoalsSnapshot { hour_two_held: true, ..snap(O::PlantFabricator) });
+        assert!(before.iter().all(|g| !g.title.contains("Prowler")), "Places are closed until the book");
+    }
+
+    /// GB4 — finished goals move to the done lines and the open list can be empty, said plainly.
+    #[test]
+    fn gb4_finished_goals_move_to_done() {
+        let s = GoalsSnapshot { well_rank: Some(WellswornRank::Sworn), heartwood_clears: 2, ..book_held() };
+        let goals = derive_goals(&s);
+        assert!(open(&goals).is_empty());
+        assert_eq!(finished(&goals).len(), 3);
+        let text = goals_text(&goals);
+        assert!(text.starts_with("No goals waiting. The yard is yours."), "{text}");
+        assert!(text.contains("(done) Swore the Wellsworn oath") && text.contains("(done) Defeated the Heartwood Prowler"));
+        assert!(!text.contains("Gives:"));
+        assert!(!oath_done(&GoalsSnapshot { well_rank: Some(WellswornRank::Drawn), ..book_held() }));
+        for r in [WellswornRank::Sworn, WellswornRank::Stave, WellswornRank::Wellkeeper] { assert!(oath_done(&GoalsSnapshot { well_rank: Some(r), ..book_held() })); }
+    }
+
+    /// GB5 — never more than three open goals, and the order is step, tree, Prowler, oath.
+    #[test]
+    fn gb5_three_open_goals_at_most() {
+        let s = GoalsSnapshot { objective: O::OpenInventory, tree_ready: true, hour_three_held: true, ..Default::default() };
+        let goals = derive_goals(&s);
+        let titles: Vec<&str> = open(&goals).iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["Open your satchel", "Chop your tree for wood", "Defeat the Heartwood Prowler"]);
+    }
+
+    /// GB6 — the oath goal walks its own steps: draw, carry, swear.
+    #[test]
+    fn gb6_the_oath_goal_walks_its_steps() {
+        let title = |step: DrawStep, rank: Option<WellswornRank>| derive_goals(&GoalsSnapshot { well_step: step, well_rank: rank, ..book_held() })
+            .into_iter().find(|g| g.title.contains("well") || g.title.contains("flask") || g.title.contains("oath")).map(|g| g.title).unwrap();
+        assert_eq!(title(DrawStep::Empty, None), "Draw from the Verdant well");
+        assert_eq!(title(DrawStep::Flask, Some(WellswornRank::Drawn)), "Carry the flask to the gate");
+        assert_eq!(title(DrawStep::Poured, Some(WellswornRank::Drawn)), "Swear the Wellsworn oath");
+    }
+
+    /// GB7 — the tree goal is only there when the tree is ready and the player is in Sanctuary.
+    #[test]
+    fn gb7_the_tree_goal_needs_a_ready_tree_in_sanctuary() {
+        let has = |s: &GoalsSnapshot| derive_goals(s).iter().any(|g| g.title.starts_with("Chop"));
+        assert!(has(&GoalsSnapshot { tree_ready: true, ..snap(O::OpenInventory) }));
+        assert!(!has(&snap(O::OpenInventory)));
+        assert!(!has(&GoalsSnapshot { tree_ready: true, place: PlaceId::Heartwood, ..snap(O::OpenInventory) }));
+    }
+
+    /// GB8 — honest, plain rewards: every open goal says what it gives; the ones that are only a number or only a door say so; no jargon, no counters, no gold.
+    #[test]
+    fn gb8_rewards_are_plain_and_honest() {
+        let mut all = Vec::new();
+        for o in ALL { all.extend(derive_goals(&GoalsSnapshot { tree_ready: true, ..snap(o) })); }
+        all.extend(derive_goals(&book_held()));
+        assert!(all.iter().filter(|g| !g.done).all(|g| g.reward.len() > 12 && !g.how.is_empty() && !g.title.is_empty()));
+        for g in all.iter().filter(|g| g.reward.contains("number on the week sheet")) { assert!(g.reward.contains("nothing to carry"), "{}", g.title); }
+        let text = all.iter().map(|g| format!("{} {} {}", g.title, g.how, g.reward)).collect::<Vec<_>>().join("\n");
+        for banned in ["XP", "RBE", "lattice", "Lattice", "persona", "Persona", "TOLC", "Objective", "gold", "credit", "Steady", "tier", "/3", "%"] { assert!(!text.contains(banned), "{banned}"); }
+        assert!(!goals_text(&all).contains(" 1/"), "no counters");
+        assert!(derive_goals(&book_held()).iter().any(|g| g.reward.contains("named find")), "the Prowler reward is the real one: a find you can carry");
+    }
+
+    /// GB9 — the text shape: bullet, how, Gives line per open goal; done goals one line each.
+    #[test]
+    fn gb9_text_shape() {
+        let text = goals_text(&derive_goals(&GoalsSnapshot { well_rank: Some(WellswornRank::Sworn), ..book_held() }));
+        assert_eq!(text, "• Defeat the Heartwood Prowler\n  Press Esc, open Places, choose Heartwood, then strike with left click.\n  Gives: A chance at a named find you can carry and equip. Your landed hits also train your combat skill.\n(done) The first hours: the book is yours\n(done) Swore the Wellsworn oath");
+    }
+
+    /// GB10 — read-only: no resource writes, no saves, no new reward type.
+    #[test]
+    fn gb10_look_only() {
+        let body = include_str!("goals_book.rs").split("#[cfg(test)]").next().unwrap();
+        for banned in ["ResMut", "write_named", "user_persist", "Commands", "Resource"] { assert!(!body.contains(banned), "{banned}"); }
+    }
+}
