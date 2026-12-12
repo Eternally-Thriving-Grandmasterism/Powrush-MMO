@@ -232,4 +232,170 @@ mod tests {
         let c = run(HudPresetId::Classic, &[(0, (h, false)), (1, (h, true)), (0, (h, true)), (2, (h, true)), (0, (h, false))]);
         assert_eq!((m.0, c.0), (m.1, c.1), "CP1 tapes (Case M, Case C): (final Visibility, is_changed) per tick");
     }
+
+    // COMPASS-TELL-EDGE-TESTS-1: the first-compass latch and the slab text, each through the real
+    // system. Lines come from `shared::compass::tell`; nothing here changes copy. Tests only.
+    use crate::thriving_moments::ThrivingKind;
+    use shared::hex_travel::PlaceId;
+
+    const TWENTY: &str = "Compass · 20 — a cited wind";
+    const SIXTY: &str = "Compass · 60 — the air thickens";
+
+    fn compass_world(hex: HexFlag, x: f32, now: f64) -> World {
+        let mut world = World::new();
+        let mut hour = HourSacred::default();
+        hour.session.hex = hex;
+        hour.session.warrant.x = x;
+        world.insert_resource(hour);
+        world.insert_resource(CompassYard::default());
+        world.insert_resource(ThrivingMoments::default());
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f64(now));
+        world.insert_resource(time);
+        world
+    }
+
+    fn set_x(world: &mut World, x: f32) {
+        world.resource_mut::<HourSacred>().session.warrant.x = x;
+    }
+
+    fn tick(world: &mut World) -> (Option<&'static str>, bool, Vec<(ThrivingKind, f64)>) {
+        world.run_system_once(update_compass).unwrap();
+        let yard = world.resource::<CompassYard>();
+        (
+            yard.last,
+            yard.fired,
+            world.resource::<ThrivingMoments>().queue.clone(),
+        )
+    }
+
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn cte1_peace_and_low_warrant_stay_silent_and_unfired() {
+        for (hex, x) in [
+            (HexFlag::Peace, 40.0),
+            (HexFlag::Frontier, 0.0),
+            (HexFlag::Frontier, 9.9),
+        ] {
+            let mut world = compass_world(hex, x, 3.0);
+            assert_eq!(tick(&mut world), (None, false, vec![]), "{hex:?} x={x}");
+        }
+    }
+
+    #[test]
+    fn cte1_first_tell_fires_once_at_the_current_time() {
+        let mut world = compass_world(HexFlag::Frontier, 10.0, 7.5);
+        assert_eq!(
+            tick(&mut world),
+            (Some(TWENTY), true, vec![(ThrivingKind::FirstCompass, 7.5)])
+        );
+        // Escalating to 60 updates the line; it is not a second first-compass.
+        set_x(&mut world, 30.0);
+        assert_eq!(
+            tick(&mut world),
+            (Some(SIXTY), true, vec![(ThrivingKind::FirstCompass, 7.5)])
+        );
+        // The tell fades: the line clears, the latch stays.
+        set_x(&mut world, 0.0);
+        assert_eq!(
+            tick(&mut world),
+            (None, true, vec![(ThrivingKind::FirstCompass, 7.5)])
+        );
+    }
+
+    #[test]
+    fn cte1_the_yard_latch_holds_even_if_moments_were_reset() {
+        let mut world = compass_world(HexFlag::Frontier, 10.0, 1.0);
+        tick(&mut world);
+        set_x(&mut world, 0.0);
+        tick(&mut world);
+        // A fresh moments book (e.g. a new toast queue) must not let the compass fire again.
+        world.insert_resource(ThrivingMoments::default());
+        set_x(&mut world, 10.0);
+        assert_eq!(tick(&mut world), (Some(TWENTY), true, vec![]));
+    }
+
+    #[test]
+    fn cte1_a_tell_already_showing_does_not_fire() {
+        // Fires only on the rising edge from no line to a line.
+        let mut world = compass_world(HexFlag::Frontier, 10.0, 2.0);
+        world.resource_mut::<CompassYard>().last = Some(TWENTY);
+        assert_eq!(tick(&mut world), (Some(TWENTY), false, vec![]));
+    }
+
+    fn slab_world(
+        last: Option<&'static str>,
+        place: Option<PlaceId>,
+        text: &str,
+    ) -> (World, Entity, Entity) {
+        let mut world = World::new();
+        world.insert_resource(CompassYard { last, fired: true });
+        if let Some(current) = place {
+            world.insert_resource(HexTravelState { current });
+        }
+        let root = world.spawn((CompassSlabRoot, Visibility::Hidden)).id();
+        let text = world.spawn((CompassSlabText, Text::new(text))).id();
+        (world, root, text)
+    }
+
+    #[test]
+    fn cte1_slab_paints_place_dressed_or_bare_line_and_shows() {
+        let (mut world, root, text) = slab_world(Some(TWENTY), Some(PlaceId::Heartwood), "");
+        world.run_system_once(update_compass_slab).unwrap();
+        let place = HexTravelState {
+            current: PlaceId::Heartwood,
+        }
+        .chip_name();
+        assert_eq!(
+            world.get::<Text>(text).unwrap().as_str(),
+            format!("{place} · {TWENTY}")
+        );
+        assert_eq!(*world.get::<Visibility>(root).unwrap(), Visibility::Visible);
+        let (mut world, root, text) = slab_world(Some(SIXTY), None, "old");
+        world.run_system_once(update_compass_slab).unwrap();
+        assert_eq!(
+            world.get::<Text>(text).unwrap().as_str(),
+            SIXTY,
+            "no travel keeps the tell byte for byte"
+        );
+        assert_eq!(*world.get::<Visibility>(root).unwrap(), Visibility::Visible);
+    }
+
+    #[test]
+    fn cte1_slab_hides_without_a_tell_and_keeps_the_last_text() {
+        let (mut world, root, text) = slab_world(None, Some(PlaceId::Heartwood), "Heartwood · old");
+        *world.get_mut::<Visibility>(root).unwrap() = Visibility::Visible;
+        world.run_system_once(update_compass_slab).unwrap();
+        assert_eq!(*world.get::<Visibility>(root).unwrap(), Visibility::Hidden);
+        assert_eq!(
+            world.get::<Text>(text).unwrap().as_str(),
+            "Heartwood · old",
+            "hidden slab text is not rewritten"
+        );
+    }
+
+    #[derive(Resource, Default)]
+    struct TextTape(Vec<bool>);
+    fn text_tape(q: Query<Ref<Text>, With<CompassSlabText>>, mut tape: ResMut<TextTape>) {
+        tape.0.extend(q.iter().map(|t| t.is_changed()));
+    }
+
+    #[test]
+    fn cte1_slab_text_is_written_only_when_it_differs() {
+        let (mut world, _, _) = slab_world(Some(TWENTY), None, "");
+        world.init_resource::<TextTape>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((update_compass_slab, text_tape).chain());
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        world.resource_mut::<CompassYard>().last = Some(SIXTY);
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!(
+            world.resource::<TextTape>().0,
+            vec![true, false, false, true, false]
+        );
+    }
 }

@@ -343,4 +343,251 @@ mod tests {
         assert!(!HEX_ADMITS_HARM_OFF.to_lowercase().contains("combat"));
         assert!(!HEX_ADMITS_HARM.contains("kill"));
     }
+
+    fn dressed(name: &str, seals: &[&str], heritage: Option<&str>) -> HouseName {
+        let mut h = HouseName::default();
+        h.confirm(name);
+        h.set_seals(seals);
+        h.confirm_seals();
+        if let Some(x) = heritage {
+            assert!(h.set_heritage(x));
+        }
+        h
+    }
+
+    /// PL1: face_lines exact text, trim and fallback, and the lethal line only last.
+    #[test]
+    fn pl1_face_lines_exact_text_trim_and_lethal_last() {
+        assert_eq!(
+            face_lines("Keep", &week(3, 2), false),
+            "Keep\nHouse week · 3 tons · 2 restored"
+        );
+        assert_eq!(
+            face_lines("Keep", &week(3, 2), true),
+            format!("Keep\nHouse week · 3 tons · 2 restored\n{LETHAL_DECLARED_LINE}")
+        );
+        // Trim both ends; inner spacing stays.
+        assert_eq!(
+            face_lines("  A  B \t", &week(0, 0), false),
+            "A  B\nHouse week · 0 tons · 0 restored"
+        );
+        for blank in ["", " ", "\t", "\n", " \t\n "] {
+            assert_eq!(
+                face_lines(blank, &week(1, 1), false),
+                format!("{UNNAMED}\nHouse week · 1 tons · 1 restored"),
+                "blank {blank:?}"
+            );
+        }
+        // Line counts: 2 without lethal, 3 with; lethal is the last line.
+        let off = face_lines("K", &week(9, 9), false);
+        let on = face_lines("K", &week(9, 9), true);
+        assert_eq!(off.lines().count(), 2);
+        assert_eq!(on.lines().count(), 3);
+        assert_eq!(on.lines().last(), Some(LETHAL_DECLARED_LINE));
+        assert!(on.starts_with(&off));
+        assert!(!off.ends_with('\n') && !on.ends_with('\n'));
+        // Extreme counts print in full.
+        assert_eq!(
+            face_lines("K", &week(u32::MAX, u32::MAX), false),
+            format!("K\nHouse week · {} tons · {} restored", u32::MAX, u32::MAX)
+        );
+    }
+
+    /// PL2: face_from exact lines for undressed, dressed (none / seals / heritage) and lethal.
+    #[test]
+    fn pl2_face_from_exact_lines_dress_and_lethal() {
+        let mut plain = HouseName::default();
+        plain.confirm("Keep Yard");
+        assert_eq!(
+            face_from(&plain, &week(3, 2), false),
+            "Keep Yard\nHouse week · 3 tons · 2 restored"
+        );
+        // Undressed face_from equals face_lines on the display name.
+        for lethal in [false, true] {
+            assert_eq!(
+                face_from(&plain, &week(3, 2), lethal),
+                face_lines(plain.display_name(), &week(3, 2), lethal)
+            );
+        }
+        // A fresh, never-named house reads Unnamed with no dress line.
+        let fresh = HouseName::default();
+        assert_eq!(
+            face_from(&fresh, &week(0, 0), false),
+            format!("{UNNAMED}\nHouse week · 0 tons · 0 restored")
+        );
+        assert_eq!(q_plate_seal_line(&fresh), None);
+        // Seals resolved but empty → "Seal · none".
+        let none = dressed("Keep", &[], None);
+        assert_eq!(
+            face_from(&none, &week(1, 0), false),
+            "Keep\nSeal · none\nHouse week · 1 tons · 0 restored"
+        );
+        assert_eq!(q_plate_seal_line(&none).as_deref(), Some("Seal · none"));
+        // Seals + heritage, with lethal: four lines in order.
+        let full = dressed("Keep", &["well", "grove"], Some("human"));
+        let face = face_from(&full, &week(2, 1), true);
+        let lines: Vec<&str> = face.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "Keep",
+                "Seal · Well · Grove · human",
+                "House week · 2 tons · 1 restored",
+                LETHAL_DECLARED_LINE,
+            ]
+        );
+        assert_eq!(q_plate_seal_line(&full), full.dress_line_for_plate());
+        assert!(face_is_steward_honest(&face));
+    }
+
+    /// PL3: the House bill line exact form at edges, and the prefix constant.
+    #[test]
+    fn pl3_house_week_line_exact_at_edges() {
+        assert_eq!(HOUSE_WEEK_PREFIX, "House week");
+        assert_eq!(
+            house_week_line(&week(0, 0)),
+            "House week · 0 tons · 0 restored"
+        );
+        assert_eq!(
+            house_week_line(&week(1, 0)),
+            "House week · 1 tons · 0 restored"
+        );
+        assert_eq!(
+            house_week_line(&week(0, 1)),
+            "House week · 0 tons · 1 restored"
+        );
+        assert_eq!(
+            house_week_line(&week(u32::MAX, 0)),
+            format!("House week · {} tons · 0 restored", u32::MAX)
+        );
+        assert_eq!(
+            house_week_line(&WeekAudit::default()),
+            "House week · 0 tons · 0 restored"
+        );
+        // Tons and restored are not swapped.
+        assert_ne!(house_week_line(&week(7, 2)), house_week_line(&week(2, 7)));
+        // Same numbers as the yard slab, only the prefix differs.
+        let w = week(4, 6);
+        assert_eq!(
+            house_week_line(&w).strip_prefix(HOUSE_WEEK_PREFIX),
+            w.slab_line().strip_prefix("this week")
+        );
+    }
+
+    /// PL4: every row of the eligibility, sign-row, wait and Bind-only tables.
+    #[test]
+    fn pl4_sign_row_wait_and_bind_only_full_tables() {
+        for settled in [false, true] {
+            for book in [false, true] {
+                assert_eq!(lethal_sign_eligible(settled, book), settled && book);
+                for charter in [false, true] {
+                    for declared in [false, true] {
+                        let want = if !(settled && book) {
+                            if charter {
+                                LEDGER_WAITS
+                            } else {
+                                NOT_YOUR_CHARTER
+                            }
+                        } else if declared {
+                            HEX_ADMITS_HARM
+                        } else {
+                            HEX_ADMITS_HARM_OFF
+                        };
+                        assert_eq!(
+                            lethal_sign_row(settled, book, charter, declared),
+                            want,
+                            "s{settled} b{book} c{charter} d{declared}"
+                        );
+                    }
+                }
+            }
+        }
+        // Once eligible, charter does not matter.
+        assert_eq!(lethal_sign_row(true, true, false, true), HEX_ADMITS_HARM);
+        assert_eq!(
+            lethal_sign_row(true, true, false, false),
+            HEX_ADMITS_HARM_OFF
+        );
+        // Not eligible: declared does not leak the harm line.
+        assert_eq!(lethal_sign_row(true, false, false, true), NOT_YOUR_CHARTER);
+        assert_eq!(lethal_sign_row(false, true, true, true), LEDGER_WAITS);
+        assert_eq!(bind_only_before_settled_body(false, true), None);
+        assert_eq!(bind_only_before_settled_body(true, true), None);
+        assert_eq!(
+            bind_only_before_settled_body(true, false),
+            Some(LEDGER_WAITS)
+        );
+        assert_eq!(
+            bind_only_before_settled_body(false, false),
+            Some(NOT_YOUR_CHARTER)
+        );
+    }
+
+    /// PL5: the L sash body ignores `settled`; no charter is always the refuse line.
+    #[test]
+    fn pl5_ledger_sash_body_ignores_settled_and_refuses_without_charter() {
+        let houses = [
+            HouseName::default(),
+            dressed("Keep", &["ember"], Some("human")),
+        ];
+        for house in &houses {
+            for settled in [false, true] {
+                for lethal in [false, true] {
+                    assert_eq!(
+                        ledger_sash_body(false, settled, house, &week(5, 5), lethal),
+                        NOT_YOUR_CHARTER
+                    );
+                    assert_eq!(
+                        ledger_sash_body(true, settled, house, &week(5, 5), lethal),
+                        face_from(house, &week(5, 5), lethal)
+                    );
+                }
+            }
+        }
+        // Lethal shows on the sash only through the charter face.
+        let h = HouseName::default();
+        assert!(ledger_sash_body(true, true, &h, &week(0, 0), true).ends_with(LETHAL_DECLARED_LINE));
+        assert!(!ledger_sash_body(false, true, &h, &week(0, 0), true).contains("lethal"));
+    }
+
+    /// PL6: each banned word fails honesty alone, any case, inside a longer word too.
+    #[test]
+    fn pl6_steward_honest_each_word_any_case_and_constants() {
+        let banned = [
+            "peer", "online", "players", "talent", "kill", "dps", "gold", "market", "price",
+            "sell", "ticker",
+        ];
+        for w in banned {
+            assert!(!face_is_steward_honest(w), "{w}");
+            assert!(!face_is_steward_honest(&w.to_uppercase()), "{w}");
+            assert!(!face_is_steward_honest(&format!("a {w}s b")), "{w}");
+        }
+        for ok in [
+            "",
+            "House week · 0 tons · 0 restored",
+            "Seal · Well · human",
+            "player",
+            "kil",
+        ] {
+            assert!(face_is_steward_honest(ok), "{ok}");
+        }
+        assert_eq!(
+            LETHAL_DECLARED_LINE,
+            "lethal is declared — the hex will remember"
+        );
+        assert_eq!(HEX_ADMITS_HARM, "this hex admits harm");
+        assert_eq!(HEX_ADMITS_HARM_OFF, "this hex admits harm · off");
+        assert_eq!(NOT_YOUR_CHARTER, "Not your charter");
+        assert_eq!(LEDGER_WAITS, "the ledger waits");
+        for c in [
+            LETHAL_DECLARED_LINE,
+            HEX_ADMITS_HARM,
+            HEX_ADMITS_HARM_OFF,
+            NOT_YOUR_CHARTER,
+            LEDGER_WAITS,
+            HOUSE_WEEK_PREFIX,
+        ] {
+            assert!(!c.is_empty() && face_is_steward_honest(c), "{c}");
+        }
+    }
 }

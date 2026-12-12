@@ -1899,4 +1899,105 @@ mod tests {
         assert_eq!(style.margin.top, Val::Px(3.0));
         assert_eq!(style.margin.bottom, Val::Px(4.0));
     }
+
+    // HUD-REPICK-EDGE-TESTS-1. Edge cases for the edit-mode geometry helpers. View 1200x600 so the
+    // thirds (400, 800) and the half (300) are whole numbers.
+    fn rr(x0: i32, y0: i32, x1: i32, y1: i32) -> HudRect {
+        HudRect { x0, y0, x1, y1 }
+    }
+
+    #[test]
+    fn hre1_repick_column_boundaries_are_exact_thirds() {
+        let corner = |x0, x1| repick_hud_corner(rr(x0, 10, x1, 60), 1200.0, 600.0).corner;
+        assert_eq!(corner(349, 450), HudCorner::TopLeft, "centre 399.5");
+        assert_eq!(corner(350, 450), HudCorner::TopCentre, "centre 400 is the middle third");
+        assert_eq!(corner(749, 850), HudCorner::TopCentre, "centre 799.5");
+        assert_eq!(corner(750, 850), HudCorner::TopRight, "centre 800 is the right third");
+    }
+
+    #[test]
+    fn hre2_repick_row_boundary_is_the_exact_half() {
+        let corner = |y0, y1| repick_hud_corner(rr(20, y0, 120, y1), 1200.0, 600.0).corner;
+        assert_eq!(corner(249, 350), HudCorner::TopLeft, "centre 299.5");
+        assert_eq!(corner(250, 350), HudCorner::BottomLeft, "centre 300 is the bottom half");
+    }
+
+    #[test]
+    fn hre3_repick_offsets_for_all_six_corners() {
+        let pick = |r| repick_hud_corner(r, 1200.0, 600.0);
+        let cases = [
+            (rr(30, 40, 130, 90), HudCorner::TopLeft, 30.0, 40.0),
+            (rr(550, 40, 650, 90), HudCorner::TopCentre, 0.0, 40.0),
+            (rr(1000, 40, 1150, 90), HudCorner::TopRight, 50.0, 40.0),
+            (rr(30, 500, 130, 570), HudCorner::BottomLeft, 30.0, 30.0),
+            (rr(550, 500, 650, 570), HudCorner::BottomCentre, 0.0, 30.0),
+            (rr(1000, 500, 1150, 570), HudCorner::BottomRight, 50.0, 30.0),
+        ];
+        for (rect, corner, x, y) in cases {
+            assert_eq!(pick(rect), HudCornerPick { corner, offset: HudOffset { x, y } }, "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn hre4_repick_centred_corners_keep_offset_x_zero() {
+        for (x0, x1) in [(400, 401), (500, 700), (401, 798)] {
+            for (y0, y1) in [(0, 10), (590, 600)] {
+                let pick = repick_hud_corner(rr(x0, y0, x1, y1), 1200.0, 600.0);
+                assert!(matches!(pick.corner, HudCorner::TopCentre | HudCorner::BottomCentre), "{x0}..{x1}");
+                assert_eq!(pick.offset.x, 0.0, "{x0}..{x1} x {y0}..{y1}");
+            }
+        }
+    }
+
+    /// Pins today's values: a panel partly off-screen keeps negative offsets (no clamp here).
+    #[test]
+    fn hre5_repick_partly_off_screen_pins_negative_offsets() {
+        let top_left = repick_hud_corner(rr(-50, -20, 50, 30), 1200.0, 600.0);
+        assert_eq!(top_left, HudCornerPick { corner: HudCorner::TopLeft, offset: HudOffset { x: -50.0, y: -20.0 } });
+        let bottom_right = repick_hud_corner(rr(1150, 570, 1250, 630), 1200.0, 600.0);
+        assert_eq!(bottom_right, HudCornerPick { corner: HudCorner::BottomRight, offset: HudOffset { x: -50.0, y: -30.0 } });
+    }
+
+    #[test]
+    fn hre6_overlap_is_zero_on_touching_edges_and_corners() {
+        let a = rr(0, 0, 10, 10);
+        assert_eq!(a.overlap_area(rr(10, 0, 20, 10)), 0, "right edge");
+        assert_eq!(a.overlap_area(rr(0, 10, 10, 20)), 0, "bottom edge");
+        assert_eq!(a.overlap_area(rr(10, 10, 20, 20)), 0, "corner");
+        assert_eq!(a.overlap_area(rr(20, 0, 30, 10)), 0, "apart in x, level in y");
+        assert_eq!(a.overlap_area(rr(0, 20, 10, 30)), 0, "apart in y, level in x");
+        assert_eq!(a.overlap_area(rr(9, 9, 20, 20)), 1, "one px in");
+        assert_eq!(a.overlap_area(rr(2, 3, 5, 7)), 12, "contained");
+        assert_eq!(rr(2, 3, 5, 7).overlap_area(a), 12, "symmetric");
+    }
+
+    /// Pins today's values: an inverted rect (x1 < x0 or y1 < y0) shares no area.
+    #[test]
+    fn hre7_overlap_with_an_inverted_rect_is_zero() {
+        let inverted = rr(10, 10, 0, 0);
+        assert_eq!(inverted.overlap_area(rr(0, 0, 10, 10)), 0);
+        assert_eq!(rr(0, 0, 10, 10).overlap_area(inverted), 0);
+        assert_eq!(inverted.overlap_area(inverted), 0);
+        assert_eq!(rr(0, 10, 10, 0).overlap_area(rr(0, 0, 10, 10)), 0, "y inverted only");
+    }
+
+    #[test]
+    fn hre8_snap_touching_edges() {
+        // Already on the 16 px margin: stays.
+        assert_eq!(snap_hud_rect(rr(16, 16, 116, 66), 1200.0, 600.0, &[]), rr(16, 16, 116, 66));
+        // Touching the screen edge (0) or past it (-10): onto the margin, size kept.
+        assert_eq!(snap_hud_rect(rr(0, 200, 100, 250), 1200.0, 600.0, &[]), rr(16, 200, 116, 250));
+        assert_eq!(snap_hud_rect(rr(-10, 200, 90, 250), 1200.0, 600.0, &[]), rr(16, 200, 116, 250));
+        // Touching a neighbour's right edge (distance 0): moved out to the 8 px gap.
+        let neighbour = rr(300, 200, 400, 250);
+        assert_eq!(snap_hud_rect(rr(400, 200, 500, 250), 1200.0, 600.0, &[neighbour]), rr(408, 200, 508, 250));
+        // Touching a neighbour's left edge from the other side.
+        assert_eq!(snap_hud_rect(rr(200, 200, 300, 250), 1200.0, 600.0, &[neighbour]), rr(192, 200, 292, 250));
+    }
+
+    /// Pins today's values: an inverted rect is translated as-is and keeps its negative size.
+    #[test]
+    fn hre9_snap_inverted_rect_keeps_its_shape() {
+        assert_eq!(snap_hud_rect(rr(500, 300, 400, 250), 1200.0, 600.0, &[]), rr(500, 300, 400, 250));
+    }
 }

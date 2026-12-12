@@ -4366,4 +4366,94 @@ child_style.clone(),
             ID_SPILL, ID_EMBASSY, ID_REDEMPTION, ID_HYBRID, ID_COMPASS, ID_VOICE, ID_PEER, ID_PLACE_NAME,
         ]);
     }
+
+    /// HUD-MARGIN-CONTRAST-EDGE-TESTS-1. `rect_inside_margin` is inclusive at exactly
+    /// `EDGE_MARGIN_PX` from each edge, and one pixel past any edge fails.
+    fn hmc1_rect(x0: i32, y0: i32, x1: i32, y1: i32) -> HudRect {
+        HudRect { x0, y0, x1, y1 }
+    }
+
+    #[test]
+    fn hmc1_margin_is_inclusive_and_one_px_over_fails_on_each_edge() {
+        let m = EDGE_MARGIN_PX;
+        assert_eq!(m, 16);
+        let (w, h) = (1280.0, 800.0);
+        assert!(rect_inside_margin(hmc1_rect(m, m, 1280 - m, 800 - m), w, h), "exact margins");
+        assert!(!rect_inside_margin(hmc1_rect(m - 1, m, 1280 - m, 800 - m), w, h), "left");
+        assert!(!rect_inside_margin(hmc1_rect(m, m - 1, 1280 - m, 800 - m), w, h), "top");
+        assert!(!rect_inside_margin(hmc1_rect(m, m, 1280 - m + 1, 800 - m), w, h), "right");
+        assert!(!rect_inside_margin(hmc1_rect(m, m, 1280 - m, 800 - m + 1), w, h), "bottom");
+        assert!(rect_inside_margin(hmc1_rect(m, m, m, m), w, h), "a point on the margin corner");
+    }
+
+    /// HUD-MARGIN-CONTRAST-EDGE-TESTS-1. The view is rounded to a whole pixel first (half away
+    /// from zero), so a fractional window moves the right/bottom limit by at most one pixel.
+    #[test]
+    fn hmc1_fractional_view_rounds_before_the_limit() {
+        let r = hmc1_rect(16, 16, 1264, 784);
+        assert!(rect_inside_margin(r, 1280.0, 800.0));
+        assert!(rect_inside_margin(r, 1279.5, 799.5), "1279.5 rounds up to 1280");
+        assert!(!rect_inside_margin(r, 1279.4, 800.0), "1279.4 rounds down to 1279");
+        assert!(!rect_inside_margin(r, 1280.0, 799.4), "799.4 rounds down to 799");
+    }
+
+    /// HUD-MARGIN-CONTRAST-EDGE-TESTS-1. Degenerate views: a 0×0 (minimized), negative or
+    /// non-finite view has no room inside the margin, so nothing is inside.
+    #[test]
+    fn hmc1_degenerate_views_hold_nothing() {
+        let r = hmc1_rect(16, 16, 16, 16);
+        for (w, h) in [(0.0, 0.0), (32.0, 0.0), (0.0, 32.0), (-1280.0, 800.0), (f32::NAN, 800.0), (1280.0, f32::NAN)] {
+            assert!(!rect_inside_margin(r, w, h), "{w}x{h}");
+        }
+        assert!(rect_inside_margin(r, 32.0, 32.0), "32x32 is the smallest view that holds the margin point");
+        assert!(!rect_inside_margin(r, 31.0, 32.0));
+    }
+
+    /// HUD-MARGIN-CONTRAST-EDGE-TESTS-1. `hud_contrast_ratio` bounds: a colour on itself is 1,
+    /// black on white is 21, the order does not matter, and every pair is in [1, 21].
+    #[test]
+    fn hmc1_contrast_ratio_bounds_and_symmetry() {
+        let greys = [0.0_f32, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0];
+        for a in greys {
+            let ca = Color::srgb(a, a, a);
+            assert!((hud_contrast_ratio(ca, ca) - 1.0).abs() < 1e-6, "{a} on itself");
+            for b in greys {
+                let cb = Color::srgb(b, b, b);
+                let r = hud_contrast_ratio(ca, cb);
+                assert_eq!(r, hud_contrast_ratio(cb, ca), "{a}/{b}");
+                assert!((1.0..=21.0 + 1e-3).contains(&r), "{a}/{b} -> {r}");
+                if a < b {
+                    let darker = Color::srgb(a * 0.5, a * 0.5, a * 0.5);
+                    assert!(hud_contrast_ratio(darker, cb) >= r - 1e-6, "darker fg never lowers contrast");
+                }
+            }
+        }
+        assert!((hud_contrast_ratio(Color::BLACK, Color::WHITE) - 21.0).abs() < 0.01);
+    }
+
+    /// HUD-MARGIN-CONTRAST-EDGE-TESTS-1. Alpha is not part of the ratio (pins current
+    /// behaviour): a transparent colour is judged as if it were opaque.
+    #[test]
+    fn hmc1_contrast_ratio_ignores_alpha() {
+        let opaque = hud_contrast_ratio(Color::srgb(0.9, 0.9, 0.9), Color::BLACK);
+        let faint = hud_contrast_ratio(Color::srgba(0.9, 0.9, 0.9, 0.1), Color::BLACK);
+        assert_eq!(opaque, faint);
+    }
+
+    /// HUD-MARGIN-CONTRAST-EDGE-TESTS-1. A saved corner maps to the same-named HUD corner, all
+    /// six distinct.
+    #[test]
+    fn hmc1_saved_corners_map_one_to_one() {
+        let pairs = [
+            (HudLayoutCorner::TopLeft, HudCorner::TopLeft),
+            (HudLayoutCorner::TopCentre, HudCorner::TopCentre),
+            (HudLayoutCorner::TopRight, HudCorner::TopRight),
+            (HudLayoutCorner::BottomLeft, HudCorner::BottomLeft),
+            (HudLayoutCorner::BottomCentre, HudCorner::BottomCentre),
+            (HudLayoutCorner::BottomRight, HudCorner::BottomRight),
+        ];
+        for (saved, want) in pairs {
+            assert_eq!(layout_corner(saved), want, "{saved:?}");
+        }
+    }
 }

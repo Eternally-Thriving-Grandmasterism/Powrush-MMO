@@ -402,4 +402,445 @@ mod tests {
         free.update();
         assert_held(&free);
     }
+
+    // FIRST-HOUR-CAMERA-EDGE-TESTS-1: the nine keys of `moving`, the look-intent mix, the
+    // early-return gates of `glance_toward_nearest_node`, the idle clock, and what the glance
+    // writes to the camera (and when it must not). Tests only.
+    use super::{look_intent, mouse_scroll, moving, FirstHourCameraPlugin, MAX_YAW_HINT};
+    use crate::first_session_guidance::GuidanceObjective;
+    use crate::local_settings::LocalMeshLodFeel;
+    use crate::mercy_harvest_nodes::MercyHarvestNode;
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Duration;
+
+    fn fhc1_keys(keys: &[KeyCode]) -> ButtonInput<KeyCode> {
+        let mut input = ButtonInput::default();
+        for key in keys {
+            input.press(*key);
+        }
+        input
+    }
+
+    fn fhc1_scroll(x: f32, y: f32) -> AccumulatedMouseScroll {
+        AccumulatedMouseScroll {
+            unit: MouseScrollUnit::Line,
+            delta: Vec2::new(x, y),
+        }
+    }
+
+    /// A world that has the glance armed and, optionally, a node and a camera to turn.
+    fn fhc1_world() -> World {
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<AccumulatedMouseMotion>();
+        world.init_resource::<AccumulatedMouseScroll>();
+        world.init_resource::<FirstHarvestEpiphany>();
+        world.init_resource::<FirstSessionGuidance>();
+        world.init_resource::<NearbyMercyNode>();
+        world.init_resource::<FirstHourGlance>();
+        world.resource_mut::<NearbyMercyNode>().nodes_exist = true;
+        world.resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::MoveAround;
+        world
+    }
+
+    fn fhc1_step(world: &mut World, dt: f32) {
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(dt));
+        world.run_system_once(glance_toward_nearest_node).unwrap();
+    }
+
+    fn fhc1_glance(world: &World) -> (f32, bool) {
+        let g = world.resource::<FirstHourGlance>();
+        (g.idle_secs, g.active)
+    }
+
+    const FHC1_TARGET: Vec3 = Vec3::new(4.0, 0.0, -6.0);
+
+    /// Adds a node at `FHC1_TARGET`, the feel resources, and one camera at the origin facing -Z.
+    fn fhc1_with_camera(world: &mut World) -> Entity {
+        let node = world
+            .spawn((
+                MercyHarvestNode {
+                    name: "n",
+                    climate_id: 1,
+                    vitality: 1.0,
+                    harvests: 0,
+                    pulse: 0.0,
+                },
+                GlobalTransform::from_translation(FHC1_TARGET),
+            ))
+            .id();
+        world.resource_mut::<NearbyMercyNode>().entity = Some(node);
+        world.insert_resource(LocalFeedbackFeel::default());
+        world.spawn((Camera3d::default(), Transform::from_xyz(0.0, 0.0, 0.0)));
+        node
+    }
+
+    fn fhc1_cameras(world: &mut World) -> Vec<Transform> {
+        world
+            .query_filtered::<&Transform, With<Camera3d>>()
+            .iter(world)
+            .copied()
+            .collect()
+    }
+
+    #[test]
+    fn fhc1_every_move_key_counts_and_nothing_else_does() {
+        let moves = [
+            KeyCode::KeyW,
+            KeyCode::KeyA,
+            KeyCode::KeyS,
+            KeyCode::KeyD,
+            KeyCode::ArrowUp,
+            KeyCode::ArrowDown,
+            KeyCode::ArrowLeft,
+            KeyCode::ArrowRight,
+            KeyCode::Space,
+        ];
+        for key in moves {
+            assert!(moving(&fhc1_keys(&[key])), "{key:?}");
+        }
+        for key in [
+            KeyCode::KeyE,
+            KeyCode::KeyQ,
+            KeyCode::ShiftLeft,
+            KeyCode::Tab,
+            KeyCode::KeyC,
+            KeyCode::Escape,
+        ] {
+            assert!(!moving(&fhc1_keys(&[key])), "{key:?}");
+        }
+        assert!(!moving(&fhc1_keys(&[])));
+    }
+
+    #[test]
+    fn fhc1_look_intent_is_any_one_of_keys_drag_or_scroll() {
+        let (none_k, none_b) = (fhc1_keys(&[]), ButtonInput::<MouseButton>::default());
+        let (still, moved) = (
+            AccumulatedMouseMotion { delta: Vec2::ZERO },
+            AccumulatedMouseMotion {
+                delta: Vec2::new(3.0, 1.0),
+            },
+        );
+        let (quiet, wheel) = (fhc1_scroll(0.0, 0.0), fhc1_scroll(0.0, -1.0));
+        assert!(!look_intent(&none_k, &none_b, &still, &quiet, false));
+        assert!(
+            look_intent(&fhc1_keys(&[KeyCode::KeyW]), &none_b, &still, &quiet, false),
+            "keys"
+        );
+        assert!(
+            look_intent(&none_k, &none_b, &moved, &quiet, true),
+            "grabbed mouse-look drag"
+        );
+        assert!(
+            look_intent(&none_k, &none_b, &still, &wheel, false),
+            "scroll"
+        );
+        // A moved mouse with a free cursor and no button is not intent.
+        assert!(!look_intent(&none_k, &none_b, &moved, &quiet, false));
+        // Scroll on either axis counts; zero and non-finite values do not.
+        assert!(
+            mouse_scroll(&fhc1_scroll(1.0, 0.0))
+                && mouse_scroll(&fhc1_scroll(0.0, 1.0))
+                && mouse_scroll(&fhc1_scroll(-0.5, 0.0))
+        );
+        assert!(!mouse_scroll(&fhc1_scroll(0.0, 0.0)));
+        assert!(
+            !mouse_scroll(&fhc1_scroll(f32::NAN, f32::INFINITY))
+                && !mouse_scroll(&fhc1_scroll(f32::NAN, 0.0))
+        );
+        // A non-finite mouse delta is not a drag.
+        let mut right = ButtonInput::<MouseButton>::default();
+        right.press(MouseButton::Right);
+        assert!(!super::orbit_drag(
+            &right,
+            &AccumulatedMouseMotion {
+                delta: Vec2::new(f32::NAN, 1.0)
+            },
+            false
+        ));
+        assert!(!super::orbit_drag(
+            &right,
+            &AccumulatedMouseMotion {
+                delta: Vec2::new(1.0, f32::INFINITY)
+            },
+            false
+        ));
+    }
+
+    #[test]
+    fn fhc1_a_lived_harvest_or_a_dismissed_guide_switches_the_glance_off_and_resets_the_clock() {
+        for which in 0..2 {
+            let mut world = fhc1_world();
+            *world.resource_mut::<FirstHourGlance>() = FirstHourGlance {
+                idle_secs: 5.0,
+                active: true,
+            };
+            if which == 0 {
+                world
+                    .resource_mut::<FirstHarvestEpiphany>()
+                    .first_harvest_lived = true;
+            } else {
+                world.resource_mut::<FirstSessionGuidance>().dismissed = true;
+            }
+            fhc1_step(&mut world, 0.1);
+            assert_eq!(fhc1_glance(&world), (0.0, false), "gate {which}");
+        }
+    }
+
+    #[test]
+    fn fhc1_only_the_three_approach_objectives_with_nodes_present_let_the_glance_run() {
+        use GuidanceObjective::*;
+        let all = [
+            MoveAround,
+            ApproachGlowingNode,
+            HarvestWithInteract,
+            OpenInventory,
+            ShareAbundance,
+            StepCharter,
+            PlantHouse,
+            OpenLedger,
+            BindEscort,
+            HourTwoHeld,
+            PlantFabricator,
+            EmbassySeat,
+            HourThreeHeld,
+            FeelFirstEpiphany,
+        ];
+        for objective in all {
+            let approach = matches!(
+                objective,
+                MoveAround | ApproachGlowingNode | HarvestWithInteract
+            );
+            let mut world = fhc1_world();
+            world.resource_mut::<FirstSessionGuidance>().objective = objective.clone();
+            *world.resource_mut::<FirstHourGlance>() = FirstHourGlance {
+                idle_secs: 0.5,
+                active: true,
+            };
+            fhc1_step(&mut world, 0.25);
+            if approach {
+                assert_eq!(
+                    fhc1_glance(&world),
+                    (0.75, true),
+                    "{objective:?}: the clock runs, the glance stays"
+                );
+            } else {
+                assert_eq!(
+                    fhc1_glance(&world),
+                    (0.5, false),
+                    "{objective:?}: off, and the clock is left where it was"
+                );
+            }
+        }
+        // No nodes in the yard: off, clock untouched.
+        let mut world = fhc1_world();
+        world.resource_mut::<NearbyMercyNode>().nodes_exist = false;
+        *world.resource_mut::<FirstHourGlance>() = FirstHourGlance {
+            idle_secs: 0.5,
+            active: true,
+        };
+        fhc1_step(&mut world, 0.25);
+        assert_eq!(fhc1_glance(&world), (0.5, false));
+    }
+
+    #[test]
+    fn fhc1_the_idle_clock_runs_only_while_still_and_arms_the_glance_after_the_wait() {
+        let mut world = fhc1_world();
+        fhc1_step(&mut world, 1.0);
+        assert_eq!(
+            fhc1_glance(&world),
+            (1.0, false),
+            "short of the wait: counting, not armed"
+        );
+        fhc1_step(&mut world, 0.5);
+        assert_eq!(fhc1_glance(&world), (1.5, true), "past the wait: armed");
+        // A key resets it at once; letting go starts it again from zero.
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        fhc1_step(&mut world, 0.5);
+        assert_eq!(fhc1_glance(&world), (0.0, false));
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyD);
+        fhc1_step(&mut world, 0.5);
+        assert_eq!(fhc1_glance(&world), (0.5, false));
+    }
+
+    #[test]
+    fn fhc1_an_armed_glance_eases_every_camera_toward_the_node_and_nothing_else() {
+        let mut world = fhc1_world();
+        fhc1_with_camera(&mut world);
+        world.spawn((Camera3d::default(), Transform::from_xyz(1.0, 2.0, 0.0)));
+        *world.resource_mut::<FirstHourGlance>() = FirstHourGlance {
+            idle_secs: 2.0,
+            active: true,
+        };
+        let before = fhc1_cameras(&mut world);
+        fhc1_step(&mut world, 0.1);
+        let after = fhc1_cameras(&mut world);
+        let scale = punch_scale_for_graphics(
+            LocalFeedbackFeel::default().camera_punch_scale,
+            GraphicsPreset::Medium,
+        );
+        assert!(scale > 0.0);
+        for (b, a) in before.iter().zip(&after) {
+            let desired = b.looking_at(FHC1_TARGET, Vec3::Y).rotation;
+            let want = b.rotation.slerp(desired, GLANCE_BLEND * scale);
+            assert!(
+                a.rotation.abs_diff_eq(want, 1e-5),
+                "eased by exactly one blend step"
+            );
+            assert!(a.rotation.angle_between(b.rotation) > 1e-4, "it did turn");
+            assert!(
+                a.rotation.angle_between(desired) < b.rotation.angle_between(desired),
+                "toward the node"
+            );
+            assert!(a.rotation.angle_between(b.rotation) <= MAX_YAW_HINT);
+            assert_eq!(a.translation, b.translation, "rotation only");
+        }
+        // A second step goes further, not back.
+        let mid = fhc1_cameras(&mut world)[0];
+        fhc1_step(&mut world, 0.1);
+        let desired = before[0].looking_at(FHC1_TARGET, Vec3::Y).rotation;
+        assert!(
+            fhc1_cameras(&mut world)[0].rotation.angle_between(desired)
+                < mid.rotation.angle_between(desired)
+        );
+    }
+
+    #[test]
+    fn fhc1_a_lower_graphics_preset_eases_less_and_a_missing_mesh_feel_means_medium() {
+        let turn = |preset: Option<GraphicsPreset>| {
+            let mut world = fhc1_world();
+            fhc1_with_camera(&mut world);
+            if let Some(preset) = preset {
+                world.insert_resource(LocalMeshLodFeel { preset });
+            }
+            *world.resource_mut::<FirstHourGlance>() = FirstHourGlance {
+                idle_secs: 2.0,
+                active: true,
+            };
+            let before = fhc1_cameras(&mut world)[0];
+            fhc1_step(&mut world, 0.1);
+            fhc1_cameras(&mut world)[0]
+                .rotation
+                .angle_between(before.rotation)
+        };
+        let (medium, low, none) = (
+            turn(Some(GraphicsPreset::Medium)),
+            turn(Some(GraphicsPreset::Low)),
+            turn(None),
+        );
+        assert!(low > 0.0 && low < medium, "{low} {medium}");
+        assert!((none - medium).abs() < 1e-6, "no mesh feel reads as Medium");
+    }
+
+    #[test]
+    fn fhc1_the_glance_stays_armed_but_never_writes_a_camera_without_a_reason_to() {
+        let still = |setup: &dyn Fn(&mut World)| {
+            let mut world = fhc1_world();
+            fhc1_with_camera(&mut world);
+            setup(&mut world);
+            *world.resource_mut::<FirstHourGlance>() = FirstHourGlance {
+                idle_secs: 2.0,
+                active: false,
+            };
+            let before = fhc1_cameras(&mut world);
+            fhc1_step(&mut world, 0.1);
+            assert!(fhc1_glance(&world).1, "armed");
+            before == fhc1_cameras(&mut world)
+        };
+        assert!(
+            still(&|w| {
+                w.remove_resource::<LocalFeedbackFeel>();
+            }),
+            "no feedback feel"
+        );
+        assert!(
+            still(&|w| {
+                w.insert_resource(LocalFeedbackFeel {
+                    camera_punch_scale: 0.0,
+                    ..Default::default()
+                });
+            }),
+            "reduced motion"
+        );
+        assert!(
+            still(&|w| {
+                w.insert_resource(LocalFeedbackFeel {
+                    camera_punch_scale: f32::NAN,
+                    ..Default::default()
+                });
+            }),
+            "non-finite punch"
+        );
+        assert!(
+            still(&|w| {
+                w.resource_mut::<NearbyMercyNode>().entity = None;
+            }),
+            "no nearest node"
+        );
+        assert!(
+            still(&|w| {
+                let e = w.spawn_empty().id();
+                w.resource_mut::<NearbyMercyNode>().entity = Some(e);
+            }),
+            "entity is not a node"
+        );
+        // A camera standing on the node has nothing to turn toward.
+        let mut world = fhc1_world();
+        fhc1_with_camera(&mut world);
+        let mut q = world.query_filtered::<&mut Transform, With<Camera3d>>();
+        for mut tf in q.iter_mut(&mut world) {
+            tf.translation = FHC1_TARGET + Vec3::new(0.05, 0.0, 0.0);
+        }
+        *world.resource_mut::<FirstHourGlance>() = FirstHourGlance {
+            idle_secs: 2.0,
+            active: false,
+        };
+        let before = fhc1_cameras(&mut world);
+        fhc1_step(&mut world, 0.1);
+        assert_eq!(before, fhc1_cameras(&mut world), "inside 0.1 m: skipped");
+    }
+
+    #[test]
+    fn fhc1_the_plugin_registers_its_resources_and_runs_the_glance_in_post_update() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<NearbyMercyNode>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(500),
+            ))
+            .add_plugins(FirstHourCameraPlugin);
+        let world = app.world();
+        assert!(
+            world.contains_resource::<FirstHourGlance>()
+                && world.contains_resource::<ButtonInput<MouseButton>>()
+        );
+        assert!(
+            world.contains_resource::<AccumulatedMouseMotion>()
+                && world.contains_resource::<AccumulatedMouseScroll>()
+        );
+        app.world_mut()
+            .resource_mut::<NearbyMercyNode>()
+            .nodes_exist = true;
+        app.world_mut()
+            .resource_mut::<FirstSessionGuidance>()
+            .objective = GuidanceObjective::MoveAround;
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(
+            app.world().resource::<FirstHourGlance>().idle_secs > 0.0,
+            "the system ran"
+        );
+    }
 }
