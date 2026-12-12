@@ -1805,13 +1805,14 @@ mod tests {
         let mut fonts = app
             .world_mut()
             .query_filtered::<(&Text, &TextFont), With<FirstSessionGuidanceText>>();
-        for (text, font) in fonts.iter(app.world()) {
-            let FontSize::Px(size) = font.font_size else {
-                panic!("guidance font size is {:?}", font.font_size);
-            };
-            return (size, text.as_str().to_string());
-        }
-        panic!("guidance card text missing");
+        // LEAD-CLIPPY-2. The first card, read directly instead of a loop that always returns.
+        let Some((text, font)) = fonts.iter(app.world()).next() else {
+            panic!("guidance card text missing");
+        };
+        let FontSize::Px(size) = font.font_size else {
+            panic!("guidance font size is {:?}", font.font_size);
+        };
+        (size, text.as_str().to_string())
     }
 
     #[test]
