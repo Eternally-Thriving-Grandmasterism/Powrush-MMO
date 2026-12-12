@@ -274,4 +274,212 @@ mod tests {
         let caps: Vec<_> = [100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000].iter().map(|&x| (x, node_cost(0, x))).collect();
         assert!(!any_dominates(&rates) && !any_dominates(&caps), "a bigger extractor or depot costs more per unit");
     }
+
+    /// Reference `ceil(cost × pm / 1000)` / `floor(…)` in u128, independent of the split arithmetic.
+    fn ip_pm(cost: u64, pm: u64, ceil: bool) -> u64 {
+        let n = u128::from(cost) * u128::from(pm);
+        (if ceil { n.div_ceil(1000) } else { n / 1000 }) as u64
+    }
+
+    fn ip_lives(y: &Placements) -> Vec<SiteLife> {
+        y.sites.iter().map(|s| s.life).collect()
+    }
+
+    /// ip1: weekly upkeep is exactly ceil(cost × 10%) and salvage exactly
+    /// floor(cost × 50%) for every cost, including u64::MAX (no overflow); any
+    /// non-zero piece owes at least 1 a week; the rebuild charge (cost − salvage)
+    /// is never below the salvage, so a ruin never rebuilds for less than half.
+    #[test]
+    fn ip1_upkeep_and_salvage_rounding_match_reference() {
+        let mut costs: Vec<u64> = (0..=2100).collect();
+        costs.extend([9_999, 10_001, 123_456_789, u64::MAX / 1000, u64::MAX - 1, u64::MAX]);
+        for c in costs {
+            assert_eq!(weekly_upkeep(c), ip_pm(c, UPKEEP_PM, true), "upkeep {c}");
+            assert_eq!(salvage(c), ip_pm(c, SALVAGE_PM, false), "salvage {c}");
+            assert!(salvage(c) <= c - salvage(c), "rebuild charge below salvage at {c}");
+            assert_eq!(weekly_upkeep(c) == 0, c == 0, "upkeep zero only when free: {c}");
+        }
+        assert_eq!([weekly_upkeep(1), weekly_upkeep(10), weekly_upkeep(11), weekly_upkeep(1001)], [1, 1, 2, 101]);
+        assert_eq!([salvage(1), salvage(3), salvage(1001)], [0, 1, 500]);
+    }
+
+    /// ip2: node and route prices at the edges. Zero is free, any non-zero size
+    /// costs at least 1 (ceil), the documented fixture numbers hold, huge sizes
+    /// saturate at u64::MAX instead of wrapping, and the route grade clamps into
+    /// 1..=MAX_GRADE.
+    #[test]
+    fn ip2_node_and_route_cost_edges() {
+        assert_eq!(node_cost(0, 0), 0);
+        assert_eq!((node_cost(1, 0), node_cost(0, 1)), (1, 1), "no non-zero piece is free");
+        assert_eq!((node_cost(1000, 0), node_cost(0, 1_000_000), node_cost(1000, 1_000_000)), (330, 220, 550));
+        assert_eq!((node_cost(RATE_KNEE_MT_S, 0), node_cost(0, CAP_KNEE_MT)), (6000, 4000), "a knee-sized piece pays double per unit");
+        assert_eq!(node_cost(u64::MAX, 0), u64::MAX);
+        assert_eq!(node_cost(u64::MAX, u64::MAX), u64::MAX, "the sum saturates too");
+        assert_eq!(node_cost(1000, 1_000_000), node_cost(1000, 0) + node_cost(0, 1_000_000), "rate and buffer add");
+
+        assert_eq!((route_cost(0, TransportTier::Road, 1), route_cost(1, TransportTier::Road, 1)), (0, 1));
+        let road: Vec<u64> = [0u8, 1, 2, 3, 4, u8::MAX].iter().map(|&g| route_cost(1000, TransportTier::Road, g)).collect();
+        assert_eq!(road, [100, 100, 115, 130, 130, 130], "grade clamps into 1..=3");
+        assert_eq!(route_cost(u64::MAX, TransportTier::Maglev, MAX_GRADE), u64::MAX, "saturates");
+        assert_eq!(route_cost(u64::MAX, TransportTier::Road, 1), u64::MAX / 10 + 1, "a tenth, rounded up");
+    }
+
+    /// ip3: `pay` order. Another House's core is refused before the Reserve is
+    /// looked at (even at 0); your own core or none is fine; a Reserve exactly
+    /// equal to the cost is enough and leaves 0; one short is refused. Every
+    /// refusal leaves graph, sites and Reserve untouched, for nodes and routes.
+    #[test]
+    fn ip3_place_refusal_order_and_exact_reserve() {
+        let (mut g, mut y) = (FlowGraph::default(), Placements::default());
+        let mut zero = 0;
+        assert_eq!(y.place_node(&mut g, 1, Some(2), &mut zero, 1000, 0), Err(PlaceError::InsideAnotherCore));
+        assert_eq!(y.place_node(&mut g, 1, Some(1), &mut zero, 1000, 0), Err(PlaceError::ReserveTooThin));
+        let mut short = node_cost(1000, 0) - 1;
+        assert_eq!(y.place_node(&mut g, 1, None, &mut short, 1000, 0), Err(PlaceError::ReserveTooThin));
+        assert_eq!((g.nodes.len(), y.sites.len(), zero, short), (0, 0, 0, 329));
+        let mut exact = node_cost(1000, 0);
+        assert_eq!(y.place_node(&mut g, 1, Some(1), &mut exact, 1000, 0), Ok(0));
+        assert_eq!(exact, 0);
+
+        let mut r = 1000;
+        let depot = y.place_node(&mut g, 1, None, &mut r, 0, 1_000_000).unwrap();
+        let before = (g.clone(), y.clone());
+        let mut thin = route_cost(1000, TransportTier::Road, 1) - 1;
+        assert_eq!(y.place_route(&mut g, 1, None, &mut thin, 0, 1, 1000, 0, TransportTier::Road, 1), Err(PlaceError::ReserveTooThin));
+        let mut rich = u64::MAX;
+        assert_eq!(y.place_route(&mut g, 1, Some(9), &mut rich, 0, 1, 1000, 0, TransportTier::Road, 1), Err(PlaceError::InsideAnotherCore));
+        assert_eq!((g.clone(), y.clone(), thin, rich), (before.0, before.1, 99, u64::MAX));
+        assert_eq!(depot, 1);
+    }
+
+    /// ip4: what a placement records. rate > 0 is an Extractor, rate 0 a Depot
+    /// (whatever the buffer); site indices count up in order; `at` is the new
+    /// graph node or edge; the site starts Live, owns its cost, keeps nothing and
+    /// is not broken; the graph gets exactly the asked figures.
+    #[test]
+    fn ip4_placement_records_kind_index_cost_and_graph() {
+        let (mut g, mut y, mut r) = (FlowGraph::default(), Placements::default(), 100_000);
+        let a = y.place_node(&mut g, 7, None, &mut r, 1, 0).unwrap();
+        let b = y.place_node(&mut g, 7, None, &mut r, 0, 0).unwrap();
+        let c = y.place_node(&mut g, 8, None, &mut r, 5000, 2_000_000).unwrap();
+        let e = y.place_route(&mut g, 8, None, &mut r, 0, 2, 1000, 0, TransportTier::Road, 2).unwrap();
+        assert_eq!((a, b, c, e), (0, 1, 2, 3));
+        let kinds: Vec<FactoryNodeKind> = y.sites.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds, [FactoryNodeKind::Extractor, FactoryNodeKind::Depot, FactoryNodeKind::Extractor, FactoryNodeKind::Hauler]);
+        assert_eq!(y.sites.iter().map(|s| (s.owner, s.at)).collect::<Vec<_>>(), [(7, 0), (7, 1), (8, 2), (8, 0)]);
+        assert!(y.sites.iter().all(|s| s.life == SiteLife::Live && s.kept == 0 && !s.was_broken));
+        assert_eq!(y.sites[2].cost, node_cost(5000, 2_000_000));
+        assert_eq!(y.sites[3].cost, route_cost(1000, TransportTier::Road, 2));
+        assert_eq!((g.nodes[2].rate_mt_s, g.nodes[2].cap_mt), (5000, 2_000_000));
+        assert_eq!((g.edges[0].from, g.edges[0].to), (0, 2));
+        let spent: u64 = y.sites.iter().map(|s| s.cost).sum();
+        assert_eq!(r, 100_000 - spent);
+    }
+
+    /// ip5: `close_week` bills only that owner, skips ruins, and goes site by
+    /// site: a piece the Reserve can't cover rests, but a cheaper piece after it
+    /// is still paid if it fits. The return value is exactly what left the
+    /// Reserve.
+    #[test]
+    fn ip5_close_week_owner_ruin_and_order() {
+        let (mut g, mut y, _, [ex, _, _]) = chain(870);
+        let mut r2 = 10_000;
+        let other = y.place_node(&mut g, 2, None, &mut r2, 0, 1_000_000).unwrap();
+        let mut r = 30; // bills 55, 22, 10
+        assert_eq!(y.close_week(&mut g, 1, &mut r), 22);
+        assert_eq!(r, 8);
+        assert_eq!(ip_lives(&y), [SiteLife::Resting, SiteLife::Live, SiteLife::Resting, SiteLife::Live], "the other House is untouched");
+        assert_eq!(y.sites[other].owner, 2);
+        let mut just = 55 + 22; // exactly the extractor and depot bills; the route (10) can't fit
+        assert_eq!(y.close_week(&mut g, 1, &mut just), 77, "a Reserve equal to the bill pays it");
+        assert_eq!((just, ip_lives(&y)[..3].to_vec()), (0, vec![SiteLife::Live, SiteLife::Live, SiteLife::Resting]));
+        let mut none_due = 5;
+        assert_eq!(y.close_week(&mut g, 3, &mut none_due), 0, "an owner with no pieces pays nothing");
+        assert_eq!(none_due, 5);
+
+        assert!(y.ruin(&mut g, ex, false));
+        let mut plenty = 1000;
+        assert_eq!(y.close_week(&mut g, 1, &mut plenty), 32, "the ruin is skipped: 22 + 10");
+        assert_eq!(ip_lives(&y)[..3], [SiteLife::Ruin, SiteLife::Live, SiteLife::Live]);
+    }
+
+    /// ip6: holding and waking keep the figures exactly. A depot rests with its
+    /// buffer room parked in `kept` (rate untouched), an extractor its rate; a
+    /// second rest keeps the parked figure (no double hold); waking returns it
+    /// and clears `kept`. A Resting piece can fall to a ruin and still wakes
+    /// with its figure on rebuild.
+    #[test]
+    fn ip6_hold_parks_and_returns_the_one_figure() {
+        let (mut g, mut y, _, [ex, depot, route]) = chain(870);
+        y.close_week(&mut g, 1, &mut 0);
+        let (dn, en) = (y.sites[depot].at, y.sites[ex].at);
+        assert_eq!((g.nodes[dn].cap_mt, y.sites[depot].kept), (0, 1_000_000));
+        assert_eq!((g.nodes[en].rate_mt_s, g.nodes[en].cap_mt, y.sites[ex].kept), (0, 1_000_000, 1000), "an extractor parks its rate only");
+        assert_eq!((g.edges[y.sites[route].at].cap_mt_s, y.sites[route].kept), (0, 1000));
+        y.close_week(&mut g, 1, &mut 0);
+        assert_eq!((y.sites[depot].kept, y.sites[ex].kept, y.sites[route].kept), (1_000_000, 1000, 1000), "a second rest keeps the parked figure");
+
+        assert!(y.ruin(&mut g, depot, false), "a resting piece can still fall");
+        assert_eq!(y.sites[depot].kept, 1_000_000);
+        let mut r = 1000;
+        y.rebuild(&mut g, depot, &mut r).unwrap();
+        assert_eq!((g.nodes[dn].cap_mt, y.sites[depot].kept, y.sites[depot].life), (1_000_000, 0, SiteLife::Live));
+        assert_eq!(r, 1000 - (220 - salvage(220)));
+        let mut more = 1000;
+        y.close_week(&mut g, 1, &mut more);
+        assert_eq!((g.nodes[en].rate_mt_s, y.sites[ex].kept), (1000, 0));
+        assert_eq!(g.edges[y.sites[route].at].cap_mt_s, 1000);
+    }
+
+    /// ip7: ruin and rebuild edges. Protected ground refuses even an existing
+    /// ruin; a ruin moves no Reserve; rebuild on a non-ruin is Ok and free; a
+    /// rebuild one short is refused and changes nothing; an exact Reserve is
+    /// enough and leaves 0.
+    #[test]
+    fn ip7_ruin_and_rebuild_edges() {
+        let (mut g, mut y, _, [ex, depot, _]) = chain(870);
+        let mut r = 500;
+        assert_eq!(y.rebuild(&mut g, ex, &mut r), Ok(()));
+        assert_eq!((r, y.sites[ex].life), (500, SiteLife::Live), "rebuilding a live piece is free and a no-op");
+        assert!(!y.ruin(&mut g, ex, true), "protected refuses a live piece");
+        assert_eq!((y.sites[ex].life, g.nodes[y.sites[ex].at].rate_mt_s, r), (SiteLife::Live, 1000, 500), "and changes nothing");
+        assert!(y.ruin(&mut g, ex, false));
+        assert!(!y.ruin(&mut g, ex, true), "protected refuses whether or not it is already a ruin");
+        assert_eq!(y.sites[ex].life, SiteLife::Ruin);
+        let charge = 550 - salvage(550);
+        assert_eq!(charge, 275);
+        let before = (g.clone(), y.clone());
+        let mut short = charge - 1;
+        assert_eq!(y.rebuild(&mut g, ex, &mut short), Err(PlaceError::ReserveTooThin));
+        assert_eq!((g.clone(), y.clone(), short), (before.0, before.1, charge - 1));
+        let mut exact = charge;
+        assert_eq!(y.rebuild(&mut g, ex, &mut exact), Ok(()));
+        assert_eq!((exact, y.sites[ex].life, g.nodes[y.sites[ex].at].rate_mt_s), (0, SiteLife::Live, 1000));
+        assert_eq!(y.sites[depot].life, SiteLife::Live, "other sites untouched");
+    }
+
+    /// ip8: serde. Placements round-trip byte-stable with every life; each site
+    /// field is required; life and kind use their variant names.
+    #[test]
+    fn ip8_placements_serde_shape() {
+        let (mut g, mut y, _, [ex, depot, _]) = chain(870);
+        y.close_week(&mut g, 1, &mut 0);
+        y.ruin(&mut g, ex, false);
+        let mut r = 1000;
+        y.rebuild(&mut g, depot, &mut r).unwrap();
+        let raw = serde_json::to_string(&y).unwrap();
+        let back: Placements = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, y);
+        assert_eq!(serde_json::to_string(&back).unwrap(), raw);
+        let full: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(full["sites"][0]["life"], serde_json::json!("Ruin"));
+        assert_eq!(full["sites"][2]["kind"], serde_json::json!("Hauler"));
+        for key in ["owner", "kind", "at", "cost", "kept", "was_broken", "life"] {
+            let mut j = full.clone();
+            j["sites"][0].as_object_mut().unwrap().remove(key);
+            assert!(serde_json::from_value::<Placements>(j).is_err(), "missing {key}");
+        }
+        assert!(serde_json::from_str::<SiteLife>("\"ruin\"").is_err());
+        assert_eq!(serde_json::from_str::<Placements>(r#"{"sites":[]}"#).unwrap(), Placements::default());
+    }
 }

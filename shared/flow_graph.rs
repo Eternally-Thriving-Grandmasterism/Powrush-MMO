@@ -397,4 +397,537 @@ mod tests {
         assert_eq!((g.nodes[x].buffer_mt, g.spoiled_mt), (0, 1000), "spoilage takes at most the whole buffer");
         assert!(yield_bound_pm(0) == YIELD_EPS_MAX_PM && (1000 - YIELD_EPS_MAX_PM..=1000 + YIELD_EPS_MAX_PM).contains(&g.nodes[x].yield_pm), "a low ceiling never widens ε past ±15%");
     }
+
+    // FLOW-GRAPH-EDGE-TESTS-1
+    /// A graph with nodes of the given (rate, cap), no routes.
+    fn graph(nodes: &[(u64, u64)]) -> FlowGraph {
+        let mut g = FlowGraph::default();
+        for &(r, c) in nodes {
+            g.node(r, c);
+        }
+        g
+    }
+
+    /// FG1: the constants, the yield bound table, and what `node` and `edge` start with.
+    #[test]
+    fn fg1_constants_bound_table_and_defaults() {
+        assert_eq!(
+            (
+                RELIABILITY_START_PM,
+                RELIABILITY_DECAY_PM,
+                CEILING_STEP_PM,
+                CEILING_MAX_PM,
+                YIELD_EPS_MAX_PM
+            ),
+            (900, 1, 10, 990, 150)
+        );
+        assert_eq!((RATING_UP_PM, RATING_DOWN_PM), (10, 10));
+        assert_eq!((NODE_ROLL, YIELD_ROLL), (1 << 32, 2 << 32));
+        for (ceiling, bound) in [
+            (0, 150),
+            (500, 150),
+            (899, 150),
+            (900, 150),
+            (901, 148),
+            (945, 82),
+            (950, 75),
+            (990, 15),
+            (999, 1),
+            (1000, 0),
+            (1100, 0),
+            (u16::MAX, 0),
+        ] {
+            assert_eq!(yield_bound_pm(ceiling), bound, "ceiling {ceiling}");
+        }
+        let mut g = FlowGraph::default();
+        assert_eq!(
+            (g.node(7, 70), g.node(0, 5), g.node(1, 1)),
+            (0, 1, 2),
+            "indices count up"
+        );
+        assert_eq!(
+            g.nodes[0],
+            FlowNode {
+                rate_mt_s: 7,
+                buffer_mt: 0,
+                cap_mt: 70,
+                asleep: false,
+                reliability: 900,
+                ceiling: 900,
+                broken: false,
+                serviced: false,
+                yield_pm: 1000,
+                spoil_pm: 0
+            }
+        );
+        g.edge(0, 2, 33, 4);
+        assert_eq!(
+            g.edges[0],
+            FlowEdge {
+                from: 0,
+                to: 2,
+                cap_mt_s: 33,
+                upkeep: 4,
+                reliability: 900,
+                ceiling: 900,
+                broken: false,
+                serviced: false,
+                service_every: 0,
+                service_cost: 0,
+                rating: 1000
+            }
+        );
+        let empty = FlowGraph::default();
+        assert_eq!(
+            (
+                empty.upkeep_paid,
+                empty.seed,
+                empty.steps,
+                empty.spoiled_mt,
+                empty.wasted_mt
+            ),
+            (0, 0, 0, 0, 0)
+        );
+    }
+
+    /// FG2: production scales with time and yield, stops at the cap, and only a stuck producer sleeps.
+    #[test]
+    fn fg2_production_time_yield_cap_and_sleep() {
+        let mut g = graph(&[
+            (1000, 1_000_000),
+            (1000, 1_000_000),
+            (1000, 1_000_000),
+            (1000, 1_000_000),
+        ]);
+        (g.nodes[1].yield_pm, g.nodes[2].yield_pm) = (1150, 850);
+        g.step(500);
+        assert_eq!(
+            g.nodes.iter().map(|n| n.buffer_mt).collect::<Vec<_>>(),
+            [500, 575, 425, 500],
+            "half a second at 100%, 115%, 85%"
+        );
+        g.step(0);
+        assert_eq!(g.nodes[0].buffer_mt, 500, "no time, nothing made");
+        assert_eq!(g.steps, 2, "a zero step still counts");
+        // Fill to the cap, then sleep only once full and nothing left.
+        let mut c = graph(&[(1000, 1500), (0, 10)]);
+        c.step(1000);
+        assert_eq!((c.nodes[0].buffer_mt, c.nodes[0].asleep), (1000, false));
+        c.step(1000);
+        assert_eq!(
+            (c.nodes[0].buffer_mt, c.nodes[0].asleep),
+            (1500, false),
+            "the last 500 fits; not asleep yet"
+        );
+        c.step(1000);
+        assert_eq!(
+            (c.nodes[0].buffer_mt, c.nodes[0].asleep),
+            (1500, true),
+            "full and stuck"
+        );
+        // A full depot (rate 0) never sleeps.
+        c.nodes[1].buffer_mt = 10;
+        c.step(1000);
+        assert!(!c.nodes[1].asleep);
+        // A broken producer makes nothing.
+        let mut b = graph(&[(1000, 1000), (0, 1_000_000)]);
+        b.nodes[0].broken = true;
+        b.step(1000);
+        assert_eq!(b.nodes[0].buffer_mt, 0);
+        assert_eq!(b.wasted_mt, 0, "nothing made is nothing wasted");
+        // A full producer whose only route is blocked (a full depot) moves nothing, so it sleeps.
+        let mut blocked = graph(&[(1000, 1000), (0, 50)]);
+        (blocked.nodes[0].buffer_mt, blocked.nodes[1].buffer_mt) = (1000, 50);
+        blocked.edge(0, 1, 1000, 0);
+        blocked.step(1000);
+        assert_eq!(
+            (blocked.nodes[0].asleep, blocked.nodes[0].buffer_mt),
+            (true, 1000)
+        );
+        // A full producer that shipped this step stays awake even when a route in refills it to the cap.
+        let mut refill = graph(&[(1000, 1000), (0, 1_000_000), (0, 1_000_000)]);
+        (refill.nodes[0].buffer_mt, refill.nodes[2].buffer_mt) = (1000, 1_000_000);
+        refill.edge(0, 1, 300, 0);
+        refill.edge(2, 0, 300, 0);
+        refill.step(1000);
+        assert_eq!(
+            (refill.nodes[0].buffer_mt, refill.nodes[0].asleep),
+            (1000, false),
+            "it moved stock, so it is not stuck"
+        );
+    }
+
+    /// FG3: routes move stock by time, buffer and room, in index order, and upkeep runs even when nothing moves.
+    #[test]
+    fn fg3_routes_time_room_and_index_order() {
+        let mut g = graph(&[(0, 1_000_000), (0, 300)]);
+        g.nodes[0].buffer_mt = 5000;
+        g.edge(0, 1, 1000, 6);
+        g.step(250);
+        assert_eq!(
+            (g.nodes[0].buffer_mt, g.nodes[1].buffer_mt),
+            (4750, 250),
+            "a quarter second at 1000/s"
+        );
+        g.step(1000);
+        assert_eq!(
+            (g.nodes[0].buffer_mt, g.nodes[1].buffer_mt),
+            (4700, 300),
+            "only the room left goes"
+        );
+        g.step(1000);
+        assert_eq!(g.nodes[1].buffer_mt, 300);
+        assert_eq!(g.upkeep_paid, 18, "upkeep every step, moving or not");
+        g.edge(1, 0, 0, 4);
+        g.step(1000);
+        assert_eq!(g.upkeep_paid, 28, "every route's upkeep adds up");
+        // An empty source sends nothing.
+        let mut e = graph(&[(0, 10), (0, 10)]);
+        e.edge(0, 1, 1000, 0);
+        e.step(1000);
+        assert_eq!(e.nodes[1].buffer_mt, 0);
+        // Index order: stock can cross a chain in one step when the routes are listed source first.
+        let chain = |forward: bool| {
+            let mut c = graph(&[(0, 10_000), (0, 10_000), (0, 10_000)]);
+            c.nodes[0].buffer_mt = 1000;
+            if forward {
+                c.edge(0, 1, 5000, 0);
+                c.edge(1, 2, 5000, 0);
+            } else {
+                c.edge(1, 2, 5000, 0);
+                c.edge(0, 1, 5000, 0);
+            }
+            c.step(1000);
+            c.nodes.iter().map(|n| n.buffer_mt).collect::<Vec<_>>()
+        };
+        assert_eq!(chain(true), [0, 0, 1000]);
+        assert_eq!(chain(false), [0, 1000, 0]);
+    }
+
+    /// FG4: the opening stock splits by rating only across two or more running routes, rounding down.
+    #[test]
+    fn fg4_rating_split_rules() {
+        let split = |ratings: &[u16], broken: &[bool], stock: u64| {
+            let mut g = graph(&[
+                (0, 1_000_000),
+                (0, 1_000_000),
+                (0, 1_000_000),
+                (0, 1_000_000),
+            ]);
+            g.nodes[0].buffer_mt = stock;
+            for (i, (&r, &b)) in ratings.iter().zip(broken).enumerate() {
+                g.edge(0, i + 1, 1_000_000, 0);
+                (g.edges[i].rating, g.edges[i].broken) = (r, b);
+            }
+            g.step(1000);
+            (
+                g.nodes.iter().map(|n| n.buffer_mt).collect::<Vec<_>>(),
+                g.edges.iter().map(|e| e.rating).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            split(&[300], &[false], 900).0,
+            [0, 900, 0, 0],
+            "one route takes everything, whatever its rating"
+        );
+        assert_eq!(
+            split(&[1000, 1000], &[false, false], 1001).0,
+            [1, 500, 500, 0],
+            "the remainder stays home"
+        );
+        assert_eq!(
+            split(&[1000, 500], &[false, false], 1000).0,
+            [1, 666, 333, 0]
+        );
+        assert_eq!(
+            split(&[1000, 500, 500], &[false, false, false], 1000).0,
+            [0, 500, 250, 250]
+        );
+        assert_eq!(
+            split(&[0, 0], &[false, false], 1000),
+            (vec![1000, 0, 0, 0], vec![10, 10]),
+            "two zero ratings share nothing, then rate up"
+        );
+        assert_eq!(
+            split(&[500, 500], &[true, false], 1000),
+            (vec![0, 0, 1000, 0], vec![490, 510]),
+            "a broken route leaves the split; the other runs alone"
+        );
+        // A route out of the second node is its own pool.
+        let mut g = graph(&[(0, 10_000), (0, 10_000), (0, 10_000), (0, 10_000)]);
+        (g.nodes[0].buffer_mt, g.nodes[1].buffer_mt) = (100, 100);
+        g.edge(1, 2, 10_000, 0);
+        g.edge(0, 3, 10_000, 0);
+        g.edge(0, 2, 10_000, 0);
+        g.step(1000);
+        assert_eq!(
+            g.nodes.iter().map(|n| n.buffer_mt).collect::<Vec<_>>(),
+            [0, 0, 150, 50]
+        );
+    }
+
+    /// FG5: ratings move by one step each tick, within 0..=1000, and the best route sets how much output is kept.
+    #[test]
+    fn fg5_ratings_and_waste() {
+        let mut g = graph(&[(1000, 1_000_000), (0, 1_000_000)]);
+        g.edge(0, 1, 1_000_000, 0);
+        g.step(1000);
+        assert_eq!(g.edges[0].rating, 1000, "never above full");
+        g.edges[0].rating = 5;
+        g.edges[0].broken = true;
+        g.step(1000);
+        assert_eq!(g.edges[0].rating, 0, "never below zero");
+        g.step(1000);
+        assert_eq!(g.edges[0].rating, 0);
+        // A broken node rates down every route into or out of it.
+        let mut n = graph(&[(0, 10), (0, 10), (0, 10)]);
+        n.edge(0, 1, 1, 0);
+        n.edge(1, 2, 1, 0);
+        n.edge(0, 2, 1, 0);
+        for e in &mut n.edges {
+            e.rating = 500;
+        }
+        n.nodes[1].broken = true;
+        n.step(1000);
+        assert_eq!(
+            n.edges.iter().map(|e| e.rating).collect::<Vec<_>>(),
+            [490, 490, 510]
+        );
+        // Waste: output is scaled by the source's best rating after this tick's change.
+        let mut w = graph(&[(1000, 1_000_000), (0, 1_000_000), (0, 1_000_000)]);
+        w.edge(0, 1, 1, 0);
+        w.edge(0, 2, 1, 0);
+        (w.edges[0].rating, w.edges[1].rating) = (300, 500);
+        w.step(1000);
+        assert_eq!((w.edges[0].rating, w.edges[1].rating), (310, 510));
+        assert_eq!(
+            (w.nodes[0].buffer_mt, w.wasted_mt),
+            (510, 490),
+            "kept at the best rating, 51%"
+        );
+        // A source with no routes keeps all it makes.
+        let mut lone = graph(&[(1000, 1_000_000)]);
+        lone.step(1000);
+        assert_eq!((lone.nodes[0].buffer_mt, lone.wasted_mt), (1000, 0));
+        let mut capped = graph(&[(1000, 200), (0, 1_000_000)]);
+        capped.edge(0, 1, 0, 0);
+        capped.edges[0].rating = 500;
+        capped.step(1000);
+        // Room caps what lands: 510 kept, 200 fit. Waste counts only made minus kept, so the other 310 is
+        // dropped uncounted (a finding, pinned).
+        assert_eq!((capped.nodes[0].buffer_mt, capped.wasted_mt), (200, 490));
+    }
+
+    /// FG6: servicing, the interval clock, and the weekly record for routes and nodes.
+    #[test]
+    fn fg6_service_interval_and_weeks() {
+        let mut g = graph(&[(0, 10), (0, 10)]);
+        g.edge(0, 1, 1, 1);
+        g.service_interval(0, 3, 5);
+        assert_eq!((g.edges[0].service_every, g.edges[0].service_cost), (3, 5));
+        for _ in 0..7 {
+            g.step(1000);
+        }
+        assert_eq!(g.upkeep_paid, 7 + 2 * 5, "serviced on steps 3 and 6");
+        assert_eq!(
+            g.edges[0].reliability, 898,
+            "step 6 restores 900 then decays; step 7 decays again"
+        );
+        g.service_interval(0, 0, 99);
+        for _ in 0..6 {
+            g.step(1000);
+        }
+        assert_eq!(
+            g.upkeep_paid,
+            17 + 6,
+            "every 0 is off: six more steps of running cost only"
+        );
+        // One step decays both kinds by one.
+        let mut d = graph(&[(0, 10), (0, 10)]);
+        d.edge(0, 1, 1, 0);
+        d.step(1000);
+        assert_eq!(
+            (
+                d.edges[0].reliability,
+                d.nodes[0].reliability,
+                d.nodes[1].reliability
+            ),
+            (899, 899, 899)
+        );
+        // service and service_node restore to the ceiling and mark it.
+        (
+            d.edges[0].ceiling,
+            d.nodes[1].ceiling,
+            d.edges[0].broken,
+            d.nodes[1].broken,
+        ) = (950, 960, true, true);
+        d.service(0);
+        d.service_node(1);
+        assert_eq!(
+            (
+                d.edges[0].reliability,
+                d.edges[0].broken,
+                d.edges[0].serviced
+            ),
+            (950, false, true)
+        );
+        assert_eq!(
+            (
+                d.nodes[1].reliability,
+                d.nodes[1].broken,
+                d.nodes[1].serviced
+            ),
+            (960, false, true)
+        );
+        assert_eq!((d.nodes[0].reliability, d.nodes[0].serviced), (899, false));
+        // The week: serviced rises, neglected falls to no less than the start, reliability clamps, the mark clears.
+        d.close_week();
+        assert_eq!(
+            (
+                d.edges[0].ceiling,
+                d.edges[0].reliability,
+                d.edges[0].serviced
+            ),
+            (960, 950, false)
+        );
+        assert_eq!(
+            (
+                d.nodes[1].ceiling,
+                d.nodes[1].reliability,
+                d.nodes[1].serviced
+            ),
+            (970, 960, false)
+        );
+        assert_eq!((d.nodes[0].ceiling, d.nodes[0].reliability), (900, 899));
+        (d.nodes[0].ceiling, d.nodes[0].reliability) = (985, 985);
+        d.service_node(0);
+        d.close_week();
+        assert_eq!(
+            (d.nodes[0].ceiling, d.nodes[0].reliability),
+            (990, 985),
+            "capped at 0.99"
+        );
+        d.close_week();
+        d.close_week();
+        assert_eq!(
+            (d.nodes[0].ceiling, d.nodes[0].reliability),
+            (970, 970),
+            "neglect pulls reliability down with it"
+        );
+        (d.edges[0].ceiling, d.edges[0].reliability) = (985, 985);
+        d.service(0);
+        d.close_week();
+        assert_eq!(d.edges[0].ceiling, 990, "a route is capped at 0.99 too");
+        (d.edges[0].ceiling, d.edges[0].reliability) = (905, 905);
+        d.close_week();
+        assert_eq!(
+            (d.edges[0].ceiling, d.edges[0].reliability),
+            (900, 900),
+            "never below the start"
+        );
+    }
+
+    /// FG7: the break and yield rolls follow their seeded formulas exactly, and spoilage rounds down.
+    #[test]
+    fn fg7_seeded_rolls_and_spoilage() {
+        // Predict every break from the formula before each step and check it after.
+        let mut g = FlowGraph {
+            seed: 5,
+            ..FlowGraph::default()
+        };
+        let (ex, depot) = (g.node(1000, u64::MAX / 4), g.node(0, u64::MAX / 4));
+        for _ in 0..3 {
+            g.edge(ex, depot, 1, 0);
+        }
+        let mut breaks = 0;
+        for _ in 0..3000 {
+            let want_e: Vec<bool> = g
+                .edges
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    e.broken
+                        || grove_seed(g.seed, i as u64, g.steps) % 1_000_000
+                            < u64::from(1000 - e.reliability.saturating_sub(1))
+                })
+                .collect();
+            let want_n: Vec<bool> = g
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    n.broken
+                        || grove_seed(g.seed, NODE_ROLL | i as u64, g.steps + 1) % 1_000_000
+                            < u64::from(1000 - n.reliability.saturating_sub(1))
+                })
+                .collect();
+            g.step(1000);
+            assert_eq!(
+                g.edges.iter().map(|e| e.broken).collect::<Vec<_>>(),
+                want_e,
+                "step {}",
+                g.steps
+            );
+            assert_eq!(
+                g.nodes.iter().map(|n| n.broken).collect::<Vec<_>>(),
+                want_n,
+                "step {}",
+                g.steps
+            );
+            breaks += want_e.iter().chain(&want_n).filter(|b| **b).count();
+        }
+        assert!(breaks > 0, "the run saw at least one break");
+        // Yield: 1000 - b plus a roll in 0..=2b, seeded by (seed, YIELD_ROLL | node, day).
+        let mut y = FlowGraph {
+            seed: 9,
+            ..FlowGraph::default()
+        };
+        y.node(0, 10);
+        y.node(0, 10);
+        y.nodes[1].ceiling = CEILING_MAX_PM;
+        for day in [0u64, 1, 2, 365, u64::MAX] {
+            y.close_day(day);
+            for (i, n) in y.nodes.iter().enumerate() {
+                let b = u64::from(yield_bound_pm(n.ceiling));
+                assert_eq!(
+                    u64::from(n.yield_pm),
+                    1000 - b + grove_seed(9, YIELD_ROLL | i as u64, day) % (2 * b + 1),
+                    "node {i} day {day}"
+                );
+            }
+        }
+        // A bound of zero pins the yield at exactly 100%.
+        y.nodes[0].ceiling = 1000;
+        y.close_day(4);
+        assert_eq!(y.nodes[0].yield_pm, 1000);
+        // Spoilage rounds down and adds up across days.
+        let mut s = graph(&[(0, 10_000), (0, 10_000)]);
+        (
+            s.nodes[0].buffer_mt,
+            s.nodes[0].spoil_pm,
+            s.nodes[1].buffer_mt,
+            s.nodes[1].spoil_pm,
+        ) = (999, 1, 1000, 333);
+        s.close_day(0);
+        assert_eq!(
+            (s.nodes[0].buffer_mt, s.nodes[1].buffer_mt, s.spoiled_mt),
+            (999, 667, 333)
+        );
+        s.close_day(1);
+        assert_eq!((s.nodes[1].buffer_mt, s.spoiled_mt), (445, 555));
+        s.nodes[1].spoil_pm = 1000;
+        s.close_day(2);
+        assert_eq!(
+            (s.nodes[1].buffer_mt, s.spoiled_mt),
+            (0, 1000),
+            "1000 per mille takes it all"
+        );
+        (s.nodes[0].buffer_mt, s.nodes[0].spoil_pm) = (1000, 1001);
+        s.close_day(3);
+        assert_eq!(
+            (s.nodes[0].buffer_mt, s.spoiled_mt),
+            (0, 2000),
+            "just over 1000 per mille still takes only the buffer"
+        );
+    }
 }

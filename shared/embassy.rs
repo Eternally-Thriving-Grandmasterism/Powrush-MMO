@@ -205,4 +205,108 @@ mod tests {
         assert!(!lamp.to_lowercase().contains("online"));
         assert!(!seated.to_lowercase().contains("lobby"));
     }
+
+    // EMBASSY-SEAT-EDGE-TESTS-1 (Lane B, tests only): the book for every pack, exact shipped lines, the lamp gate,
+    // one seat, the slab's gate order, every refused word and the save shape. Copy is pinned, never changed.
+
+    const EM_LAMP: &str = "Embassy lamp · E Request seat · civic after manufacture proof";
+    const EM_WAIT: &str = "Embassy lamp waits on the Proof Pack · civic seat after manufacture";
+    const EM_BOTH: &str = "Blueprints · civic eligibility · MendSpool + LaneCrate";
+
+    fn em_pack(repair: bool, logi: bool) -> ProofPack { ProofPack { repair, logi } }
+
+    #[test]
+    fn em1_the_book_follows_each_pack_half_in_order() {
+        let cases = [((false, false), vec![]), ((true, false), vec![Recipe::MendSpool]), ((false, true), vec![Recipe::LaneCrate]), ((true, true), vec![Recipe::MendSpool, Recipe::LaneCrate])];
+        for ((r, l), want) in cases {
+            assert_eq!(BlueprintBook::from_pack(&em_pack(r, l)).entries, want, "repair {r} logi {l}: never Tend Hook");
+        }
+        assert_eq!(BlueprintBook::default().line(), "Blueprints · none yet · civic book waits on Proof Pack");
+        assert_eq!(BlueprintBook::from_pack(&em_pack(true, false)).line(), "Blueprints · civic eligibility · MendSpool", "one entry has no joiner");
+        assert_eq!(BlueprintBook::from_pack(&em_pack(true, true)).line(), EM_BOTH);
+        let three = BlueprintBook { entries: vec![Recipe::LaneCrate, Recipe::TendHook, Recipe::MendSpool] };
+        assert_eq!(three.line(), "Blueprints · civic eligibility · LaneCrate + Tend Hook + MendSpool", "entries keep their order and labels");
+    }
+
+    #[test]
+    fn em2_the_lamp_needs_the_whole_pack_and_keeps_a_line_it_already_has() {
+        for (r, l) in [(false, false), (true, false), (false, true)] {
+            let before = Embassy { book: BlueprintBook { entries: vec![Recipe::TendHook] }, last_line: "kept".into(), ..Default::default() };
+            let mut e = before.clone();
+            e.ensure_lamp(&em_pack(r, l));
+            assert_eq!(e, before, "repair {r} logi {l}: half a pack changes nothing");
+        }
+        let mut e = Embassy { book: BlueprintBook { entries: vec![Recipe::TendHook] }, ..Default::default() };
+        e.ensure_lamp(&em_pack(true, true));
+        assert_eq!(e, Embassy { lamp_live: true, seated: false, book: BlueprintBook::from_pack(&em_pack(true, true)), last_line: EM_LAMP.into() }, "a stale book is replaced");
+        assert_eq!(e.request_seat(), "seated");
+        let seated = e.clone();
+        e.ensure_lamp(&em_pack(true, true));
+        assert_eq!(e, seated, "re-lighting keeps the seat and the seated line");
+        e.ensure_lamp(&em_pack(false, false));
+        assert_eq!(e, seated, "a later locked pack does not put the lamp out");
+    }
+
+    #[test]
+    fn em3_one_seat_with_the_exact_seated_line() {
+        let mut e = Embassy::default();
+        assert_eq!(e.request_seat(), "idle");
+        assert_eq!(e, Embassy::default(), "no lamp: nothing moves");
+        e.ensure_lamp(&em_pack(true, true));
+        assert_eq!(e.request_seat(), "seated");
+        let line = format!("Seated — one embassy seat · civic eligibility · {EM_BOTH}");
+        assert_eq!((e.seated, e.last_line.as_str()), (true, line.as_str()));
+        for _ in 0..3 {
+            assert_eq!(e.request_seat(), "idle", "one seat only");
+            assert_eq!(e.last_line, line, "a refused request leaves the line");
+        }
+        let mut bare = Embassy { lamp_live: true, ..Default::default() };
+        assert_eq!(bare.request_seat(), "seated");
+        assert_eq!(bare.last_line, "Seated — one embassy seat · civic eligibility · Blueprints · none yet · civic book waits on Proof Pack", "a lamp with an empty book still seats");
+    }
+
+    #[test]
+    fn em4_the_slab_checks_the_lamp_first() {
+        let dark = Embassy { seated: true, last_line: "Seated — stale".into(), ..Default::default() };
+        assert_eq!(dark.slab_line(), EM_WAIT, "no lamp reads the wait line, whatever else is set");
+        let mut e = Embassy::default();
+        e.ensure_lamp(&em_pack(true, true));
+        assert_eq!(e.slab_line(), EM_LAMP);
+        e.request_seat();
+        assert_eq!(e.slab_line(), e.last_line);
+        assert_eq!(Embassy { lamp_live: true, ..Default::default() }.slab_line(), "", "a lit lamp with no line reads empty (current behaviour)");
+    }
+
+    #[test]
+    fn em5_every_refused_word_is_refused_in_any_case_and_inside_words() {
+        for w in ["gold", "market", "price", "sell", "ticker", "dps", "damage", "kill", "online"] {
+            let upper = w.to_uppercase();
+            let title = format!("{}{}", &upper[..1], &w[1..]);
+            for s in [w.to_string(), upper.clone(), title, format!("civic · {upper} · seat")] {
+                assert!(!embassy_copy_is_honest(&s), "{s}");
+            }
+        }
+        for s in ["golden lamp", "reseller", "skill", "Offline / Online", "MARKETS"] {
+            assert!(!embassy_copy_is_honest(s), "substring match: {s}");
+        }
+        for s in ["", "civic eligibility", EM_LAMP, EM_WAIT, EM_BOTH, "Blueprints · civic eligibility · LaneCrate + Tend Hook + MendSpool"] {
+            assert!(embassy_copy_is_honest(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn em6_save_shape_round_trips_and_every_field_is_required() {
+        let mut e = Embassy::default();
+        e.ensure_lamp(&em_pack(true, true));
+        e.request_seat();
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(serde_json::from_value::<Embassy>(v.clone()).unwrap(), e);
+        assert_eq!(v["book"]["entries"], serde_json::json!(["MendSpool", "LaneCrate"]));
+        for k in ["lamp_live", "seated", "book", "last_line"] {
+            let mut cut = v.clone();
+            cut.as_object_mut().unwrap().remove(k);
+            assert!(serde_json::from_value::<Embassy>(cut).is_err(), "{k} is required");
+        }
+        assert_eq!(Embassy::default(), Embassy { lamp_live: false, seated: false, book: BlueprintBook { entries: vec![] }, last_line: String::new() });
+    }
 }
