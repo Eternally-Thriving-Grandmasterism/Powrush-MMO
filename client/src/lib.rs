@@ -53,6 +53,7 @@ pub mod climate_script;
 pub mod human_inventory;
 pub mod local_session_persist;
 pub mod wood_expedition;
+pub mod yard_regrowth;
 pub mod lived_sim_bridge;
 pub mod local_sovereign_session;
 pub mod living_practice_loop;

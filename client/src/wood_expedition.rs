@@ -567,6 +567,17 @@ impl WoodHub {
         };
         u8::from(self.body.commit_by(&claimed, &self.tx, consume).is_ok())
     }
+    /// YARD-REGROWTH-1: the tree has been taken from. True while it is gone (carried or not).
+    pub(crate) fn is_depleted(&self) -> bool {
+        self.view_doc().is_some_and(|doc| doc.stand == Stand::Depleted)
+    }
+    /// YARD-REGROWTH-1: the tree grows back. Only once nothing is carried; true when it did.
+    pub(crate) fn regrow_tree(&mut self) -> bool {
+        let Some(claimed) = self.body.memory.clone() else {
+            return false;
+        };
+        self.body.commit_by(&claimed, &self.tx, regrow).is_ok()
+    }
     #[cfg(test)]
     fn join_after_stop(&mut self) {
         if self.released {
@@ -614,10 +625,10 @@ pub(crate) const SITES: [Vec2; 4] = [
     Vec2::new(-6.0, 18.0),
 ];
 const TRUNK_R: f32 = 0.11;
-const TRUNK_H: f32 = 1.35;
+pub(crate) const TRUNK_H: f32 = 1.35;
 const CANOPY_R: f32 = 0.95;
 const CANOPY_H: f32 = 2.05;
-const CANOPY_SIT: f32 = 0.78;
+pub(crate) const CANOPY_SIT: f32 = 0.78;
 const BODY_R: f32 = 0.3;
 const CAM_MARGIN: f32 = 0.5;
 const IN_TOL: f32 = 1.0e-4;
@@ -656,6 +667,20 @@ pub(crate) struct WoodFacts {
     door_blocks: bool,
     in_reach: bool,
     live: bool,
+}
+impl WoodFacts {
+    #[cfg(test)]
+    pub(crate) fn live_for_test() -> Self {
+        Self { live: true, ..Self::default() }
+    }
+    /// YARD-REGROWTH-1: this is the yard where the tree stands.
+    pub(crate) fn is_live(&self) -> bool {
+        self.live
+    }
+    /// YARD-REGROWTH-1: the yard is live here and nothing else owns the press.
+    pub(crate) fn tend_ok(&self) -> bool {
+        self.live && !self.mercy_blocks && !self.door_blocks
+    }
 }
 #[derive(Resource, Default)]
 pub(crate) struct WoodView {
@@ -705,6 +730,25 @@ fn consume(doc: &Doc) -> Result<Doc, Reject> {
         generation: doc.generation.checked_add(1).ok_or(Reject::Overflow)?,
         op: doc.op.checked_add(1).ok_or(Reject::Overflow)?,
         unit: 0,
+        ..doc.clone()
+    };
+    domain_ok(&next).then_some(next).ok_or(Reject::Preview)
+}
+/// CARD YARD-REGROWTH-1 — regrow leg: Depleted + nothing carried -> Standing, same charge.
+/// Not a harvest path: the tree gives one unit per take, exactly as before.
+fn regrow(doc: &Doc) -> Result<Doc, Reject> {
+    if doc.schema != SCHEMA || doc.tree != TREE_ID || doc.stand != Stand::Depleted || doc.unit != 0
+    {
+        return Err(Reject::Identity);
+    }
+    if doc.charge == Charge::Ready {
+        return Err(Reject::Ready);
+    }
+    let next = Doc {
+        revision: doc.revision.checked_add(1).ok_or(Reject::Overflow)?,
+        generation: doc.generation.checked_add(1).ok_or(Reject::Overflow)?,
+        op: doc.op.checked_add(1).ok_or(Reject::Overflow)?,
+        stand: Stand::Standing,
         ..doc.clone()
     };
     domain_ok(&next).then_some(next).ok_or(Reject::Preview)
@@ -910,7 +954,7 @@ pub(crate) fn use_in_reach(
     };
     contact_inside(Vec2::new(position.x, position.z).distance(site))
 }
-fn yard_open(
+pub(crate) fn yard_open(
     door: Option<&crate::title_screen::LaunchDoor>,
     house: Option<&crate::title_screen::HouseLabel>,
 ) -> bool {
@@ -1027,16 +1071,23 @@ fn door_blocks(src: DoorSrc<'_>) -> bool {
             .iter()
             .any(|c| Vec2::new(x, z).distance(Vec2::new(c[0], c[2])) <= WARD_USE_RADIUS)
 }
-fn trunk_mesh() -> Mesh {
+pub(crate) fn trunk_mesh() -> Mesh {
     Mesh::from(CylinderMeshBuilder::new(TRUNK_R, TRUNK_H, 8).anchor(CylinderAnchor::Bottom))
 }
-fn canopy_mesh() -> Mesh {
+pub(crate) fn canopy_mesh() -> Mesh {
     Mesh::from(ConeMeshBuilder::new(CANOPY_R, CANOPY_H, 8).anchor(ConeAnchor::Base))
 }
 fn bark_mesh() -> Mesh {
     Mesh::from(CylinderMeshBuilder::new(0.04, 0.18, 8).anchor(CylinderAnchor::Bottom))
 }
 pub(crate) fn add_wood_systems(app: &mut App) {
+    crate::yard_regrowth::add_regrowth_state(app);
+    app.add_systems(
+        Update,
+        (crate::yard_regrowth::step_regrowth, crate::yard_regrowth::draw_sapling)
+            .chain()
+            .after(project_wood),
+    );
     app.add_systems(
         Update,
         (
@@ -3666,5 +3717,45 @@ pub(crate) mod tests {
         assert!(!hub.can_write(), "no memory is not writable");
         assert!(!wrg1_reach(&hub, at));
         hub.shutdown();
+    }
+
+    /// YR1 — a take leaves the tree gone; the regrow leg stands it again, saves, and reloads. One unit per take.
+    #[test]
+    fn yr1_regrow_stands_the_tree_again_saves_and_reloads() {
+        let (mut hub, fake) = boot_pair(Raw::Bytes(canon(&Doc::fresh(7)).unwrap()), Raw::NotFound);
+        assert!(!hub.is_depleted() && !hub.regrow_tree(), "a standing tree has nothing to regrow");
+        admit_now(&mut hub).unwrap();
+        assert!(hub.is_depleted() && !hub.regrow_tree(), "a carried unit holds the tree down");
+        assert_eq!(hub.take_unit(), 1);
+        assert!(hub.is_depleted());
+        assert!(hub.regrow_tree());
+        let doc = hub.view_doc().unwrap();
+        assert_eq!((doc.stand, doc.unit, doc.charge), (Stand::Standing, 0, Charge::None));
+        assert_eq!((doc.revision, doc.generation, doc.op), (3, 3, 3));
+        assert!(!hub.is_depleted() && !hub.regrow_tree(), "regrow is not repeatable");
+        drive(&mut hub, |hub| hub.body.confirmed.as_ref().map(|s| s.doc.stand) == Some(Stand::Standing) && hub.body.confirmed.as_ref().map(|s| s.doc.revision) == Some(3));
+        let saved = live_bytes(&fake);
+        assert_eq!(parse_doc(&saved), Some(doc.clone()));
+        hub.shutdown();
+        for (primary, backup, class) in both(&saved) {
+            let (mut again, _) = boot_pair(primary, backup);
+            assert_eq!((again.body.recovery, again.view_doc()), (Some(class), Some(doc.clone())));
+            admit_now(&mut again).unwrap();
+            assert_eq!(again.memory_unit(), Some(1), "the regrown tree gives one unit, as before");
+            again.shutdown();
+        }
+    }
+
+    /// YR1 — the regrow step refuses anything but Depleted + nothing carried, and a Ready charge.
+    #[test]
+    fn yr1_regrow_step_domain() {
+        assert_eq!(regrow(&standing(9, Charge::None)), Err(Reject::Identity));
+        assert_eq!(regrow(&sample(SCHEMA, 4, TREE_ID, 1)), Err(Reject::Identity));
+        assert_eq!(regrow(&witness(Stand::Depleted, 1, Charge::None, TREE_ID + 1)), Err(Reject::Identity));
+        let depleted = Doc { stand: Stand::Depleted, unit: 0, charge: Charge::Spent, ..standing(9, Charge::None) };
+        let next = regrow(&depleted).unwrap();
+        assert_eq!((next.stand, next.unit, next.charge, next.revision), (Stand::Standing, 0, Charge::Spent, depleted.revision + 1));
+        assert_eq!(regrow(&Doc { charge: Charge::Ready, ..depleted }), Err(Reject::Ready));
+        assert_eq!(regrow(&Doc { revision: u64::MAX, ..depleted.clone() }), Err(Reject::Overflow));
     }
 }

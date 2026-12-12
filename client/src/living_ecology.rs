@@ -1051,6 +1051,121 @@ mod tests {
         eprintln!("ss1 rig walk: materials per root {checked:?}, through child entities {child_checked}, glb materials {glb_materials}");
     }
 
+    /// CARD YARD-REGROWTH-1 AMEND (Clerk) — the new sapling uses leaf green and trunk brown meshes, so Sherif's no-tree-people rule gets its
+    /// own check. Same rig walk as ss1 (player, Mira, Ko, Ren, every child, plus the traveler glb materials). The sapling is drawn for real
+    /// (regrowth active, yard live): it exists, it hangs from no rig, no rig child carries its marker, and no rig material sits in the hue of
+    /// the sapling's leaf (0.36, 0.84, 0.30) or trunk (0.46, 0.34, 0.22) at the ss1 hue tolerance (0.03 on the normalised linear colour).
+    #[test]
+    fn yr1_no_rig_wears_the_sapling_leaf_or_bark() {
+        use crate::human_presence::{HumanPresence, HumanPresencePlugin};
+        use crate::local_human_sim::LocalHumanSimPlugin;
+        use crate::sky_backdrop::SkyBackdropPlugin;
+        use crate::yard_regrowth::{draw_sapling, Sapling, YardRegrowth};
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_resource::<crate::climate_plane::AmbientcgTexCache>()
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>()
+            .add_plugins((LivingEcologyPlugin, SkyBackdropPlugin, HumanPresencePlugin, LocalHumanSimPlugin));
+        app.finish();
+        app.cleanup();
+        app.world_mut().run_schedule(Startup);
+        let world = app.world_mut();
+        world.insert_resource(YardRegrowth { active: true, ..default() });
+        world.insert_resource(crate::wood_expedition::WoodFacts::live_for_test());
+        world.run_system_once(draw_sapling).expect("draw_sapling ran");
+        // The sapling exists, once.
+        let mut sap = world.query_filtered::<Entity, With<Sapling>>();
+        let saplings: Vec<Entity> = sap.iter(world).collect();
+        assert_eq!(saplings.len(), 1, "one sapling stands");
+        let sapling = saplings[0];
+        assert!(world.get::<ChildOf>(sapling).is_none(), "the sapling is parented to nothing");
+        let mut roots: Vec<(String, Entity)> = Vec::new();
+        let mut player = world.query_filtered::<Entity, With<HumanPresence>>();
+        roots.extend(player.iter(world).map(|e| ("player".to_string(), e)));
+        let mut named = world.query::<(Entity, &Name)>();
+        for (e, n) in named.iter(world) {
+            if ["Mira", "Ko", "Ren"].contains(&n.as_str()) {
+                roots.push((n.as_str().to_string(), e));
+            }
+        }
+        for who in ["player", "Mira", "Ko", "Ren"] {
+            assert!(roots.iter().any(|(n, _)| n == who), "{who} spawned");
+        }
+        let hue = |c: LinearRgba| {
+            let m = c.red.max(c.green).max(c.blue).max(1e-6);
+            [c.red / m, c.green / m, c.blue / m]
+        };
+        let leaf = hue(Color::srgb(0.36, 0.84, 0.30).to_linear());
+        let trunk = hue(Color::srgb(0.46, 0.34, 0.22).to_linear());
+        let near = |c: Color| {
+            let l = c.to_linear();
+            let h = hue(l);
+            l.red.max(l.green).max(l.blue) > 0.02 && [leaf, trunk].iter().any(|t| h.iter().zip(t).all(|(a, b)| (a - b).abs() < 0.03))
+        };
+        assert!(near(Color::srgb(0.36, 0.84, 0.30)) && near(Color::srgb(0.46, 0.34, 0.22)), "the check flags the sapling's own colours");
+        assert!(near(Color::srgb(0.18, 0.42, 0.15)), "and a darker leaf of the same hue");
+        assert!(!near(Color::srgb(0.2, 0.3, 0.9)), "and passes blue");
+        // The check is not empty: the sapling really wears those colours (its own and its canopy child's).
+        let mut sapling_mats = 0;
+        let mut kids = vec![sapling];
+        while let Some(e) = kids.pop() {
+            if let Some(children) = world.get::<Children>(e) {
+                kids.extend(children.iter());
+            }
+            if let Some(mat) = world.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                let c = world.resource::<Assets<StandardMaterial>>().get(&mat.0).expect("material").base_color;
+                assert!(near(c), "sapling colour {:?} is one the rig check watches for", c.to_srgba());
+                sapling_mats += 1;
+            }
+        }
+        assert_eq!(sapling_mats, 2, "trunk and canopy");
+        // Walk every rig through all descendants.
+        let mut checked = 0u32;
+        let mut stack: Vec<(String, Entity)> = roots.clone();
+        let mut seen = std::collections::HashSet::new();
+        while let Some((who, e)) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            assert_ne!(e, sapling, "{who}: the sapling is inside this rig");
+            assert!(world.get::<Sapling>(e).is_none(), "{who}: a rig child carries the sapling marker");
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter().map(|c| (who.clone(), c)));
+            }
+            if let Some(mat) = world.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                let c = world.resource::<Assets<StandardMaterial>>().get(&mat.0).expect("material").base_color;
+                assert!(!near(c), "{who} material {:?} is in the sapling's hue", c.to_srgba());
+                checked += 1;
+            }
+            if let Some(mat) = world.get::<MeshMaterial3d<crate::painterly_shader::PainterlyMaterial>>(e) {
+                let c = world.resource::<Assets<crate::painterly_shader::PainterlyMaterial>>().get(&mat.0).expect("painted").base.base_color;
+                assert!(!near(c), "{who} painted material {:?} is in the sapling's hue", c.to_srgba());
+                checked += 1;
+            }
+        }
+        assert!(checked >= 4, "rig materials reached: {checked}");
+        // The traveler glb materials, read from disk as in ss1.
+        let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../assets/models/quaternius-modular-men");
+        let mut glb_materials = 0;
+        for who in ["mira", "ko", "ren"] {
+            let bytes = std::fs::read(dir.join(format!("{who}-traveler.glb"))).expect("traveler glb on disk");
+            let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+            let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + len]).expect("glb json chunk");
+            for m in json["materials"].as_array().expect("glb materials") {
+                let f = &m["pbrMetallicRoughness"]["baseColorFactor"];
+                let f = if f.is_array() { [f[0].as_f64().unwrap(), f[1].as_f64().unwrap(), f[2].as_f64().unwrap()] } else { [1.0; 3] };
+                let c = Color::linear_rgb(f[0] as f32, f[1] as f32, f[2] as f32);
+                assert!(!near(c), "{who} glb material {} {f:?} is in the sapling's hue", m["name"].as_str().unwrap_or(""));
+                glb_materials += 1;
+            }
+        }
+        assert!(glb_materials >= 20, "glb materials checked: {glb_materials}");
+    }
+
     #[test]
     fn place_mood_dress_maps_realm_to_four_places() {
         assert_eq!(place_for_realm(Some(0)), SchedulePlace::Sanctuary);
