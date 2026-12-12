@@ -293,4 +293,267 @@ mod tests {
         assert!(s.charter_skin_live());
         assert_eq!(s.hour_two_line(true), "Frontier · L Ledger · Q House");
     }
+
+    // RSIL-SESSION-TESTS-2: round-trip and edge-case cover for the session and charter
+    // types rsil-identity persists. Tests only; they pin current behaviour and numbers.
+
+    const ALL_HEX: [HexFlag; 4] = [
+        HexFlag::Peace,
+        HexFlag::Frontier,
+        HexFlag::War,
+        HexFlag::ContestableCharter,
+    ];
+
+    const ALL_KIND: [CharterKind; 8] = [
+        CharterKind::House,
+        CharterKind::CoOp,
+        CharterKind::Circle,
+        CharterKind::GroveCharter,
+        CharterKind::ResonanceLodge,
+        CharterKind::PatchworkFirm,
+        CharterKind::BroodCompany,
+        CharterKind::ChoirAtelier,
+    ];
+
+    const ALL_BAND: [WarrantBand; 5] = [
+        WarrantBand::Clean,
+        WarrantBand::Cited,
+        WarrantBand::Wanted,
+        WarrantBand::OpenWarrant,
+        WarrantBand::Attainted,
+    ];
+
+    #[test]
+    fn rst2_s1_hex_flag_serde_names_and_round_trip() {
+        let names = ["\"Peace\"", "\"Frontier\"", "\"War\"", "\"ContestableCharter\""];
+        for (hex, name) in ALL_HEX.iter().zip(names) {
+            assert_eq!(serde_json::to_string(hex).unwrap(), name);
+            assert_eq!(serde_json::from_str::<HexFlag>(name).unwrap(), *hex);
+        }
+        assert_eq!(HexFlag::default(), HexFlag::Peace);
+    }
+
+    #[test]
+    fn rst2_s2_charter_kind_serde_names_and_round_trip() {
+        let names = [
+            "House",
+            "CoOp",
+            "Circle",
+            "GroveCharter",
+            "ResonanceLodge",
+            "PatchworkFirm",
+            "BroodCompany",
+            "ChoirAtelier",
+        ];
+        for (kind, name) in ALL_KIND.iter().zip(names) {
+            let json = serde_json::to_string(kind).unwrap();
+            assert_eq!(json, format!("\"{name}\""));
+            assert_eq!(serde_json::from_str::<CharterKind>(&json).unwrap(), *kind);
+        }
+        assert_eq!(CharterKind::default(), CharterKind::PatchworkFirm);
+    }
+
+    #[test]
+    fn rst2_s3_warrant_band_round_trip_and_labels() {
+        let labels = ["Clean", "Cited", "Wanted", "Open Warrant", "Attainted"];
+        for (band, label) in ALL_BAND.iter().zip(labels) {
+            let json = serde_json::to_string(band).unwrap();
+            assert_eq!(serde_json::from_str::<WarrantBand>(&json).unwrap(), *band);
+            assert_eq!(band.label(), label);
+        }
+    }
+
+    #[test]
+    fn rst2_s4_unknown_or_mistyped_enum_values_are_errors() {
+        for bad in ["\"peace\"", "\"Contestable\"", "\"\"", "0", "null"] {
+            assert!(serde_json::from_str::<HexFlag>(bad).is_err(), "hex accepted {bad}");
+        }
+        for bad in ["\"house\"", "\"Patchwork\"", "\"\"", "5", "null"] {
+            assert!(serde_json::from_str::<CharterKind>(bad).is_err(), "kind accepted {bad}");
+        }
+        assert!(serde_json::from_str::<WarrantBand>("\"Open Warrant\"").is_err());
+    }
+
+    #[test]
+    fn rst2_s5_hex_flag_jurisdiction_table() {
+        // (hex, jurisdiction/industry/ledger, contestable, label)
+        let table = [
+            (HexFlag::Peace, false, false, "Peace"),
+            (HexFlag::Frontier, true, false, "Frontier"),
+            (HexFlag::War, true, false, "War"),
+            (HexFlag::ContestableCharter, true, true, "Contestable"),
+        ];
+        for (hex, live, contestable, label) in table {
+            assert_eq!(hex.charter_jurisdiction(), live, "{hex:?}");
+            assert_eq!(hex.industry_live(), live, "{hex:?}");
+            assert_eq!(hex.ledger_live(), live, "{hex:?}");
+            assert_eq!(hex.contestable(), contestable, "{hex:?}");
+            assert_eq!(hex.label(), label);
+        }
+    }
+
+    #[test]
+    fn rst2_s6_band_thresholds_are_pinned_at_each_edge() {
+        let table = [
+            (0.0, WarrantBand::Clean),
+            (14.99, WarrantBand::Clean),
+            (15.0, WarrantBand::Cited),
+            (34.99, WarrantBand::Cited),
+            (35.0, WarrantBand::Wanted),
+            (64.99, WarrantBand::Wanted),
+            (65.0, WarrantBand::OpenWarrant),
+            (89.99, WarrantBand::OpenWarrant),
+            (90.0, WarrantBand::Attainted),
+            (1.0e9, WarrantBand::Attainted),
+            (f32::INFINITY, WarrantBand::Attainted),
+            (-5.0, WarrantBand::Clean),
+            (f32::NEG_INFINITY, WarrantBand::Clean),
+        ];
+        for (w, band) in table {
+            assert_eq!(WarrantBand::from_weight(w), band, "w = {w}");
+        }
+    }
+
+    #[test]
+    fn rst2_s7_default_weight_is_all_zero() {
+        let w = WarrantWeight::default();
+        assert_eq!(w.raw(), 0.0);
+        for hex in ALL_HEX {
+            assert_eq!(w.live(hex), 0.0);
+            assert_eq!(w.band(hex), WarrantBand::Clean);
+        }
+    }
+
+    #[test]
+    fn rst2_s8_raw_never_goes_below_zero() {
+        let w = WarrantWeight {
+            h: 1.0,
+            repair: 100.0,
+            return_cargo: 100.0,
+            council: 100.0,
+            tend_spill: 100.0,
+            ..WarrantWeight::default()
+        };
+        assert_eq!(w.raw(), 0.0, "credits beyond offences clamp to zero");
+        let neg = WarrantWeight { x: -50.0, ..WarrantWeight::default() };
+        assert_eq!(neg.raw(), 0.0, "a negative offence cannot push W below zero");
+        let nan = WarrantWeight { i: f32::NAN, ..WarrantWeight::default() };
+        assert_eq!(nan.raw(), 0.0, "f32::max drops a NaN sum to zero");
+        assert_eq!(nan.band(HexFlag::War), WarrantBand::Clean);
+    }
+
+    #[test]
+    fn rst2_s9_live_matches_raw_off_peace_and_is_zero_in_peace() {
+        let w = WarrantWeight { h: 10.0, i: 10.0, c: 10.0, f: 10.0, x: 10.0, ..WarrantWeight::default() };
+        for hex in ALL_HEX {
+            let want = if hex == HexFlag::Peace { 0.0 } else { w.raw() };
+            assert_eq!(w.live(hex), want, "{hex:?}");
+            assert_eq!(w.band(hex), WarrantBand::from_weight(want), "{hex:?}");
+        }
+    }
+
+    #[test]
+    fn rst2_s10_session_json_round_trip_is_lossless_and_stable() {
+        for hex in ALL_HEX {
+            for kind in ALL_KIND {
+                let mut s = SpaceSession {
+                    charter_id: Some(format!("{kind:?}-{hex:?}")),
+                    hex,
+                    kind,
+                    ..SpaceSession::default()
+                };
+                s.warrant.h = 1.5;
+                s.warrant.tend_spill = 0.25;
+                let once = serde_json::to_string(&s).unwrap();
+                let back: SpaceSession = serde_json::from_str(&once).unwrap();
+                assert_eq!(back, s);
+                assert_eq!(serde_json::to_string(&back).unwrap(), once);
+            }
+        }
+        let d = SpaceSession::default();
+        let back: SpaceSession = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back, d);
+        assert_eq!(back.charter_id, None);
+    }
+
+    #[test]
+    fn rst2_s11_warrant_weight_json_has_the_nine_fields() {
+        let json = serde_json::to_value(WarrantWeight::default()).unwrap();
+        let mut keys: Vec<&str> = json.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["c", "council", "f", "h", "i", "repair", "return_cargo", "tend_spill", "x"]
+        );
+        let back: WarrantWeight = serde_json::from_value(json).unwrap();
+        assert_eq!(back, WarrantWeight::default());
+    }
+
+    #[test]
+    fn rst2_s12_malformed_session_json_is_an_error_not_a_panic() {
+        for bad in ["", "{", "null", "[]", "{}"] {
+            assert!(serde_json::from_str::<SpaceSession>(bad).is_err(), "accepted {bad:?}");
+        }
+        let good = serde_json::to_value(SpaceSession::default()).unwrap();
+        for field in ["hex", "kind", "warrant"] {
+            let mut v = good.clone();
+            v.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<SpaceSession>(v).is_err(), "missing {field} accepted");
+        }
+        let mut v = good;
+        v["hex"] = serde_json::json!("Nowhere");
+        assert!(serde_json::from_value::<SpaceSession>(v).is_err());
+    }
+
+    #[test]
+    fn rst2_s13_take_frontier_ridge_only_moves_from_peace() {
+        for hex in [HexFlag::Frontier, HexFlag::War, HexFlag::ContestableCharter] {
+            let mut s = SpaceSession { hex, ..SpaceSession::default() };
+            let before = s.clone();
+            assert!(!s.take_frontier_ridge(), "{hex:?}");
+            assert_eq!(s, before, "a refused step changes nothing");
+        }
+        let mut s = SpaceSession::default();
+        s.warrant.i = 7.0;
+        s.charter_id = Some("iec-1".into());
+        assert!(s.take_frontier_ridge());
+        assert_eq!(s.hex, HexFlag::Frontier);
+        assert_eq!(s.charter_id.as_deref(), Some("iec-1"), "the step keeps the charter");
+        assert_eq!(s.warrant.i, 7.0, "the step keeps the warrant");
+        assert!(!s.take_frontier_ridge(), "a second Tab is a no-op");
+    }
+
+    #[test]
+    fn rst2_s14_hour_two_line_full_table() {
+        let mut s = SpaceSession::default();
+        assert_eq!(s.hour_two_line(false), "Peace · tend then allocate");
+        assert_eq!(s.hour_two_line(true), "Tab Charter — the ridge is open");
+        s.charter_id = Some("iec-1".into()); // a charter in Peace is not the skin
+        assert!(!s.charter_skin_live());
+        assert!(!s.peace_visitor_on_frontier());
+        assert_eq!(s.hour_two_line(false), "Peace · tend then allocate");
+        for hex in [HexFlag::Frontier, HexFlag::War, HexFlag::ContestableCharter] {
+            let skin = SpaceSession { charter_id: Some("iec-1".into()), hex, ..SpaceSession::default() };
+            assert_eq!(skin.hour_two_line(false), "Frontier · L Ledger · Q House", "{hex:?}");
+            let visitor = SpaceSession { hex, ..SpaceSession::default() };
+            assert_eq!(visitor.hour_two_line(false), "Not your charter · Q plant a House stake", "{hex:?}");
+        }
+    }
+
+    #[test]
+    fn rst2_s15_door_ready_with_one_large_side() {
+        assert!(SpaceSession::hour_two_door_ready(u32::MAX, 0));
+        assert!(SpaceSession::hour_two_door_ready(0, u32::MAX));
+    }
+
+    #[test]
+    fn rst2_s16_session_warrant_live_follows_the_hex() {
+        let mut s = SpaceSession::default();
+        s.warrant.i = 50.0;
+        assert_eq!(s.warrant_live(), 0.0);
+        for hex in [HexFlag::Frontier, HexFlag::War, HexFlag::ContestableCharter] {
+            s.hex = hex;
+            assert_eq!(s.warrant_live(), s.warrant.raw(), "{hex:?}");
+        }
+    }
 }

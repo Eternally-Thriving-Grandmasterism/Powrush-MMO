@@ -405,4 +405,260 @@ mod tests {
         assert_eq!(hour.allocation.reserve, 0);
         assert!(hour.allocation.reserve_bank_line().is_none());
     }
+
+    const CN_STATES: [NodeState; 5] = [NodeState::Idle, NodeState::Glowing, NodeState::Tended, NodeState::Resting, NodeState::Stressed];
+
+    fn cn_raw(v: &str) -> String {
+        let stamp = if v.is_empty() { String::new() } else { format!(r#","v":{v}"#) };
+        format!(r#"{{"nodes":[{{"id":1,"state":"Tended","fatigue":0.25}}],"satchel":{{"takes":[{{"node_id":1,"kind":"tend"}}]}},"allocation":{{"flow":2,"reserve":3}}{stamp}}}"#)
+    }
+
+    fn cn_node(state: NodeState, fatigue: f32) -> ClimateNode {
+        ClimateNode { id: 7, state, fatigue }
+    }
+
+    /// cn1: save stamp. No `v` (a tag-era v0 file) and `v: 0` migrate to v1 and
+    /// keep every field; v1 loads as is; every newer stamp is refused by
+    /// `from_json`; a stamp that is not a u16 is a parse error. What this build
+    /// writes carries `"v": 1` and reloads identical.
+    #[test]
+    fn cn1_from_json_migrates_v0_keeps_v1_refuses_newer() {
+        for v in ["", "0", "1"] {
+            let h = LivedHour::from_json(&cn_raw(v)).unwrap_or_else(|e| panic!("v {v:?}: {e}"));
+            assert_eq!(h.v, LIVED_HOUR_V, "v {v:?}");
+            assert_eq!((h.nodes.len(), h.nodes[0].state, h.nodes[0].fatigue), (1, NodeState::Tended, 0.25), "v {v:?}");
+            assert_eq!((h.satchel.count(), h.allocation.flow, h.allocation.reserve), (1, 2, 3), "v {v:?}");
+        }
+        for v in ["2", "3", "65535"] {
+            let err = LivedHour::from_json(&cn_raw(v)).unwrap_err().to_string();
+            assert!(err.contains("newer than this build"), "v {v}: {err}");
+        }
+        for v in ["65536", "-1", "1.0", "2.0", "null", "\"1\"", "true"] {
+            assert!(LivedHour::from_json(&cn_raw(v)).is_err(), "v {v}");
+        }
+        let raw = LivedHour::new_demo().to_json().unwrap();
+        let j: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(j["v"], serde_json::json!(LIVED_HOUR_V));
+        assert_eq!(LivedHour::from_json(&raw).unwrap().to_json().unwrap(), raw);
+        // migrate() itself: 0 -> 1, 1 stays, 2 is refused.
+        let mut h = LivedHour::new_demo();
+        h.v = 0;
+        assert_eq!(h.clone().migrate().unwrap().v, 1);
+        h.v = LIVED_HOUR_V + 1;
+        assert!(h.migrate().is_err());
+    }
+
+    /// cn2: `stamp_is_newer` flags exactly a top-level unsigned integer `v`
+    /// above this build's stamp, including stamps too big for u16. Anything it
+    /// cannot read that way (absent, 0, 1, null, float, string, negative,
+    /// nested, not JSON) is not "newer".
+    #[test]
+    fn cn2_stamp_is_newer_exact() {
+        for v in ["2", "3", "65535", "65536", "18446744073709551615"] {
+            assert!(LivedHour::stamp_is_newer(&cn_raw(v)), "v {v}");
+        }
+        for v in ["", "0", "1", "null", "2.0", "\"2\"", "-2", "true", "[2]"] {
+            assert!(!LivedHour::stamp_is_newer(&cn_raw(v)), "v {v}");
+        }
+        for raw in ["", "{", "not json", "2", "[{\"v\":2}]", "{\"hour\":{\"v\":2}}", "{\"V\":2}"] {
+            assert!(!LivedHour::stamp_is_newer(raw), "{raw:?}");
+        }
+    }
+
+    /// cn3: each required save part is required (no defaults beyond `v`), and a
+    /// node's fatigue is taken from disk as is, with no clamp on load.
+    #[test]
+    fn cn3_required_parts_and_fatigue_not_clamped_on_load() {
+        let full: serde_json::Value = serde_json::from_str(&cn_raw("1")).unwrap();
+        for key in ["nodes", "satchel", "allocation"] {
+            let mut j = full.clone();
+            j.as_object_mut().unwrap().remove(key);
+            assert!(LivedHour::from_json(&j.to_string()).is_err(), "missing {key}");
+        }
+        for (part, key) in [("satchel", "takes"), ("allocation", "flow"), ("allocation", "reserve")] {
+            let mut j = full.clone();
+            j[part].as_object_mut().unwrap().remove(key);
+            assert!(LivedHour::from_json(&j.to_string()).is_err(), "missing {part}.{key}");
+        }
+        for key in ["id", "state", "fatigue"] {
+            let mut j = full.clone();
+            j["nodes"][0].as_object_mut().unwrap().remove(key);
+            assert!(LivedHour::from_json(&j.to_string()).is_err(), "missing node.{key}");
+        }
+        for f in [5.0f32, -3.0] {
+            let mut j = full.clone();
+            j["nodes"][0]["fatigue"] = serde_json::json!(f);
+            assert_eq!(LivedHour::from_json(&j.to_string()).unwrap().nodes[0].fatigue, f);
+        }
+        // A tend after an out-of-range load clamps back into 0..=1.
+        let mut n = cn_node(NodeState::Glowing, -3.0);
+        let _ = n.tend();
+        assert_eq!((n.fatigue, n.state), (0.0, NodeState::Tended));
+    }
+
+    /// cn4: one node tend. Only Glowing yields a take (node id, kind "tend");
+    /// the 0.75 line sends Glowing to Resting and Tended to Stressed; Resting,
+    /// Stressed and Idle change nothing; fatigue never leaves 0..=1.
+    #[test]
+    fn cn4_node_tend_state_machine() {
+        for (f, after, fatigue) in [(0.0, NodeState::Tended, 0.25), (0.25, NodeState::Tended, 0.5), (0.5, NodeState::Resting, 0.75), (1.0, NodeState::Resting, 1.0)] {
+            let mut n = cn_node(NodeState::Glowing, f);
+            assert_eq!(n.tend(), TendResult::Taken { item: ClimateTake { node_id: 7, kind: "tend".into() } }, "f {f}");
+            assert_eq!((n.state, n.fatigue), (after, fatigue), "f {f}");
+        }
+        for (f, after) in [(0.0, NodeState::Resting), (0.39, NodeState::Resting), (0.4, NodeState::Stressed), (1.0, NodeState::Stressed)] {
+            let mut n = cn_node(NodeState::Tended, f);
+            assert_eq!(n.tend(), TendResult::NoTake { reason: "node is tired — rest it or allocate flow" }, "f {f}");
+            assert_eq!(n.state, after, "f {f}");
+            assert!((0.0..=1.0).contains(&n.fatigue));
+        }
+        for (state, reason) in [(NodeState::Resting, "node is resting"), (NodeState::Stressed, "node is resting"), (NodeState::Idle, "no glow")] {
+            let mut n = cn_node(state, 0.5);
+            assert_eq!(n.tend(), TendResult::NoTake { reason }, "{state:?}");
+            assert_eq!((n.state, n.fatigue), (state, 0.5), "{state:?}");
+        }
+    }
+
+    /// cn5: tick only ever lowers fatigue and stays in 0..=1; Idle and Glowing
+    /// never move; Stressed climbs back through Resting (never straight to
+    /// Glowing); every tired face is Glowing again within a bounded number of
+    /// ticks.
+    #[test]
+    fn cn5_tick_recovers_monotonically() {
+        for state in CN_STATES {
+            for f in [0.0f32, 0.2, 0.45, 0.5, 0.75, 1.0] {
+                let mut n = cn_node(state, f);
+                let mut seen = vec![state];
+                for _ in 0..200 {
+                    let before = n.fatigue;
+                    n.tick();
+                    assert!(n.fatigue <= before && (0.0..=1.0).contains(&n.fatigue), "{state:?} {f}");
+                    if seen.last() != Some(&n.state) {
+                        seen.push(n.state);
+                    }
+                }
+                match state {
+                    NodeState::Idle | NodeState::Glowing => assert_eq!((seen.len(), n.fatigue), (1, f), "{state:?} {f}"),
+                    NodeState::Tended | NodeState::Resting => assert_eq!(seen, [state, NodeState::Glowing], "{f}"),
+                    NodeState::Stressed => assert_eq!(seen, [state, NodeState::Resting, NodeState::Glowing], "{f}"),
+                }
+            }
+        }
+    }
+
+    /// cn6: flow restore takes 0.40 off and floors at 0. Glowing only at or
+    /// under 0.20. Pins today's f32 edge on the demo path: tend, tend again,
+    /// then Flow leaves fatigue at 0.6 - 0.4 = 0.20000002 in f32, so the node
+    /// reads Resting, not Glowing.
+    #[test]
+    fn cn6_flow_restore_and_demo_path_float_edge() {
+        for (f, after) in [(0.0f32, NodeState::Glowing), (0.5, NodeState::Glowing), (0.55, NodeState::Glowing), (0.59, NodeState::Glowing), (0.61, NodeState::Resting), (1.0, NodeState::Resting)] {
+            let mut n = cn_node(NodeState::Stressed, f);
+            n.restore_from_flow();
+            assert_eq!(n.state, after, "f {f}");
+            assert!((0.0..=1.0).contains(&n.fatigue));
+        }
+        let mut hour = LivedHour::new_demo();
+        let _ = hour.tend(1);
+        let _ = hour.tend(1);
+        assert_eq!((hour.nodes[0].state, hour.nodes[0].fatigue), (NodeState::Resting, 0.6));
+        assert!(hour.allocate(AllocKind::Flow));
+        assert!(hour.nodes[0].fatigue > 0.20, "f32 edge: {}", hour.nodes[0].fatigue);
+        assert_eq!(hour.nodes[0].state, NodeState::Resting);
+    }
+
+    /// cn7: allocate. Flow restores only the first tired node in list order,
+    /// leaves the others alone, and still spends and counts with no tired node;
+    /// Reserve touches no node; a failed allocate changes nothing; the satchel
+    /// spends its newest take first.
+    #[test]
+    fn cn7_allocate_targets_first_tired_node_only() {
+        let mut hour = LivedHour::new_demo();
+        hour.nodes = vec![cn_node(NodeState::Glowing, 0.0), cn_node(NodeState::Stressed, 1.0), cn_node(NodeState::Resting, 1.0), cn_node(NodeState::Tended, 0.5)];
+        for (i, n) in hour.nodes.iter_mut().enumerate() {
+            n.id = i as u32 + 1;
+        }
+        hour.satchel.push(ClimateTake { node_id: 1, kind: "old".into() });
+        hour.satchel.push(ClimateTake { node_id: 2, kind: "new".into() });
+        assert!(hour.allocate(AllocKind::Flow));
+        assert_eq!(hour.satchel.takes, vec![ClimateTake { node_id: 1, kind: "old".into() }], "newest spent first");
+        let faces: Vec<(NodeState, f32)> = hour.nodes.iter().map(|n| (n.state, n.fatigue)).collect();
+        assert_eq!(faces, [(NodeState::Glowing, 0.0), (NodeState::Resting, 0.6), (NodeState::Resting, 1.0), (NodeState::Tended, 0.5)]);
+        assert!(hour.allocate(AllocKind::Reserve));
+        assert_eq!(hour.nodes.iter().map(|n| (n.state, n.fatigue)).collect::<Vec<_>>(), faces);
+        assert_eq!((hour.allocation.flow, hour.allocation.reserve, hour.satchel.count()), (1, 1, 0));
+        for kind in [AllocKind::Flow, AllocKind::Reserve] {
+            assert!(!hour.allocate(kind));
+        }
+        assert_eq!((hour.allocation.flow, hour.allocation.reserve), (1, 1));
+        assert_eq!(hour.nodes.iter().map(|n| (n.state, n.fatigue)).collect::<Vec<_>>(), faces);
+
+        let mut calm = LivedHour::new_demo();
+        calm.satchel.push(ClimateTake { node_id: 1, kind: "tend".into() });
+        assert!(calm.allocate(AllocKind::Flow));
+        assert_eq!(calm.allocation.flow, 1);
+        assert!(calm.nodes.iter().all(|n| n.fatigue == 0.0));
+    }
+
+    /// cn8: reserve spend and the bank line. `spend_reserve` refuses at 0 and
+    /// steps down one at a time; the bank line tracks the count exactly and is
+    /// None at 0.
+    #[test]
+    fn cn8_spend_reserve_and_bank_line() {
+        let mut a = Allocation { flow: 0, reserve: 2 };
+        assert_eq!(a.reserve_bank_line().as_deref(), Some("Reserve 2 · repair-rights held"));
+        assert!(a.spend_reserve());
+        assert_eq!(a.reserve_bank_line().as_deref(), Some("Reserve 1 · repair-rights held"));
+        assert!(a.spend_reserve());
+        assert_eq!((a.reserve, a.reserve_bank_line()), (0, None));
+        assert!(!a.spend_reserve());
+        assert_eq!(a.reserve, 0);
+        let big = Allocation { flow: 0, reserve: u32::MAX };
+        assert_eq!(big.reserve_bank_line().as_deref(), Some("Reserve 4294967295 · repair-rights held"));
+    }
+
+    /// cn9: `LivedHour::tend` finds a node by id. An unknown id is NoTake with
+    /// the satchel untouched; only a Taken result goes in the satchel; with a
+    /// duplicate id only the first node is tended.
+    #[test]
+    fn cn9_hour_tend_by_id() {
+        let mut hour = LivedHour::new_demo();
+        for id in [0, 4, u32::MAX] {
+            assert_eq!(hour.tend(id), TendResult::NoTake { reason: "no such node" });
+        }
+        assert_eq!(hour.tend(3), TendResult::NoTake { reason: "no glow" });
+        assert_eq!(hour.tend(2), TendResult::Taken { item: ClimateTake { node_id: 2, kind: "tend".into() } });
+        let _ = hour.tend(2);
+        assert_eq!(hour.satchel.takes, vec![ClimateTake { node_id: 2, kind: "tend".into() }]);
+        assert_eq!(hour.nodes[0].state, NodeState::Glowing, "other nodes untouched");
+
+        let mut dup = LivedHour::new_demo();
+        dup.nodes = vec![cn_node(NodeState::Glowing, 0.0), cn_node(NodeState::Glowing, 0.0)];
+        let _ = dup.tend(7);
+        assert_eq!((dup.nodes[0].state, dup.nodes[1].state), (NodeState::Tended, NodeState::Glowing));
+    }
+
+    /// cn10: face names. The serde name is exactly `label()` for all five
+    /// faces; glow is strictly ordered Glowing > Tended > Resting > Idle >
+    /// Stressed within (0, 1]; every tired face's hint points at R 1 flow.
+    #[test]
+    fn cn10_face_names_glow_order_and_hints() {
+        for s in CN_STATES {
+            assert_eq!(serde_json::to_string(&s).unwrap(), format!("\"{}\"", s.label()));
+            assert_eq!(serde_json::from_str::<NodeState>(&format!("\"{}\"", s.label())).unwrap(), s);
+            assert!(s.glow_mul() > 0.0 && s.glow_mul() <= 1.0, "{s:?}");
+        }
+        assert!(serde_json::from_str::<NodeState>("\"glowing\"").is_err());
+        let order = [NodeState::Glowing, NodeState::Tended, NodeState::Resting, NodeState::Idle, NodeState::Stressed];
+        for w in order.windows(2) {
+            assert!(w[0].glow_mul() > w[1].glow_mul(), "{:?} > {:?}", w[0], w[1]);
+        }
+        for s in [NodeState::Tended, NodeState::Resting, NodeState::Stressed] {
+            assert!(s.hand_hint().contains("R 1 flow"), "{s:?}");
+        }
+        assert_eq!(NodeState::Glowing.hand_hint(), "E tend");
+        for k in [AllocKind::Flow, AllocKind::Reserve] {
+            assert_eq!(serde_json::from_str::<AllocKind>(&serde_json::to_string(&k).unwrap()).unwrap(), k);
+        }
+    }
 }
