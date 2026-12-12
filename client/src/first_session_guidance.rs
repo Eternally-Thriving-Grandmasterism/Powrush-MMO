@@ -895,7 +895,14 @@ fn update_signpost(
     let mut next = sign.clone();
     let save = signpost_step(&mut next, time.elapsed_secs_f64(), signpost_can_arm(&guidance, place, in_yard) && !nearby.as_ref().is_some_and(|n| n.in_range), place == PlaceId::Sanctuary && crate::combat_core::at_fight_home(place, p.x, p.z));
     if next != *sign { *sign = next; } // Clerk N1: write only on a real change, so the redraw gate stays quiet
-    if save { let _ = shared::user_persist::write_named(SIGNPOST_SAVE, "true"); }
+    if save { save_signpost(); }
+}
+/// SIGNPOST-SAVE-WARN-1. True when the spent mark was written. False when the write failed (a `warn!` line, never player text).
+fn save_signpost() -> bool {
+    match shared::user_persist::write_named(SIGNPOST_SAVE, "true") {
+        Ok(()) => true,
+        Err(e) => { warn!(target: "powrush::signpost", "signpost write failed: {e}"); false }
+    }
 }
 
 /// CARD FLESH-GUIDANCE-PLACE — spoken room while standing.
@@ -1752,6 +1759,20 @@ mod tests {
         assert!(!signpost_step(&mut sign, 0.0, true, false) && !signpost_showing(&sign));
         assert_eq!(std::fs::read(&path).unwrap(), b"true");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SSW1 — `save_signpost` says whether the spent mark was written: true after a write, false when the write failed
+    /// (the failure is logged, not shown to the player).
+    #[test]
+    fn ssw1_save_signpost_reports_whether_it_wrote() {
+        let _user_dir = crate::test_env::lock();
+        let (dir, _restore) = hour_card_end_scratch("ssw1");
+        assert!(save_signpost(), "a good dir writes");
+        assert_eq!(std::fs::read(dir.join(SIGNPOST_SAVE)).unwrap(), b"true");
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"a file, not a dir").unwrap();
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, blocker.join("sub"));
+        assert!(!save_signpost(), "a dir that cannot be made means no write");
     }
 
     #[test]

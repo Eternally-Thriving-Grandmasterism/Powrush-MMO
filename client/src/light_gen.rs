@@ -40,6 +40,15 @@ const GEN_SYNC_LINE: &str = "G0.5 light gen door synced (settings OR env)";
 /// Existing scatter line. Absent travel keeps this byte for byte.
 const GEN_SCATTER_LINE: &str = "G0 grove scattered (GenShare L0; no physics, no birds, no socket)";
 
+/// GENSHARE-WARN-1. Appends one GenShare row. True when appended; a failed append logs one `warn!` line, never player text.
+fn save_genshare(row: &GenShare) -> bool {
+    let wrote = append_genshare(row);
+    if !wrote {
+        warn!(target: "powrush::genshare", "genshare row not appended");
+    }
+    wrote
+}
+
 /// CARD FLESH-LIGHT-GEN — `{place} · {bare}` when a chip is present.
 /// `None` returns `bare`. One string on the existing log. No second HUD.
 fn light_gen_line(bare: &str, place: Option<&str>) -> String {
@@ -374,7 +383,7 @@ fn sync_scatter(
             &dress,
         );
         // Write immediately — never open a plate-bury path for file I/O.
-        let _ = append_genshare(&envelope);
+        save_genshare(&envelope);
         (local, false)
     };
     if spawned.seed == Some(seed) {
@@ -819,5 +828,32 @@ mod tests {
         assert_eq!((v["climate_digest"].as_str(), v["dress"].as_str()), (Some(row.climate_digest.as_str()), Some(row.dress.as_str())));
         assert_eq!(seed, Some(row.seed_u64), "sync_scatter takes the tag seed");
         assert_eq!(after, row_raw, "tag row read in place: no append, no rewrite");
+    }
+
+    /// GSW1 — `save_genshare` says whether the GenShare row was appended: true after a write, false when the append
+    /// failed (the failure is logged, not shown to the player).
+    #[test]
+    fn gsw1_save_genshare_reports_whether_it_wrote() {
+        let tmp = std::env::temp_dir().join(format!("powrush-gsw1-{}", std::process::id()));
+        let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+        let _env = crate::test_env::lock();
+        let prev = std::env::var(key).ok();
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let row = GenShare::build("house-a", "hex-a", 1, 42, 0.5, 0.1, "");
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::env::set_var(key, tmp.join("ok"));
+            let wrote = save_genshare(&row);
+            let on_disk = load_genshare("hex-a", Some("house-a")).is_some();
+            let blocker = tmp.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(key, blocker.join("sub"));
+            (wrote, on_disk, save_genshare(&row))
+        }));
+        match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (wrote, on_disk, failed) = ran.unwrap();
+        assert!(wrote && on_disk, "a good dir appends the row");
+        assert!(!failed, "a dir that cannot be made means no row");
     }
 }

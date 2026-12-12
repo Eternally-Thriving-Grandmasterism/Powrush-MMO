@@ -391,13 +391,30 @@ pub fn read_current_at(dir: &Path) -> Option<PlaceId> {
     CurrentHex::from_json(&raw).ok().map(|c| c.place())
 }
 
+/// The error inside [`write_hex_named`]'s `Err` when a newer-stamped hex file on disk is kept (SAVE-VERSION-4/6).
+#[derive(Debug)]
+pub struct HexKeptNewer;
+
+impl std::fmt::Display for HexKeptNewer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("newer hex standing stamp on disk; kept")
+    }
+}
+
+impl std::error::Error for HexKeptNewer {}
+
+/// True when `e` is the kept-newer case of [`write_hex_named`], not a failed write.
+pub fn hex_write_kept_newer(e: &std::io::Error) -> bool {
+    e.get_ref().is_some_and(|inner| inner.is::<HexKeptNewer>())
+}
+
 /// Write via U1 user-dir persist (`POWRUSH_USER_DIR` / OS user-data).
 pub fn write_hex_named(file: &HexClimateFile) -> std::io::Result<()> {
     let place = PlaceId::parse(&file.hex_id).unwrap_or(PlaceId::Sanctuary);
     // SAVE-VERSION-4 — a hex file whose standing is stamped newer is not written over (live or `.bak`).
     // SAVE-VERSION-6 — the same guard covers a newer climate.
     if user_persist::read_named(&hex_file_name(place)).is_ok_and(|raw| HexClimateFile::stamp_is_newer(&raw)) {
-        return Err(std::io::Error::other("newer hex standing stamp on disk; kept"));
+        return Err(std::io::Error::other(HexKeptNewer));
     }
     let json = file
         .to_json()

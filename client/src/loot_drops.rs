@@ -186,7 +186,13 @@ pub fn load_finds(mut finds: ResMut<FoundFinds>) {
         .or_else(|| read(read_backup_bytes(FINDS_SAVE)))
         .unwrap_or_default();
 }
-pub fn save_finds(finds: &FoundFinds) { let _ = shared::user_persist::write_named(FINDS_SAVE, finds.encode()); }
+/// FINDS-SAVE-WARN-1. True when the finds were written. False when the write failed (a `warn!` line, never player text). Callers may ignore it.
+pub fn save_finds(finds: &FoundFinds) -> bool {
+    match shared::user_persist::write_named(FINDS_SAVE, finds.encode()) {
+        Ok(()) => true,
+        Err(e) => { warn!(target: "powrush::finds", "finds write failed: {e}"); false }
+    }
+}
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1177,5 +1183,19 @@ pub(crate) mod tests {
             }
         }
         assert!(include_str!("../../docs/DESIGN-INDEX.md").contains("](design/CONSUMABLE_TRADEOFFS.md)"), "the index points at the doc");
+    }
+
+    /// FSW2 — `save_finds` says whether the finds were written: true after a write, false when the write failed
+    /// (the failure is logged, not shown to the player).
+    #[test]
+    fn fsw2_save_finds_reports_whether_it_wrote() {
+        in_user_dir("fsw2", |dir| {
+            assert!(save_finds(&two()), "a good dir writes");
+            assert_eq!(FoundFinds::decode(shared::user_persist::read_named(FINDS_SAVE).ok().as_deref()), two());
+            let blocker = dir.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, blocker.join("sub"));
+            assert!(!save_finds(&two()), "a dir that cannot be made means no write");
+        });
     }
 }

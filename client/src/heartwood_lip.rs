@@ -288,13 +288,19 @@ fn use_threshold_shelf(
 /// The pipe Tend leaves restored ink on the room it happened in, then writes
 /// that room's own hex file so the ink survives without waiting for a leave.
 /// The hex_id guard means one room's numbers can never land in another's file.
-pub fn ink_room_tend(place: PlaceId, bind: &mut LivedHourBind) {
+/// INK-ROOM-WARN-1. True when the room's hex file was written. False when the guard refuses the room (nothing to write)
+/// or the write failed (a `warn!` line, never player text). Callers may ignore it.
+pub fn ink_room_tend(place: PlaceId, bind: &mut LivedHourBind) -> bool {
     if bind.climate.hex_id != place.as_str() {
-        return;
+        return false;
     }
     bind.room_tend();
     let file = HexClimateFile::from_parts(place, bind.climate.clone(), bind.standing.clone());
-    let _ = write_hex_named(&file);
+    match write_hex_named(&file) {
+        Ok(()) => true,
+        Err(e) if shared::hex_travel::hex_write_kept_newer(&e) => false,
+        Err(e) => { warn!(target: "powrush::threshold", "room ink write failed: {e}"); false }
+    }
 }
 
 #[cfg(test)]
@@ -835,5 +841,73 @@ mod tests {
         let server = app.world().resource::<AssetServer>();
         for rel in ["models/kenney-nature-kit/log_large.glb", "models/kenney-fantasy-town-kit/pillar-wood.glb", "models/kenney-fantasy-town-kit/pillar-stone.glb"] { assert!(server.get_handle::<Mesh>(bevy::gltf::GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(rel)).is_none() && server.get_handle::<Mesh>(bevy::gltf::GltfAssetLabel::Primitive { mesh: 0, primitive: 1 }.from_asset(rel)).is_none(), "{rel}"); }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// IRW1 — `ink_room_tend` says whether the room's hex file was written: true after a write, false when the guard
+    /// refuses the room or the write failed (the failure is logged, not shown to the player).
+    #[test]
+    fn irw1_ink_room_tend_reports_whether_it_wrote() {
+        let tmp = std::env::temp_dir().join(format!("powrush-irw1-{}", std::process::id()));
+        let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+        let _env = crate::test_env::lock();
+        let prev = std::env::var(key).ok();
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let bind = || LivedHourBind {
+            hour: shared::climate_node::LivedHour::new_demo(),
+            climate: shared::hex_travel::heartwood_stub_climate(),
+            standing: shared::hex_travel::heartwood_stub_standing(),
+            week: shared::week_audit::WeekAudit::default(),
+            last_line: String::new(),
+            guidance_hidden: false,
+            focus_id: None,
+            climate_slab: None,
+        };
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::env::set_var(key, tmp.join("ok"));
+            let wrote = ink_room_tend(PlaceId::Heartwood, &mut bind());
+            let on_disk = shared::hex_travel::read_hex_named(PlaceId::Heartwood).is_some();
+            let refused = ink_room_tend(PlaceId::Sanctuary, &mut bind());
+            let blocker = tmp.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(key, blocker.join("sub"));
+            let failed = ink_room_tend(PlaceId::Heartwood, &mut bind());
+            (wrote, on_disk, refused, failed)
+        }));
+        match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (wrote, on_disk, refused, failed) = ran.unwrap();
+        assert!(wrote && on_disk, "a good dir writes the room's hex file");
+        assert!(!failed, "a dir that cannot be made means no write");
+        assert!(!refused, "a room whose climate is not loaded is refused, nothing written");
+    }
+
+    /// KNQ1 — a newer-stamped hex file kept by `write_hex_named` reads as kept, not failed; a real write failure does not.
+    #[test]
+    fn knq1_kept_newer_is_not_a_failed_write() {
+        use shared::hex_travel::{hex_file_name, hex_write_kept_newer};
+        let tmp = std::env::temp_dir().join(format!("powrush-knq1-{}", std::process::id()));
+        let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+        let _env = crate::test_env::lock();
+        let prev = std::env::var(key).ok();
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let file = HexClimateFile::from_parts(PlaceId::Heartwood, shared::hex_travel::heartwood_stub_climate(), shared::hex_travel::heartwood_stub_standing());
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::env::set_var(key, tmp.join("ok"));
+            shared::user_persist::write_named(&hex_file_name(PlaceId::Heartwood), r#"{"standing":{"v":99}}"#).unwrap();
+            let kept = write_hex_named(&file).err().map(|e| hex_write_kept_newer(&e));
+            let blocker = tmp.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(key, blocker.join("sub"));
+            let failed = write_hex_named(&file).err().map(|e| hex_write_kept_newer(&e));
+            (kept, failed)
+        }));
+        match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (kept, failed) = ran.unwrap();
+        assert_eq!(kept, Some(true), "a newer stamp on disk is kept, not a failure");
+        assert_eq!(failed, Some(false), "a dir that cannot be made is a real failure");
+        assert!(!hex_write_kept_newer(&std::io::Error::other("newer hex standing stamp on disk; kept")), "the message alone is not the marker");
     }
 }
