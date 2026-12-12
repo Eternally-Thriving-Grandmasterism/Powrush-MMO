@@ -518,4 +518,33 @@ mod tests {
         );
         assert!(!net.title_online_enabled());
     }
+
+    /// LEAD-TESTS-1 (Lead add-on; AMEND-133 gap `net_mode.rs:46` and `:114`). With `POWRUSH_NET=localhost`, the
+    /// env-driven Default and the LAN-off door both open the localhost door. No test sets the variable in this
+    /// process: the check runs in a child copy of this test binary that gets the variable at spawn, so no other
+    /// test can see it.
+    #[test]
+    fn lt1_powrush_net_localhost_reaches_default_and_the_lan_door() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["net_mode::tests::lt1_child_localhost_env", "--exact", "--test-threads=1"])
+            .env("POWRUSH_NET", "localhost")
+            .env("LT1_NET_CHILD", "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(text.contains("1 passed"), "the child test ran: {text}");
+    }
+
+    /// LEAD-TESTS-1, the child half. A no-op unless spawned by the test above (`LT1_NET_CHILD=1`).
+    #[test]
+    fn lt1_child_localhost_env() {
+        if std::env::var("LT1_NET_CHILD").as_deref() != Ok("1") {
+            return;
+        }
+        assert_eq!(SessionNetMode::default().powrush_net, PowrushNet::Localhost, "Default reads POWRUSH_NET");
+        let mut world = nme1_world("off", None, SessionNetMode::from_powrush_net(PowrushNet::Off));
+        nme1_once(&mut world);
+        assert_eq!(world.resource::<SessionNetMode>().powrush_net, PowrushNet::Localhost, "the LAN-off door reads POWRUSH_NET");
+    }
 }

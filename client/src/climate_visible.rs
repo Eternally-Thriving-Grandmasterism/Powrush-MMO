@@ -2171,4 +2171,32 @@ mod tests {
             assert_eq!(step(&mut w), (1.0, true, 0));
         }
     }
+
+    /// LEAD-TESTS-1 (Lead add-on; AMEND-134 survivor `climate_visible.rs:183`). The lived hour's focus follows the
+    /// nearby node's climate id, and clears when no node is near.
+    #[test]
+    fn lt1_focus_follows_the_nearby_node_and_clears() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(LivedHourBind {
+            hour: shared::climate_node::LivedHour::new_demo(),
+            climate: Default::default(),
+            standing: Default::default(),
+            week: Default::default(),
+            last_line: String::new(),
+            guidance_hidden: false,
+            focus_id: None,
+            climate_slab: None,
+        });
+        world.insert_resource(NearbyMercyNode::default());
+        let node = world
+            .spawn(MercyHarvestNode { name: "lt1", climate_id: 7, vitality: 1.0, harvests: 0, pulse: 0.0 })
+            .id();
+        world.resource_mut::<NearbyMercyNode>().entity = Some(node);
+        world.run_system_once(focus_lived_hour_on_nearby).unwrap();
+        assert_eq!(world.resource::<LivedHourBind>().focus_id, Some(7), "near a node: focus is its climate id");
+        world.resource_mut::<NearbyMercyNode>().entity = None;
+        world.run_system_once(focus_lived_hour_on_nearby).unwrap();
+        assert_eq!(world.resource::<LivedHourBind>().focus_id, None, "no node near: focus clears");
+    }
 }
