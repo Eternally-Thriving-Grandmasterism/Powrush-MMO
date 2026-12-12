@@ -8043,6 +8043,77 @@ mod tests {
         assert_eq!(peace_key_from_key_code(KeyCode::F1), None);
     }
 
+    /// PEACE-KEY-ROUNDTRIP-TESTS-1. Every persisted key, in declaration order. `pkr1_exhaustive`
+    /// has no wildcard, so a new `PeaceKey` variant fails the build until it is listed here.
+    const PKR1_ALL: [PeaceKey; 50] = {
+        use PeaceKey::*;
+        [
+            A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+            Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+            ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Space, LeftShift, RightShift, LeftControl,
+            RightControl, LeftAlt, RightAlt, Tab, Enter, Backspace,
+        ]
+    };
+
+    #[allow(dead_code)]
+    fn pkr1_exhaustive(key: PeaceKey) {
+        use PeaceKey::*;
+        match key {
+            A | B | C | D | E | F | G | H | I | J | K | L | M | N | O | P | Q | R | S | T | U
+            | V | W | X | Y | Z | Digit0 | Digit1 | Digit2 | Digit3 | Digit4 | Digit5 | Digit6
+            | Digit7 | Digit8 | Digit9 | ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Space
+            | LeftShift | RightShift | LeftControl | RightControl | LeftAlt | RightAlt | Tab
+            | Enter | Backspace => {}
+        }
+    }
+
+    /// PEACE-KEY-ROUNDTRIP-TESTS-1. A key captured by the rebind plate comes back as the same
+    /// physical key at the input boundary, and no two persisted keys share a `KeyCode`.
+    #[test]
+    fn pkr1_every_persisted_key_round_trips_through_key_code() {
+        let mut seen = std::collections::HashSet::new();
+        for key in PKR1_ALL {
+            let code = crate::soft_play_bindings::peace_key_code(key);
+            assert!(seen.insert(code), "{key:?} shares {code:?}");
+            assert_eq!(peace_key_from_key_code(code), Some(key), "{key:?} -> {code:?}");
+        }
+        assert_eq!(seen.len(), PKR1_ALL.len());
+    }
+
+    /// PEACE-KEY-ROUNDTRIP-TESTS-1. The saved form (snake_case JSON) reads back as the same key,
+    /// and the names are distinct.
+    #[test]
+    fn pkr1_every_persisted_key_round_trips_through_json() {
+        let mut names = std::collections::HashSet::new();
+        for key in PKR1_ALL {
+            let json = serde_json::to_string(&key).unwrap();
+            assert!(names.insert(json.clone()), "{key:?} shares {json}");
+            assert_eq!(serde_json::from_str::<PeaceKey>(&json).unwrap(), key, "{json}");
+        }
+        assert_eq!(serde_json::to_string(&PeaceKey::LeftShift).unwrap(), "\"left_shift\"");
+        assert_eq!(serde_json::to_string(&PeaceKey::Digit0).unwrap(), "\"digit0\"");
+    }
+
+    /// PEACE-KEY-ROUNDTRIP-TESTS-1. Keys with no persisted form are refused by the rebind plate.
+    #[test]
+    fn pkr1_keys_without_a_persisted_form_are_refused() {
+        for code in [
+            KeyCode::Escape,
+            KeyCode::F2,
+            KeyCode::F3,
+            KeyCode::F12,
+            KeyCode::Numpad1,
+            KeyCode::NumpadEnter,
+            KeyCode::SuperLeft,
+            KeyCode::CapsLock,
+            KeyCode::Minus,
+            KeyCode::Backquote,
+            KeyCode::Delete,
+        ] {
+            assert_eq!(peace_key_from_key_code(code), None, "{code:?}");
+        }
+    }
+
     #[test]
     fn d2_refuse_online_socket_from_settings_plate() {
         assert!(refuse_online_socket_toggle(true));

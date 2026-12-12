@@ -352,4 +352,240 @@ mod tests {
     fn path_matches_lattice_suggestion() {
         assert_eq!(LIVED_TICK_INGEST_PATH, "data/powrush_lived_tick.json");
     }
+
+    // LIVED-TICK-MIGRATE-TESTS-1: save-version, from_parts and soft-write edge cases.
+    // Tests only; none of these touch POWRUSH_INGEST, so they need no ENV_LOCK.
+
+    fn sample_tick() -> LivedTickIngest {
+        let mut house = HouseName::default();
+        house.confirm("Keep Yard");
+        let climate = ShardClimate { hex_id: "hex-lti".into(), ..ShardClimate::default() };
+        LivedTickIngest::from_parts(
+            &house,
+            &climate,
+            &ShardStanding::default(),
+            &WeekAudit::default(),
+            &LivedHour::new_demo(),
+            true,
+            false,
+        )
+    }
+
+    fn sample_value() -> serde_json::Value {
+        serde_json::to_value(sample_tick()).unwrap()
+    }
+
+    fn scratch(tag: &str) -> IngestScratch {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("powrush_lti_{tag}_{}_{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        IngestScratch(dir)
+    }
+
+    #[test]
+    fn lti1_default_tick_shape_and_round_trip() {
+        let d = LivedTickIngest::default();
+        assert_eq!(d.schema, SCHEMA);
+        assert_eq!(schema_number(&d.schema), Some(SCHEMA_V));
+        assert_eq!(d.house_id, "local-hex");
+        assert_eq!(d.house_name, UNNAMED);
+        assert_eq!(d.hour_flags, HourFlags::default());
+        assert!(d.hour.is_none());
+        assert_eq!(d.climate.v, SHARD_CLIMATE_V);
+        assert_eq!(d.standing.v, SHARD_STANDING_V);
+        assert_eq!(d.week.v, WEEK_AUDIT_V);
+        let json = d.to_json().unwrap();
+        assert!(!json.contains("\"hour\":"), "None hour is skipped");
+        assert!(!LivedTickIngest::stamp_is_newer(&json));
+        let back = LivedTickIngest::from_json(&json).unwrap();
+        assert_eq!(back.to_json().unwrap(), json, "second save writes the same bytes");
+    }
+
+    #[test]
+    fn lti2_from_parts_copies_parts_and_hour_flags() {
+        let hour = LivedHour::new_demo();
+        let t = sample_tick();
+        assert_eq!(t.schema, SCHEMA);
+        assert_eq!(t.house_id, "hex-lti");
+        assert_eq!(t.house_name, "Keep Yard");
+        assert_eq!(t.climate.hex_id, "hex-lti");
+        assert!(t.hour_flags.hour_two_held);
+        assert!(!t.hour_flags.hour_three_held);
+        assert_eq!(t.hour_flags.satchel_count as usize, hour.satchel.count());
+        assert_eq!(t.hour_flags.flow, hour.allocation.flow);
+        assert_eq!(t.hour_flags.reserve, hour.allocation.reserve);
+        assert_eq!(
+            serde_json::to_value(t.hour.as_ref().unwrap()).unwrap(),
+            serde_json::to_value(&hour).unwrap()
+        );
+    }
+
+    #[test]
+    fn lti3_blank_hex_id_falls_back_to_local_hex() {
+        for hex in ["", " ", "\t\n "] {
+            let climate = ShardClimate { hex_id: hex.into(), ..ShardClimate::default() };
+            let t = LivedTickIngest::from_parts(
+                &HouseName::default(),
+                &climate,
+                &ShardStanding::default(),
+                &WeekAudit::default(),
+                &LivedHour::new_demo(),
+                false,
+                true,
+            );
+            assert_eq!(t.house_id, "local-hex", "hex {hex:?}");
+            assert_eq!(t.climate.hex_id, hex, "the climate itself is copied as is");
+            assert_eq!(t.house_name, UNNAMED);
+        }
+        // A padded but non-blank id is kept exactly, padding included.
+        let climate = ShardClimate { hex_id: " hex-7 ".into(), ..ShardClimate::default() };
+        let t = LivedTickIngest::from_parts(
+            &HouseName::default(),
+            &climate,
+            &ShardStanding::default(),
+            &WeekAudit::default(),
+            &LivedHour::new_demo(),
+            false,
+            false,
+        );
+        assert_eq!(t.house_id, " hex-7 ");
+    }
+
+    #[test]
+    fn lti4_schema_number_parse() {
+        assert_eq!(schema_number("powrush_lived_tick_v1"), Some(1));
+        assert_eq!(schema_number("powrush_lived_tick_v0"), Some(0));
+        assert_eq!(schema_number("powrush_lived_tick_v12"), Some(12));
+        for bad in ["", "powrush_lived_tick_v", "powrush_lived_tick_vx", "powrush_lived_tick_v-1", "Powrush_lived_tick_v1", "powrush_lived_tick_1"] {
+            assert_eq!(schema_number(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn lti5_newer_schema_is_refused_and_flagged() {
+        for (schema, newer) in [
+            ("powrush_lived_tick_v0", false),
+            ("powrush_lived_tick_v1", false),
+            ("powrush_lived_tick_v2", true),
+            ("powrush_lived_tick_v9", true),
+        ] {
+            let mut v = sample_value();
+            v["schema"] = serde_json::json!(schema);
+            let raw = v.to_string();
+            assert_eq!(LivedTickIngest::stamp_is_newer(&raw), newer, "{schema}");
+            assert_eq!(LivedTickIngest::from_json(&raw).is_err(), newer, "{schema}");
+        }
+    }
+
+    #[test]
+    fn lti6_each_nested_stamp_is_refused_when_newer() {
+        for (key, now) in [
+            ("week", WEEK_AUDIT_V),
+            ("hour", LIVED_HOUR_V),
+            ("standing", SHARD_STANDING_V),
+            ("climate", SHARD_CLIMATE_V),
+        ] {
+            let mut v = sample_value();
+            v[key]["v"] = serde_json::json!(now + 1);
+            let raw = v.to_string();
+            assert!(LivedTickIngest::stamp_is_newer(&raw), "{key} newer not flagged");
+            assert!(LivedTickIngest::from_json(&raw).is_err(), "{key} newer loaded");
+
+            let mut v = sample_value();
+            v[key]["v"] = serde_json::json!(now);
+            let raw = v.to_string();
+            assert!(!LivedTickIngest::stamp_is_newer(&raw), "{key} current flagged");
+            assert!(LivedTickIngest::from_json(&raw).is_ok(), "{key} current refused");
+        }
+    }
+
+    #[test]
+    fn lti7_absent_nested_stamps_migrate_to_current() {
+        let mut v = sample_value();
+        for key in ["week", "hour", "standing", "climate"] {
+            v[key].as_object_mut().unwrap().remove("v");
+        }
+        let raw = v.to_string();
+        assert!(!LivedTickIngest::stamp_is_newer(&raw));
+        let t = LivedTickIngest::from_json(&raw).unwrap();
+        assert_eq!(t.week.v, WEEK_AUDIT_V);
+        assert_eq!(t.standing.v, SHARD_STANDING_V);
+        assert_eq!(t.climate.v, SHARD_CLIMATE_V);
+        assert_eq!(t.hour.as_ref().unwrap().v, LIVED_HOUR_V);
+        // An explicit v0 migrates the same way.
+        let mut v = sample_value();
+        v["week"]["v"] = serde_json::json!(0);
+        assert_eq!(LivedTickIngest::from_json(&v.to_string()).unwrap().week.v, WEEK_AUDIT_V);
+    }
+
+    #[test]
+    fn lti8_missing_hour_loads_as_none_and_is_not_newer() {
+        let mut v = sample_value();
+        v.as_object_mut().unwrap().remove("hour");
+        let raw = v.to_string();
+        assert!(!LivedTickIngest::stamp_is_newer(&raw));
+        assert!(LivedTickIngest::from_json(&raw).unwrap().hour.is_none());
+        // hour_flags fields all default when absent.
+        let mut v = sample_value();
+        v["hour_flags"] = serde_json::json!({});
+        let t = LivedTickIngest::from_json(&v.to_string()).unwrap();
+        assert_eq!(t.hour_flags, HourFlags::default());
+    }
+
+    #[test]
+    fn lti9_stamp_is_newer_is_false_on_unreadable_input() {
+        for raw in ["", "{", "[]", "null", "42", "\"powrush_lived_tick_v9\""] {
+            assert!(!LivedTickIngest::stamp_is_newer(raw), "{raw:?}");
+        }
+        // Wrong types for the stamp fields read as "not newer".
+        let mut v = sample_value();
+        v["schema"] = serde_json::json!(9);
+        v["week"]["v"] = serde_json::json!("9");
+        assert!(!LivedTickIngest::stamp_is_newer(&v.to_string()));
+    }
+
+    #[test]
+    fn lti10_malformed_tick_json_is_an_error_not_a_panic() {
+        for raw in ["", "{", "null", "[]", "{}"] {
+            assert!(LivedTickIngest::from_json(raw).is_err(), "{raw:?}");
+        }
+        for key in ["schema", "house_id", "house_name", "climate", "standing", "week", "hour_flags"] {
+            let mut v = sample_value();
+            v.as_object_mut().unwrap().remove(key);
+            assert!(LivedTickIngest::from_json(&v.to_string()).is_err(), "missing {key}");
+        }
+        let mut v = sample_value();
+        v["hour_flags"]["flow"] = serde_json::json!(-1);
+        assert!(LivedTickIngest::from_json(&v.to_string()).is_err(), "negative flow");
+    }
+
+    #[test]
+    fn lti11_from_parts_tick_round_trips_byte_stable() {
+        let t = sample_tick();
+        let once = t.to_json().unwrap();
+        assert!(!LivedTickIngest::stamp_is_newer(&once));
+        let back = LivedTickIngest::from_json(&once).unwrap();
+        assert_eq!(back.to_json().unwrap(), once);
+    }
+
+    #[test]
+    fn lti12_soft_write_tick_to_creates_parents_and_fails_softly() {
+        let dir = scratch("write");
+        let path = dir.0.join("a").join("b").join("tick.json");
+        assert!(soft_write_tick_to(&path, &sample_tick()));
+        let back = LivedTickIngest::from_json(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back.house_id, "hex-lti");
+        // Parent is a regular file: false, no panic, the file is untouched.
+        let blocker = dir.0.join("blocker");
+        fs::write(&blocker, "keep").unwrap();
+        assert!(!soft_write_tick_to(&blocker.join("tick.json"), &sample_tick()));
+        assert_eq!(fs::read_to_string(&blocker).unwrap(), "keep");
+        // Target is a directory: false.
+        let as_dir = dir.0.join("as_dir");
+        fs::create_dir_all(&as_dir).unwrap();
+        assert!(!soft_write_tick_to(&as_dir, &sample_tick()));
+    }
 }
