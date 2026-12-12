@@ -263,4 +263,328 @@ mod tests {
         let winded = LivingBody { winded: true, breath: 0.04, ..body };
         assert_eq!(winded.tell(), BodyTell::Winded);
     }
+
+    // LIVING-BODY-EDGE-TESTS-1: `breathe_and_weigh` on its own, and the clamps and gates of the
+    // pure lung maths. Tests only. The stamina rates and thresholds belong to Sherif, so the
+    // system tests compare drain and recovery against each other and bracket the hysteresis
+    // thresholds loosely; only the sprint gate (0.08) that an existing test already calls
+    // "unchanged" is pinned exactly.
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Duration;
+
+    struct Lbe1 {
+        world: World,
+    }
+
+    impl Lbe1 {
+        fn new() -> Self {
+            let mut world = World::new();
+            world.insert_resource(Time::<()>::default());
+            world.init_resource::<PlayerInput>();
+            world.init_resource::<SoftRbePool>();
+            world.init_resource::<SoftPlayerRealm>();
+            world.init_resource::<LivingBody>();
+            Self { world }
+        }
+
+        fn walk(mut self, movement: Vec2, sprint: bool) -> Self {
+            let mut input = self.world.resource_mut::<PlayerInput>();
+            input.movement = movement;
+            input.sprint = sprint;
+            self
+        }
+
+        fn lungs(mut self, breath: f32, winded: bool) -> Self {
+            let mut body = self.world.resource_mut::<LivingBody>();
+            body.breath = breath;
+            body.winded = winded;
+            self
+        }
+
+        fn realm(mut self, current: Option<u8>) -> Self {
+            self.world.resource_mut::<SoftPlayerRealm>().current = current;
+            self
+        }
+
+        fn step(&mut self, dt: f32) -> &mut Self {
+            self.world
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs_f32(dt));
+            self.world.run_system_once(breathe_and_weigh).unwrap();
+            self
+        }
+
+        fn body(&self) -> &LivingBody {
+            self.world.resource::<LivingBody>()
+        }
+    }
+
+    const LBE1_RUN: Vec2 = Vec2::new(1.0, 0.0);
+
+    #[test]
+    fn lbe1_shade_follows_the_realm() {
+        for (realm, shade) in [
+            (None, false),
+            (Some(0), true),
+            (Some(1), false),
+            (Some(2), true),
+            (Some(3), false),
+            (Some(9), false),
+        ] {
+            let mut sim = Lbe1::new().realm(realm);
+            sim.step(0.1);
+            assert_eq!(sim.body().in_shade, shade, "realm {realm:?}");
+        }
+        // Leaving the shade clears it again.
+        let mut sim = Lbe1::new().realm(Some(0));
+        sim.step(0.1);
+        assert!(sim.body().in_shade);
+        sim.world.resource_mut::<SoftPlayerRealm>().current = Some(1);
+        sim.step(0.1);
+        assert!(!sim.body().in_shade);
+    }
+
+    #[test]
+    fn lbe1_heavy_is_recomputed_every_frame() {
+        let mut sim = Lbe1::new();
+        sim.world.resource_mut::<LivingBody>().heavy = true;
+        sim.step(0.1);
+        assert!(
+            !sim.body().heavy,
+            "a stale heavy flag is cleared when nothing is carried"
+        );
+        sim.world.resource_mut::<SoftRbePool>().vitality = 3.2;
+        sim.step(0.1);
+        assert!(sim.body().heavy);
+        sim.world.resource_mut::<SoftRbePool>().vitality = 0.0;
+        sim.step(0.1);
+        assert!(!sim.body().heavy, "and cleared again when the load goes");
+    }
+
+    #[test]
+    fn lbe1_only_a_moving_sprint_with_breath_drains_it() {
+        let drain = |movement: Vec2, sprint: bool, breath: f32, winded: bool| {
+            let mut sim = Lbe1::new().walk(movement, sprint).lungs(breath, winded);
+            sim.step(0.1);
+            sim.body().breath - breath
+        };
+        assert!(
+            drain(LBE1_RUN, true, 0.9, false) < 0.0,
+            "sprinting while moving spends breath"
+        );
+        assert!(drain(LBE1_RUN, false, 0.9, false) > 0.0, "walking recovers");
+        assert!(
+            drain(Vec2::ZERO, true, 0.9, false) > 0.0,
+            "sprint held but standing still recovers"
+        );
+        assert!(
+            drain(Vec2::new(0.1, 0.0), true, 0.9, false) > 0.0,
+            "a stick inside the dead zone is not moving"
+        );
+        assert!(
+            drain(Vec2::new(0.3, 0.0), true, 0.9, false) < 0.0,
+            "a clear stick push is moving"
+        );
+        assert!(
+            drain(Vec2::new(0.0, -1.0), true, 0.9, false) < 0.0,
+            "any direction counts"
+        );
+        assert!(
+            drain(LBE1_RUN, true, 0.9, true) > 0.0,
+            "winded cannot sprint, so it recovers"
+        );
+        assert!(
+            drain(LBE1_RUN, true, 0.05, false) > 0.0,
+            "spent lungs cannot sprint, so they recover"
+        );
+    }
+
+    #[test]
+    fn lbe1_drain_scales_with_time_and_never_goes_below_zero() {
+        let spent = |dt: f32| {
+            let mut sim = Lbe1::new().walk(LBE1_RUN, true).lungs(1.0, false);
+            sim.step(dt);
+            1.0 - sim.body().breath
+        };
+        let (one, two) = (spent(0.1), spent(0.2));
+        assert!(one > 0.0 && (two / one - 2.0).abs() < 1e-3, "{one} {two}");
+        let mut sim = Lbe1::new().walk(LBE1_RUN, true).lungs(0.5, false);
+        sim.step(100.0);
+        assert_eq!(sim.body().breath, 0.0, "floored at zero");
+        assert!(sim.body().winded);
+    }
+
+    #[test]
+    fn lbe1_recovery_ranks_still_over_moving_and_shade_over_sun_and_caps_at_one() {
+        let gain = |movement: Vec2, realm: Option<u8>| {
+            let mut sim = Lbe1::new()
+                .walk(movement, false)
+                .lungs(0.2, false)
+                .realm(realm);
+            sim.step(0.1);
+            sim.body().breath - 0.2
+        };
+        let (still, moving) = (gain(Vec2::ZERO, None), gain(LBE1_RUN, None));
+        assert!(still > moving && moving > 0.0, "{still} {moving}");
+        let (still_shade, moving_shade) = (gain(Vec2::ZERO, Some(0)), gain(LBE1_RUN, Some(2)));
+        assert!(
+            still_shade > still && moving_shade > moving,
+            "shade recovers faster"
+        );
+        assert!(
+            still_shade / still < 2.0 && still_shade / still > 1.2,
+            "a boost, not a different mechanic"
+        );
+        // Doubling the time doubles the recovery, and it stops at a full chest.
+        let mut sim = Lbe1::new().lungs(0.2, false);
+        sim.step(0.2);
+        assert!((sim.body().breath - 0.2 - 2.0 * still).abs() < 1e-4);
+        let mut sim = Lbe1::new().lungs(0.9, false);
+        sim.step(100.0);
+        assert_eq!(sim.body().breath, 1.0);
+    }
+
+    #[test]
+    fn lbe1_winded_latches_when_spent_and_only_lifts_after_a_real_recovery() {
+        // Just above the sprint gate: not winded after the frame. Below it: winded.
+        let mut sim = Lbe1::new().walk(LBE1_RUN, true).lungs(0.1, false);
+        sim.step(0.05);
+        assert!(!sim.body().winded && sim.body().breath < 0.1 && sim.body().breath > 0.08);
+        let mut sim = Lbe1::new().walk(LBE1_RUN, true).lungs(0.1, false);
+        sim.step(0.2);
+        assert!(sim.body().winded && sim.body().breath < 0.08);
+        // Keep holding sprint and running: the lungs refill but the body stays winded until
+        // well past the gate, and then lifts for good.
+        let mut was_winded_midway = false;
+        let mut frames = 0;
+        while sim.body().winded && frames < 500 {
+            sim.step(0.05);
+            frames += 1;
+            if sim.body().breath > 0.2 && sim.body().breath < 0.3 {
+                was_winded_midway |= sim.body().winded;
+            }
+        }
+        assert!(frames < 500, "it does lift");
+        assert!(
+            was_winded_midway,
+            "still winded between the sprint gate and the lift"
+        );
+        assert!(
+            sim.body().breath > 0.3,
+            "lifted well above the sprint gate: {}",
+            sim.body().breath
+        );
+        assert!(
+            sim.body().breath < 0.8,
+            "and well before a full chest: {}",
+            sim.body().breath
+        );
+        // A body that is not winded and not spent can sprint again.
+        sim.step(0.05);
+        assert!(sim.body().can_sprint());
+    }
+
+    #[test]
+    fn lbe1_a_full_chest_lifts_winded_even_while_sprint_is_held_and_a_low_one_does_not() {
+        let mut sim = Lbe1::new().walk(LBE1_RUN, true).lungs(1.0, true);
+        // Winded with a full chest still cannot sprint (the system takes the recovery branch),
+        // and a full chest clears the flag.
+        sim.step(0.1);
+        assert!(!sim.body().winded);
+        assert_eq!(sim.body().breath, 1.0);
+        // Spent and winded, not moving: stays winded while below the lift, whatever the input.
+        let mut sim = Lbe1::new().lungs(0.1, true);
+        sim.step(0.05);
+        assert!(sim.body().winded && sim.body().breath > 0.1);
+    }
+
+    #[test]
+    fn lbe1_the_plugin_registers_the_body_and_the_system() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<PlayerInput>()
+            .init_resource::<SoftRbePool>()
+            .init_resource::<SoftPlayerRealm>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(100),
+            ))
+            .add_plugins(LivingBodyPlugin);
+        assert_eq!(app.world().resource::<LivingBody>().breath, 1.0);
+        app.world_mut().resource_mut::<PlayerInput>().movement = LBE1_RUN;
+        app.world_mut().resource_mut::<PlayerInput>().sprint = true;
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(
+            app.world().resource::<LivingBody>().breath < 1.0,
+            "the system ran"
+        );
+    }
+
+    #[test]
+    fn lbe1_sprint_gate_and_lung_clamps() {
+        // The gate: strictly above 0.08, and never while winded, whatever the breath.
+        let at = |breath: f32, winded: bool| {
+            LivingBody {
+                breath,
+                winded,
+                ..Default::default()
+            }
+            .can_sprint()
+        };
+        assert!(!at(0.08, false) && at(0.081, false) && at(1.0, false));
+        assert!(!at(1.0, true) && !at(0.0, false));
+        // Out-of-range breath is clamped before it shapes the chest or the rate.
+        let body = |breath: f32, winded: bool| LivingBody {
+            breath,
+            winded,
+            ..Default::default()
+        };
+        assert_eq!(
+            body(2.0, false).breath_rise(),
+            body(1.0, false).breath_rise()
+        );
+        assert_eq!(
+            body(-1.0, false).breath_rise(),
+            body(0.0, false).breath_rise()
+        );
+        assert_eq!(
+            body(2.0, false).breath_rate(),
+            body(1.0, false).breath_rate()
+        );
+        assert_eq!(
+            body(-1.0, false).breath_rate(),
+            body(0.0, false).breath_rate()
+        );
+        // Winded: the rate ignores the breath, the rise is deeper than the same lungs unwinded.
+        assert_eq!(
+            body(0.04, true).breath_rate(),
+            body(0.9, true).breath_rate()
+        );
+        assert!(body(0.5, true).breath_rise() > body(0.5, false).breath_rise());
+        assert!(body(0.0, false).breath_rise() > body(1.0, false).breath_rise());
+        assert!(body(0.0, false).breath_rate() < body(1.0, false).breath_rate());
+        // The winded rate is slower than even empty unwinded lungs, as the doc says.
+        assert!(body(0.5, true).breath_rate() < body(0.0, false).breath_rate());
+    }
+
+    #[test]
+    fn lbe1_each_tell_has_its_own_stance_numbers() {
+        use BodyTell::*;
+        // Waist, flare and knee are ordered by how much the body is carrying or spent.
+        assert!(
+            Winded.arm_flare() > Easy.arm_flare() && Winded.arm_flare() < Heavy.arm_flare(),
+            "winded flares less than heavy"
+        );
+        assert!(Heavy.knee_give() > Easy.knee_give());
+        assert_eq!(Easy.knee_give(), 0.0);
+        assert_eq!(BodyTell::default(), Easy);
+        // The default body is rested and unladen.
+        let body = LivingBody::default();
+        assert_eq!(
+            (body.breath, body.heavy, body.winded, body.in_shade),
+            (1.0, false, false, false)
+        );
+        assert_eq!(body.tell(), Easy);
+    }
 }

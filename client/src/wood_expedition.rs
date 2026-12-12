@@ -3542,4 +3542,129 @@ pub(crate) mod tests {
         );
         assert!(m.base_color_texture.is_some());
     }
+
+    // WOOD-REACH-GATE-EDGE-TESTS-1: `use_in_reach` gates one at a time, starting with the
+    // `hub.can_write()` filter on a hub that still reads a standing trunk. Tests only.
+    fn wrg1_at(v: Vec2, y: f32) -> Option<Vec3> {
+        Some(Vec3::new(v.x, y, v.y))
+    }
+
+    fn wrg1_reach(hub: &WoodHub, at: Option<Vec3>) -> bool {
+        use_in_reach(Some(hub), Some(PlaceId::Sanctuary), Some(0), at)
+    }
+
+    #[test]
+    fn wrg1_can_write_gate_refuses_a_readable_standing_trunk() {
+        let site = first_passing_site().unwrap();
+        let mut hub = open_hub();
+        tune_hub(&mut hub, true, false, false, false);
+        assert!(hub.can_write());
+        assert!(
+            wrg1_reach(&hub, wrg1_at(site, 0.9)),
+            "live hub, standing trunk"
+        );
+        type Flip = fn(&mut WoodHub, bool);
+        let flips: [(&str, Flip); 3] = [
+            ("blocked", |h, on| h.body.blocked = on),
+            ("conflict", |h, on| h.body.conflict = on),
+            ("inert", |h, on| h.body.inert = on),
+        ];
+        for (tag, flip) in flips {
+            flip(&mut hub, true);
+            let doc = hub.view_doc().expect("the trunk is still readable");
+            assert!(doc.stand == Stand::Standing && doc.unit == 0, "{tag}");
+            assert!(!hub.can_write(), "{tag}");
+            assert!(
+                !wrg1_reach(&hub, wrg1_at(site, 0.9)),
+                "{tag}: unwritable hub, no Use"
+            );
+            assert_eq!(
+                owned_blocker(Some(&hub), Some(PlaceId::Sanctuary), Some(0)),
+                Some((site, TRUNK_R)),
+                "{tag}: the trunk still stands in the way"
+            );
+            flip(&mut hub, false);
+            assert!(wrg1_reach(&hub, wrg1_at(site, 0.9)), "{tag} cleared");
+        }
+        // The same through the shared tuner: a conflicted, booted, fresh hub.
+        tune_hub(&mut hub, true, false, true, false);
+        assert!(hub.view_doc().is_some() && !hub.can_write());
+        assert!(!wrg1_reach(&hub, wrg1_at(site, 0.9)));
+        // Inert and unbooted hubs are refused too (their doc is not readable either).
+        tune_hub(&mut hub, true, true, false, false);
+        assert!(!wrg1_reach(&hub, wrg1_at(site, 0.9)), "inert");
+        tune_hub(&mut hub, false, false, false, false);
+        assert!(
+            hub.body.memory.is_some() && !hub.can_write(),
+            "unbooted is not writable"
+        );
+        assert!(!wrg1_reach(&hub, wrg1_at(site, 0.9)), "unbooted");
+        hub.shutdown();
+    }
+
+    #[test]
+    fn wrg1_use_in_reach_place_realm_doc_and_position_gates() {
+        let site = first_passing_site().unwrap();
+        let mut hub = open_hub();
+        tune_hub(&mut hub, true, false, false, false);
+        let at = wrg1_at(site, 0.9);
+        assert!(
+            !use_in_reach(None, Some(PlaceId::Sanctuary), Some(0), at),
+            "no hub"
+        );
+        assert!(!wrg1_reach(&hub, None), "no presence");
+        assert!(!use_in_reach(Some(&hub), None, Some(0), at), "no place");
+        for place in [PlaceId::Heartwood, PlaceId::Depths] {
+            assert!(
+                !use_in_reach(Some(&hub), Some(place), Some(0), at),
+                "{place:?}"
+            );
+        }
+        assert!(
+            use_in_reach(Some(&hub), Some(PlaceId::Sanctuary), None, at),
+            "no realm shows vegetation"
+        );
+        for realm in [1u8, 2, 3, 4, 9] {
+            assert!(
+                !use_in_reach(Some(&hub), Some(PlaceId::Sanctuary), Some(realm), at),
+                "realm {realm}"
+            );
+        }
+        // Height is ignored: reach is measured on the ground plane (x, z).
+        assert!(wrg1_reach(&hub, wrg1_at(site, 50.0)));
+        assert!(wrg1_reach(&hub, wrg1_at(site, -3.0)));
+        // Diagonals use true distance, not per-axis.
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(wrg1_reach(
+            &hub,
+            wrg1_at(site + Vec2::new(d, d) * stance_offset(), 0.9)
+        ));
+        assert!(!wrg1_reach(
+            &hub,
+            wrg1_at(site + Vec2::new(d, d) * (TRUNK_R + BODY_R + OUT_TOL), 0.9)
+        ));
+        let corner = TRUNK_R + BODY_R;
+        assert!(
+            !wrg1_reach(&hub, wrg1_at(site + Vec2::new(corner, corner), 0.9)),
+            "box corner is outside the circle"
+        );
+        // A standing trunk with its unit already carried is not a Use target.
+        hub.body.memory.as_mut().unwrap().doc.unit = 1;
+        assert_eq!(hub.view_doc().unwrap().stand, Stand::Standing);
+        assert!(!wrg1_reach(&hub, at), "unit taken");
+        hub.body.memory.as_mut().unwrap().doc.unit = 0;
+        assert!(wrg1_reach(&hub, at));
+        // Both halves of the doc gate count: a hand-built Depleted doc with unit 0 (not a
+        // state the game writes) is still refused.
+        hub.body.memory.as_mut().unwrap().doc.stand = Stand::Depleted;
+        assert!(hub.can_write() && hub.view_doc().is_some_and(|doc| doc.unit == 0));
+        assert!(!wrg1_reach(&hub, at), "depleted trunk");
+        hub.body.memory.as_mut().unwrap().doc.stand = Stand::Standing;
+        assert!(wrg1_reach(&hub, at));
+        // No memory at all: nothing to read or write.
+        hub.body.memory = None;
+        assert!(!hub.can_write(), "no memory is not writable");
+        assert!(!wrg1_reach(&hub, at));
+        hub.shutdown();
+    }
 }

@@ -785,4 +785,97 @@ mod tests {
         app.update();
         assert!(rows(&mut app).is_empty());
     }
+
+    /// WATER-GEOM-EDGE-TESTS-1. Schlick ends and clamps: facing is exactly F0, grazing is 1,
+    /// values outside [0, 1] clamp to those ends, and the curve falls monotonically.
+    #[test]
+    fn wge1_fresnel_ends_clamps_and_monotone() {
+        assert_eq!(water_fresnel(1.0), WATER_F0);
+        assert_eq!(water_fresnel(0.0), 1.0);
+        assert_eq!(water_fresnel(1.5), WATER_F0, "above 1 clamps to facing");
+        assert_eq!(water_fresnel(-0.5), 1.0, "below 0 clamps to grazing");
+        let half = WATER_F0 + (1.0 - WATER_F0) * 0.5f32.powi(5);
+        assert!((water_fresnel(0.5) - half).abs() < 1e-6, "Schlick fifth power at 0.5");
+        let samples: Vec<f32> = (0..=20).map(|i| water_fresnel(i as f32 / 20.0)).collect();
+        assert!(samples.windows(2).all(|w| w[0] > w[1]), "{samples:?}");
+        assert!(samples.iter().all(|f| (WATER_F0..=1.0).contains(f)));
+    }
+
+    /// WATER-GEOM-EDGE-TESTS-1. The reflected colour is the bath pulled toward the sky by the
+    /// fresnel: the sky itself at grazing, F0 of the way at facing.
+    #[test]
+    fn wge1_reflect_colour_ends() {
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+        assert!(near(water_reflect_srgb(0.0), SKY_TINT));
+        let facing: [f32; 3] = std::array::from_fn(|i| BATH_SRGB[i] + (SKY_TINT[i] - BATH_SRGB[i]) * WATER_F0);
+        assert!(near(water_reflect_srgb(1.0), facing));
+    }
+
+    /// WATER-GEOM-EDGE-TESTS-1. The moat annulus is inclusive at both radii on the axes.
+    #[test]
+    fn wge1_bath_covers_is_inclusive_at_both_radii() {
+        for (ux, uz) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+            for (r, inside) in [(BATH_INNER, true), (BATH_OUTER, true), (BATH_INNER - 0.01, false), (BATH_OUTER + 0.01, false), ((BATH_INNER + BATH_OUTER) / 2.0, true)] {
+                assert_eq!(bath_covers(ux * r, uz * r), inside, "r={r} dir=({ux},{uz})");
+            }
+        }
+        // Off-axis the exact edge is float-rounded (48·√½ twice reads back as 47.99999), so the
+        // diagonal is checked a hair either side instead.
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        for (r, inside) in [(BATH_INNER + 0.01, true), (BATH_OUTER - 0.01, true), (BATH_INNER - 0.01, false), (BATH_OUTER + 0.01, false)] {
+            assert_eq!(bath_covers(d * r, d * r), inside, "diagonal r={r}");
+        }
+        assert!(!bath_covers(0.0, 0.0));
+    }
+
+    /// WATER-GEOM-EDGE-TESTS-1. The bath ring floors at 3 segments; every vertex sits on BATH_Y at
+    /// the inner or outer radius.
+    #[test]
+    fn wge1_bath_ring_floor_and_vertex_shape() {
+        let base = water_plan(GraphicsPreset::Mobile);
+        for segments in [0, 1, 2, 3] {
+            let v = bath_positions(WaterPlan { segments, ..base });
+            assert_eq!(v.len(), 3 * 6, "segments {segments}");
+        }
+        for preset in GraphicsPreset::ALL {
+            for p in bath_positions(water_plan(preset)) {
+                assert_eq!(p[1], BATH_Y);
+                let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
+                assert!((r - BATH_INNER).abs() < 1e-3 || (r - BATH_OUTER).abs() < 1e-3, "{preset:?} r={r}");
+            }
+        }
+    }
+
+    /// WATER-GEOM-EDGE-TESTS-1. Falls fan across the back arc: 0 or 1 sits at the centre, more
+    /// span exactly FALL_SPAN in ascending order.
+    #[test]
+    fn wge1_fall_angles_centre_and_span() {
+        assert_eq!(fall_angle(0, 0), FALL_CENTER);
+        assert_eq!(fall_angle(0, 1), FALL_CENTER);
+        for count in [2u32, 3, 4, 7] {
+            let a: Vec<f32> = (0..count).map(|i| fall_angle(i, count)).collect();
+            assert!((a[0] - (FALL_CENTER - FALL_SPAN / 2.0)).abs() < 1e-6, "{count}");
+            assert!((a[count as usize - 1] - (FALL_CENTER + FALL_SPAN / 2.0)).abs() < 1e-6, "{count}");
+            assert!(a.windows(2).all(|w| w[0] < w[1]), "{count}");
+        }
+    }
+
+    /// WATER-GEOM-EDGE-TESTS-1. Spray cards float 0.55 above the bath, inside the moat, even when
+    /// a plan has spray but no falls; draws count one call per non-empty part.
+    #[test]
+    fn wge1_spray_inside_the_moat_and_draw_count() {
+        let base = water_plan(GraphicsPreset::Ultra);
+        let lone = WaterPlan { falls: 0, spray: 2, ..base };
+        let cards = spray_positions(lone);
+        assert_eq!(cards.len(), 2 * 6);
+        assert_ne!(cards[0], cards[6], "two spray cards on two angles, not stacked");
+        for p in &cards {
+            assert!((p[1] - (BATH_Y + 0.55)).abs() < 1e-6);
+            assert!(bath_covers(p[0], p[2]), "{p:?}");
+        }
+        assert_eq!(WaterPlan { falls: 0, spray: 0, ..base }.draws(), 1);
+        assert_eq!(WaterPlan { falls: 3, spray: 0, ..base }.draws(), 2);
+        assert_eq!(WaterPlan { falls: 0, spray: 2, ..base }.draws(), 2);
+        assert_eq!(WaterPlan { falls: 1, spray: 1, ..base }.draws(), 3);
+    }
 }

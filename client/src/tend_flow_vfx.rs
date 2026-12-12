@@ -410,4 +410,81 @@ mod tests {
         assert_eq!(a.until, 5.0 + 3.4);
         assert_eq!(a.warmth, 0.85);
     }
+
+    /// TEND-VFX-CLEAR-EDGE-TESTS-1. The padded glow radius is base × scale × factor; a negative
+    /// or NaN scale draws no clearance (radius 0) instead of a negative one.
+    #[test]
+    fn tvc1_glow_clear_radius_and_bad_scales() {
+        let c = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(glow_clear(c, 1.0), GlowClear { center: c, radius: GLOW_BASE_RADIUS * GLOW_CLEARANCE_FACTOR });
+        assert!((glow_clear(c, 2.5).radius - GLOW_BASE_RADIUS * 2.5 * GLOW_CLEARANCE_FACTOR).abs() < 1e-6);
+        for bad in [0.0, -1.0, f32::NAN] {
+            assert_eq!(glow_clear(c, bad).radius, 0.0, "{bad}");
+        }
+    }
+
+    /// TEND-VFX-CLEAR-EDGE-TESTS-1. Degenerate views: an eye inside a glow sees nothing clear,
+    /// and a mote at the eye is never clear.
+    #[test]
+    fn tvc1_eye_inside_a_glow_or_mote_at_the_eye_is_not_clear() {
+        let g = glow_clear(Vec3::ZERO, 1.0);
+        assert!(!mote_clear_of(Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.0, 0.0, -20.0), g), "eye inside");
+        let eye = Vec3::new(0.0, 0.0, 10.0);
+        assert!(!mote_clear_of(eye, eye, glow_clear(Vec3::new(5.0, 0.0, -10.0), 1.0)), "mote at the eye");
+    }
+
+    /// TEND-VFX-CLEAR-EDGE-TESTS-1. Screen space: a near mote on the eye→glow line overlaps a far
+    /// glow, a glow behind the eye never blocks, and the margin includes the mote's own radius.
+    #[test]
+    fn tvc1_screen_space_line_behind_and_mote_radius() {
+        let eye = Vec3::ZERO;
+        let far = glow_clear(Vec3::new(0.0, 0.0, -30.0), 1.0);
+        assert!(!mote_clear_of(eye, Vec3::new(0.0, 0.0, -1.0), far), "near mote over a far glow");
+        let behind = glow_clear(Vec3::new(0.0, 0.0, 6.0), 1.0);
+        assert!(mote_clear_of(eye, Vec3::new(0.0, 0.0, -4.0), behind), "glow behind the eye");
+        // A zero-radius glow straight ahead: only the mote's own radius keeps it off.
+        let point = GlowClear { center: Vec3::new(0.0, 0.0, -10.0), radius: 0.0 };
+        let dm: f32 = 4.0;
+        let ang_m = (VFX_MOTE_RADIUS / dm).asin();
+        let at = |a: f32| Vec3::new(dm * a.sin(), 0.0, -dm * a.cos());
+        assert!(!mote_clear_of(eye, at(ang_m * 0.9), point), "inside the mote's own radius");
+        assert!(mote_clear_of(eye, at(ang_m * 1.1), point), "just past it");
+    }
+
+    /// TEND-VFX-CLEAR-EDGE-TESTS-1. The whole rise is checked: a clear start that rises into a
+    /// glow fails, rise 0 is the start alone, and no glows is always clear.
+    #[test]
+    fn tvc1_path_checks_the_whole_rise() {
+        let eye = Vec3::new(0.0, 1.0, 6.0);
+        let start = Vec3::new(0.0, 0.0, 0.0);
+        let above = glow_clear(Vec3::new(0.0, 2.0, 0.0), 0.5);
+        assert!(mote_clear_of(eye, start, above), "start alone is clear");
+        assert!(!mote_path_clear(eye, start, 3.0, &[above]), "rises into the glow");
+        assert!(mote_path_clear(eye, start, 0.0, &[above]), "no rise");
+        assert!(mote_path_clear(eye, start, 3.0, &[]), "no glows");
+    }
+
+    /// TEND-VFX-CLEAR-EDGE-TESTS-1. Placement bounds: 0 asks for nothing, a clear view fills the
+    /// ask with starts spaced more than two mote radii apart, a huge ask is capped by the slot
+    /// table, duplicate slots are dropped, and an eye inside a glow gets no starts.
+    #[test]
+    fn tvc1_plan_bounds_and_spacing() {
+        let (eye, fwd, right, up) = (Vec3::new(0.0, 1.6, 0.0), Vec3::NEG_Z, Vec3::X, Vec3::Y);
+        assert!(plan_mote_starts(eye, fwd, right, up, 0, 1.0, &[]).is_empty());
+        let five = plan_mote_starts(eye, fwd, right, up, 5, 1.0, &[]);
+        assert_eq!(five.len(), 5);
+        let all = plan_mote_starts(eye, fwd, right, up, 1000, 1.0, &[]);
+        assert!(all.len() <= 2 * 3 * 8 * 2 && all.len() > 5, "{}", all.len());
+        assert_eq!(&all[..5], &five[..], "the first five slots are the same");
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert!(a.distance(*b) > 2.0 * VFX_MOTE_RADIUS);
+            }
+        }
+        // A zero forward makes both depth rows the same 48 slots; the spacing rule keeps one copy.
+        let flat = plan_mote_starts(eye, Vec3::ZERO, right, up, 1000, 1.0, &[]);
+        assert_eq!(flat.len(), 3 * 8 * 2, "duplicate slots are dropped");
+        let around = glow_clear(eye, 1.0);
+        assert!(plan_mote_starts(eye, fwd, right, up, 5, 1.0, &[around]).is_empty());
+    }
 }
