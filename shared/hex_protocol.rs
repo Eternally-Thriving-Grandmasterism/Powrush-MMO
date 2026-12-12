@@ -503,4 +503,194 @@ mod tests {
         assert_eq!(ShardKind::HelloNo.as_str(), "hello_no");
         assert_eq!(ShardKind::Presence.as_str(), "presence");
     }
+    const HP_CODES: [RejectCode; 9] = [
+        RejectCode::StaleSeq, RejectCode::NoTake, RejectCode::NotCharter, RejectCode::NoBook, RejectCode::NoPack,
+        RejectCode::BadReserve, RejectCode::Teleport, RejectCode::Proto, RejectCode::CopyDenied,
+    ];
+    const HP_OPS: [Op; 13] = [
+        Op::Tend, Op::Take, Op::Flow, Op::Reserve, Op::Mend, Op::Lane, Op::Bind, Op::DeclareLethal,
+        Op::ClearLethal, Op::NameHouse, Op::RequestSeat, Op::SnapshotReq, Op::Hello,
+    ];
+    const HP_KINDS: [ShardKind; 7] = [
+        ShardKind::Apply, ShardKind::Reject, ShardKind::Snapshot, ShardKind::Week, ShardKind::Presence,
+        ShardKind::HelloOk, ShardKind::HelloNo,
+    ];
+    const HP_FACES: [WellFace; 5] = [WellFace::Idle, WellFace::Glowing, WellFace::Tended, WellFace::Resting, WellFace::Stressed];
+
+    fn hp_json<T: Serialize>(t: &T) -> String {
+        serde_json::to_string(t).unwrap()
+    }
+
+    /// hp1: every reject code's `as_str` is exactly its serde name, all nine are
+    /// distinct, each round-trips, and the wire refuses other spellings.
+    #[test]
+    fn hp1_reject_codes_as_str_matches_serde_and_is_unique() {
+        let mut seen = std::collections::BTreeSet::new();
+        for c in HP_CODES {
+            assert_eq!(hp_json(&c), format!("\"{}\"", c.as_str()), "{c:?}");
+            assert_eq!(serde_json::from_str::<RejectCode>(&hp_json(&c)).unwrap(), c);
+            assert!(seen.insert(c.as_str()), "duplicate {}", c.as_str());
+        }
+        for bad in ["\"stale_seq\"", "\"StaleSeq\"", "\"STALE-SEQ\"", "\"\"", "\"GOLD\"", "3"] {
+            assert!(serde_json::from_str::<RejectCode>(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// hp2: every op and shard kind's `as_str` is exactly its serde name, all are
+    /// distinct, and the wire refuses other spellings.
+    #[test]
+    fn hp2_op_and_shard_kind_as_str_matches_serde() {
+        let mut seen = std::collections::BTreeSet::new();
+        for op in HP_OPS {
+            assert_eq!(hp_json(&op), format!("\"{}\"", op.as_str()), "{op:?}");
+            assert_eq!(serde_json::from_str::<Op>(&hp_json(&op)).unwrap(), op);
+            assert!(seen.insert(op.as_str()), "duplicate {}", op.as_str());
+        }
+        for k in HP_KINDS {
+            assert_eq!(hp_json(&k), format!("\"{}\"", k.as_str()), "{k:?}");
+            assert_eq!(serde_json::from_str::<ShardKind>(&hp_json(&k)).unwrap(), k);
+            assert!(seen.insert(k.as_str()), "op and shard kind names overlap at {}", k.as_str());
+        }
+        for bad in ["\"Tend\"", "\"declareLethal\"", "\"DECLARE_LETHAL\"", "\"hello-ok\"", "\"\""] {
+            assert!(serde_json::from_str::<Op>(bad).is_err(), "{bad}");
+            assert!(serde_json::from_str::<ShardKind>(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// hp3: exactly Resting and Stressed are tired; take is refused on exactly
+    /// those; faces use snake_case on the wire.
+    #[test]
+    fn hp3_well_faces_tired_set_and_names() {
+        let tired: Vec<WellFace> = HP_FACES.into_iter().filter(|f| f.is_tired()).collect();
+        assert_eq!(tired, vec![WellFace::Resting, WellFace::Stressed]);
+        for f in HP_FACES {
+            assert_eq!(reject_take_on_tired(f).is_err(), f.is_tired(), "{f:?}");
+            if f.is_tired() {
+                assert_eq!(reject_take_on_tired(f), Err(RejectCode::NoTake));
+            }
+        }
+        let names: Vec<String> = HP_FACES.iter().map(hp_json).collect();
+        assert_eq!(names, ["\"idle\"", "\"glowing\"", "\"tended\"", "\"resting\"", "\"stressed\""]);
+    }
+
+    /// hp4: `check_proto` refuses each of the three mismatches on its own (envelope
+    /// v, pid, peer rev), compares the pid exactly, and passes only all three right.
+    #[test]
+    fn hp4_check_proto_each_leg_and_exact_pid() {
+        let good = Envelope::new("tend", "hx", "h", 1, 0, serde_json::Value::Null);
+        assert_eq!(good.check_proto(PROTOCOL_REV), Ok(()));
+        for v in [0, 2, u32::MAX] {
+            assert_eq!(Envelope { v, ..good.clone() }.check_proto(PROTOCOL_REV), Err(RejectCode::Proto), "v {v}");
+        }
+        for pid in ["", "powrush.hex.v2", "Powrush.hex.v1", "powrush.hex.v1 ", " powrush.hex.v1", "powrush.hex"] {
+            assert_eq!(Envelope { pid: pid.into(), ..good.clone() }.check_proto(PROTOCOL_REV), Err(RejectCode::Proto), "{pid:?}");
+            assert_eq!(reject_rev_mismatch(pid, PROTOCOL_REV), Err(RejectCode::Proto), "{pid:?}");
+        }
+        for rev in [0, 2, u32::MAX] {
+            assert_eq!(good.check_proto(rev), Err(RejectCode::Proto), "rev {rev}");
+            assert_eq!(reject_rev_mismatch(PROTOCOL_ID, rev), Err(RejectCode::Proto), "rev {rev}");
+        }
+        // Kind, hex, house, seq and body are not protocol legs.
+        let odd = Envelope::new("", "", "", 0, u64::MAX, serde_json::json!([1, 2]));
+        assert_eq!(odd.check_proto(PROTOCOL_REV), Ok(()));
+    }
+
+    /// hp5: an envelope needs every field (none default), keeps an arbitrary JSON
+    /// body exactly, and round-trips byte-stable.
+    #[test]
+    fn hp5_envelope_fields_required_and_body_kept() {
+        let env = Envelope::new("name_house", "hx", "h-1", 7, 9, serde_json::json!({ "house_name": "Oak", "n": [1, null, 2.5] }));
+        let raw = hp_json(&env);
+        let back: Envelope = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back, env);
+        assert_eq!(hp_json(&back), raw);
+        let full: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for key in ["v", "pid", "kind", "hex", "house", "seq", "ts_ms", "body"] {
+            let mut j = full.clone();
+            j.as_object_mut().unwrap().remove(key);
+            assert!(serde_json::from_value::<Envelope>(j).is_err(), "missing {key}");
+        }
+        let mut j = full.clone();
+        j["seq"] = serde_json::json!(-1);
+        assert!(serde_json::from_value::<Envelope>(j).is_err(), "negative seq");
+        let mut j = full;
+        j["body"] = serde_json::Value::Null;
+        assert_eq!(serde_json::from_value::<Envelope>(j).unwrap().body, serde_json::Value::Null);
+    }
+
+    /// hp6: a reject body omits `reason` when there is none and reads a missing
+    /// reason as None; hello's `consent_copy` defaults to false, so a hello that
+    /// does not say it consents is COPY_DENIED; `protocol_rev` is required.
+    #[test]
+    fn hp6_reject_body_reason_and_hello_consent_default() {
+        let bare = RejectBody { code: RejectCode::StaleSeq, reason: None };
+        assert_eq!(hp_json(&bare), r#"{"code":"STALE_SEQ"}"#);
+        assert_eq!(serde_json::from_str::<RejectBody>(r#"{"code":"STALE_SEQ"}"#).unwrap(), bare);
+        assert_eq!(serde_json::from_str::<RejectBody>(r#"{"code":"STALE_SEQ","reason":null}"#).unwrap(), bare);
+        let said = RejectBody { code: RejectCode::Proto, reason: Some(String::new()) };
+        assert_eq!(hp_json(&said), r#"{"code":"PROTO","reason":""}"#, "an empty reason is still written");
+        assert!(serde_json::from_str::<RejectBody>(r#"{"reason":"x"}"#).is_err());
+
+        let hello: HelloBody = serde_json::from_str(r#"{"protocol_rev":1}"#).unwrap();
+        assert!(!hello.consent_copy);
+        assert_eq!(reject_copy_without_consent(hello.consent_copy), Err(RejectCode::CopyDenied));
+        let yes: HelloBody = serde_json::from_str(r#"{"protocol_rev":1,"consent_copy":true}"#).unwrap();
+        assert_eq!(reject_copy_without_consent(yes.consent_copy), Ok(()));
+        assert!(serde_json::from_str::<HelloBody>(r#"{"consent_copy":true}"#).is_err());
+        assert!(serde_json::from_str::<HelloBody>(r#"{"protocol_rev":1,"consent_copy":"yes"}"#).is_err());
+    }
+
+    /// hp7: snapshot defaults and optional fields. Book flags and the standing's
+    /// `declared_lethal` / `tariff_paid` default when absent (to false / 0, so an
+    /// old snapshot never reads as lethal or held); every other slice and field is
+    /// required; the default snapshot round-trips byte-stable.
+    #[test]
+    fn hp7_snapshot_defaults_optional_and_required_fields() {
+        let s = Snapshot::default();
+        let raw = hp_json(&s);
+        assert_eq!(serde_json::from_str::<Snapshot>(&raw).unwrap(), s);
+        assert_eq!(hp_json(&serde_json::from_str::<Snapshot>(&raw).unwrap()), raw);
+        assert!(!s.book.hour_two_held && !s.book.hour_three_held);
+        assert!(!s.standing.declared_lethal);
+        assert_eq!(s.standing.tariff_paid, 0);
+        assert_eq!((s.house.house_id.as_str(), s.house.house_name.as_str()), ("local-hex", "Unnamed House"));
+        assert_eq!((s.climate.hex_id.as_str(), s.standing.hex_id.as_str(), s.week.week_id.as_str()), ("local-hex", "local-hex", "local-week"));
+
+        let full: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let mut j = full.clone();
+        j["book"] = serde_json::json!({});
+        j["standing"].as_object_mut().unwrap().remove("declared_lethal");
+        j["standing"].as_object_mut().unwrap().remove("tariff_paid");
+        let old: Snapshot = serde_json::from_value(j).unwrap();
+        assert_eq!(old, s);
+        for slice in ["climate", "standing", "week", "book", "house"] {
+            let mut j = full.clone();
+            j.as_object_mut().unwrap().remove(slice);
+            assert!(serde_json::from_value::<Snapshot>(j).is_err(), "missing {slice}");
+        }
+        for (slice, key) in [("climate", "harmony"), ("climate", "tons_moved"), ("standing", "peace"), ("week", "week_id"), ("house", "house_name")] {
+            let mut j = full.clone();
+            j[slice].as_object_mut().unwrap().remove(key);
+            assert!(serde_json::from_value::<Snapshot>(j).is_err(), "missing {slice}.{key}");
+        }
+    }
+
+    /// hp8: the boolean gates pass on exactly one input each, and the seq gate is
+    /// strict at every edge of u64.
+    #[test]
+    fn hp8_gates_exact_and_seq_edges() {
+        assert_eq!((reject_seat_without_pack(false), reject_seat_without_pack(true)), (Err(RejectCode::NoPack), Ok(())));
+        assert_eq!(reject_declare_lethal_before_book(false), Err(RejectCode::NoBook));
+        assert_eq!(reject_declare_lethal_before_settled(false), Err(RejectCode::NotCharter));
+        assert_eq!((reject_copy_without_consent(false), reject_copy_without_consent(true)), (Err(RejectCode::CopyDenied), Ok(())));
+        for (seq, last, ok) in [
+            (0, 0, false), (1, 0, true), (0, 1, false), (u64::MAX, u64::MAX, false),
+            (u64::MAX, u64::MAX - 1, true), (0, u64::MAX, false), (u64::MAX, 0, true),
+        ] {
+            assert_eq!(reject_stale_seq(seq, last).is_ok(), ok, "seq {seq} last {last}");
+            if !ok {
+                assert_eq!(reject_stale_seq(seq, last), Err(RejectCode::StaleSeq));
+            }
+        }
+    }
 }

@@ -315,4 +315,265 @@ mod tests {
         assert!(hi_e < lo_e);
         assert!(hi_e > hi_s);
     }
+
+    // POWRUSH-GEN-EDGE-TESTS-1: parse spellings, FNV vectors, epoch bands, seed
+    // snapshots, scatter shape over many seeds and the fog formula. Tests only; no
+    // test here reads or writes the process env.
+
+    /// PG1: every accepted and refused spelling, trim and case, labels and the pure OR.
+    #[test]
+    fn pg1_parse_spellings_labels_and_pure_or() {
+        for on in [
+            "light",
+            "on",
+            "1",
+            "true",
+            "yes",
+            "LIGHT",
+            "Light",
+            "ON",
+            "True",
+            "YES",
+            "  light  ",
+            "\tyes\n",
+        ] {
+            assert_eq!(
+                parse_powrush_gen_from(Some(on)),
+                PowrushGen::Light,
+                "{on:?}"
+            );
+            assert!(light_gen_enabled_from(Some(on)), "{on:?}");
+        }
+        for off in [
+            "off", "0", "false", "no", "", "   ", "OFF", "lite", "2", "enable", "y", "t", "light!",
+            "l ight", "o n",
+        ] {
+            assert_eq!(
+                parse_powrush_gen_from(Some(off)),
+                PowrushGen::Off,
+                "{off:?}"
+            );
+            assert!(!light_gen_enabled_from(Some(off)), "{off:?}");
+        }
+        assert_eq!(parse_powrush_gen_from(None), PowrushGen::Off);
+        assert_eq!(PowrushGen::default(), PowrushGen::Off);
+        assert_eq!(PowrushGen::Off.as_str(), "off");
+        assert_eq!(PowrushGen::Light.as_str(), "light");
+        assert!(PowrushGen::Light.is_light() && !PowrushGen::Off.is_light());
+        assert_eq!(POWRUSH_GEN_LIGHT, "light");
+        assert_eq!(PowrushGen::Light.as_str(), POWRUSH_GEN_LIGHT);
+        // Labels parse back to themselves.
+        for g in [PowrushGen::Off, PowrushGen::Light] {
+            assert_eq!(parse_powrush_gen_from(Some(g.as_str())), g);
+        }
+        // Pure OR: full table over off / unknown / missing / light on each side.
+        let samples = [None, Some("off"), Some("junk"), Some("light"), Some("yes")];
+        for a in samples {
+            for b in samples {
+                assert_eq!(
+                    light_gen_enabled_or(a, b),
+                    light_gen_enabled_from(a) || light_gen_enabled_from(b),
+                    "{a:?} {b:?}"
+                );
+            }
+        }
+    }
+
+    /// PG2: FNV-1a 64 known vectors and byte sensitivity.
+    #[test]
+    fn pg2_id_from_str_fnv1a_vectors() {
+        assert_eq!(id_from_str(""), 0xcbf29ce484222325);
+        assert_eq!(id_from_str("a"), 0xaf63dc4c8601ec8c);
+        assert_eq!(id_from_str("foobar"), 0x85944171f73967e8);
+        assert_ne!(id_from_str("ab"), id_from_str("ba"));
+        assert_ne!(id_from_str("local-hex"), id_from_str("local-hex "));
+        assert_ne!(id_from_str("A"), id_from_str("a"));
+        // Bytes, not chars: a multi-byte char hashes as its UTF-8 bytes.
+        assert_eq!(id_from_str("é"), id_from_str("\u{e9}"));
+        assert_ne!(id_from_str("é"), id_from_str("e"));
+    }
+
+    /// PG3: climate epoch bands, rounding edges, clamps and range; seed snapshots.
+    #[test]
+    fn pg3_climate_epoch_bands_and_grove_seed_snapshots() {
+        assert_eq!(climate_epoch(0.0, 0.0), 0);
+        assert_eq!(climate_epoch(1.0, 1.0), 15);
+        assert_eq!(climate_epoch(1.0, 0.0), 12);
+        assert_eq!(climate_epoch(0.0, 1.0), 3);
+        assert_eq!(climate_epoch(0.55, 0.15), 2 << 2);
+        // Round-half-away at 1/6 steps: 0.16*3 = 0.48 → 0, 0.17*3 = 0.51 → 1.
+        assert_eq!(climate_epoch(0.16, 0.16), 0);
+        assert_eq!(climate_epoch(0.17, 0.17), (1 << 2) | 1);
+        assert_eq!(climate_epoch(0.5, 0.5), (2 << 2) | 2);
+        assert_eq!(climate_epoch(0.84, 0.84), (3 << 2) | 3);
+        assert_eq!(climate_epoch(0.83, 0.83), (2 << 2) | 2);
+        // Out of range clamps.
+        assert_eq!(climate_epoch(-1.0, 2.0), 3);
+        assert_eq!(climate_epoch(2.0, -1.0), 12);
+        assert_eq!(climate_epoch(f32::INFINITY, f32::NEG_INFINITY), 12);
+        for hi in 0..=20 {
+            for si in 0..=20 {
+                let e = climate_epoch(hi as f32 / 20.0, si as f32 / 20.0);
+                assert!(e <= 15, "{hi} {si}");
+            }
+        }
+        // Seed snapshots: the grove must not drift between builds.
+        assert_eq!(grove_seed(0, 0, 0), 0xb811c6f6dec99300);
+        assert_eq!(grove_seed(1, 2, 3), 0x0398fca2a3167cbf);
+        assert_eq!(
+            grove_seed_from("Unnamed House", "local-hex", 0.55, 0.15),
+            0x63b8bf7092fa0e3f
+        );
+        assert_eq!(
+            grove_seed_from("Unnamed House", "local-hex", 0.55, 0.15),
+            grove_seed(
+                id_from_str("Unnamed House"),
+                id_from_str("local-hex"),
+                climate_epoch(0.55, 0.15)
+            )
+        );
+        // Every argument and its position matter.
+        let base = grove_seed(1, 2, 3);
+        for other in [
+            grove_seed(2, 1, 3),
+            grove_seed(3, 2, 1),
+            grove_seed(1, 3, 2),
+            grove_seed(0, 2, 3),
+            grove_seed(1, 0, 3),
+            grove_seed(1, 2, 0),
+        ] {
+            assert_ne!(base, other);
+        }
+        assert_ne!(
+            grove_seed_from("A", "h", 0.55, 0.15),
+            grove_seed_from("h", "A", 0.55, 0.15)
+        );
+    }
+
+    /// PG4: plate cull is the OR of all four plates, every row.
+    #[test]
+    fn pg4_cull_full_table() {
+        for bits in 0u8..16 {
+            let (t, p, l, q) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);
+            assert_eq!(
+                cull_gen_when_plate_open(t, p, l, q),
+                bits != 0,
+                "{bits:04b}"
+            );
+        }
+    }
+
+    /// PG5: scatter shape over 2000 seeds, plus exact kind snapshots.
+    #[test]
+    fn pg5_scatter_shape_ranges_and_snapshots() {
+        let kinds = |seed: u64| -> Vec<ScatterKind> {
+            scatter_from_seed(seed).iter().map(|s| s.kind).collect()
+        };
+        use ScatterKind::*;
+        assert_eq!(
+            kinds(0),
+            vec![Trunk, Canopy, Trunk, Canopy, Trunk, Canopy, Trunk, Canopy, Bush, Bush, Bush]
+        );
+        assert_eq!(
+            kinds(1),
+            vec![Trunk, Canopy, Trunk, Canopy, Trunk, Canopy, Trunk, Canopy, Bush, Bush]
+        );
+        let mut lens = [0u32; 13];
+        let mut seen_rock = false;
+        let mut seen_bush = false;
+        for seed in 0..2000u64 {
+            let s = scatter_from_seed(seed);
+            assert!((8..=12).contains(&s.len()), "seed {seed}: {}", s.len());
+            lens[s.len()] += 1;
+            let trunks = s.iter().filter(|x| x.kind == Trunk).count();
+            let canopies = s.iter().filter(|x| x.kind == Canopy).count();
+            let ground = s.len() - trunks - canopies;
+            assert_eq!(trunks, canopies, "seed {seed}");
+            assert!((3..=5).contains(&trunks), "seed {seed}");
+            // 2..=3 ground spots; the 12 cap can only cut the third one.
+            assert!((2..=3).contains(&ground), "seed {seed}");
+            assert!(s.len() < 12 || ground <= 2 || trunks < 5, "seed {seed}");
+            // Trees first as trunk-then-canopy pairs, then ground spots.
+            for (i, pair) in s[..trunks * 2].chunks(2).enumerate() {
+                let (t, c) = (pair[0], pair[1]);
+                assert_eq!((t.kind, c.kind), (Trunk, Canopy), "seed {seed} pair {i}");
+                assert_eq!((t.x, t.z), (c.x, c.z));
+                assert!((0.85..=1.2 + 1e-5).contains(&t.scale), "seed {seed}");
+                assert!((t.y - 1.1 * t.scale).abs() < 1e-5);
+                assert!((c.y - (1.1 * t.scale + 1.25 * t.scale)).abs() < 1e-5);
+                assert!((c.scale - t.scale * 0.95).abs() < 1e-6);
+                let r = (t.x * t.x + t.z * t.z).sqrt();
+                assert!(
+                    (4.5 - 1e-3..=10.0 + 1e-3).contains(&r),
+                    "seed {seed}: r {r}"
+                );
+            }
+            for g in &s[trunks * 2..] {
+                assert!(matches!(g.kind, Rock | Bush), "seed {seed}");
+                seen_rock |= g.kind == Rock;
+                seen_bush |= g.kind == Bush;
+                assert!((0.7..=1.2 + 1e-5).contains(&g.scale), "seed {seed}");
+                let want_y = if g.kind == Bush { 0.35 } else { 0.22 } * g.scale;
+                assert!((g.y - want_y).abs() < 1e-6, "seed {seed}");
+                let r = (g.x * g.x + g.z * g.z).sqrt();
+                assert!((3.2 - 1e-3..=9.2 + 1e-3).contains(&r), "seed {seed}: r {r}");
+            }
+            let again = scatter_from_seed(seed);
+            assert_eq!(s, again, "seed {seed} not deterministic");
+        }
+        assert!(seen_rock && seen_bush);
+        // Every length 8..=12 shows up; 12 collects the cut 13s too.
+        for (len, n) in lens.iter().enumerate().skip(8) {
+            assert!(*n > 0, "len {len} never seen");
+        }
+        assert!(lens[12] > lens[11]);
+    }
+
+    /// PG6: fog formula at the corners, clamps, monotone, and the gap.
+    #[test]
+    fn pg6_fog_formula_corners_clamps_and_gap() {
+        let near2 =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
+        for ((s, h, r), want) in [
+            ((0.0, 0.0, 0.0), (15.5, 50.0)),
+            ((1.0, 0.0, 0.0), (5.5, 26.0)),
+            ((1.0, 1.0, 1.0), (7.5, 34.0)),
+            ((0.0, 1.0, 1.0), (17.5, 58.0)),
+            ((0.5, 0.5, 0.5), (11.5, 42.0)),
+        ] {
+            let got = fog_falloff_from_climate(s, h, r);
+            assert!(near2(got, want), "({s},{h},{r}): {got:?} want {want:?}");
+        }
+        // Out of range equals the clamped value.
+        assert_eq!(
+            fog_falloff_from_climate(-3.0, 9.0, -1.0),
+            fog_falloff_from_climate(0.0, 1.0, 0.0)
+        );
+        assert_eq!(
+            fog_falloff_from_climate(5.0, -2.0, 7.0),
+            fog_falloff_from_climate(1.0, 0.0, 1.0)
+        );
+        // Grid: end always at least 8 past start; stress closes, harmony and regen open.
+        for si in 0..=10 {
+            for hi in 0..=10 {
+                for ri in 0..=10 {
+                    let (s, h, r) = (si as f32 / 10.0, hi as f32 / 10.0, ri as f32 / 10.0);
+                    let (a, b) = fog_falloff_from_climate(s, h, r);
+                    assert!(b >= a + 8.0, "({s},{h},{r})");
+                    if si < 10 {
+                        let (a2, b2) = fog_falloff_from_climate(s + 0.1, h, r);
+                        assert!(a2 < a && b2 < b);
+                    }
+                    if hi < 10 {
+                        let (a2, b2) = fog_falloff_from_climate(s, h + 0.1, r);
+                        assert!(a2 == a && b2 > b);
+                    }
+                    if ri < 10 {
+                        let (a2, b2) = fog_falloff_from_climate(s, h, r + 0.1);
+                        assert!(a2 > a && b2 == b);
+                    }
+                }
+            }
+        }
+    }
 }

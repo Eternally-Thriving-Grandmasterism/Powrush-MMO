@@ -390,4 +390,190 @@ mod tests {
         assert!(!join_slice_unparks_server());
         assert_eq!(AuthorityMode::default(), AuthorityMode::Offline);
     }
+
+    const HJ_CODES: [RejectCode; 9] = [
+        RejectCode::StaleSeq, RejectCode::NoTake, RejectCode::NotCharter, RejectCode::NoBook, RejectCode::NoPack,
+        RejectCode::BadReserve, RejectCode::Teleport, RejectCode::Proto, RejectCode::CopyDenied,
+    ];
+
+    fn hj_joined() -> JoinOutcome {
+        JoinOutcome::Joined { local_yard_remains: true }
+    }
+
+    /// hj1: `attempt_join` over every input. Cancel wins over everything (even
+    /// a bad rev with no consent); a rev mismatch wins over missing consent;
+    /// only consent at the exact rev joins, and a join always keeps the yard.
+    #[test]
+    fn hj1_attempt_join_full_truth_table() {
+        let denied = JoinOutcome::CopyDeniedStayOffline { code: RejectCode::CopyDenied };
+        for consent in [false, true] {
+            for rev in [0, PROTOCOL_REV, 2, u32::MAX] {
+                let cancelled = attempt_join(consent, true, rev);
+                assert_eq!(cancelled, JoinOutcome::CancelledStayOffline, "cancel {consent} {rev}");
+                let want = if rev != PROTOCOL_REV {
+                    JoinOutcome::ProtoStayOffline
+                } else if consent {
+                    hj_joined()
+                } else {
+                    denied.clone()
+                };
+                assert_eq!(attempt_join(consent, false, rev), want, "{consent} {rev}");
+            }
+        }
+    }
+
+    /// hj2: only a join is Online, whatever its yard flag; every other outcome
+    /// and every hello_no code is Offline; Offline is the default.
+    #[test]
+    fn hj2_authority_after_every_outcome_and_code() {
+        assert_eq!(authority_after_join(&hj_joined()), AuthorityMode::Online);
+        assert_eq!(authority_after_join(&JoinOutcome::Joined { local_yard_remains: false }), AuthorityMode::Online);
+        for o in [JoinOutcome::CancelledStayOffline, JoinOutcome::ProtoStayOffline] {
+            assert_eq!(authority_after_join(&o), AuthorityMode::Offline, "{o:?}");
+        }
+        for code in HJ_CODES {
+            assert_eq!(authority_after_join(&JoinOutcome::CopyDeniedStayOffline { code }), AuthorityMode::Offline, "{code:?}");
+            assert_eq!(hello_no_keeps_offline(code), AuthorityMode::Offline, "{code:?}");
+        }
+        assert_eq!(AuthorityMode::default(), AuthorityMode::Offline);
+    }
+
+    /// hj3: wire names. Authority is snake_case; join outcomes are externally
+    /// tagged snake_case with their fields; all round-trip; other spellings fail.
+    #[test]
+    fn hj3_authority_and_outcome_wire_names() {
+        assert_eq!(serde_json::to_string(&AuthorityMode::Offline).unwrap(), "\"offline\"");
+        assert_eq!(serde_json::to_string(&AuthorityMode::Online).unwrap(), "\"online\"");
+        for bad in ["\"Offline\"", "\"ONLINE\"", "\"\"", "0"] {
+            assert!(serde_json::from_str::<AuthorityMode>(bad).is_err(), "{bad}");
+        }
+        for (o, raw) in [
+            (hj_joined(), r#"{"joined":{"local_yard_remains":true}}"#),
+            (JoinOutcome::CancelledStayOffline, r#""cancelled_stay_offline""#),
+            (JoinOutcome::CopyDeniedStayOffline { code: RejectCode::CopyDenied }, r#"{"copy_denied_stay_offline":{"code":"COPY_DENIED"}}"#),
+            (JoinOutcome::ProtoStayOffline, r#""proto_stay_offline""#),
+        ] {
+            assert_eq!(serde_json::to_string(&o).unwrap(), raw);
+            assert_eq!(serde_json::from_str::<JoinOutcome>(raw).unwrap(), o);
+        }
+        for bad in [r#""joined""#, r#"{"joined":{}}"#, r#""Joined""#, r#"{"copy_denied_stay_offline":{}}"#] {
+            assert!(serde_json::from_str::<JoinOutcome>(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// hj4: leave or drop keeps the certified snapshot exactly, goes Offline and
+    /// never shows a login wall; a disconnect keeps the disk's own snapshot and
+    /// book as they are (even when the two disagree) and is Offline from either
+    /// authority.
+    #[test]
+    fn hj4_leave_and_disconnect_keep_disk_exactly() {
+        let mut snap = Snapshot::default();
+        snap.house.house_name = "Oak".into();
+        snap.week.tons_moved = 7;
+        snap.book.hour_two_held = true;
+        let out = leave_or_drop(snap.clone());
+        assert_eq!(out, LeaveOutcome { mode: AuthorityMode::Offline, snapshot: snap.clone(), login_wall: false });
+
+        let odd_book = BookFlags { hour_two_held: false, hour_three_held: true };
+        for authority in [AuthorityMode::Online, AuthorityMode::Offline] {
+            let disk = DiskFixture { snapshot: snap.clone(), book: odd_book.clone(), authority };
+            let after = disconnect_mid_tend(&disk);
+            assert_eq!(after, DiskFixture { authority: AuthorityMode::Offline, ..disk.clone() }, "{authority:?}");
+            assert_eq!(after.book, odd_book, "the disk book is kept, not re-read from the snapshot");
+            assert_eq!(after.snapshot.book, snap.book);
+        }
+    }
+
+    /// hj5: the disk fixture round-trips byte-stable through its own json and
+    /// needs all three parts; authority must be a known snake_case name.
+    #[test]
+    fn hj5_disk_fixture_json_required_parts() {
+        let disk = DiskFixture { snapshot: Snapshot::default(), book: BookFlags { hour_two_held: true, hour_three_held: false }, authority: AuthorityMode::Online };
+        let raw = disk.to_json().unwrap();
+        let back = DiskFixture::from_json(&raw).unwrap();
+        assert_eq!(back, disk);
+        assert_eq!(back.to_json().unwrap(), raw);
+        let full: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(full["authority"], serde_json::json!("online"));
+        for key in ["snapshot", "book", "authority"] {
+            let mut j = full.clone();
+            j.as_object_mut().unwrap().remove(key);
+            assert!(DiskFixture::from_json(&j.to_string()).is_err(), "missing {key}");
+        }
+        let mut j = full;
+        j["authority"] = serde_json::json!("lan");
+        assert!(DiskFixture::from_json(&j.to_string()).is_err());
+        assert!(DiskFixture::from_json("").is_err());
+    }
+
+    /// hj6: presence guard. The `n_online` key is refused whatever its value
+    /// (even null) and before the shape is checked; bad JSON and a bad shape
+    /// get their own errors; houses are kept in order, duplicates included.
+    /// Pinned as today: only that exact top-level key is refused, so other
+    /// count-like keys pass and are dropped.
+    #[test]
+    fn hj6_presence_guard_edges() {
+        for raw in [r#"{"houses":["Oak"],"n_online":0}"#, r#"{"houses":["Oak"],"n_online":null}"#, r#"{"n_online":"9"}"#, r#"{"houses":5,"n_online":1}"#] {
+            assert_eq!(reject_client_authored_n_online(raw), Err("client_cannot_author_n_online"), "{raw}");
+        }
+        for raw in ["", "{", "not json"] {
+            assert_eq!(reject_client_authored_n_online(raw), Err("bad_json"), "{raw:?}");
+        }
+        for raw in ["[]", "{}", r#"{"houses":"Oak"}"#, r#"{"houses":[1]}"#, r#"{"houses":null}"#, "null"] {
+            assert_eq!(reject_client_authored_n_online(raw), Err("bad_presence"), "{raw}");
+        }
+        let p = reject_client_authored_n_online(r#"{"houses":["Oak","Ash","Oak"]}"#).unwrap();
+        assert_eq!(p.houses, ["Oak", "Ash", "Oak"]);
+        assert_eq!(reject_client_authored_n_online(r#"{"houses":[]}"#).unwrap(), Presence::default());
+        for raw in [r#"{"houses":["Oak"],"N_online":9}"#, r#"{"houses":["Oak"],"online_count":9}"#, r#"{"houses":["Oak"],"meta":{"n_online":9}}"#] {
+            let p = reject_client_authored_n_online(raw).unwrap_or_else(|e| panic!("{raw}: {e}"));
+            assert!(!serde_json::to_string(&p).unwrap().contains("online"), "{raw}");
+        }
+        assert_eq!(presence_from_shard(vec!["b".into(), "a".into()]).houses, ["b", "a"]);
+    }
+
+    /// hj7: history merge. Only an identical log merges (to itself); a
+    /// different lineage, hex, climate or event list is always refused with the
+    /// one message, in both argument orders.
+    #[test]
+    fn hj7_merge_refuses_any_difference() {
+        let t = HexEventLog::thrive("hx");
+        assert_eq!(merge_hex_histories_silent(&t, &t.clone()), Ok(t.clone()));
+        let mut other_hex = t.clone();
+        other_hex.hex_id = "hy".into();
+        let mut more_events = t.clone();
+        more_events.events.push("tend".into());
+        let mut other_climate = t.clone();
+        other_climate.climate.tons_moved += 1;
+        let mut other_hex_lineage = HexEventLog::poor("hy");
+        other_hex_lineage.lineage = "thrive".into();
+        for b in [HexEventLog::poor("hx"), HexEventLog::poor("hy"), other_hex, more_events, other_climate, other_hex_lineage] {
+            assert_eq!(merge_hex_histories_silent(&t, &b), Err("never_merge_two_hex_histories_silently"), "{b:?}");
+            assert_eq!(merge_hex_histories_silent(&b, &t), Err("never_merge_two_hex_histories_silently"), "{b:?}");
+        }
+    }
+
+    /// hj8: the two fixtures. Each carries its hex id into the climate, stays
+    /// within 0..=1 on the three rates, and pins its lineage and events; the
+    /// thrive log is better on every climate number except tons moved.
+    #[test]
+    fn hj8_event_log_fixtures() {
+        for id in ["local-hex", "", "hx 2"] {
+            for log in [HexEventLog::thrive(id), HexEventLog::poor(id)] {
+                assert_eq!((log.hex_id.as_str(), log.climate.hex_id.as_str()), (id, id));
+                for r in [log.climate.harmony, log.climate.stress, log.climate.regen] {
+                    assert!((0.0..=1.0).contains(&r), "{r}");
+                }
+                let back: HexEventLog = serde_json::from_str(&serde_json::to_string(&log).unwrap()).unwrap();
+                assert_eq!(back, log);
+            }
+        }
+        let (t, p) = (HexEventLog::thrive("h"), HexEventLog::poor("h"));
+        assert_eq!((t.lineage.as_str(), p.lineage.as_str()), ("thrive", "poor"));
+        assert_eq!(t.events, ["tend", "mend", "lane", "week_thrive"]);
+        assert_eq!(p.events, ["take", "take", "stress_spike", "week_poor"]);
+        assert!(t.climate.harmony > p.climate.harmony && t.climate.stress < p.climate.stress && t.climate.regen > p.climate.regen);
+        assert!(t.climate.reserve_pool > p.climate.reserve_pool && t.climate.restored_count > p.climate.restored_count);
+        assert!(t.climate.tons_moved < p.climate.tons_moved, "the poor hex moved more tons");
+    }
 }

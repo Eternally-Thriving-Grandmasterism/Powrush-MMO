@@ -537,4 +537,383 @@ mod tests {
         assert!(!crate::net_mode::NetMode::Online.title_online_enabled());
         assert!(!crate::net_mode::NetMode::Online.server_unparked());
     }
+
+    // GENSHARE-EDGE-TESTS-1: envelope shape, digest snapshots and quantizing, JSONL
+    // parsing, best-row selection, the Method B gate order and the disk paths. Tests
+    // only; every disk test uses its own unique temp file or dir and cleans up. No test
+    // touches the process env or the user dir.
+
+    fn uniq(tag: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        std::env::temp_dir().join(format!(
+            "powrush_gse_{tag}_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn row(house: &str, hex: &str, epoch: u64, seed: u64) -> GenShare {
+        GenShare::build(house, hex, epoch, seed, 0.5, 0.5, "d")
+    }
+
+    fn jsonl(rows: &[GenShare]) -> String {
+        rows.iter()
+            .map(|r| r.to_json_line().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// GS1: envelope fields, wire keys, required and optional keys.
+    #[test]
+    fn gs1_envelope_build_wire_and_required_keys() {
+        assert_eq!(GENSHARE_V, 1);
+        let g = GenShare::build("Y", "h", 2, u64::MAX, 0.5, 0.5, "d");
+        assert_eq!(
+            (
+                g.v,
+                g.house.as_str(),
+                g.hex.as_str(),
+                g.epoch,
+                g.seed_u64,
+                g.dress.as_str()
+            ),
+            (1, "Y", "h", 2, u64::MAX, "d")
+        );
+        assert_eq!(g.climate_digest, climate_digest_hex(0.5, 0.5, "h"));
+        let asym = GenShare::build("Y", "h", 2, 1, 0.8, 0.2, "d");
+        assert_eq!(asym.climate_digest, climate_digest_hex(0.8, 0.2, "h"));
+        assert_ne!(asym.climate_digest, climate_digest_hex(0.2, 0.8, "h"));
+        let line = g.to_json_line().unwrap();
+        assert_eq!(
+            line,
+            r#"{"v":1,"house":"Y","hex":"h","epoch":2,"seed_u64":18446744073709551615,"climate_digest":"e5a97aa3419b91d4","dress":"d"}"#
+        );
+        assert!(!line.contains('\n'));
+        assert_eq!(GenShare::from_json_line(&line).unwrap(), g);
+        assert_eq!(
+            GenShare::from_json_line(&format!("  {line}\r\n")).unwrap(),
+            g
+        );
+        // from_lived is build over the lived epoch and seed.
+        let l = GenShare::from_lived("Yard", "hx", 0.8, 0.2, "Seal · Well");
+        assert_eq!(
+            l,
+            GenShare::build(
+                "Yard",
+                "hx",
+                climate_epoch(0.8, 0.2),
+                grove_seed_from("Yard", "hx", 0.8, 0.2),
+                0.8,
+                0.2,
+                "Seal · Well"
+            )
+        );
+        // `house` is optional on read; every other key is required; unknown keys are ignored.
+        let j: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(j.as_object().unwrap().len(), 7);
+        let mut no_house = j.clone();
+        no_house.as_object_mut().unwrap().remove("house");
+        assert_eq!(
+            GenShare::from_json_line(&no_house.to_string())
+                .unwrap()
+                .house,
+            ""
+        );
+        for k in ["v", "hex", "epoch", "seed_u64", "climate_digest", "dress"] {
+            let mut m = j.clone();
+            m.as_object_mut().unwrap().remove(k);
+            assert!(GenShare::from_json_line(&m.to_string()).is_err(), "{k}");
+        }
+        let mut extra = j.clone();
+        extra["future"] = serde_json::json!(1);
+        assert_eq!(GenShare::from_json_line(&extra.to_string()).unwrap(), g);
+        for bad in ["", "{}", "[]", "not json", "{\"v\":1}"] {
+            assert!(GenShare::from_json_line(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// GS2: digest snapshots, 16 lowercase hex chars, quantizing and clamps.
+    #[test]
+    fn gs2_climate_digest_snapshots_and_quantizing() {
+        assert_eq!(climate_digest_hex(0.0, 0.0, ""), "a6f74e7d05533ba5");
+        assert_eq!(
+            climate_digest_hex(0.55, 0.15, "local-hex"),
+            "8118585d5be8bd65"
+        );
+        assert_eq!(climate_digest_hex(1.0, 1.0, "hx"), "68b056655008ff04");
+        for (h, s, hex) in [(0.0, 0.0, ""), (0.3, 0.9, "a"), (1.0, 0.0, "zzz")] {
+            let d = climate_digest_hex(h, s, hex);
+            assert_eq!(d.len(), 16);
+            assert!(
+                d.chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+                "{d}"
+            );
+        }
+        // A digest that starts with 0 keeps its zero padding.
+        let z = climate_digest_hex(0.024, 0.5, "h");
+        assert_eq!(z, "0f3f09e0b4aec0d8");
+        assert_eq!(z.len(), 16);
+        // Quantized to 1/1000: noise under half a step is the same digest.
+        let base = climate_digest_hex(0.5, 0.25, "h");
+        assert_eq!(climate_digest_hex(0.5004, 0.25, "h"), base);
+        assert_eq!(climate_digest_hex(0.5, 0.2504, "h"), base);
+        assert_ne!(climate_digest_hex(0.5006, 0.25, "h"), base);
+        assert_ne!(climate_digest_hex(0.5, 0.2506, "h"), base);
+        // Out of range clamps; each input matters and harmony/stress are not symmetric.
+        assert_eq!(
+            climate_digest_hex(-5.0, 9.0, "h"),
+            climate_digest_hex(0.0, 1.0, "h")
+        );
+        assert_eq!(
+            climate_digest_hex(9.0, -5.0, "h"),
+            climate_digest_hex(1.0, 0.0, "h")
+        );
+        assert_ne!(
+            climate_digest_hex(0.2, 0.7, "h"),
+            climate_digest_hex(0.7, 0.2, "h")
+        );
+        assert_ne!(
+            climate_digest_hex(0.5, 0.5, "h"),
+            climate_digest_hex(0.5, 0.5, "H")
+        );
+        assert_ne!(
+            climate_digest_hex(0.5, 0.5, "h"),
+            climate_digest_hex(0.5, 0.5, "h ")
+        );
+    }
+
+    /// GS3: JSONL parsing skips blank, corrupt and foreign lines and keeps order.
+    #[test]
+    fn gs3_parse_jsonl_skips_bad_lines_and_keeps_order() {
+        let a = row("A", "h", 1, 1);
+        let b = row("B", "h", 2, 2);
+        assert!(parse_genshare_jsonl("").is_empty());
+        assert!(parse_genshare_jsonl("\n  \n\t\n").is_empty());
+        assert!(parse_genshare_jsonl("garbage\n{}\n[1]\n{\"v\":1}").is_empty());
+        let raw = format!(
+            "\n{}\r\ngarbage\n   \n  {}  \n{{\"v\":1,\"hex\":3}}\n",
+            a.to_json_line().unwrap(),
+            b.to_json_line().unwrap()
+        );
+        assert_eq!(parse_genshare_jsonl(&raw), vec![a.clone(), b.clone()]);
+        assert_eq!(
+            parse_genshare_jsonl(&jsonl(&[b.clone(), a.clone()])),
+            vec![b, a]
+        );
+    }
+
+    /// GS4: best-row selection: house filter, fallback, epoch and tie rules.
+    #[test]
+    fn gs4_load_best_selection_rules() {
+        let raw = jsonl(&[
+            row("Oak", "h1", 3, 31),
+            row("Elm", "h1", 5, 51),
+            row("oak ", "h1", 3, 32),
+            row("Oak", "h1", 2, 21),
+            row("Oak", "h2", 9, 91),
+        ]);
+        let seed = |hex: &str, house: Option<&str>| {
+            load_best_from_jsonl(&raw, hex, house).map(|r| r.seed_u64)
+        };
+        // House filter is trim and ASCII-case-insensitive; epoch wins, ties go to the later line.
+        assert_eq!(seed("h1", Some("Oak")), Some(32));
+        assert_eq!(seed("h1", Some(" OAK")), Some(32));
+        assert_eq!(seed("h1", Some("elm")), Some(51));
+        // No house: highest epoch for the hex across all houses.
+        assert_eq!(seed("h1", None), Some(51));
+        assert_eq!(seed("h2", None), Some(91));
+        // A house with no rows on that hex falls back to the hex's best row.
+        assert_eq!(seed("h1", Some("Ash")), Some(51));
+        assert_eq!(seed("h2", Some("Ash")), Some(91));
+        // Unknown hex, empty hex and wrong case are None; the hex is trimmed.
+        assert_eq!(seed("h3", None), None);
+        let blank = jsonl(&[row("A", "", 1, 5), row("A", "  ", 2, 6)]);
+        assert_eq!(load_best_from_jsonl(&blank, "", None), None);
+        assert_eq!(load_best_from_jsonl(&blank, "  ", Some("A")), None);
+        assert_eq!(seed("", None), None);
+        assert_eq!(seed("  ", Some("Oak")), None);
+        assert_eq!(seed("H1", None), None);
+        assert_eq!(seed("  h1 ", Some("Oak")), Some(32));
+        assert_eq!(load_best_from_jsonl("", "h1", None), None);
+        // A stored hex with padding still matches a clean ask.
+        let padded = jsonl(&[row("A", " h ", 1, 7)]);
+        assert_eq!(
+            load_best_from_jsonl(&padded, "h", None).unwrap().seed_u64,
+            7
+        );
+        // The padded row still wins the house pass over a higher-epoch clean row of another house.
+        let mixed = jsonl(&[row("A", " h ", 1, 7), row("B", "h", 5, 8)]);
+        assert_eq!(
+            load_best_from_jsonl(&mixed, "h", Some("A"))
+                .unwrap()
+                .seed_u64,
+            7
+        );
+        assert_eq!(
+            load_best_from_jsonl(&mixed, "h", Some("B"))
+                .unwrap()
+                .seed_u64,
+            8
+        );
+        assert_eq!(load_best_from_jsonl(&mixed, "h", None).unwrap().seed_u64, 8);
+        // A later row with a lower epoch never replaces a higher one.
+        let rows = jsonl(&[row("A", "h", 9, 1), row("A", "h", 4, 2)]);
+        assert_eq!(
+            load_best_from_jsonl(&rows, "h", Some("A"))
+                .unwrap()
+                .seed_u64,
+            1
+        );
+        assert_eq!(load_best_from_jsonl(&rows, "h", None).unwrap().seed_u64, 1);
+        // Equal epoch: the later line wins in both passes.
+        let tie = jsonl(&[row("A", "h", 4, 1), row("A", "h", 4, 2)]);
+        assert_eq!(
+            load_best_from_jsonl(&tie, "h", Some("A")).unwrap().seed_u64,
+            2
+        );
+        assert_eq!(load_best_from_jsonl(&tie, "h", None).unwrap().seed_u64, 2);
+        // Seeds are never merged: the result is exactly one stored row.
+        let got = load_best_from_jsonl(&raw, "h1", Some("Oak")).unwrap();
+        assert!(parse_genshare_jsonl(&raw).contains(&got));
+    }
+
+    /// GS5: Method B gate order, last-row-wins payloads and the Paste/Usb parity.
+    #[test]
+    fn gs5_method_b_gate_order_and_payloads() {
+        let a = row("A", "hb", 1, 1);
+        let b = row("B", "hb", 2, 2);
+        let line = |g: &GenShare| g.to_json_line().unwrap();
+        assert_eq!(parse_method_b_payload(""), Err(MethodBRefuse::BadPayload));
+        assert_eq!(
+            parse_method_b_payload("   \n"),
+            Err(MethodBRefuse::BadPayload)
+        );
+        assert_eq!(
+            parse_method_b_payload("hello"),
+            Err(MethodBRefuse::BadPayload)
+        );
+        assert_eq!(parse_method_b_payload("{}"), Err(MethodBRefuse::BadPayload));
+        assert_eq!(parse_method_b_payload(&line(&a)), Ok(a.clone()));
+        // Last valid row wins, trailing garbage is skipped, order is file order.
+        let multi = format!("{}\n{}\nlast words", line(&a), line(&b));
+        assert_eq!(parse_method_b_payload(&multi), Ok(b.clone()));
+        let swapped = format!("{}\n{}\n", line(&b), line(&a));
+        assert_eq!(parse_method_b_payload(&swapped), Ok(a.clone()));
+        // Gate order: bad payload, then mid-WASD, then confirm. Same for Paste and Usb.
+        for handoff in [MethodBHandoff::Paste, MethodBHandoff::Usb] {
+            let l = line(&a);
+            for (raw, confirmed, wasd, want) in [
+                ("junk", false, false, Err(MethodBRefuse::BadPayload)),
+                ("junk", true, true, Err(MethodBRefuse::BadPayload)),
+                ("", true, false, Err(MethodBRefuse::BadPayload)),
+                (l.as_str(), false, true, Err(MethodBRefuse::MidWasd)),
+                (l.as_str(), true, true, Err(MethodBRefuse::MidWasd)),
+                (l.as_str(), false, false, Err(MethodBRefuse::NeedsConfirm)),
+                (l.as_str(), true, false, Ok(a.clone())),
+            ] {
+                assert_eq!(
+                    try_adopt_method_b(handoff, raw, confirmed, wasd),
+                    want,
+                    "{handoff:?} {raw:?} confirm {confirmed} wasd {wasd}"
+                );
+            }
+        }
+    }
+
+    /// GS6: append and load on disk, the Method B write gate and the seed resolver.
+    #[test]
+    fn gs6_disk_append_method_b_write_gate_and_resolver() {
+        let dir = uniq("dir");
+        let path = dir.join("nested").join("g.jsonl");
+        let a = row("Oak", "hx", 3, 111);
+        // Append creates parent dirs, adds one line each time, never rewrites.
+        assert!(append_genshare_at(&path, &a));
+        let b = row("Oak", "hx", 5, 222);
+        assert!(append_genshare_at(&path, &b));
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "{}\n{}\n",
+                a.to_json_line().unwrap(),
+                b.to_json_line().unwrap()
+            )
+        );
+        assert_eq!(load_genshare_at(&path, "hx", Some("Oak")), Some(b.clone()));
+        assert_eq!(load_genshare_at(&path, "other", None), None);
+        assert_eq!(
+            load_genshare_at(&dir.join("missing.jsonl"), "hx", None),
+            None
+        );
+        // A directory in place of the file soft-fails.
+        assert!(!append_genshare_at(&dir, &a));
+        assert_eq!(load_genshare_at(&dir, "hx", None), None);
+        // Resolver: disk seed for the house, hex fallback for another house, else the local seed.
+        assert_eq!(
+            resolve_grove_seed("Oak", "hx", 0.5, 0.5, Some(&path)),
+            (222, true)
+        );
+        assert_eq!(
+            resolve_grove_seed("oak", "hx", 0.5, 0.5, Some(&path)),
+            (222, true)
+        );
+        assert_eq!(
+            resolve_grove_seed("Elm", "hx", 0.5, 0.5, Some(&path)),
+            (222, true)
+        );
+        assert_eq!(
+            resolve_grove_seed("Oak", "hy", 0.5, 0.5, Some(&path)),
+            (grove_seed_from("Oak", "hy", 0.5, 0.5), false)
+        );
+        // The house pass picks that house's own row even when another house has a newer one.
+        assert!(append_genshare_at(&path, &row("Elm", "hx", 9, 999)));
+        assert_eq!(
+            resolve_grove_seed("Oak", "hx", 0.5, 0.5, Some(&path)),
+            (222, true)
+        );
+        assert_eq!(
+            resolve_grove_seed("Elm", "hx", 0.5, 0.5, Some(&path)),
+            (999, true)
+        );
+        assert_eq!(
+            resolve_grove_seed("Ash", "hx", 0.5, 0.5, Some(&path)),
+            (999, true)
+        );
+        let gone = dir.join("gone.jsonl");
+        assert_eq!(
+            resolve_grove_seed("Oak", "hx", 0.2, 0.9, Some(&gone)),
+            (grove_seed_from("Oak", "hx", 0.2, 0.9), false)
+        );
+        // Method B writes only after the gate passes; a refusal leaves no file at all.
+        let mb = dir.join("mb.jsonl");
+        let l = a.to_json_line().unwrap();
+        for (raw, confirmed, wasd, want) in [
+            ("junk", true, false, MethodBRefuse::BadPayload),
+            (l.as_str(), true, true, MethodBRefuse::MidWasd),
+            (l.as_str(), false, false, MethodBRefuse::NeedsConfirm),
+        ] {
+            assert_eq!(
+                apply_method_b_at(&mb, MethodBHandoff::Paste, raw, confirmed, wasd),
+                Err(want)
+            );
+            assert!(!mb.exists(), "{want:?} must not create the ledger");
+        }
+        assert_eq!(
+            apply_method_b_at(&mb, MethodBHandoff::Usb, &l, true, false),
+            Ok(a.clone())
+        );
+        assert_eq!(fs::read_to_string(&mb).unwrap(), format!("{l}\n"));
+        assert_eq!(
+            apply_method_b_at(&mb, MethodBHandoff::Paste, &l, true, false),
+            Ok(a)
+        );
+        assert_eq!(
+            fs::read_to_string(&mb).unwrap().lines().count(),
+            2,
+            "adopting twice appends twice"
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
 }
