@@ -2664,13 +2664,13 @@ pub(crate) mod tests {
     ) {
         hour.session.hex = hour_write.0;
         let at_body = hour_write.0 == shared::space_law::HexFlag::Peace;
-        for mut tf in &mut nodes {
+        // LEAD-CLIPPY-2. The first node, read directly instead of a loop that always breaks.
+        if let Some(mut tf) = nodes.iter_mut().next() {
             tf.translation = if at_body {
                 presence.position
             } else {
                 Vec3::ZERO
             };
-            break;
         }
         nearby.nodes_exist = true;
         nearby.in_range = at_body;

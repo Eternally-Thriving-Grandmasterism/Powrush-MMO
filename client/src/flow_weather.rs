@@ -292,6 +292,9 @@ fn drop_beads(
     let Some(kit) = kit else {
         return;
     };
+    // LEAD-CLIPPY-2. With the cap at 0 this check is always true, and the early return above already
+    // covers it; it stays as the guard for a raised cap.
+    #[allow(clippy::absurd_extreme_comparisons)]
     if live.iter().count() >= RIBBON_TRAIL_CAP {
         return;
     }
