@@ -2271,6 +2271,13 @@ mod tests {
         assert!(wrote && on_disk, "a good dir writes the layout file");
         assert!(!failed, "a dir that cannot be made means no write");
     }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivor `U2`). A failed HUD layout write logs exactly one `powrush::hud` warning; a good one logs none.
+    #[test]
+    fn lt2_save_hud_logged_warns_once_on_failure_and_never_on_success() {
+        let file = hidden_peer_file();
+        crate::test_env::failure_logs_once("lt2-hud", "powrush::hud", true, false, || super::save_hud_logged(&file));
+    }
 }
 
 #[cfg(test)]

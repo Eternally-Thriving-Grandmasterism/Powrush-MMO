@@ -856,4 +856,36 @@ mod tests {
         assert!(wrote && on_disk, "a good dir appends the row");
         assert!(!failed, "a dir that cannot be made means no row");
     }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivors `G1`, `G4`). A failed GenShare append logs exactly one `powrush::genshare` warning; a good
+    /// one logs none.
+    #[test]
+    fn lt2_save_genshare_warns_once_on_failure_and_never_on_success() {
+        let row = GenShare::build("house-a", "hex-a", 1, 42, 0.5, 0.1, "");
+        crate::test_env::failure_logs_once("lt2-genshare-warn", "powrush::genshare", true, false, || save_genshare(&row));
+    }
+
+    /// LEAD-TESTS-2 (AMEND-139 survivor `G3`). The first run of the grove scatter in the light door appends one GenShare row for
+    /// house and hex; before it there is none.
+    #[test]
+    fn lt2_the_first_grove_scatter_appends_its_genshare_row() {
+        let scratch = crate::test_env::UserDirScratch::new("lt2-grove-seed");
+        scratch.good();
+        let mut app = atlas_build();
+        app.insert_resource(LightGenDoor { mode: PowrushGen::Light })
+            .init_resource::<LivedHourBind>()
+            .init_resource::<HouseLabel>()
+            .init_resource::<LaunchDoor>()
+            .init_resource::<LedgerYard>()
+            .init_resource::<FactoryYard>()
+            .init_resource::<LightGenSpawned>()
+            .add_systems(Update, sync_scatter);
+        crate::test_env::single_thread(&mut app);
+        let climate = app.world().resource::<LivedHourBind>().climate.clone();
+        let hex = if climate.hex_id.trim().is_empty() { "local-hex".to_string() } else { climate.hex_id.clone() };
+        assert!(load_genshare(&hex, Some(UNNAMED)).is_none(), "no row before the scatter runs");
+        app.update();
+        let row = load_genshare(&hex, Some(UNNAMED)).expect("the scatter appended its row");
+        assert_eq!(row.seed_u64, grove_seed_from(UNNAMED, &hex, climate.harmony, climate.stress), "the row holds the grove seed");
+    }
 }

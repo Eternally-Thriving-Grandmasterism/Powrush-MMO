@@ -752,31 +752,6 @@ mod tests {
         }
     }
 
-    /// LEAD-TESTS-1 helper. Runs `f` on this thread under a scoped subscriber and counts WARN events for `target`.
-    fn lt1_warns<R>(target: &'static str, f: impl FnOnce() -> R) -> (R, usize) {
-        struct Count(&'static str, std::sync::Arc<std::sync::atomic::AtomicUsize>);
-        impl tracing::Subscriber for Count {
-            fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
-                *meta.level() == tracing::Level::WARN && meta.target() == self.0
-            }
-            fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-                tracing::span::Id::from_u64(1)
-            }
-            fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-            fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-            fn event(&self, event: &tracing::Event<'_>) {
-                if self.enabled(event.metadata()) {
-                    self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-            fn enter(&self, _span: &tracing::span::Id) {}
-            fn exit(&self, _span: &tracing::span::Id) {}
-        }
-        let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let r = tracing::subscriber::with_default(Count(target, std::sync::Arc::clone(&n)), f);
-        (r, n.load(std::sync::atomic::Ordering::Relaxed))
-    }
-
     /// LEAD-TESTS-1 (Lead add-on; AMEND-137 gap `local_human_sim.rs:257`). A failed practice peer write logs exactly
     /// one `powrush::practice` warning; a good one logs none.
     #[test]
@@ -798,11 +773,11 @@ mod tests {
         };
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             std::env::set_var(key, tmp.join("ok"));
-            let good = lt1_warns("powrush::practice", || save_practice_peer(&env));
+            let good = crate::test_env::warn_count("powrush::practice", || save_practice_peer(&env));
             let blocker = tmp.join("blocker");
             std::fs::write(&blocker, b"a file, not a dir").unwrap();
             std::env::set_var(key, blocker.join("sub"));
-            let bad = lt1_warns("powrush::practice", || save_practice_peer(&env));
+            let bad = crate::test_env::warn_count("powrush::practice", || save_practice_peer(&env));
             (good, bad)
         }));
         match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }

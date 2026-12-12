@@ -798,4 +798,23 @@ mod tests {
             assert_eq!(saved["lines"].as_array().unwrap().len(), 24, "the next save writes the capped list");
         });
     }
+
+    /// LEAD-TESTS-2 (pins `jc2`). `jc2`'s "the next save writes 24" rests on `save_journey_persist` marking the journey dirty when
+    /// `allocate.is_changed()`. One `update` (load, then the first save) writes the capped list; afterwards a change to the allocate
+    /// totals alone, with no push and no load, is what writes again. Remove that `is_changed` line and this fails on the second step.
+    #[test]
+    fn lt2_the_capped_list_is_saved_because_allocate_changed() {
+        let scratch = ScratchDir::new("lt2-jc2");
+        let blob = JourneyPersistBlob { schema: "powrush_abundance_journey_v1".into(), lines: thirty_lines(), ..Default::default() };
+        std::fs::write(journey_file(scratch.path()), serde_json::to_string_pretty(&blob).unwrap()).unwrap();
+        with_user_dir(scratch.path(), || {
+            let on_disk = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(journey_file(scratch.path())).unwrap()).unwrap();
+            let mut app = journey_app();
+            app.update();
+            assert_eq!(on_disk()["lines"].as_array().unwrap().len(), 24, "the first frame after the load saves the capped list");
+            app.world_mut().resource_mut::<RbeAllocateChoice>().flow_total = 7.5;
+            app.update();
+            assert_eq!(on_disk()["flow_total"].as_f64(), Some(7.5), "a change to the allocate totals alone writes the file again");
+        });
+    }
 }

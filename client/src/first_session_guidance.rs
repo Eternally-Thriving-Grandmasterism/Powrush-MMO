@@ -1775,6 +1775,12 @@ mod tests {
         assert!(!save_signpost(), "a dir that cannot be made means no write");
     }
 
+    /// LEAD-TESTS-2 (AMEND-139 survivor `S2`). A failed signpost write logs exactly one `powrush::signpost` warning; a good one logs none.
+    #[test]
+    fn lt2_save_signpost_warns_once_on_failure_and_never_on_success() {
+        crate::test_env::failure_logs_once("lt2-signpost", "powrush::signpost", true, false, save_signpost);
+    }
+
     #[test]
     fn guidance_card_font_follows_text_scale() {
         assert_eq!(guidance_card_font_px(1.0), 17.0);

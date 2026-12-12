@@ -12387,8 +12387,13 @@ mod tests {
         let doc = include_str!("../../docs/PLAYABLE_GAP_AUDIT.md");
         assert!(!doc.contains("Pause Quit sends `AppExit` and does not call `persist`"), "stale claim");
         assert!(doc.contains("Pause Quit sends `AppExit` after the same InYard saves as Pause Title"), "restated");
-        let src = include_str!("title_screen.rs");
-        assert!(src.contains("persist_in_yard_hour(door, label, bind);
-    exit.write(AppExit::Success);"), "the code the doc cites: saves, then exit");
+        assert!(doc.contains("pinned by `pause_quit_from_yard_runs_both_saves`"), "the doc cites the test that pins it");
+        // LEAD-TESTS-2: search only the code above `mod tests`; the old check searched this test's own text and always passed.
+        let prod = crate::test_env::production_source(include_str!("title_screen.rs"));
+        let quit = &prod[prod.find("fn quit_to_desktop(").expect("quit_to_desktop")..];
+        let quit = &quit[..quit.find("\n}\n").expect("end of quit_to_desktop")];
+        let saves = quit.find("persist_in_yard_hour(door, label, bind);").expect("the doc's cited call: the InYard saves");
+        let exit = quit.find("exit.write(AppExit::Success);").expect("then AppExit");
+        assert!(saves < exit, "the code the doc cites: saves, then exit");
     }
 }

@@ -174,6 +174,129 @@ pub(crate) mod test_env {
         }
     }
 
+    /// LEAD-TESTS-2. Runs `f` on this thread under a scoped subscriber and counts WARN events whose target is `target`.
+    /// One shared copy of the `Count` subscriber the LEAD-TESTS-1 tests used (it replaces the two private `lt1_warns`).
+    pub(crate) fn warn_count<R>(target: &'static str, f: impl FnOnce() -> R) -> (R, usize) {
+        struct Count(&'static str, std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl tracing::Subscriber for Count {
+            fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+                *meta.level() == tracing::Level::WARN && meta.target() == self.0
+            }
+            fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+            fn event(&self, event: &tracing::Event<'_>) {
+                if self.enabled(event.metadata()) {
+                    self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            fn enter(&self, _span: &tracing::span::Id) {}
+            fn exit(&self, _span: &tracing::span::Id) {}
+        }
+        let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let r = tracing::subscriber::with_default(Count(target, std::sync::Arc::clone(&n)), f);
+        (r, n.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// LEAD-TESTS-2. A `POWRUSH_USER_DIR` scratch held under the env lock. `good()` points the override at a dir that can be made;
+    /// `blocked()` at a path under a plain file, which cannot be made. Drop restores the override and removes the scratch,
+    /// also when the test panics.
+    #[must_use]
+    pub(crate) struct UserDirScratch {
+        root: std::path::PathBuf,
+        prev: Option<std::ffi::OsString>,
+        _lock: UserDirEnvGuard,
+    }
+
+    impl UserDirScratch {
+        pub(crate) fn new(tag: &str) -> Self {
+            let lock = lock();
+            let root = std::env::temp_dir().join(format!("powrush-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let prev = std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV);
+            Self { root, prev, _lock: lock }
+        }
+
+        pub(crate) fn good(&self) -> std::path::PathBuf {
+            let dir = self.root.join("ok");
+            std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &dir);
+            dir
+        }
+
+        pub(crate) fn blocked(&self) {
+            let blocker = self.root.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, blocker.join("sub"));
+        }
+    }
+
+    impl Drop for UserDirScratch {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, v),
+                None => std::env::remove_var(shared::user_persist::USER_DIR_OVERRIDE_ENV),
+            }
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// LEAD-TESTS-2. Runs `f` once with a good user dir and once with one that cannot be made, each under `warn_count(target)`.
+    /// A good run must return `ok` and log nothing; a failed run must return `failed` and log exactly one warning.
+    pub(crate) fn failure_logs_once<R: PartialEq + std::fmt::Debug>(tag: &str, target: &'static str, ok: R, failed: R, mut f: impl FnMut() -> R) {
+        let scratch = UserDirScratch::new(tag);
+        scratch.good();
+        let good = warn_count(target, &mut f);
+        scratch.blocked();
+        let bad = warn_count(target, &mut f);
+        assert_eq!(good, (ok, 0), "{target}: a good write is reported and logs nothing");
+        assert_eq!(bad, (failed, 1), "{target}: a failed write is reported and logs exactly one warning");
+    }
+
+    /// LEAD-TESTS-2. The part of a source file above its `mod tests`: everything before the `#[cfg(test)]` that sits on, or above,
+    /// the first line that opens `mod tests`. Tolerates `mod tests{`, `pub(crate) mod tests`, the attribute on the same line, and
+    /// blank, comment or other attribute lines between the two. Panics when there is no such module.
+    pub(crate) fn production_source(src: &str) -> &str {
+        fn opens_tests(t: &str) -> bool {
+            ["mod tests", "pub(crate) mod tests", "pub mod tests"].iter().any(|p| {
+                t.strip_prefix(p).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            })
+        }
+        const ATTR: &str = "#[cfg(test)]";
+        let (mut offset, mut attr_at) = (0usize, None::<usize>);
+        for line in src.split_inclusive('\n') {
+            let t = line.trim_start();
+            if let Some(rest) = t.strip_prefix(ATTR) {
+                attr_at = Some(offset);
+                if opens_tests(rest.trim_start()) {
+                    return &src[..offset];
+                }
+            } else if opens_tests(t) {
+                if let Some(at) = attr_at {
+                    return &src[..at];
+                }
+            } else if !t.trim().is_empty() && !t.starts_with("#[") && !t.starts_with("//") {
+                attr_at = None;
+            }
+            offset += line.len();
+        }
+        panic!("production_source: no `#[cfg(test)] mod tests` in the source");
+    }
+
+    /// LEAD-TESTS-2. `production_source` cuts at `mod tests` however it is spelled, and leaves other `#[cfg(test)]` items in place.
+    #[test]
+    fn lt2_production_source_cuts_at_mod_tests_however_it_is_spelled() {
+        assert_eq!(production_source("a\n#[cfg(test)]\nmod tests {\nb\n}\n"), "a\n");
+        assert_eq!(production_source("a\n#[cfg(test)]\nmod tests{\nb\n}\n"), "a\n");
+        assert_eq!(production_source("a\n#[cfg(test)] mod tests {\nb\n}\n"), "a\n");
+        assert_eq!(production_source("a\n#[cfg(test)]\npub(crate) mod tests {\nb\n}\n"), "a\n");
+        assert_eq!(production_source("a\n#[cfg(test)]\n// why\n\n#[derive(Debug)]\nmod tests {\nb\n}\n"), "a\n");
+        assert_eq!(production_source("a\n#[cfg(test)]\nfn helper() {}\nc\n#[cfg(test)]\nmod tests {\nb\n}\n"), "a\n#[cfg(test)]\nfn helper() {}\nc\n");
+        assert_eq!(production_source("a\n#[cfg(test)]\nmod tests_extra {}\nc\n#[cfg(test)]\nmod tests {}\n"), "a\n#[cfg(test)]\nmod tests_extra {}\nc\n");
+    }
+
     /// CARD CI-HANG-1 — every schedule of every sub-app on `SingleThreadedExecutor`, so a test App
     /// run while a test holds `USER_DIR_ENV_LOCK` (or `BEVY_ASSET_ROOT_ENV_LOCK`) never waits on, and
     /// never blocks, a Compute Task Pool worker. Call after the last `add_plugins` / `finish` /
