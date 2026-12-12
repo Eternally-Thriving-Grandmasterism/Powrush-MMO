@@ -1106,6 +1106,9 @@ pub struct PersonaCreatorState {
     /// P5 story-provider seat. Default `None` (records-only). Online seats
     /// require `ONLINE_PICKER_ENABLED` + steward `online yes`.
     pub story_provider: StoryProvider,
+    /// FIRST-DOOR-1: true after a Commit, Keep draft, Next on the class step or Play was refused for want of a class.
+    /// The guidance line then shows [PERSONA_CLASS_HINT] until a class is chosen.
+    pub class_hint: bool,
 }
 
 impl Default for PersonaCreatorState {
@@ -1122,7 +1125,27 @@ impl Default for PersonaCreatorState {
             kept_local: false,
             committed: false,
             story_provider: default_story_provider(),
+            class_hint: false,
         }
+    }
+}
+
+/// FIRST-DOOR-1: what the plate says when a class is still needed (Sherif, Nov 29: a class is required before Play).
+pub const PERSONA_CLASS_HINT: &str = "Pick a class first: press the Class button to choose one of six.";
+/// FIRST-DOOR-1: plain plate labels (no build words).
+pub const PERSONA_HEADING: &str = "Your character · pick a class";
+pub const PERSONA_KEEP_LABEL: &str = "Keep draft · this device only";
+pub const PERSONA_COMMIT_LABEL: &str = "Save character";
+pub const PERSONA_FOOTER: &str = "Online play is off. Nothing here gives you power over other players.";
+
+/// FIRST-DOOR-1: the guidance line the plate shows. The class hint wins, even when guidance is hidden with H.
+pub fn persona_guidance_line(state: &PersonaCreatorState) -> String {
+    if state.class_hint && state.draft.presentation.class == ClassChoice::Unset {
+        PERSONA_CLASS_HINT.to_string()
+    } else if state.guidance_hidden {
+        String::new()
+    } else {
+        persona_step_guidance(state.step).to_string()
     }
 }
 
@@ -1171,7 +1194,7 @@ pub fn apply_story_provider_seat(state: &mut PersonaCreatorState) {
 pub fn persona_step_guidance(step: PersonaCreatorStep) -> &'static str {
     match step {
         PersonaCreatorStep::MechanicalModule => {
-            "Lattice module = how the sim works. Not ethnicity. Not Title matchmaking power."
+            "How the simulation treats you. Not your look. No power over other players."
         }
         PersonaCreatorStep::People => {
             "People / ethnicity is presentation paint. Custom allowed. No faction buff."
@@ -1186,7 +1209,7 @@ pub fn persona_step_guidance(step: PersonaCreatorStep) -> &'static str {
             "Class is a name on this plate. Not a Title lobby. No stats. No matchmaking."
         }
         PersonaCreatorStep::Preview => {
-            "Keep draft = soft-caps local. Commit validates + persists PersonaCommit."
+            "Keep draft saves on this device only. Save character checks and saves your choices."
         }
     }
 }
@@ -1289,7 +1312,7 @@ pub fn cycle_class_choice(class: ClassChoice) -> ClassChoice {
 
 pub fn class_choice_btn_label(class: ClassChoice) -> String {
     match class {
-        ClassChoice::Unset => "Class · unset".into(),
+        ClassChoice::Unset => "Class · not chosen yet · press to choose".into(),
         named => format!("Class · {} · no kit · no matchmaking", named.as_str()),
     }
 }
@@ -1402,6 +1425,7 @@ pub fn keep_persona_local_draft(state: &mut PersonaCreatorState) {
     }
     state.draft.apply_soft_caps();
     if matches!(state.draft.presentation.class, ClassChoice::Unset) {
+        state.class_hint = true;
         return;
     }
     state.kept_local = true;
@@ -1425,8 +1449,17 @@ pub fn commit_persona_from_soft_draft(
         }
     }
     state.draft.apply_soft_caps();
-    let committed = PersonaCommit::from_soft_draft(&state.draft)?;
+    let committed = match PersonaCommit::from_soft_draft(&state.draft) {
+        Ok(committed) => committed,
+        Err(err) => {
+            if matches!(err, CommitError::ClassUnset) {
+                state.class_hint = true;
+            }
+            return Err(err);
+        }
+    };
     if matches!(committed.persona.presentation.class, ClassChoice::Unset) {
+        state.class_hint = true;
         return Err(CommitError::ClassUnset);
     }
     committed.persist()?;
@@ -1453,6 +1486,7 @@ pub fn try_open_persona_creator(state: &mut PersonaCreatorState, flag: bool) -> 
         return false;
     }
     state.open = true;
+    state.class_hint = false;
     state.step = PersonaCreatorStep::MechanicalModule;
     if state.draft.presentation.given_name.is_empty()
         && matches!(state.draft.presentation.people, PeopleChoice::Unset)
@@ -1490,6 +1524,7 @@ fn class_gate_holds_play(
     }
     if try_open_persona_creator(state, PERSONA_CREATOR_ENABLED) {
         state.step = PersonaCreatorStep::Class;
+        state.class_hint = true;
         label.settings_open = false;
     }
     true
@@ -1516,8 +1551,11 @@ pub fn persona_creator_ui_copy_is_honest() -> bool {
         persona_step_guidance(PersonaCreatorStep::People),
         persona_step_guidance(PersonaCreatorStep::Story),
         "Skip · nameless Steward",
-        "Keep draft · local only",
-        "Commit · validate + persist",
+        PERSONA_KEEP_LABEL,
+        PERSONA_COMMIT_LABEL,
+        PERSONA_HEADING,
+        PERSONA_FOOTER,
+        PERSONA_CLASS_HINT,
         "Lattice module · Human · not people · not matchmaking",
         persona_step_guidance(PersonaCreatorStep::Preview),
     ];
@@ -1608,6 +1646,7 @@ impl Plugin for TitleScreenPlugin {
                     persona_creator_text_input.before(name_house_text_input).before(title_keyboard_shortcuts),
                     persona_creator_buttons,
                     refresh_persona_creator_labels,
+                    paint_persona_guidance,
                     refresh_persona_class_label,
                     refresh_persona_gear_cut_label,
                     sync_persona_creator_visibility,
@@ -2632,7 +2671,7 @@ GlobalZIndex(142),
             ))
             .with_children(|p| {
                 p.spawn((
-Text::new("Persona creator · optional"),
+Text::new(PERSONA_HEADING),
 ui_kit::display_font(18.0),
 ui_kit::display_title_shadow(),
 TextColor(TITLE_TEXT_PRIMARY),
@@ -2712,18 +2751,18 @@ TextColor(TITLE_TEXT_PRIMARY),
                 }
                 spawn_persona_cycle_btn(
                     p,
-                    "Class · unset",
+                    "Class · not chosen yet · press to choose",
                     PersonaClassBtn,
                     PersonaClassLabel,
                 );
                 spawn_persona_cycle_btn(p, "Gear cut · follows build · look only", PersonaGearCutBtn, PersonaGearCutLabel);
                 spawn_menu_btn(p, "Back", PersonaBackBtn, true);
                 spawn_menu_btn(p, "Next", PersonaNextBtn, true);
-                spawn_menu_btn(p, "Keep draft · local only", PersonaKeepDraftBtn, true);
-                spawn_menu_btn(p, "Commit · validate + persist", PersonaCommitBtn, true);
+                spawn_menu_btn(p, PERSONA_KEEP_LABEL, PersonaKeepDraftBtn, true);
+                spawn_menu_btn(p, PERSONA_COMMIT_LABEL, PersonaCommitBtn, true);
                 spawn_menu_btn(p, "H · hide guidance", PersonaHideGuidanceBtn, true);
                 p.spawn((
-Text::new("Title Online stays grey · no matchmaking power · presentation only"),
+Text::new(PERSONA_FOOTER),
 TextFont { font_size: FontSize::Px(11.0 / 1.2), ..default() },
 TextColor(TITLE_TEXT_SECONDARY),
 ));
@@ -5572,11 +5611,7 @@ fn refresh_persona_creator_labels(
         return;
     }
     let step = persona.step.as_label().to_string();
-    let guidance = if persona.guidance_hidden {
-        String::new()
-    } else {
-        persona_step_guidance(persona.step).to_string()
-    };
+    let guidance = persona_guidance_line(&persona);
     let body = match persona.step {
         PersonaCreatorStep::Story | PersonaCreatorStep::Preview => {
             let name = if persona.name_draft.is_empty() {
@@ -5637,6 +5672,14 @@ fn refresh_persona_creator_labels(
     }
     for mut text in &mut texts.p7() {
         set_btn_section_text(&mut text, &picker);
+    }
+}
+
+/// FIRST-DOOR-1: the class hint is bright so it is not missed; other guidance keeps the quiet colour.
+fn paint_persona_guidance(persona: Res<PersonaCreatorState>, mut guidance: Query<&mut TextColor, With<PersonaCreatorGuidance>>) {
+    let want = if persona_guidance_line(&persona) == PERSONA_CLASS_HINT { TITLE_TEXT_PRIMARY } else { TITLE_TEXT_SECONDARY };
+    for mut color in &mut guidance {
+        color.set_if_neq(TextColor(want));
     }
 }
 
@@ -5754,6 +5797,7 @@ fn persona_creator_buttons(
     for i in &class {
         if *i == Interaction::Pressed {
             persona.draft.presentation.class = cycle_class_choice(persona.draft.presentation.class);
+            persona.class_hint = false;
         }
     }
     for i in &gear_cut {
@@ -5819,19 +5863,24 @@ fn persona_creator_buttons(
 
     let class_unset = persona.draft.presentation.class == ClassChoice::Unset;
     if do_commit {
-        if !class_unset {
+        if class_unset {
+            persona.class_hint = true;
+        } else {
             let _ = commit_persona_from_soft_draft(&mut persona);
         }
         return;
     }
     if do_keep {
-        if !class_unset {
+        if class_unset {
+            persona.class_hint = true;
+        } else {
             keep_persona_local_draft(&mut persona);
         }
         return;
     }
     if do_next {
         if persona.step == PersonaCreatorStep::Class && class_unset {
+            persona.class_hint = true;
             return;
         }
         // Sync typed buffers into draft before leaving Story.
@@ -9070,8 +9119,8 @@ mod tests {
             step = step.next();
         }
         assert_eq!(step, PersonaCreatorStep::Preview);
-        assert!(persona_step_guidance(step).contains("soft-caps local"));
-        assert!(persona_step_guidance(step).contains("PersonaCommit"));
+        assert!(persona_step_guidance(step).contains("saves on this device only"));
+        assert!(persona_step_guidance(step).contains("Save character"));
         assert!(!persona_step_guidance(step).to_lowercase().contains("online required"));
     }
 
@@ -9286,7 +9335,7 @@ mod tests {
         assert!(!state.committed);
         assert!(online_row_is_honest_disabled(ONLINE_STUB_LABEL, false));
         assert!(persona_creator_ui_copy_is_honest());
-        assert!(persona_copy_is_honest("Commit · validate + persist"));
+        assert!(persona_copy_is_honest(PERSONA_COMMIT_LABEL));
         assert!(!persona_copy_is_honest("Grok Online required"));
     }
 
@@ -9316,6 +9365,154 @@ mod tests {
         assert!(state.open);
         assert!(!state.kept_local);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    // --- FIRST-DOOR-1: a refused Play, Commit, Keep draft or Next says what to do ------------------------
+
+    macro_rules! fd1_user_dir {
+        ($dir:ident) => {
+            let _fd1_lock = crate::test_env::lock();
+            let $dir = std::env::temp_dir().join(format!(
+                "powrush-fd1-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&$dir).expect("temp user dir");
+            let _fd1_prev = std::env::var(shared::user_persist::USER_DIR_OVERRIDE_ENV).ok();
+            std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &$dir);
+            let _fd1_restore = RestoreUserDir(_fd1_prev);
+        };
+    }
+
+    fn fd1_open_app(step: PersonaCreatorStep) -> App {
+        let mut state = PersonaCreatorState::default();
+        assert!(try_open_persona_creator(&mut state, true));
+        state.step = step;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(ButtonInput::<KeyCode>::default())
+            .insert_resource(state)
+            .add_systems(Update, persona_creator_buttons);
+        app
+    }
+
+    #[test]
+    fn fd1_commit_without_a_class_says_what_to_do() {
+        fd1_user_dir!(dir);
+        let mut state = PersonaCreatorState::default();
+        assert!(try_open_persona_creator(&mut state, true));
+        assert!(!state.class_hint, "nothing was refused yet");
+        assert_eq!(persona_guidance_line(&state), persona_step_guidance(PersonaCreatorStep::MechanicalModule));
+        assert_eq!(commit_persona_from_soft_draft(&mut state).unwrap_err().as_str(), "class_unset");
+        assert!(state.open && state.class_hint);
+        assert_eq!(persona_guidance_line(&state), PERSONA_CLASS_HINT);
+        state.guidance_hidden = true;
+        assert_eq!(persona_guidance_line(&state), PERSONA_CLASS_HINT, "H must not hide the reason");
+        assert!(!dir.join(shared::persona::PERSONA_FILE_NAME).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fd1_keep_draft_without_a_class_says_what_to_do() {
+        fd1_user_dir!(dir);
+        let mut state = PersonaCreatorState::default();
+        assert!(try_open_persona_creator(&mut state, true));
+        keep_persona_local_draft(&mut state);
+        assert!(state.open && !state.kept_local && state.class_hint);
+        assert_eq!(persona_guidance_line(&state), PERSONA_CLASS_HINT);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(deprecated)] // Interaction, as the neighbouring button tests use it
+    fn fd1_pressing_commit_keep_or_next_on_the_class_step_without_a_class_shows_the_hint() {
+        fd1_user_dir!(dir);
+        for press in 0..3 {
+            let mut app = fd1_open_app(PersonaCreatorStep::Class);
+            match press {
+                0 => { app.world_mut().spawn((PersonaCommitBtn, Interaction::Pressed)); }
+                1 => { app.world_mut().spawn((PersonaKeepDraftBtn, Interaction::Pressed)); }
+                _ => { app.world_mut().spawn((PersonaNextBtn, Interaction::Pressed)); }
+            }
+            app.update();
+            let state = app.world().resource::<PersonaCreatorState>();
+            assert!(state.open, "press {press}: the plate stays open");
+            assert!(state.class_hint, "press {press}: the player is told why");
+            assert_eq!(persona_guidance_line(state), PERSONA_CLASS_HINT);
+            assert_eq!(state.step, PersonaCreatorStep::Class, "press {press}: Next does not move on");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(deprecated)] // Interaction, as the neighbouring button tests use it
+    fn fd1_choosing_a_class_clears_the_hint_and_commit_then_saves() {
+        fd1_user_dir!(dir);
+        let mut app = fd1_open_app(PersonaCreatorStep::Class);
+        let commit = app.world_mut().spawn((PersonaCommitBtn, Interaction::Pressed)).id();
+        app.update();
+        assert!(app.world().resource::<PersonaCreatorState>().class_hint);
+        app.world_mut().despawn(commit);
+        app.world_mut().spawn((PersonaClassBtn, Interaction::Pressed));
+        app.update();
+        {
+            let state = app.world().resource::<PersonaCreatorState>();
+            assert_ne!(state.draft.presentation.class, ClassChoice::Unset);
+            assert!(!state.class_hint, "the hint goes once a class is chosen");
+            assert_eq!(persona_guidance_line(state), persona_step_guidance(PersonaCreatorStep::Class));
+        }
+        app.world_mut().spawn((PersonaCommitBtn, Interaction::Pressed));
+        app.update();
+        let state = app.world().resource::<PersonaCreatorState>();
+        assert!(state.committed && !state.open, "with a class, Save character saves and closes the plate");
+        assert!(dir.join(shared::persona::PERSONA_FILE_NAME).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fd1_play_without_a_class_opens_the_class_step_with_the_hint() {
+        fd1_user_dir!(dir);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(LaunchDoor::Title)
+            .init_resource::<HouseLabel>()
+            .init_resource::<PersonaCreatorState>()
+            .init_resource::<PeaceRebindState>()
+            .insert_resource(ButtonInput::<KeyCode>::default())
+            .add_systems(Update, super::title_keyboard_shortcuts);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Digit1);
+        app.insert_resource(keys);
+        app.update();
+        assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title);
+        let persona = app.world().resource::<PersonaCreatorState>();
+        assert!(persona.open && persona.step == PersonaCreatorStep::Class);
+        assert!(persona.class_hint, "Play was held for a class, so the plate says so");
+        assert_eq!(persona_guidance_line(persona), PERSONA_CLASS_HINT);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fd1_creator_plate_uses_plain_words() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_systems(Startup, spawn_persona_creator_panel).update();
+        let texts: Vec<String> = app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.0.clone()).collect();
+        assert!(texts.iter().any(|t| t == PERSONA_HEADING) && texts.iter().any(|t| t == PERSONA_COMMIT_LABEL) && texts.iter().any(|t| t == PERSONA_KEEP_LABEL) && texts.iter().any(|t| t == PERSONA_FOOTER));
+        let banned = ["validate", "persist", "PersonaCommit", "soft-caps", "Title Online", "presentation only", "optional", "unset"];
+        for t in texts.iter().filter(|t| !t.starts_with("People ·")) {
+            for b in banned {
+                assert!(!t.contains(b), "plate text {t:?} still says {b:?}");
+            }
+        }
+        for s in [PERSONA_CLASS_HINT, persona_step_guidance(PersonaCreatorStep::MechanicalModule), persona_step_guidance(PersonaCreatorStep::Preview), &class_choice_btn_label(ClassChoice::Unset)] {
+            for b in ["validate", "persist", "PersonaCommit", "soft-caps", "matchmaking power", "unset"] {
+                assert!(!s.contains(b), "{s:?} still says {b:?}");
+            }
+            assert!(persona_copy_is_honest(s), "{s:?}");
+        }
+        assert!(PERSONA_HEADING.contains("class"), "the heading says a class is needed, since Play waits for one");
+        assert!(PERSONA_CLASS_HINT.contains("Class button"));
     }
 
     // --- MERCY_PERSONA P5 online picker (default off) -----------------------
@@ -9537,7 +9734,7 @@ mod tests {
             persona_step_guidance(PersonaCreatorStep::Class),
             "Class is a name on this plate. Not a Title lobby. No stats. No matchmaking."
         );
-        assert_eq!(class_choice_btn_label(ClassChoice::Unset), "Class · unset");
+        assert_eq!(class_choice_btn_label(ClassChoice::Unset), "Class · not chosen yet · press to choose");
         let mut class = ClassChoice::Unset;
         let mut labels = Vec::new();
         for _ in 0..7 {
@@ -11404,7 +11601,7 @@ mod tests {
         let rows = fd_rows(&mut app);
         let px = |s: &str| rows.iter().find(|(t, _, _)| t == s).unwrap_or_else(|| panic!("{s}")).2;
         assert_eq!(px("POWRUSH"), FontSize::Px(ui_kit::TYPE_DISPLAY / 1.2));
-        for s in ["Name your House", "House seals · heritage", "Persona creator · optional"] {
+        for s in ["Name your House", "House seals · heritage", PERSONA_HEADING] {
             assert_eq!(px(s), FontSize::Px(18.0 / 1.2), "{s}");
         }
     }
@@ -11449,7 +11646,7 @@ mod tests {
         let mut app = fd_app();
         let (want, def) = (FontSource::from(crate::ui_font::DISPLAY_FONT), TextFont::default().font);
         let rows = fd_rows(&mut app);
-        for s in ["Name your House", "House seals · heritage", "Persona creator · optional"] {
+        for s in ["Name your House", "House seals · heritage", PERSONA_HEADING] {
             let row = rows.iter().find(|(t, _, _)| t == s).unwrap_or_else(|| panic!("{s}"));
             assert!(row.1 != def && row.1 == want, "{s}");
         }
@@ -11495,7 +11692,7 @@ mod tests {
         let mut app = fd_app();
         let want = te_gilt();
         let world = app.world_mut();
-        for s in ["POWRUSH", "Name your House", "House seals · heritage", "Persona creator · optional"] {
+        for s in ["POWRUSH", "Name your House", "House seals · heritage", PERSONA_HEADING] {
             let hit = world.query::<(&Text, Option<&TextShadow>)>().iter(world).find(|(t, _)| t.0 == s);
             assert_eq!(hit.unwrap_or_else(|| panic!("{s}")).1.copied(), Some(want), "{s}");
         }
