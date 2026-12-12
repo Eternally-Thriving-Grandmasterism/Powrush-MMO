@@ -531,4 +531,381 @@ mod tests {
             }
         ));
     }
+    fn hsa_ledger() -> ShardLedger {
+        ShardLedger::from_snapshot("hex_local_0", fixture_snapshot("hex_local_0"), 0)
+    }
+
+    const HSA_KINDS: [(&str, Op); 13] = [
+        ("tend", Op::Tend),
+        ("take", Op::Take),
+        ("flow", Op::Flow),
+        ("reserve", Op::Reserve),
+        ("mend", Op::Mend),
+        ("lane", Op::Lane),
+        ("bind", Op::Bind),
+        ("declare_lethal", Op::DeclareLethal),
+        ("clear_lethal", Op::ClearLethal),
+        ("name_house", Op::NameHouse),
+        ("request_seat", Op::RequestSeat),
+        ("snapshot_req", Op::SnapshotReq),
+        ("hello", Op::Hello),
+    ];
+
+    fn hsa_env(kind: &str, seq: u64) -> Envelope {
+        Envelope::new(kind, "hex_local_0", "h-a", seq, 0, Value::Null)
+    }
+
+    /// hsa1: every wire kind maps to its Op and back (`Applied.op == kind ==
+    /// Op::as_str`); unknown or mis-cased kinds are PROTO with the kind named.
+    #[test]
+    fn hsa1_every_kind_round_trips_and_unknown_is_proto() {
+        for (kind, op) in HSA_KINDS {
+            assert_eq!(op.as_str(), kind);
+            let mut ledger = hsa_ledger();
+            ledger.snapshot.book.hour_two_held = true;
+            ledger.snapshot.book.hour_three_held = true;
+            assert_eq!(
+                apply_envelope(&mut ledger, &hsa_env(kind, 1)),
+                ApplyOutcome::Applied { seq: 1, op: kind.into() },
+                "{kind}"
+            );
+            assert_eq!(ledger.last_seq, 1);
+        }
+        for bad in ["Tend", "TEND", "", "market", "tend "] {
+            let mut ledger = hsa_ledger();
+            let before = ledger.clone();
+            assert_eq!(
+                apply_envelope(&mut ledger, &hsa_env(bad, 1)),
+                ApplyOutcome::Rejected {
+                    code: RejectCode::Proto,
+                    reason: Some(format!("unknown kind {bad}")),
+                }
+            );
+            assert_eq!(ledger, before, "{bad:?}");
+        }
+    }
+
+    /// hsa2: a wrong envelope `v` or `pid` is PROTO before the kind or seq is read,
+    /// and the ledger is untouched.
+    #[test]
+    fn hsa2_proto_mismatch_rejects_before_kind_and_seq() {
+        let want = ApplyOutcome::Rejected {
+            code: RejectCode::Proto,
+            reason: Some(format!("want {PROTOCOL_ID} rev {PROTOCOL_REV}")),
+        };
+        let mut ledger = hsa_ledger();
+        let before = ledger.clone();
+        let mut env = hsa_env("tend", 1);
+        env.v = 2;
+        assert_eq!(apply_envelope(&mut ledger, &env), want);
+        let mut env = hsa_env("not_a_kind", 0);
+        env.pid = "powrush.hex.v2".into();
+        assert_eq!(apply_envelope(&mut ledger, &env), want);
+        let mut env = hsa_env("tend", 1);
+        env.v = 0;
+        assert_eq!(apply_envelope(&mut ledger, &env), want);
+        assert_eq!(ledger, before);
+    }
+
+    /// hsa3: seq must be strictly greater than `last_seq`. Seq 0 on a fresh ledger
+    /// is stale, gaps are accepted, `u64::MAX` is accepted once and then nothing
+    /// is, and a stale verb changes nothing.
+    #[test]
+    fn hsa3_seq_strictly_increasing_with_gaps_and_max() {
+        let mut ledger = hsa_ledger();
+        let before = ledger.clone();
+        assert_eq!(
+            apply_verb(&mut ledger, Op::Tend, 0, "h-a", &Value::Null),
+            ApplyOutcome::Rejected {
+                code: RejectCode::StaleSeq,
+                reason: Some("seq 0 <= last 0".into()),
+            }
+        );
+        assert_eq!(ledger, before);
+        assert!(matches!(
+            apply_verb(&mut ledger, Op::Hello, 7, "h-a", &Value::Null),
+            ApplyOutcome::Applied { seq: 7, .. }
+        ));
+        assert!(matches!(
+            apply_verb(&mut ledger, Op::Hello, 1000, "h-a", &Value::Null),
+            ApplyOutcome::Applied { seq: 1000, .. }
+        ));
+        let mid = ledger.clone();
+        assert_eq!(
+            apply_verb(&mut ledger, Op::Tend, 999, "h-a", &Value::Null),
+            ApplyOutcome::Rejected {
+                code: RejectCode::StaleSeq,
+                reason: Some("seq 999 <= last 1000".into()),
+            }
+        );
+        assert_eq!(ledger, mid);
+        assert!(matches!(
+            apply_verb(&mut ledger, Op::Hello, u64::MAX, "h-a", &Value::Null),
+            ApplyOutcome::Applied { seq: u64::MAX, .. }
+        ));
+        assert_eq!(ledger.last_seq, u64::MAX);
+        assert!(matches!(
+            apply_verb(&mut ledger, Op::Hello, u64::MAX, "h-a", &Value::Null),
+            ApplyOutcome::Rejected { code: RejectCode::StaleSeq, .. }
+        ));
+    }
+
+    /// hsa4: take is gated by the well face. Idle and Glowing allow it; Resting and
+    /// Stressed refuse with NO_TAKE and change nothing (seq not advanced). A take
+    /// leaves the well Resting until a tend; mend and the no-op kinds leave the
+    /// face alone.
+    #[test]
+    fn hsa4_take_gate_follows_well_face() {
+        for (face, ok) in [
+            (WellFace::Idle, true),
+            (WellFace::Glowing, true),
+            (WellFace::Tended, true),
+            (WellFace::Resting, false),
+            (WellFace::Stressed, false),
+        ] {
+            let mut ledger = hsa_ledger();
+            ledger.well = face;
+            let before = ledger.clone();
+            let out = apply_verb(&mut ledger, Op::Take, 1, "h-a", &Value::Null);
+            if ok {
+                assert_eq!(out, ApplyOutcome::Applied { seq: 1, op: "take".into() }, "{face:?}");
+                assert_eq!(ledger.well, WellFace::Resting);
+            } else {
+                assert_eq!(
+                    out,
+                    ApplyOutcome::Rejected { code: RejectCode::NoTake, reason: Some("well tired".into()) },
+                    "{face:?}"
+                );
+                assert_eq!(ledger, before, "{face:?}");
+            }
+        }
+        let mut ledger = hsa_ledger();
+        ledger.well = WellFace::Resting;
+        for (i, op) in [Op::Mend, Op::Flow, Op::Reserve, Op::Lane, Op::Bind, Op::Hello].into_iter().enumerate() {
+            apply_verb(&mut ledger, op, i as u64 + 1, "h-a", &Value::Null);
+            assert_eq!(ledger.well, WellFace::Resting, "{op:?}");
+        }
+        apply_verb(&mut ledger, Op::Tend, 10, "h-a", &Value::Null);
+        assert_eq!(ledger.well, WellFace::Tended);
+        assert!(matches!(apply_verb(&mut ledger, Op::Take, 11, "h-a", &Value::Null), ApplyOutcome::Applied { .. }));
+    }
+
+    /// hsa5: climate fields stay inside 0..=1 at the bounds. Tend at the top keeps
+    /// harmony and regen at 1 and stress at 0; take at the edges keeps stress at 1
+    /// and harmony at 0; mend at the top keeps harmony at 1. The u32 counters
+    /// saturate at the top.
+    #[test]
+    fn hsa5_climate_clamps_hold_at_bounds() {
+        let mut ledger = hsa_ledger();
+        let c = &mut ledger.snapshot.climate;
+        c.harmony = 1.0;
+        c.regen = 1.0;
+        c.stress = 0.0;
+        apply_verb(&mut ledger, Op::Tend, 1, "h-a", &Value::Null);
+        let c = &ledger.snapshot.climate;
+        assert_eq!((c.harmony, c.regen, c.stress), (1.0, 1.0, 0.0));
+        apply_verb(&mut ledger, Op::Mend, 2, "h-a", &Value::Null);
+        assert_eq!(ledger.snapshot.climate.harmony, 1.0);
+
+        let mut ledger = hsa_ledger();
+        ledger.snapshot.climate.stress = 1.0;
+        ledger.snapshot.climate.harmony = 0.0;
+        apply_verb(&mut ledger, Op::Take, 1, "h-a", &Value::Null);
+        let c = &ledger.snapshot.climate;
+        assert_eq!((c.stress, c.harmony), (1.0, 0.0));
+
+        // Counters saturate instead of wrapping or panicking.
+        let mut ledger = hsa_ledger();
+        ledger.snapshot.climate.tons_moved = u32::MAX;
+        ledger.snapshot.climate.restored_count = u32::MAX;
+        ledger.snapshot.week.restored_count = u32::MAX;
+        apply_verb(&mut ledger, Op::Take, 1, "h-a", &Value::Null);
+        apply_verb(&mut ledger, Op::Tend, 2, "h-a", &Value::Null);
+        assert_eq!(ledger.snapshot.week.restored_count, u32::MAX);
+        apply_verb(&mut ledger, Op::Mend, 3, "h-a", &Value::Null);
+        assert_eq!(ledger.snapshot.climate.tons_moved, u32::MAX);
+        assert_eq!(ledger.snapshot.climate.restored_count, u32::MAX);
+    }
+
+    /// hsa6: name_house takes `body.house_name` when it is a string and falls back
+    /// to "Unnamed House" otherwise; a non-empty house replaces `house_id`, an empty
+    /// one keeps it.
+    #[test]
+    fn hsa6_name_house_body_and_id_rules() {
+        let cases = [
+            (serde_json::json!({ "house_name": "Lantern House" }), "Lantern House"),
+            (serde_json::json!({ "house_name": "" }), ""),
+            (serde_json::json!({ "house_name": 7 }), "Unnamed House"),
+            (serde_json::json!({ "house_name": null }), "Unnamed House"),
+            (serde_json::json!({}), "Unnamed House"),
+            (Value::Null, "Unnamed House"),
+            (serde_json::json!("Lantern House"), "Unnamed House"),
+        ];
+        for (body, want) in cases {
+            let mut ledger = hsa_ledger();
+            ledger.snapshot.house.house_name = "Before".into();
+            assert!(matches!(apply_verb(&mut ledger, Op::NameHouse, 1, "h-new", &body), ApplyOutcome::Applied { .. }));
+            assert_eq!(ledger.snapshot.house.house_name, want, "{body}");
+            assert_eq!(ledger.snapshot.house.house_id, "h-new");
+        }
+        let mut ledger = hsa_ledger();
+        apply_verb(&mut ledger, Op::NameHouse, 1, "", &serde_json::json!({ "house_name": "Kept Id" }));
+        assert_eq!(ledger.snapshot.house.house_id, "h-fixture");
+        assert_eq!(ledger.snapshot.house.house_name, "Kept Id");
+    }
+
+    /// hsa7: seating. `seat_house` is idempotent; an applied verb seats its house;
+    /// request_seat at the soft cap refuses a new house with NO_PACK and does not
+    /// advance seq, but succeeds for a house already seated.
+    #[test]
+    fn hsa7_seating_idempotent_and_cap_on_request_seat() {
+        let mut ledger = ShardLedger::fresh("hex_cap");
+        assert_eq!(seat_house(&mut ledger, "h0"), Ok(()));
+        assert_eq!(seat_house(&mut ledger, "h0"), Ok(()));
+        assert_eq!(ledger.presence.houses, vec!["h0".to_string()]);
+        apply_verb(&mut ledger, Op::Tend, 1, "h1", &Value::Null);
+        apply_verb(&mut ledger, Op::Hello, 2, "h1", &Value::Null);
+        assert_eq!(ledger.presence.houses, vec!["h0".to_string(), "h1".to_string()]);
+        for i in 2..SOFT_CAP_HOUSES {
+            seat_house(&mut ledger, &format!("h{i}")).unwrap();
+        }
+        let full = ledger.clone();
+        assert_eq!(
+            apply_verb(&mut ledger, Op::RequestSeat, 3, "h-late", &Value::Null),
+            ApplyOutcome::Rejected {
+                code: RejectCode::NoPack,
+                reason: Some(format!("soft cap {SOFT_CAP_HOUSES} houses reached")),
+            }
+        );
+        assert_eq!(ledger, full);
+        assert_eq!(
+            apply_verb(&mut ledger, Op::RequestSeat, 3, "h5", &Value::Null),
+            ApplyOutcome::Applied { seq: 3, op: "request_seat".into() }
+        );
+        assert_eq!(ledger.presence.houses.len(), SOFT_CAP_HOUSES);
+    }
+
+    /// hsa8: DESIGN QUESTION, pinned as it is today. Only request_seat honours the
+    /// soft cap: any other verb from an unseated house at the cap is Applied (it
+    /// moves climate and seq) without seating it. And an empty house string is
+    /// seated as a house named "".
+    #[test]
+    fn hsa8_cap_only_on_request_seat_and_empty_house_is_seated() {
+        let mut ledger = ShardLedger::fresh("hex_cap");
+        for i in 0..SOFT_CAP_HOUSES {
+            seat_house(&mut ledger, &format!("h{i}")).unwrap();
+        }
+        let restored = ledger.snapshot.week.restored_count;
+        assert_eq!(
+            apply_verb(&mut ledger, Op::Tend, 1, "h-late", &Value::Null),
+            ApplyOutcome::Applied { seq: 1, op: "tend".into() }
+        );
+        assert_eq!(ledger.snapshot.week.restored_count, restored + 1);
+        assert_eq!(ledger.presence.houses.len(), SOFT_CAP_HOUSES);
+        assert!(!ledger.presence.houses.iter().any(|h| h == "h-late"));
+
+        let mut ledger = ShardLedger::fresh("hex_empty");
+        apply_verb(&mut ledger, Op::Hello, 1, "", &Value::Null);
+        assert_eq!(ledger.presence.houses, vec![String::new()]);
+    }
+
+    /// hsa9: JSONL event to envelope. The short form needs a seq and an op or kind
+    /// and prefers `op`; the full form (any `v` or `pid`) prefers `kind`, defaults
+    /// `v` to 1, `seq` to 0 (so stale on a fresh ledger), the hex to the ledger's and
+    /// the house to "local-house".
+    #[test]
+    fn hsa9_jsonl_event_short_and_full_forms() {
+        let ev = |raw: &str| serde_json::from_str::<JsonlEvent>(raw).unwrap();
+        assert_eq!(ev(r#"{"seq":1}"#).into_envelope("hx"), Err("missing op/kind".into()));
+        assert_eq!(ev(r#"{"op":"tend"}"#).into_envelope("hx"), Err("missing seq".into()));
+        assert_eq!(ev(r#"{"pid":"powrush.hex.v1"}"#).into_envelope("hx"), Err("missing kind/op".into()));
+
+        let short = ev(r#"{"op":"tend","kind":"take","seq":3}"#).into_envelope("hx").unwrap();
+        assert_eq!(short, Envelope::new("tend", "hx", "local-house", 3, 0, Value::Null));
+
+        let full = ev(r#"{"v":1,"op":"tend","kind":"take","seq":4,"hex":"other","house":"h-z","ts_ms":9,"body":{"a":1}}"#)
+            .into_envelope("hx")
+            .unwrap();
+        assert_eq!(full.kind, "take");
+        assert_eq!((full.v, full.pid.as_str(), full.hex.as_str(), full.house.as_str()), (1, PROTOCOL_ID, "other", "h-z"));
+        assert_eq!((full.seq, full.ts_ms), (4, 9));
+        assert_eq!(full.body, serde_json::json!({ "a": 1 }));
+
+        let bare = ev(r#"{"pid":"powrush.hex.v1","kind":"hello"}"#).into_envelope("hx").unwrap();
+        assert_eq!(bare, Envelope::new("hello", "hx", "local-house", 0, 0, Value::Null));
+        let mut ledger = ShardLedger::fresh("hx");
+        assert!(matches!(
+            apply_envelope(&mut ledger, &bare),
+            ApplyOutcome::Rejected { code: RejectCode::StaleSeq, .. }
+        ));
+        let v2 = ev(r#"{"v":2,"kind":"hello","seq":1}"#).into_envelope("hx").unwrap();
+        assert!(matches!(apply_envelope(&mut ledger, &v2), ApplyOutcome::Rejected { code: RejectCode::Proto, .. }));
+    }
+
+    /// hsa10: `apply_jsonl` skips blank, whitespace-only and `#` lines, keeps going
+    /// past a bad line, returns outcomes in order, and numbers reasons by raw line.
+    #[test]
+    fn hsa10_apply_jsonl_skips_and_numbers_lines() {
+        let mut ledger = hsa_ledger();
+        let jsonl = "# header\n\n   \n{\"op\":\"tend\",\"seq\":1}\nnot json\n  # indented comment\n{\"seq\":2}\n{\"op\":\"hello\",\"seq\":3}\n{\"op\":\"tend\",\"seq\":2}\n";
+        let outs = apply_jsonl(&mut ledger, jsonl);
+        assert_eq!(outs.len(), 5);
+        assert_eq!(outs[0], ApplyOutcome::Applied { seq: 1, op: "tend".into() });
+        match &outs[1] {
+            ApplyOutcome::Rejected { code: RejectCode::Proto, reason: Some(r) } => {
+                assert!(r.starts_with("line 5: "), "{r}")
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            outs[2],
+            ApplyOutcome::Rejected { code: RejectCode::Proto, reason: Some("line 7: missing op/kind".into()) }
+        );
+        assert_eq!(outs[3], ApplyOutcome::Applied { seq: 3, op: "hello".into() });
+        assert!(matches!(outs[4], ApplyOutcome::Rejected { code: RejectCode::StaleSeq, .. }));
+        assert_eq!(ledger.last_seq, 3);
+        assert_eq!(ledger.presence.houses, vec!["local-house".to_string()]);
+        assert!(apply_jsonl(&mut ledger, "").is_empty());
+        assert!(apply_jsonl(&mut ledger, "# only\n\n").is_empty());
+    }
+
+    /// hsa11: constructors and serde. `fresh` names the hex and house0 and starts
+    /// empty; `from_snapshot` resets presence and the well; the ledger, snapshot
+    /// and outcomes round-trip through JSON.
+    #[test]
+    fn hsa11_constructors_and_round_trips() {
+        let fresh = ShardLedger::fresh("hex_9");
+        assert_eq!(fresh.hex_id, "hex_9");
+        assert_eq!(fresh.snapshot.climate.hex_id, "hex_9");
+        assert_eq!(fresh.snapshot.standing.hex_id, "hex_9");
+        assert_eq!(fresh.snapshot.house.house_id, "hex_9-house0");
+        assert_eq!(fresh.snapshot.house.house_name, "Unnamed House");
+        assert_eq!((fresh.last_seq, fresh.well), (0, WellFace::Idle));
+        assert!(fresh.presence.houses.is_empty());
+
+        let mut used = hsa_ledger();
+        apply_verb(&mut used, Op::Take, 4, "h-a", &Value::Null);
+        assert_eq!(used.well, WellFace::Resting);
+        let again = ShardLedger::from_snapshot("hex_local_0", used.snapshot.clone(), used.last_seq);
+        assert_eq!((again.well, again.last_seq), (WellFace::Idle, 4));
+        assert!(again.presence.houses.is_empty());
+
+        let raw = used.to_json().unwrap();
+        assert_eq!(ShardLedger::from_json(&raw).unwrap(), used);
+        let snap = used.snapshot_json().unwrap();
+        assert_eq!(load_snapshot_json(&snap).unwrap(), used.snapshot);
+        assert_eq!(write_snapshot_json(&used.snapshot).unwrap(), snap);
+        for out in [
+            ApplyOutcome::Applied { seq: 9, op: "mend".into() },
+            ApplyOutcome::Rejected { code: RejectCode::NoTake, reason: None },
+            ApplyOutcome::Rejected { code: RejectCode::Proto, reason: Some("x".into()) },
+        ] {
+            let raw = serde_json::to_string(&out).unwrap();
+            assert_eq!(serde_json::from_str::<ApplyOutcome>(&raw).unwrap(), out);
+        }
+        assert!(ShardLedger::from_json("{}").is_err());
+        assert!(load_snapshot_json("[]").is_err());
+        assert_eq!(fixture_snapshot("hx").climate.hex_id, "hx");
+        assert_eq!(fixture_snapshot("hx").standing.hex_id, "hx");
+    }
 }

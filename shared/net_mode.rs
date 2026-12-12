@@ -81,4 +81,68 @@ mod tests {
         assert!(!NetMode::Online.title_online_enabled());
         assert!(!NetMode::Online.is_offline_default());
     }
+
+    // NET-MODE-EDGE-TESTS-1 (Lane B, tests only): the exact labels, every predicate over all three modes, the wire
+    // names and refusals, the default, and the Copy and Eq shape. This is the shared NetMode, not the client
+    // SessionNetMode. The never-unpark and never-light rules are constitutional and pinned as they stand.
+
+    const ALL: [NetMode; 3] = [NetMode::Offline, NetMode::LoopbackDev, NetMode::Online];
+
+    #[test]
+    fn nm1_exact_labels_are_distinct_and_never_claim_a_public_net() {
+        assert_eq!(NetMode::Offline.label(), "offline · one human · one machine");
+        assert_eq!(NetMode::LoopbackDev.label(), "loopback · 127.0.0.1 lab");
+        assert_eq!(NetMode::Online.label(), "online · grey · no listen");
+        for (i, a) in ALL.iter().enumerate() {
+            for b in &ALL[i + 1..] { assert_ne!(a.label(), b.label(), "{a:?} and {b:?}"); }
+            let l = a.label().to_lowercase();
+            for bad in ["public", "listening", "connected", "peers online", "players online", "0.0.0.0", "lan party"] { assert!(!l.contains(bad), "{l}: {bad}"); }
+        }
+        assert!(NetMode::LoopbackDev.label().contains("127.0.0.1") && !NetMode::Offline.label().contains("127.0.0.1"));
+        assert!(NetMode::Online.label().contains("grey") && NetMode::Online.label().contains("no listen"));
+    }
+
+    #[test]
+    fn nm2_the_constitutional_predicates_hold_for_every_mode() {
+        for m in ALL {
+            assert_eq!(m.peer_count_for_peace_boot(), None, "{m:?}: peace boot never shows a fake population");
+            assert!(!m.server_unparked(), "{m:?}: server/ stays parked");
+            assert!(!m.title_online_enabled(), "{m:?}: title Online never lights");
+        }
+    }
+
+    #[test]
+    fn nm3_only_offline_is_the_offline_default() {
+        assert_eq!(ALL.iter().filter(|m| m.is_offline_default()).count(), 1);
+        assert!(NetMode::Offline.is_offline_default());
+        assert!(!NetMode::LoopbackDev.is_offline_default() && !NetMode::Online.is_offline_default());
+        assert_eq!(NetMode::default(), NetMode::Offline);
+        assert!(NetMode::default().is_offline_default());
+        assert_eq!(<NetMode as Default>::default().label(), NetMode::Offline.label());
+    }
+
+    #[test]
+    fn nm4_wire_names_round_trip_and_nothing_else_is_accepted() {
+        for (m, name) in [(NetMode::Offline, "\"Offline\""), (NetMode::LoopbackDev, "\"LoopbackDev\""), (NetMode::Online, "\"Online\"")] {
+            assert_eq!(serde_json::to_string(&m).unwrap(), name);
+            assert_eq!(serde_json::from_str::<NetMode>(name).unwrap(), m);
+        }
+        for bad in ["\"offline\"", "\"OFFLINE\"", "\"Loopback\"", "\"loopback_dev\"", "\"loopback\"", "\"online\"", "\"Online \"", "\"\"", "\"Lan\"", "0", "1", "null", "true", "[\"Offline\"]"] {
+            assert!(serde_json::from_str::<NetMode>(bad).is_err(), "{bad} must be refused");
+        }
+    }
+
+    #[test]
+    fn nm5_the_mode_is_a_small_copy_value_with_equality_and_no_surprises() {
+        let a = NetMode::LoopbackDev;
+        let b = a;
+        assert_eq!((a, b), (NetMode::LoopbackDev, NetMode::LoopbackDev), "Copy: the original is still usable");
+        assert_eq!(a, b);
+        assert_ne!(NetMode::Offline, NetMode::LoopbackDev);
+        assert_ne!(NetMode::LoopbackDev, NetMode::Online);
+        assert_ne!(NetMode::Offline, NetMode::Online);
+        assert_eq!(format!("{:?}", NetMode::Online), "Online");
+        assert_eq!(std::mem::size_of::<NetMode>(), 1);
+        assert_eq!(ALL.iter().map(|m| format!("{m:?}")).collect::<Vec<_>>(), ["Offline", "LoopbackDev", "Online"]);
+    }
 }

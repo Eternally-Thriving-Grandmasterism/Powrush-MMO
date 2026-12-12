@@ -234,4 +234,288 @@ mod tests {
         assert!(!off.title_online_enabled());
         assert!(online_row_is_honest_disabled(ONLINE_STUB_LABEL, false));
     }
+
+    // NET-MODE-EDGE-TESTS-1: `sync_lan_door_from_settings` and the constructors around it.
+    // Tests only. The system reads `POWRUSH_NET` itself, so every expectation here is computed
+    // from the same variable the system sees and no test sets or clears it.
+    use bevy::ecs::system::RunSystemOnce;
+    use shared::hex_listen::DEFAULT_LOCALHOST_LISTEN;
+
+    fn nme1_env() -> Option<String> {
+        std::env::var("POWRUSH_NET").ok()
+    }
+
+    fn nme1_settings(lan: &str) -> LocalSettingsState {
+        let mut state = LocalSettingsState {
+            inner: shared::local_settings::LocalSettings::default(),
+            dirty: false,
+        };
+        state.inner.lan = lan.to_string();
+        state
+    }
+
+    fn nme1_bind(hex_id: &str) -> LivedHourBind {
+        let mut bind = LivedHourBind {
+            hour: shared::climate_node::LivedHour::new_demo(),
+            climate: Default::default(),
+            standing: Default::default(),
+            week: Default::default(),
+            last_line: String::new(),
+            guidance_hidden: false,
+            focus_id: None,
+            climate_slab: None,
+        };
+        bind.climate.hex_id = hex_id.to_string();
+        bind
+    }
+
+    fn nme1_world(lan: &str, bind: Option<LivedHourBind>, net: SessionNetMode) -> World {
+        let mut world = World::new();
+        world.insert_resource(nme1_settings(lan));
+        world.insert_resource(net);
+        world.init_resource::<LanLoopbackShare>();
+        if let Some(bind) = bind {
+            world.insert_resource(bind);
+        }
+        world
+    }
+
+    fn nme1_once(world: &mut World) {
+        world.run_system_once(sync_lan_door_from_settings).unwrap();
+    }
+
+    fn nme1_want(lan: &str) -> SessionNetMode {
+        SessionNetMode::from_lan_and_env(lan, nme1_env().as_deref())
+    }
+
+    fn nme1_same(a: &SessionNetMode, b: &SessionNetMode) -> bool {
+        a.mode == b.mode
+            && a.powrush_net == b.powrush_net
+            && a.outbound_ws == b.outbound_ws
+            && a.lan_listen == b.lan_listen
+    }
+
+    #[test]
+    fn nme1_constructors_follow_the_flag_and_the_lan_door_wins_over_env() {
+        // The Default impl is the env-driven constructor.
+        let default = SessionNetMode::default();
+        let from_env = SessionNetMode::from_powrush_net(shared::hex_listen::parse_powrush_net());
+        assert!(nme1_same(&default, &from_env));
+        // Both constructors name the loopback shard url, never a public one.
+        for net in [PowrushNet::Off, PowrushNet::Localhost] {
+            let s = SessionNetMode::from_powrush_net(net);
+            assert_eq!(s.shard_url, default_localhost_shard_url());
+            assert!(s.shard_url.contains("127.0.0.1"));
+            assert!(
+                s.lan_listen.is_none(),
+                "from a bare flag there is no listen permit"
+            );
+        }
+        // LAN off: the env decides, and a listen permit never appears.
+        for (env, outbound) in [
+            (None, false),
+            (Some("off"), false),
+            (Some("on"), false),
+            (Some("localhost"), true),
+            (Some(" LocalHost "), true),
+            (Some("127.0.0.1"), true),
+        ] {
+            let s = SessionNetMode::from_lan_and_env("off", env);
+            assert_eq!(
+                (s.outbound_ws, s.lan_listen.is_none()),
+                (outbound, true),
+                "{env:?}"
+            );
+            assert_eq!(
+                s.mode,
+                if outbound {
+                    NetMode::LoopbackDev
+                } else {
+                    NetMode::Offline
+                },
+                "{env:?}"
+            );
+            assert!(!s.title_online_enabled() && !s.opens_listen_socket());
+        }
+        // LAN loopback beats an env of off, in any case or padding, and carries the permit.
+        for lan in ["loopback", "LOOPBACK", "  Loopback  "] {
+            let s = SessionNetMode::from_lan_and_env(lan, Some("off"));
+            assert!(s.outbound_ws && s.mode == NetMode::LoopbackDev, "{lan:?}");
+            let addr = s.lan_listen.expect("permit");
+            assert!(addr.ip().is_loopback() && !addr.ip().is_unspecified());
+            assert_eq!(addr, DEFAULT_LOCALHOST_LISTEN.parse().unwrap());
+        }
+        // Any other LAN value is off: no permit, and the env alone decides.
+        for lan in ["", "on", "0.0.0.0", "lan", "public"] {
+            let s = SessionNetMode::from_lan_and_env(lan, None);
+            assert!(
+                !s.outbound_ws && s.lan_listen.is_none() && s.mode == NetMode::Offline,
+                "{lan:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nme1_lan_off_clears_a_prepared_payload_and_leaves_none_alone() {
+        let mut world = nme1_world(
+            "off",
+            Some(nme1_bind("nme1-hex")),
+            SessionNetMode::default(),
+        );
+        world.resource_mut::<LanLoopbackShare>().payload = Some("{\"stale\":true}".into());
+        nme1_once(&mut world);
+        assert_eq!(world.resource::<LanLoopbackShare>().payload, None);
+        nme1_once(&mut world);
+        assert_eq!(world.resource::<LanLoopbackShare>().payload, None);
+        assert!(nme1_same(
+            world.resource::<SessionNetMode>(),
+            &nme1_want("off")
+        ));
+    }
+
+    #[test]
+    fn nme1_loopback_prepares_the_payload_from_the_bound_climate() {
+        // No lived-hour bind: nothing to share, so no payload, and the door is still set.
+        let mut world = nme1_world(
+            "loopback",
+            None,
+            SessionNetMode::from_powrush_net(PowrushNet::Off),
+        );
+        nme1_once(&mut world);
+        assert_eq!(world.resource::<LanLoopbackShare>().payload, None);
+        let net = world.resource::<SessionNetMode>();
+        assert!(net.outbound_ws && net.mode == NetMode::LoopbackDev && net.lan_listen.is_some());
+        assert!(!net.title_online_enabled());
+        // With a bind: a JSON-shaped payload that carries the climate's hex id.
+        let mut world = nme1_world(
+            "loopback",
+            Some(nme1_bind("nme1-hex")),
+            SessionNetMode::default(),
+        );
+        nme1_once(&mut world);
+        let payload = world
+            .resource::<LanLoopbackShare>()
+            .payload
+            .clone()
+            .expect("payload prepared");
+        assert!(
+            payload.trim_start().starts_with('{') && payload.contains("nme1-hex"),
+            "{payload}"
+        );
+        let lower = payload.to_ascii_lowercase();
+        assert!(
+            !lower.contains("peer_count")
+                && !lower.contains("player_count")
+                && !lower.contains("0.0.0.0")
+        );
+        // A blank hex id falls back to the local hex rather than an empty name.
+        let mut world = nme1_world("loopback", Some(nme1_bind("  ")), SessionNetMode::default());
+        nme1_once(&mut world);
+        let blank = world
+            .resource::<LanLoopbackShare>()
+            .payload
+            .clone()
+            .expect("payload prepared");
+        assert!(blank.trim_start().starts_with('{'));
+        // Leaving loopback drops it again.
+        world.resource_mut::<LocalSettingsState>().inner.lan = "off".into();
+        nme1_once(&mut world);
+        assert_eq!(world.resource::<LanLoopbackShare>().payload, None);
+        assert!(nme1_same(
+            world.resource::<SessionNetMode>(),
+            &nme1_want("off")
+        ));
+    }
+
+    #[test]
+    fn nme1_a_stale_net_is_corrected_whichever_field_is_off() {
+        let want = nme1_want("loopback");
+        let stale: [(&str, fn(&mut SessionNetMode)); 4] = [
+            ("mode", |s| s.mode = NetMode::Offline),
+            ("powrush_net", |s| s.powrush_net = PowrushNet::Off),
+            ("outbound_ws", |s| s.outbound_ws = false),
+            ("lan_listen", |s| s.lan_listen = None),
+        ];
+        for (field, break_it) in stale {
+            let mut net = nme1_want("loopback");
+            break_it(&mut net);
+            assert!(!nme1_same(&net, &want), "{field}: fixture differs");
+            let mut world = nme1_world("loopback", None, net);
+            nme1_once(&mut world);
+            assert!(
+                nme1_same(world.resource::<SessionNetMode>(), &want),
+                "{field}"
+            );
+        }
+        // Going the other way: a loopback net with LAN now off falls back to the env result.
+        let mut world = nme1_world("off", None, nme1_want("loopback"));
+        nme1_once(&mut world);
+        assert!(nme1_same(
+            world.resource::<SessionNetMode>(),
+            &nme1_want("off")
+        ));
+        assert!(world.resource::<SessionNetMode>().lan_listen.is_none());
+    }
+
+    #[test]
+    fn nme1_the_door_and_payload_are_written_only_when_they_change() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<(bool, bool)>);
+        fn probe(net: Res<SessionNetMode>, share: Res<LanLoopbackShare>, mut seen: ResMut<Seen>) {
+            seen.0.push((net.is_changed(), share.is_changed()));
+        }
+        let mut world = nme1_world(
+            "loopback",
+            Some(nme1_bind("nme1-hex")),
+            nme1_want("loopback"),
+        );
+        world.init_resource::<Seen>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((sync_lan_door_from_settings, probe).chain());
+        for _ in 0..3 {
+            schedule.run(&mut world);
+        }
+        let seen = &world.resource::<Seen>().0;
+        // The net already matched, so it is never rewritten; the payload is written once.
+        assert_eq!(
+            seen.iter().map(|s| s.0).collect::<Vec<_>>(),
+            [true, false, false],
+            "{seen:?}"
+        );
+        assert_eq!(
+            seen.iter().map(|s| s.1).collect::<Vec<_>>(),
+            [true, false, false],
+            "{seen:?}"
+        );
+        // LAN off with nothing prepared: no write at all after the first frame.
+        let mut world = nme1_world("off", None, nme1_want("off"));
+        world.init_resource::<Seen>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((sync_lan_door_from_settings, probe).chain());
+        for _ in 0..3 {
+            schedule.run(&mut world);
+        }
+        assert_eq!(
+            world.resource::<Seen>().0[1..],
+            [(false, false), (false, false)]
+        );
+    }
+
+    #[test]
+    fn nme1_the_plugin_registers_both_resources_and_the_system() {
+        let mut app = App::new();
+        app.insert_resource(nme1_settings("loopback"))
+            .add_plugins(NetModePlugin);
+        assert!(
+            app.world().contains_resource::<SessionNetMode>()
+                && app.world().contains_resource::<LanLoopbackShare>()
+        );
+        app.update();
+        let net = app.world().resource::<SessionNetMode>();
+        assert!(
+            net.outbound_ws && net.lan_listen.is_some(),
+            "the system ran and opened the loopback door"
+        );
+        assert!(!net.title_online_enabled());
+    }
 }

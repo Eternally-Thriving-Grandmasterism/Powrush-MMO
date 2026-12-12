@@ -559,4 +559,631 @@ mod tests {
         assert!(loopback_share_payload("", "").is_none());
         assert!(loopback_share_payload(line, r#"{"peer_count":2}"#).is_none());
     }
+
+    // HEX-LISTEN-EDGE-TESTS-1: bind validation table, net parsing and resolution,
+    // the share-payload gate, hello and apply envelopes, drop. Tests only; no test
+    // here reads or writes the process env or opens a socket.
+
+    use crate::hex_shard_apply::soft_cap_houses;
+
+    fn hello(house: &str, rev: u32, consent: bool) -> Envelope {
+        Envelope::new(
+            "hello",
+            "hex_local_0",
+            house,
+            1,
+            1,
+            json!({ "protocol_rev": rev, "consent_copy": consent }),
+        )
+    }
+
+    fn ledger() -> ShardLedger {
+        ShardLedger::from_snapshot("hex_local_0", fixture_snapshot("hex_local_0"), 0)
+    }
+
+    /// HX1: every bind shape, its error variant and exact message.
+    #[test]
+    fn hx1_bind_validation_table_and_messages() {
+        for ok in [
+            "127.0.0.1:7788",
+            "  127.0.0.1:80  ",
+            "127.0.0.2:1",
+            "127.255.255.254:65535",
+            "[::1]:7788",
+            "127.0.0.1:0",
+        ] {
+            let a = validate_listen_bind(ok).unwrap_or_else(|e| panic!("{ok:?}: {e:?}"));
+            assert!(a.ip().is_loopback(), "{ok:?}");
+        }
+        assert_eq!(
+            validate_listen_bind(" 127.0.0.1:81 ").unwrap().to_string(),
+            "127.0.0.1:81"
+        );
+        for wild in [
+            "0.0.0.0:7788",
+            "0.0.0.0",
+            " 0.0.0.0:1",
+            "[::]:7788",
+            "[::0]:7788",
+            "::1",
+            "::",
+            "*:7788",
+            "*",
+        ] {
+            assert!(
+                matches!(validate_listen_bind(wild), Err(ListenRefuse::Wildcard(_))),
+                "{wild:?}"
+            );
+        }
+        for public in [
+            "8.8.8.8:7788",
+            "10.0.0.1:1",
+            "128.0.0.1:1",
+            "126.255.255.255:1",
+            "[2001:db8::1]:1",
+            "[::ffff:127.0.0.1]:80",
+            "[fe80::1]:1",
+        ] {
+            assert!(
+                matches!(
+                    validate_listen_bind(public),
+                    Err(ListenRefuse::PublicOrNonLoopback(_))
+                ),
+                "{public:?}"
+            );
+        }
+        for bad in [
+            "",
+            "   ",
+            "\t\n",
+            "127.0.0.1",
+            "localhost:7788",
+            "abc",
+            "127.0.0.1:99999",
+            "127.0.0.1:-1",
+            "127.0.0.1:7788 x",
+            "1.2.3:4",
+        ] {
+            assert!(
+                matches!(validate_listen_bind(bad), Err(ListenRefuse::BadAddr(_))),
+                "{bad:?}"
+            );
+        }
+        // Exact messages.
+        assert_eq!(
+            validate_listen_bind("  ").unwrap_err(),
+            ListenRefuse::BadAddr("empty listen addr".into())
+        );
+        assert_eq!(
+            validate_listen_bind(" 0.0.0.0:7788 ").unwrap_err(),
+            ListenRefuse::Wildcard(
+                "refusing public/wildcard bind 0.0.0.0:7788 — loopback only".into()
+            )
+        );
+        assert_eq!(
+            validate_listen_bind("8.8.8.8:7788").unwrap_err().as_str(),
+            "refusing non-loopback bind 8.8.8.8 — loopback only"
+        );
+        assert!(validate_listen_bind("127.0.0.1")
+            .unwrap_err()
+            .as_str()
+            .starts_with("bad listen addr 127.0.0.1: "));
+        // as_str returns the inner text for every variant; serde uses snake_case.
+        for (r, j) in [
+            (ListenRefuse::BadAddr("x".into()), r#"{"bad_addr":"x"}"#),
+            (
+                ListenRefuse::PublicOrNonLoopback("x".into()),
+                r#"{"public_or_non_loopback":"x"}"#,
+            ),
+            (ListenRefuse::Wildcard("x".into()), r#"{"wildcard":"x"}"#),
+        ] {
+            assert_eq!(r.as_str(), "x");
+            assert_eq!(serde_json::to_string(&r).unwrap(), j);
+            assert_eq!(serde_json::from_str::<ListenRefuse>(j).unwrap(), r);
+        }
+        assert_eq!(
+            validate_listen_bind(DEFAULT_LOCALHOST_LISTEN)
+                .unwrap()
+                .to_string(),
+            DEFAULT_LOCALHOST_LISTEN
+        );
+    }
+
+    /// HX2: net parsing, resolution and the Settings LAN door, all pure.
+    #[test]
+    fn hx2_net_parse_resolve_and_settings_lan_tables() {
+        for on in [
+            "localhost",
+            "loopback",
+            "127.0.0.1",
+            " LocalHost ",
+            "LOOPBACK",
+            "\t127.0.0.1\n",
+        ] {
+            assert_eq!(
+                parse_powrush_net_from(Some(on)),
+                PowrushNet::Localhost,
+                "{on:?}"
+            );
+        }
+        for off in [
+            "off",
+            "0",
+            "false",
+            "no",
+            "",
+            "  ",
+            "on",
+            "ON",
+            "1",
+            "true",
+            "yes",
+            "lan",
+            "0.0.0.0",
+            "local",
+            "localhost:7788",
+            "ws://127.0.0.1:7788",
+        ] {
+            assert_eq!(
+                parse_powrush_net_from(Some(off)),
+                PowrushNet::Off,
+                "{off:?}"
+            );
+        }
+        assert_eq!(parse_powrush_net_from(None), PowrushNet::Off);
+        assert_eq!(PowrushNet::default(), PowrushNet::Off);
+        assert_eq!(PowrushNet::Off.as_str(), "off");
+        assert_eq!(PowrushNet::Localhost.as_str(), "localhost");
+        for n in [PowrushNet::Off, PowrushNet::Localhost] {
+            assert_eq!(
+                serde_json::to_string(&n).unwrap(),
+                format!("\"{}\"", n.as_str())
+            );
+            assert_eq!(parse_powrush_net_from(Some(n.as_str())), n);
+            assert!(!n.opens_listen_socket() && !n.title_online_enabled());
+        }
+        assert!(PowrushNet::Localhost.may_outbound_ws() && !PowrushNet::Off.may_outbound_ws());
+        assert!(title_never_sets_powrush_net_on());
+        assert!(listen_loopback_enabled());
+        assert_eq!(default_localhost_shard_url(), "ws://127.0.0.1:7788");
+        assert!(default_localhost_shard_url().ends_with(&DEFAULT_LOCALHOST_LISTEN[10..]));
+        // Resolve: only a loopback LAN value wins over the env; trim and case ignored.
+        for lan in ["loopback", "LOOPBACK", " Loopback ", "\tloopback\n"] {
+            for env in [None, Some("off"), Some("on"), Some("localhost")] {
+                assert_eq!(
+                    resolve_powrush_net(lan, env),
+                    PowrushNet::Localhost,
+                    "{lan:?} {env:?}"
+                );
+            }
+            assert!(settings_lan_may_outbound(lan), "{lan:?}");
+            let a = settings_lan_listen_bind(lan).unwrap_or_else(|e| panic!("{lan:?}: {e:?}"));
+            assert_eq!(a.to_string(), "127.0.0.1:7788");
+        }
+        for lan in [
+            "off",
+            "on",
+            "",
+            "  ",
+            "loopback2",
+            "localhost",
+            "127.0.0.1",
+            "0.0.0.0",
+            "lan",
+        ] {
+            assert!(!settings_lan_may_outbound(lan), "{lan:?}");
+            assert_eq!(
+                settings_lan_listen_bind(lan).unwrap_err(),
+                ListenRefuse::BadAddr("LAN off — no listen, no outbound from Settings".into()),
+                "{lan:?}"
+            );
+            assert_eq!(resolve_powrush_net(lan, None), PowrushNet::Off, "{lan:?}");
+            assert_eq!(
+                resolve_powrush_net(lan, Some("on")),
+                PowrushNet::Off,
+                "{lan:?}"
+            );
+            assert_eq!(
+                resolve_powrush_net(lan, Some("localhost")),
+                PowrushNet::Localhost,
+                "{lan:?}: env still opens the door"
+            );
+        }
+    }
+
+    /// HX3: the loopback share payload gate.
+    #[test]
+    fn hx3_loopback_share_payload_table() {
+        let g = r#"{"seed_u64":7}"#;
+        let c = r#"{"harmony":0.5}"#;
+        assert_eq!(loopback_share_payload("", ""), None);
+        assert_eq!(loopback_share_payload("  ", "\n\t"), None);
+        assert_eq!(loopback_share_payload(g, "").as_deref(), Some(g));
+        assert_eq!(loopback_share_payload("", c).as_deref(), Some(c));
+        assert_eq!(
+            loopback_share_payload(g, c),
+            Some(format!("{g}\n{c}")),
+            "genshare line first, climate second"
+        );
+        // Trimmed at both ends, exact output.
+        assert_eq!(
+            loopback_share_payload(&format!("  {g}\n"), &format!("\t{c}  ")),
+            Some(format!("{g}\n{c}"))
+        );
+        // Either side must start with '{' when present.
+        for (a, b) in [
+            ("[1]", ""),
+            ("", "[1]"),
+            ("seed", c),
+            (g, "harmony"),
+            ("x{}", "{}"),
+            ("{}", "x{}"),
+        ] {
+            assert_eq!(loopback_share_payload(a, b), None, "{a:?} {b:?}");
+        }
+        assert_eq!(loopback_share_payload("{}", "{}"), Some("{}\n{}".into()));
+        // Each banned marker refuses from either side, in any case.
+        for bad in [
+            r#"{"peer_count":2}"#,
+            r#"{"PEER_COUNT":2}"#,
+            r#"{"player_count":2}"#,
+            r#"{"Player_Count":2}"#,
+            r#"{"combat":1}"#,
+            r#"{"x":"+str"}"#,
+            r#"{"x":"+STR"}"#,
+            r#"{"bind":"0.0.0.0"}"#,
+        ] {
+            assert_eq!(loopback_share_payload(bad, ""), None, "{bad}");
+            assert_eq!(loopback_share_payload("", bad), None, "{bad}");
+            assert_eq!(loopback_share_payload(g, bad), None, "{bad}");
+            assert_eq!(loopback_share_payload(bad, c), None, "{bad}");
+        }
+        // Near misses pass: the combat key must be exactly "combat" in quotes.
+        for ok in [
+            r#"{"combatant":1}"#,
+            r#"{"combat_ready":1}"#,
+            r#"{"peers":2}"#,
+            r#"{"x":"127.0.0.1"}"#,
+            r#"{"str":3}"#,
+        ] {
+            assert_eq!(loopback_share_payload(ok, "").as_deref(), Some(ok), "{ok}");
+        }
+    }
+
+    /// HX4: hello refusals in order, exact reasons, and what a refusal leaves alone.
+    #[test]
+    fn hx4_hello_refusals_order_and_untouched_ledger() {
+        let want = Some(format!("want {PROTOCOL_ID} rev {PROTOCOL_REV}"));
+        let mut l = ledger();
+        let before = l.clone();
+        // Bad envelope version, protocol id, then kind.
+        let mut e = hello("h-a", 1, true);
+        e.v = ENVELOPE_V + 1;
+        assert_eq!(
+            handle_hello(&mut l, &e),
+            HelloSession::No {
+                code: RejectCode::Proto,
+                reason: want.clone()
+            }
+        );
+        let mut e = hello("h-a", 1, true);
+        e.pid = "powrush.hex.v0".into();
+        assert_eq!(
+            handle_hello(&mut l, &e),
+            HelloSession::No {
+                code: RejectCode::Proto,
+                reason: want.clone()
+            }
+        );
+        let mut e = hello("h-a", 1, true);
+        e.kind = "take".into();
+        assert_eq!(
+            handle_hello(&mut l, &e),
+            HelloSession::No {
+                code: RejectCode::Proto,
+                reason: Some("expected hello got take".into())
+            }
+        );
+        // A bad proto wins over a wrong kind.
+        let mut e = hello("h-a", 1, true);
+        e.v = 0;
+        e.kind = "take".into();
+        assert!(matches!(
+            handle_hello(&mut l, &e),
+            HelloSession::No { reason, .. } if reason == want
+        ));
+        // Body rev and consent: rev is checked before consent.
+        for (rev, consent, code) in [
+            (2, true, RejectCode::Proto),
+            (0, true, RejectCode::Proto),
+            (2, false, RejectCode::Proto),
+            (1, false, RejectCode::CopyDenied),
+        ] {
+            assert_eq!(
+                handle_hello(&mut l, &hello("h-a", rev, consent)),
+                HelloSession::No {
+                    code,
+                    reason: Some("hello_no".into())
+                },
+                "rev {rev} consent {consent}"
+            );
+        }
+        // A body that does not parse counts as no consent; a missing consent key too.
+        for body in [
+            json!({}),
+            json!(null),
+            json!("hi"),
+            json!({"protocol_rev": "1"}),
+            json!({"protocol_rev": 1}),
+        ] {
+            let e = Envelope::new("hello", "hex_local_0", "h-a", 1, 1, body.clone());
+            assert_eq!(
+                handle_hello(&mut l, &e),
+                HelloSession::No {
+                    code: RejectCode::CopyDenied,
+                    reason: Some("hello_no".into())
+                },
+                "{body}"
+            );
+        }
+        assert_eq!(
+            l, before,
+            "no refusal seats a house or touches the snapshot"
+        );
+    }
+
+    /// HX5: hello_ok seats once, adopts the house id, and the soft cap refuses the 33rd.
+    #[test]
+    fn hx5_hello_ok_seating_adoption_and_soft_cap() {
+        let mut l = ledger();
+        let s = handle_hello(&mut l, &hello("h-a", 1, true));
+        assert_eq!(
+            s,
+            HelloSession::Ok {
+                house: "h-a".into(),
+                presence: Presence {
+                    houses: vec!["h-a".into()]
+                }
+            }
+        );
+        assert_eq!(l.snapshot.house.house_id, "h-a");
+        // Same house again: still one seat; a new house is adopted as the face.
+        assert!(matches!(
+            handle_hello(&mut l, &hello("h-a", 1, true)),
+            HelloSession::Ok { .. }
+        ));
+        assert_eq!(l.presence.houses, vec!["h-a".to_string()]);
+        let s = handle_hello(&mut l, &hello("h-b", 1, true));
+        assert_eq!(l.snapshot.house.house_id, "h-b");
+        assert_eq!(
+            s,
+            HelloSession::Ok {
+                house: "h-b".into(),
+                presence: Presence {
+                    houses: vec!["h-a".into(), "h-b".into()]
+                }
+            }
+        );
+        // An empty house id still seats an empty seat and does not become the face.
+        let mut l2 = ledger();
+        l2.snapshot.house.house_id = "keep".into();
+        assert!(matches!(
+            handle_hello(&mut l2, &hello("", 1, true)),
+            HelloSession::Ok { .. }
+        ));
+        assert_eq!(l2.snapshot.house.house_id, "keep");
+        assert_eq!(l2.presence.houses, vec![String::new()]);
+        // Soft cap: fill 32; a new house is refused, a seated one still gets in.
+        let mut full = ledger();
+        for i in 0..soft_cap_houses() {
+            assert!(matches!(
+                handle_hello(&mut full, &hello(&format!("h{i}"), 1, true)),
+                HelloSession::Ok { .. }
+            ));
+        }
+        assert_eq!(presence_house_count(&full.presence), 32);
+        let face = full.snapshot.house.house_id.clone();
+        assert_eq!(
+            handle_hello(&mut full, &hello("late", 1, true)),
+            HelloSession::No {
+                code: RejectCode::NoPack,
+                reason: Some("soft cap reached".into())
+            }
+        );
+        assert_eq!(presence_house_count(&full.presence), 32);
+        assert_eq!(
+            full.snapshot.house.house_id, face,
+            "a refused house is not adopted"
+        );
+        assert!(matches!(
+            handle_hello(&mut full, &hello("h0", 1, true)),
+            HelloSession::Ok { .. }
+        ));
+        assert_eq!(presence_house_count(&full.presence), 32);
+        assert_eq!(presence_house_count(&Presence::default()), 0);
+    }
+
+    /// HX6: hello reply envelopes and the session wire shape.
+    #[test]
+    fn hx6_hello_reply_envelopes_and_session_wire() {
+        let presence = Presence {
+            houses: vec!["h-a".into(), "h-b".into()],
+        };
+        let ok = HelloSession::Ok {
+            house: "h-a".into(),
+            presence: presence.clone(),
+        };
+        let e = hello_reply_envelope("hx", "h-a", &ok, 77);
+        assert_eq!(
+            (
+                e.v,
+                e.pid.as_str(),
+                e.kind.as_str(),
+                e.hex.as_str(),
+                e.house.as_str(),
+                e.seq,
+                e.ts_ms
+            ),
+            (ENVELOPE_V, PROTOCOL_ID, "hello_ok", "hx", "h-a", 0, 77)
+        );
+        assert_eq!(
+            e.body,
+            json!({ "presence": { "houses": ["h-a", "h-b"] }, "protocol_rev": 1 })
+        );
+        let no = HelloSession::No {
+            code: RejectCode::CopyDenied,
+            reason: Some("hello_no".into()),
+        };
+        let e = hello_reply_envelope("hx", "h-z", &no, 5);
+        assert_eq!(
+            (
+                e.kind.as_str(),
+                e.hex.as_str(),
+                e.house.as_str(),
+                e.seq,
+                e.ts_ms
+            ),
+            ("hello_no", "hx", "h-z", 0, 5)
+        );
+        assert_eq!(
+            e.body,
+            json!({ "code": "COPY_DENIED", "reason": "hello_no" })
+        );
+        let bare = HelloSession::No {
+            code: RejectCode::Proto,
+            reason: None,
+        };
+        assert_eq!(
+            hello_reply_envelope("hx", "h", &bare, 0).body,
+            json!({ "code": "PROTO" })
+        );
+        // Replies pass the proto check.
+        assert!(hello_reply_envelope("hx", "h", &ok, 1)
+            .check_proto(PROTOCOL_REV)
+            .is_ok());
+        // Session wire: snake_case variant keys.
+        let j = serde_json::to_value(&ok).unwrap();
+        assert_eq!(
+            j,
+            json!({ "ok": { "house": "h-a", "presence": { "houses": ["h-a", "h-b"] } } })
+        );
+        assert_eq!(serde_json::from_value::<HelloSession>(j).unwrap(), ok);
+        let j = serde_json::to_value(&no).unwrap();
+        assert_eq!(
+            j,
+            json!({ "no": { "code": "COPY_DENIED", "reason": "hello_no" } })
+        );
+        assert_eq!(serde_json::from_value::<HelloSession>(j).unwrap(), no);
+    }
+
+    /// HX7: client op replies: applied and rejected envelopes use the ledger's hex.
+    #[test]
+    fn hx7_apply_client_op_reply_envelopes() {
+        let mut l = ledger();
+        let flow = |seq: u64| Envelope::new("flow", "other_hex", "h-a", seq, 3, json!({}));
+        let r = apply_client_op(&mut l, &flow(4), 99);
+        assert_eq!(
+            (
+                r.kind.as_str(),
+                r.hex.as_str(),
+                r.house.as_str(),
+                r.seq,
+                r.ts_ms
+            ),
+            ("apply", "hex_local_0", "h-a", 4, 99),
+            "hex comes from the ledger, ts from the caller"
+        );
+        assert_eq!(r.body, json!({ "op": "flow", "seq": 4 }));
+        assert_eq!(l.last_seq, 4);
+        assert_eq!(l.presence.houses, vec!["h-a".to_string()]);
+        // Replaying the same or an older seq is refused; the reply carries the request seq.
+        for seq in [4u64, 3, 0] {
+            let r = apply_client_op(&mut l, &flow(seq), 100);
+            assert_eq!(
+                (
+                    r.kind.as_str(),
+                    r.hex.as_str(),
+                    r.house.as_str(),
+                    r.seq,
+                    r.ts_ms
+                ),
+                ("reject", "hex_local_0", "h-a", seq, 100)
+            );
+            let body: RejectBody = serde_json::from_value(r.body).unwrap();
+            assert_eq!(body.code, RejectCode::StaleSeq, "seq {seq}");
+            assert_eq!(l.last_seq, 4);
+        }
+        // Unknown kind and bad proto are Proto rejects with their reasons.
+        let r = apply_client_op(
+            &mut l,
+            &Envelope::new("dance", "hx", "h-a", 9, 1, json!({})),
+            1,
+        );
+        let body: RejectBody = serde_json::from_value(r.body).unwrap();
+        assert_eq!((r.kind.as_str(), r.seq), ("reject", 9));
+        assert_eq!(
+            (body.code, body.reason.as_deref()),
+            (RejectCode::Proto, Some("unknown kind dance"))
+        );
+        let mut bad = flow(10);
+        bad.v = 0;
+        let body: RejectBody =
+            serde_json::from_value(apply_client_op(&mut l, &bad, 1).body).unwrap();
+        assert_eq!(
+            body.reason,
+            Some(format!("want {PROTOCOL_ID} rev {PROTOCOL_REV}"))
+        );
+        assert_eq!(l.last_seq, 4);
+    }
+
+    /// HX8: client drop unseats only that house and certifies the snapshot.
+    #[test]
+    fn hx8_client_drop_and_survival_truth_table() {
+        let mut l = ledger();
+        for h in ["h-a", "h-b", "h-c"] {
+            seat_house(&mut l, h).unwrap();
+        }
+        l.snapshot.house.house_name = "Oak".into();
+        let leave = client_drop(&mut l, "h-b");
+        assert_eq!(
+            l.presence.houses,
+            vec!["h-a".to_string(), "h-c".to_string()]
+        );
+        assert_eq!(leave.mode, AuthorityMode::Offline);
+        assert!(!leave.login_wall);
+        assert_eq!(leave.snapshot, l.snapshot);
+        // Unknown house and a second drop change nothing.
+        for h in ["h-b", "nobody", ""] {
+            client_drop(&mut l, h);
+            assert_eq!(
+                l.presence.houses,
+                vec!["h-a".to_string(), "h-c".to_string()],
+                "{h:?}"
+            );
+        }
+        // Duplicate seats (set by hand) are all removed.
+        l.presence.houses = vec!["x".into(), "y".into(), "x".into()];
+        client_drop(&mut l, "x");
+        assert_eq!(l.presence.houses, vec!["y".to_string()]);
+        // Survival check: every field matters.
+        let before = fixture_snapshot("hex_local_0");
+        let good = leave_or_drop(before.clone());
+        assert!(drop_keeps_book_and_house(&before, &good));
+        let mut online = good.clone();
+        online.mode = AuthorityMode::Online;
+        assert!(!drop_keeps_book_and_house(&before, &online));
+        let mut walled = good.clone();
+        walled.login_wall = true;
+        assert!(!drop_keeps_book_and_house(&before, &walled));
+        let mut lost_book = good.clone();
+        lost_book.snapshot.book.hour_two_held = !before.book.hour_two_held;
+        assert!(!drop_keeps_book_and_house(&before, &lost_book));
+        let mut lost_house = good.clone();
+        lost_house.snapshot.house.house_name = "Elsewhere".into();
+        assert!(!drop_keeps_book_and_house(&before, &lost_house));
+        // Climate may differ without failing the check (only book and house are pinned).
+        let mut moved = good;
+        moved.snapshot.climate.tons_moved += 1;
+        assert!(drop_keeps_book_and_house(&before, &moved));
+    }
 }

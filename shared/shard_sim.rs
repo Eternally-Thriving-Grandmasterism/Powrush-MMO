@@ -188,4 +188,106 @@ mod tests {
         assert!(a.is_nan() && b.is_nan() && c.updated_at == u64::MAX, "a NaN regen poisons stress; the clock saturates");
         assert_eq!(snapshot_digest(&c, &s, &w), snapshot_digest(&c2, &s2, &w2), "a NaN replay still replays");
     }
+
+    // SHARD-SIM-TICK-EDGE-TESTS-1 (Lane B, tests only): the exact tick step, its clamps and read order, the
+    // fields it leaves alone, counter saturation and lapse arithmetic. Every rate pinned is a COUNCIL CHOICE.
+
+    /// The tick written out by hand in f32, in the order the step reads its values.
+    fn st_expect(c: &ShardClimate, s: &ShardStanding, w: &WeekAudit) -> (ShardClimate, ShardStanding, WeekAudit) {
+        let stress = (c.stress - c.regen * 0.15).clamp(0.0, 1.0);
+        let harmony = (c.harmony + c.regen * 0.08).clamp(0.0, 1.0);
+        let c2 = ShardClimate { stress, harmony, updated_at: c.updated_at.saturating_add(1), ..c.clone() };
+        let mut s2 = ShardStanding { peace: (s.peace + harmony * 0.02 - stress * 0.02).clamp(0.0, 1.0), harmony, updated_at: s.updated_at.saturating_add(1), ..s.clone() };
+        s2.clamp_fields();
+        let w2 = WeekAudit { tons_moved: c.tons_moved, restored_count: c.restored_count, updated_at: w.updated_at.saturating_add(1), ..w.clone() };
+        (c2, s2, w2)
+    }
+
+    fn st_tick(c: &ShardClimate, s: &ShardStanding, w: &WeekAudit) -> (ShardClimate, ShardStanding, WeekAudit) {
+        let (mut c, mut s, mut w) = (c.clone(), s.clone(), w.clone());
+        ShardSim::default().tick(&mut c, &mut s, &mut w);
+        (c, s, w)
+    }
+
+    #[test]
+    fn st1_one_tick_from_the_tired_start_is_exact_and_touches_nothing_else() {
+        let (c, s, w) = start();
+        let (c1, s1, w1) = st_tick(&c, &s, &w);
+        assert_eq!((c1.clone(), s1.clone(), w1.clone()), st_expect(&c, &s, &w));
+        assert_eq!((c1.stress, c1.harmony), (0.8 - 0.2 * 0.15, 0.55 + 0.2 * 0.08), "stress 0.77, harmony 0.566");
+        assert_eq!(s1.peace, 0.72 + c1.harmony * 0.02 - c1.stress * 0.02, "peace reads the new harmony and stress, not the old");
+        assert_ne!(s1.peace, 0.72 + 0.55 * 0.02 - 0.8 * 0.02);
+        assert_eq!((s1.harmony, c1.updated_at, s1.updated_at, w1.updated_at), (c1.harmony, 1, 1, 1));
+        let untouched = ShardClimate { stress: c.stress, harmony: c.harmony, updated_at: 0, ..c1.clone() };
+        assert_eq!(untouched, c, "regen, pools, counts, seeds and hex id are left alone");
+        assert_eq!(ShardStanding { peace: s.peace, harmony: s.harmony, updated_at: 0, ..s1 }, s, "consumption, steward, heat, lethal flag and tariff are left alone");
+    }
+
+    #[test]
+    fn st2_every_clamp_holds_at_both_ends() {
+        let low = ShardClimate { stress: 0.01, harmony: 0.99, regen: 1.0, ..Default::default() };
+        let (c, s, _) = st_tick(&low, &ShardStanding { peace: 0.999, ..Default::default() }, &WeekAudit::default());
+        assert_eq!((c.stress, c.harmony, s.peace, s.harmony), (0.0, 1.0, 1.0, 1.0), "a strong regen floors stress and caps harmony and peace");
+        let harsh = ShardClimate { stress: 0.99, harmony: 0.01, regen: -1.0, ..Default::default() };
+        let (c, s, _) = st_tick(&harsh, &ShardStanding { peace: 0.001, ..Default::default() }, &WeekAudit::default());
+        assert_eq!((c.stress, c.harmony, s.peace, s.harmony), (1.0, 0.0, 0.0, 0.0), "a negative regen is not refused: it caps stress and floors harmony and peace");
+        for regen in [-2.0f32, -0.3, 0.0, 0.3, 2.0] {
+            let c0 = ShardClimate { regen, ..Default::default() };
+            let (c, s, w) = (c0.clone(), ShardStanding::default(), WeekAudit::default());
+            assert_eq!(st_tick(&c, &s, &w), st_expect(&c, &s, &w), "regen {regen}");
+        }
+    }
+
+    #[test]
+    fn st3_standing_is_clamped_whole_and_the_lethal_flag_is_never_touched() {
+        let wild = ShardStanding { consumption: 1.5, steward: -0.2, human_hybrid_heat: -0.5, harmony: 7.0, declared_lethal: true, tariff_paid: 9, ..Default::default() };
+        let (c, s, w) = start();
+        let (_, s1, _) = st_tick(&c, &wild, &w);
+        assert_eq!((s1.consumption, s1.steward, s1.human_hybrid_heat), (1.0, 0.0, 0.0), "out-of-range fields are clamped on every tick");
+        assert!(s1.declared_lethal && s1.tariff_paid == 9, "the sim neither sets nor clears lethal, nor bills");
+        let (_, calm, _) = st_tick(&c, &s, &w);
+        assert!(!calm.declared_lethal);
+    }
+
+    #[test]
+    fn st4_the_week_copies_the_climate_counts_each_tick() {
+        let c = ShardClimate { tons_moved: 7, restored_count: 3, ..Default::default() };
+        let w = WeekAudit { tons_moved: 100, restored_count: 200, updated_at: 5, ..Default::default() };
+        let (c1, _, w1) = st_tick(&c, &ShardStanding::default(), &w);
+        assert_eq!((w1.tons_moved, w1.restored_count, w1.updated_at), (7, 3, 6), "tons and restored copied, not swapped or summed");
+        assert_eq!((c1.tons_moved, c1.restored_count), (7, 3), "the climate's own counts are not moved by a tick");
+        assert_eq!(w1.week_id, w.week_id);
+    }
+
+    #[test]
+    fn st5_every_counter_saturates_at_its_ceiling() {
+        let mut sim = ShardSim { ticks: u32::MAX - 1 };
+        let mut c = ShardClimate { updated_at: u64::MAX - 1, ..Default::default() };
+        let mut s = ShardStanding { updated_at: u64::MAX - 1, ..Default::default() };
+        let mut w = WeekAudit { updated_at: u64::MAX - 1, ..Default::default() };
+        sim.lapse(&mut c, &mut s, &mut w, 3);
+        assert_eq!((sim.ticks, c.updated_at, s.updated_at, w.updated_at), (u32::MAX, u64::MAX, u64::MAX, u64::MAX), "no counter wraps to 0");
+    }
+
+    #[test]
+    fn st6_lapse_is_n_ticks_returns_stress_and_converges() {
+        let (c0, s0, w0) = start();
+        for n in [0u32, 1, 2, 5] {
+            let (mut c, mut s, mut w) = (c0.clone(), s0.clone(), w0.clone());
+            let mut sim = ShardSim::default();
+            let got = sim.lapse(&mut c, &mut s, &mut w, n);
+            let mut want = (c0.clone(), s0.clone(), w0.clone());
+            for _ in 0..n { want = st_expect(&want.0, &want.1, &want.2); }
+            assert_eq!((sim.ticks, (c.clone(), s, w)), (n, want), "lapse({n}) is exactly {n} ticks");
+            assert_eq!(got, c.stress, "lapse returns the climate's stress");
+        }
+        let (mut c, mut s, mut w) = start();
+        let mut prev = c.stress;
+        for _ in 0..200 {
+            let now = ShardSim::default().lapse(&mut c, &mut s, &mut w, 1);
+            assert!(now <= prev, "with regen above 0, stress never rises");
+            prev = now;
+        }
+        assert_eq!((c.stress, c.harmony, s.peace, s.harmony), (0.0, 1.0, 1.0, 1.0), "a long parked lapse settles at full calm");
+    }
 }

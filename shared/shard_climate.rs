@@ -323,4 +323,351 @@ mod tests {
         c.on_haul();
         assert_eq!((c.tons_moved, c.updated_at), (u32::MAX, 2));
     }
+
+    // SHARD-CLIMATE-EDGE-TESTS-1: exact verb steps, clamps and counters, the lethal
+    // tariff order, slab edges and the save stamp. Tests only.
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-5
+    }
+
+    /// (harmony, stress, regen, reserve_pool, restored_count, tons_moved)
+    type Shape = (f32, f32, f32, u32, u32, u32);
+
+    fn shape(c: &ShardClimate) -> Shape {
+        (
+            c.harmony,
+            c.stress,
+            c.regen,
+            c.reserve_pool,
+            c.restored_count,
+            c.tons_moved,
+        )
+    }
+
+    fn assert_shape(c: &ShardClimate, want: Shape, what: &str) {
+        let got = shape(c);
+        assert!(
+            near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2),
+            "{what}: got {got:?} want {want:?}"
+        );
+        assert_eq!((got.3, got.4, got.5), (want.3, want.4, want.5), "{what}");
+    }
+
+    /// SC1: each verb's exact step from the default, touching nothing else.
+    #[test]
+    fn sc1_each_verb_takes_its_exact_step_from_default() {
+        type Verb = fn(&mut ShardClimate);
+        let table: [(&str, Verb, Shape); 9] = [
+            ("care", |c| c.on_care_tend(), (0.61, 0.07, 0.11, 0, 0, 0)),
+            ("room", |c| c.on_room_tend(), (0.61, 0.07, 0.11, 0, 1, 0)),
+            ("take", |c| c.on_glowing_take(), (0.53, 0.21, 0.08, 0, 0, 0)),
+            (
+                "refuse",
+                |c| c.on_tired_refuse(),
+                (0.51, 0.25, 0.08, 0, 0, 0),
+            ),
+            ("flow", |c| c.on_flow(), (0.60, 0.03, 0.10, 0, 0, 0)),
+            ("reserve", |c| c.on_reserve(), (0.55, 0.12, 0.08, 1, 0, 0)),
+            ("mend", |c| c.on_mend(), (0.59, 0.10, 0.08, 0, 1, 0)),
+            ("lane", |c| c.on_lane(), (0.55, 0.15, 0.08, 0, 0, 1)),
+            ("haul", |c| c.on_haul(), (0.55, 0.15, 0.08, 0, 0, 1)),
+        ];
+        for (name, verb, want) in table {
+            let mut c = ShardClimate {
+                seed_u64: Some(7),
+                gen_epoch: Some(9),
+                ..Default::default()
+            };
+            verb(&mut c);
+            assert_shape(&c, want, name);
+            assert_eq!(c.updated_at, 1, "{name}");
+            assert_eq!(
+                (c.v, c.hex_id.as_str(), c.seed_u64, c.gen_epoch),
+                (SHARD_CLIMATE_V, "local-hex", Some(7), Some(9)),
+                "{name}"
+            );
+            verb(&mut c);
+            assert_eq!(c.updated_at, 2, "{name}");
+        }
+        // Room tend is exactly a care tend plus one restored.
+        let mut room = ShardClimate::default();
+        room.on_room_tend();
+        let mut care = ShardClimate::default();
+        care.on_care_tend();
+        care.restored_count = 1;
+        assert_eq!(room, care);
+    }
+
+    /// SC2: every float stays in 0..=1 under repeats; counters and the clock saturate.
+    #[test]
+    fn sc2_clamps_hold_and_counters_saturate() {
+        type Verb = fn(&mut ShardClimate);
+        let verbs: [Verb; 9] = [
+            |c| c.on_care_tend(),
+            |c| c.on_room_tend(),
+            |c| c.on_glowing_take(),
+            |c| c.on_tired_refuse(),
+            |c| c.on_flow(),
+            |c| c.on_reserve(),
+            |c| c.on_mend(),
+            |c| c.on_lane(),
+            |c| {
+                c.on_lethal_declare();
+            },
+        ];
+        for start in [0.0f32, 0.5, 1.0] {
+            for verb in verbs {
+                let mut c = ShardClimate {
+                    harmony: start,
+                    stress: start,
+                    regen: start,
+                    ..Default::default()
+                };
+                for _ in 0..200 {
+                    verb(&mut c);
+                    for x in [c.harmony, c.stress, c.regen] {
+                        assert!((0.0..=1.0).contains(&x), "start {start}: {x}");
+                    }
+                }
+            }
+        }
+        // End saturation.
+        let mut c = ShardClimate::default();
+        for _ in 0..50 {
+            c.on_care_tend();
+        }
+        assert_eq!((c.harmony, c.stress, c.regen), (1.0, 0.0, 1.0));
+        for _ in 0..50 {
+            c.on_tired_refuse();
+        }
+        assert_eq!((c.harmony, c.stress), (0.0, 1.0));
+        // Counters saturate at u32::MAX; the clock at u64::MAX.
+        let mut c = ShardClimate {
+            reserve_pool: u32::MAX,
+            restored_count: u32::MAX,
+            tons_moved: u32::MAX,
+            updated_at: u64::MAX,
+            ..Default::default()
+        };
+        c.on_reserve();
+        c.on_mend();
+        c.on_room_tend();
+        c.on_lane();
+        c.on_haul();
+        assert_eq!(
+            (c.reserve_pool, c.restored_count, c.tons_moved, c.updated_at),
+            (u32::MAX, u32::MAX, u32::MAX, u64::MAX)
+        );
+        // clamp_fields: floats only.
+        let mut c = ShardClimate {
+            harmony: -1.0,
+            stress: 2.0,
+            regen: 5.0,
+            reserve_pool: 3,
+            restored_count: 4,
+            tons_moved: 5,
+            updated_at: 6,
+            seed_u64: Some(1),
+            gen_epoch: Some(2),
+            ..Default::default()
+        };
+        c.clamp_fields();
+        assert_eq!((c.harmony, c.stress, c.regen), (0.0, 1.0, 1.0));
+        assert_eq!(
+            (c.reserve_pool, c.restored_count, c.tons_moved, c.updated_at),
+            (3, 4, 5, 6)
+        );
+        assert_eq!((c.seed_u64, c.gen_epoch), (Some(1), Some(2)));
+        // A verb that does not move regen still clamps it on touch.
+        let mut c = ShardClimate {
+            regen: 3.0,
+            ..Default::default()
+        };
+        c.on_lane();
+        assert_eq!(c.regen, 1.0);
+    }
+
+    /// SC3: the lethal tariff spends reserve first, then restored, else pays nothing.
+    #[test]
+    fn sc3_lethal_tariff_order_and_effects() {
+        let mut c = ShardClimate {
+            reserve_pool: 2,
+            restored_count: 3,
+            ..Default::default()
+        };
+        assert_eq!(c.on_lethal_declare(), 1);
+        assert_shape(&c, (0.39, 0.29, 0.08, 1, 3, 0), "reserve first");
+        assert_eq!(c.updated_at, 1);
+        let mut c = ShardClimate {
+            reserve_pool: 0,
+            restored_count: 2,
+            ..Default::default()
+        };
+        assert_eq!(c.on_lethal_declare(), 1);
+        assert_eq!((c.reserve_pool, c.restored_count), (0, 1));
+        let mut c = ShardClimate {
+            reserve_pool: 1,
+            restored_count: 0,
+            ..Default::default()
+        };
+        assert_eq!(c.on_lethal_declare(), 1);
+        assert_eq!((c.reserve_pool, c.restored_count), (0, 0));
+        // Nothing to pay: returns 0 but still costs climate and ticks.
+        let mut c = ShardClimate::default();
+        assert_eq!(c.on_lethal_declare(), 0);
+        assert_shape(&c, (0.39, 0.29, 0.08, 0, 0, 0), "nothing to pay");
+        assert_eq!(c.updated_at, 1);
+        // Drains one unit per declare: pool 1 + restored 1 pays twice, then 0.
+        let mut c = ShardClimate {
+            reserve_pool: 1,
+            restored_count: 1,
+            tons_moved: 4,
+            ..Default::default()
+        };
+        let paid: Vec<u32> = (0..3).map(|_| c.on_lethal_declare()).collect();
+        assert_eq!(paid, vec![1, 1, 0]);
+        assert_eq!((c.reserve_pool, c.restored_count, c.tons_moved), (0, 0, 4));
+        assert_eq!(c.updated_at, 3);
+    }
+
+    /// SC4: slab line inclusive edges, checked with the neighbouring f32 values.
+    #[test]
+    fn sc4_slab_line_edges() {
+        let up = |x: f32| f32::from_bits(x.to_bits() + 1);
+        let down = |x: f32| f32::from_bits(x.to_bits() - 1);
+        let at = |harmony: f32, stress: f32| {
+            ShardClimate {
+                harmony,
+                stress,
+                ..Default::default()
+            }
+            .slab_line()
+        };
+        const TIRED: Option<&str> = Some("the well is tired");
+        const CIRC: Option<&str> = Some("the yard is circulating");
+        assert_eq!(ShardClimate::default().slab_line(), None);
+        assert_eq!(at(0.0, 0.55), TIRED);
+        assert_eq!(at(1.0, 0.55), TIRED);
+        assert_eq!(at(0.0, 1.0), TIRED);
+        assert_eq!(at(0.0, down(0.55)), None);
+        assert_eq!(at(0.60, 0.30), CIRC);
+        assert_eq!(at(1.0, 0.0), CIRC);
+        assert_eq!(at(down(0.60), 0.30), None);
+        assert_eq!(at(0.60, up(0.30)), None);
+        assert_eq!(at(1.0, down(0.55)), None);
+        for line in [TIRED, CIRC].into_iter().flatten() {
+            assert!(!line.contains('\n') && !line.is_empty());
+        }
+    }
+
+    /// SC5: save / wire shape, migration, refusal, required and optional keys.
+    #[test]
+    fn sc5_save_and_wire_shape_and_migration() {
+        let c = ShardClimate {
+            harmony: 0.25,
+            stress: 0.75,
+            regen: 0.5,
+            reserve_pool: 3,
+            restored_count: 4,
+            tons_moved: 5,
+            updated_at: 6,
+            ..Default::default()
+        };
+        let raw = c.to_json().unwrap();
+        let j: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(j["v"], 1);
+        assert_eq!(
+            j.as_object().unwrap().len(),
+            9,
+            "None seeds are skipped: {raw}"
+        );
+        for k in [
+            "v",
+            "hex_id",
+            "harmony",
+            "stress",
+            "regen",
+            "reserve_pool",
+            "restored_count",
+            "tons_moved",
+            "updated_at",
+        ] {
+            assert!(j.get(k).is_some(), "missing {k}");
+        }
+        assert_eq!(ShardClimate::from_json(&raw).unwrap(), c);
+        // Seeds present only when Some, and round-trip.
+        let seeded = ShardClimate {
+            seed_u64: Some(u64::MAX),
+            gen_epoch: Some(0),
+            ..c.clone()
+        };
+        let sraw = seeded.to_json().unwrap();
+        let sj: serde_json::Value = serde_json::from_str(&sraw).unwrap();
+        assert_eq!(sj.as_object().unwrap().len(), 11);
+        assert_eq!(ShardClimate::from_json(&sraw).unwrap(), seeded);
+        // Wire: the same bytes minus the stamp line; loads back as v1.
+        let wire = c.to_wire_json().unwrap();
+        assert_eq!(wire, raw.replacen("  \"v\": 1,\n", "", 1));
+        let wj: serde_json::Value = serde_json::from_str(&wire).unwrap();
+        assert!(wj.get("v").is_none());
+        assert_eq!(wj.as_object().unwrap().len(), 8);
+        assert_eq!(ShardClimate::from_json(&wire).unwrap(), c);
+        // v0 and absent stamp migrate to 1; newer refused.
+        let v0 = raw.replacen("\"v\": 1", "\"v\": 0", 1);
+        assert_eq!(ShardClimate::from_json(&v0).unwrap().v, 1);
+        for newer in [2u32, u16::MAX as u32] {
+            let r = raw.replacen("\"v\": 1", &format!("\"v\": {newer}"), 1);
+            let e = ShardClimate::from_json(&r).unwrap_err().to_string();
+            assert!(e.contains("newer"), "{e}");
+        }
+        // Required fields error when missing; an unknown key is ignored.
+        for k in [
+            "hex_id",
+            "harmony",
+            "stress",
+            "regen",
+            "reserve_pool",
+            "restored_count",
+            "tons_moved",
+            "updated_at",
+        ] {
+            let mut m = j.clone();
+            m.as_object_mut().unwrap().remove(k);
+            assert!(ShardClimate::from_json(&m.to_string()).is_err(), "{k}");
+        }
+        let mut extra = j.clone();
+        extra["future_key"] = serde_json::json!(true);
+        assert_eq!(ShardClimate::from_json(&extra.to_string()).unwrap(), c);
+    }
+
+    /// SC6: stamp_is_newer truth table and migrate directly.
+    #[test]
+    fn sc6_stamp_is_newer_and_migrate() {
+        for (raw, want) in [
+            ("{}", false),
+            ("{\"v\":0}", false),
+            ("{\"v\":1}", false),
+            ("{\"v\":2}", true),
+            ("{\"v\":18446744073709551615}", true),
+            ("{\"v\":\"2\"}", false),
+            ("{\"v\":-1}", false),
+            ("{\"v\":2.0}", false),
+            ("{\"v\":null}", false),
+            ("[2]", false),
+            ("not json", false),
+            ("", false),
+        ] {
+            assert_eq!(ShardClimate::stamp_is_newer(raw), want, "{raw}");
+        }
+        let at = |v: u16| ShardClimate {
+            v,
+            ..Default::default()
+        };
+        assert_eq!(at(0).migrate().unwrap().v, 1);
+        assert_eq!(at(1).migrate().unwrap(), at(1));
+        assert!(at(2).migrate().is_err());
+        assert!(at(u16::MAX).migrate().is_err());
+        assert_eq!(SHARD_CLIMATE_V, 1);
+    }
 }
