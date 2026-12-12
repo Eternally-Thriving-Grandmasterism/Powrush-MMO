@@ -751,4 +751,64 @@ mod tests {
             assert_eq!(*world.get::<Transform>(e).unwrap(), before);
         }
     }
+
+    /// LEAD-TESTS-1 helper. Runs `f` on this thread under a scoped subscriber and counts WARN events for `target`.
+    fn lt1_warns<R>(target: &'static str, f: impl FnOnce() -> R) -> (R, usize) {
+        struct Count(&'static str, std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl tracing::Subscriber for Count {
+            fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+                *meta.level() == tracing::Level::WARN && meta.target() == self.0
+            }
+            fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+            fn event(&self, event: &tracing::Event<'_>) {
+                if self.enabled(event.metadata()) {
+                    self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            fn enter(&self, _span: &tracing::span::Id) {}
+            fn exit(&self, _span: &tracing::span::Id) {}
+        }
+        let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let r = tracing::subscriber::with_default(Count(target, std::sync::Arc::clone(&n)), f);
+        (r, n.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// LEAD-TESTS-1 (Lead add-on; AMEND-137 gap `local_human_sim.rs:257`). A failed practice peer write logs exactly
+    /// one `powrush::practice` warning; a good one logs none.
+    #[test]
+    fn lt1_a_failed_practice_peer_write_warns_once() {
+        let tmp = std::env::temp_dir().join(format!("powrush-lt1-lhs-{}", std::process::id()));
+        let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+        let _env = crate::test_env::lock();
+        let prev = std::env::var(key).ok();
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let env = LatticeFlowShareEnvelope {
+            schema: "powrush_lattice_flow_share_v1".into(),
+            flow_total: 2.0,
+            reserve_total: 1.1,
+            choices_made: 1,
+            last_path: Some("Practice traveler".into()),
+            mercy_note: "Practice file".into(),
+            exported_at_secs: 1.0,
+        };
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::env::set_var(key, tmp.join("ok"));
+            let good = lt1_warns("powrush::practice", || save_practice_peer(&env));
+            let blocker = tmp.join("blocker");
+            std::fs::write(&blocker, b"a file, not a dir").unwrap();
+            std::env::set_var(key, blocker.join("sub"));
+            let bad = lt1_warns("powrush::practice", || save_practice_peer(&env));
+            (good, bad)
+        }));
+        match prev { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (good, bad) = ran.unwrap();
+        assert_eq!(good, (true, 0), "a good write is true and logs nothing");
+        assert_eq!(bad, (false, 1), "a failed write is false and logs one warning");
+    }
 }
