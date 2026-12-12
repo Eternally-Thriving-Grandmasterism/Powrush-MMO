@@ -598,6 +598,9 @@ mod tests {
     fn ingest_default_off_in_client_bind() {
         // Default boot path must not require POWRUSH_INGEST.
         // Flag false unless explicitly on/1/true.
+        // LIVED-HOUR-BIND-ENV-LOCK-1: hold the env lock so a parallel writer (`with_persist_env`
+        // here, the fabricator loop gate) cannot flip POWRUSH_INGEST between these two reads.
+        let _env = crate::test_env::lock();
         let raw = std::env::var("POWRUSH_INGEST").unwrap_or_default();
         let on = matches!(
             raw.trim().to_ascii_lowercase().as_str(),
@@ -1555,5 +1558,94 @@ mod tests {
         assert_eq!(bind.standing, only.standing);
         assert_eq!(bind.week, only.week);
         assert_eq!(fab.reserve, 2.0);
+    }
+
+    /// LIVED-HOUR-BIND-ENV-LOCK-1: the ingest flag as this bind reads it, every value set and read
+    /// under the env lock. Only on / 1 / true / yes (any case, trimmed) turn the overlay on.
+    #[test]
+    fn lhb_env_ingest_flag_values_read_under_the_lock() {
+        let scratch = ScratchDir::new("ingest-flag");
+        for (value, on) in [
+            ("on", true),
+            ("ON", true),
+            (" yes ", true),
+            ("1", true),
+            ("True", true),
+            ("off", false),
+            ("0", false),
+            ("", false),
+            ("no", false),
+            ("onn", false),
+            ("enabled", false),
+        ] {
+            let got = with_persist_env(
+                scratch.path(),
+                Some(value),
+                lived_tick_ingest::ingest_enabled,
+            );
+            assert_eq!(got, on, "POWRUSH_INGEST={value:?}");
+        }
+        let unset = with_persist_env(scratch.path(), None, lived_tick_ingest::ingest_enabled);
+        assert!(!unset, "unset is off");
+    }
+
+    /// LIVED-HOUR-BIND-ENV-LOCK-1: `with_persist_env` puts both variables back, even when the body
+    /// panics, so a later unlocked-by-design reader sees the process values again.
+    #[test]
+    fn lhb_env_with_persist_env_restores_both_vars_even_on_panic() {
+        let _env = crate::test_env::lock();
+        let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+        let before = (
+            std::env::var(key).ok(),
+            std::env::var("POWRUSH_INGEST").ok(),
+        );
+        let scratch = ScratchDir::new("restore");
+        let seen = with_persist_env(scratch.path(), Some("on"), || {
+            (
+                std::env::var(key).ok(),
+                std::env::var("POWRUSH_INGEST").ok(),
+            )
+        });
+        assert_eq!(
+            seen,
+            (
+                Some(scratch.path().to_string_lossy().into_owned()),
+                Some("on".into())
+            )
+        );
+        assert_eq!(
+            (
+                std::env::var(key).ok(),
+                std::env::var("POWRUSH_INGEST").ok()
+            ),
+            before
+        );
+        let caught = std::panic::catch_unwind(|| {
+            with_persist_env(scratch.path(), Some("1"), || panic!("body fails"))
+        });
+        assert!(caught.is_err(), "the panic is passed on");
+        assert_eq!(
+            (
+                std::env::var(key).ok(),
+                std::env::var("POWRUSH_INGEST").ok()
+            ),
+            before
+        );
+        // `None` means unset inside the body even when the process has the flag on.
+        std::env::set_var("POWRUSH_INGEST", "on");
+        let inside = with_persist_env(scratch.path(), None, || {
+            std::env::var("POWRUSH_INGEST").ok()
+        });
+        let after = std::env::var("POWRUSH_INGEST").ok();
+        match &before.1 {
+            Some(value) => std::env::set_var("POWRUSH_INGEST", value),
+            None => std::env::remove_var("POWRUSH_INGEST"),
+        }
+        assert_eq!(inside, None, "None clears the flag for the body");
+        assert_eq!(
+            after.as_deref(),
+            Some("on"),
+            "and the outer value comes back"
+        );
     }
 }

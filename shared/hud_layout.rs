@@ -333,4 +333,276 @@ mod tests {
             HudLayoutLoad::Loaded(file)
         );
     }
+
+    // HUD-LAYOUT-BOUNDS-1: boundary cover for the F1-F5 load checks. Tests only.
+
+    const KNOWN: [&str; 3] = ["PLACE_NAME", "VOICE", "CORNER"];
+
+    fn refused_classic() -> HudLayoutLoad {
+        HudLayoutLoad::Refused {
+            base: Some("classic".into()),
+        }
+    }
+
+    fn with_width(width: f32) -> HudLayoutFile {
+        let mut file = sample();
+        file.anchors[0].width = width;
+        file
+    }
+
+    fn anchor(id: &str) -> HudLayoutAnchor {
+        HudLayoutAnchor {
+            id: id.into(),
+            corner: HudLayoutCorner::BottomRight,
+            x: 16.0,
+            y: 16.0,
+            width: 200.0,
+            hidden: false,
+        }
+    }
+
+    #[test]
+    fn hlb1_width_edges() {
+        for ok in [HUD_LAYOUT_WIDTH_MAX, 639.99, 1.0, 0.001, f32::MIN_POSITIVE] {
+            assert_eq!(
+                classify_hud_layout_file(with_width(ok), 1, &KNOWN),
+                HudLayoutLoad::Loaded(with_width(ok)),
+                "width {ok}"
+            );
+        }
+        let just_above = f32::from_bits(HUD_LAYOUT_WIDTH_MAX.to_bits() + 1);
+        for bad in [0.0, -0.0, -1.0, just_above, 641.0, 1.0e9, f32::NEG_INFINITY] {
+            assert_eq!(
+                classify_hud_layout_file(with_width(bad), 1, &KNOWN),
+                refused_classic(),
+                "width {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn hlb2_width_edges_through_json() {
+        let raw = |w: &str| {
+            format!(
+                r#"{{"schema":"powrush_hud_layout_v1","registry_rev":1,"base":"classic","anchors":[{{"id":"VOICE","corner":"top-left","x":0,"y":0,"width":{w},"hidden":false}}]}}"#
+            )
+        };
+        assert!(matches!(classify_hud_layout(&raw("640"), 1, &KNOWN), HudLayoutLoad::Loaded(_)));
+        assert!(matches!(classify_hud_layout(&raw("640.0"), 1, &KNOWN), HudLayoutLoad::Loaded(_)));
+        for bad in ["640.001", "0", "-0", "-280"] {
+            assert_eq!(classify_hud_layout(&raw(bad), 1, &KNOWN), refused_classic(), "width {bad}");
+        }
+        assert_eq!(classify_hud_layout(&raw("null"), 1, &KNOWN), HudLayoutLoad::Parse);
+        assert_eq!(classify_hud_layout(&raw("\"280\""), 1, &KNOWN), HudLayoutLoad::Parse);
+    }
+
+    #[test]
+    fn hlb3_non_finite_x_y_width_are_refused() {
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut x = sample();
+            x.anchors[0].x = v;
+            assert_eq!(classify_hud_layout_file(x, 1, &KNOWN), refused_classic(), "x {v}");
+            let mut y = sample();
+            y.anchors[0].y = v;
+            assert_eq!(classify_hud_layout_file(y, 1, &KNOWN), refused_classic(), "y {v}");
+            assert_eq!(classify_hud_layout_file(with_width(v), 1, &KNOWN), refused_classic(), "w {v}");
+        }
+    }
+
+    #[test]
+    fn hlb4_f32_overflow_in_json_reaches_f5_not_loaded() {
+        // A JSON number past f32::MAX parses as infinity, so the post-parse
+        // finite check is what refuses it.
+        for field in ["x", "y", "width"] {
+            let mut v = serde_json::to_value(sample()).unwrap();
+            v["anchors"][0][field] = serde_json::json!(1.0e39);
+            let out = classify_hud_layout(&v.to_string(), 1, &KNOWN);
+            assert_eq!(out, refused_classic(), "{field} = 1e39");
+        }
+    }
+
+    #[test]
+    fn hlb5_unknown_fields_are_parse() {
+        let mut top = serde_json::to_value(sample()).unwrap();
+        top["extra"] = serde_json::json!(1);
+        assert_eq!(classify_hud_layout(&top.to_string(), 1, &KNOWN), HudLayoutLoad::Parse);
+        let mut inner = serde_json::to_value(sample()).unwrap();
+        inner["anchors"][0]["z"] = serde_json::json!(1);
+        assert_eq!(classify_hud_layout(&inner.to_string(), 1, &KNOWN), HudLayoutLoad::Parse);
+        for field in ["schema", "registry_rev", "base", "anchors"] {
+            let mut v = serde_json::to_value(sample()).unwrap();
+            v.as_object_mut().unwrap().remove(field);
+            assert_eq!(classify_hud_layout(&v.to_string(), 1, &KNOWN), HudLayoutLoad::Parse, "missing {field}");
+        }
+        for field in ["id", "corner", "x", "y", "width", "hidden"] {
+            let mut v = serde_json::to_value(sample()).unwrap();
+            v["anchors"][0].as_object_mut().unwrap().remove(field);
+            assert_eq!(classify_hud_layout(&v.to_string(), 1, &KNOWN), HudLayoutLoad::Parse, "missing anchor {field}");
+        }
+    }
+
+    #[test]
+    fn hlb6_registry_rev_off_by_one_is_stale() {
+        let at = |rev: u32| HudLayoutFile { registry_rev: rev, ..sample() };
+        assert_eq!(classify_hud_layout_file(at(5), 5, &KNOWN), HudLayoutLoad::Loaded(at(5)));
+        for (saved, current) in [(4, 5), (6, 5), (0, 1), (1, 0), (u32::MAX, 0), (0, u32::MAX)] {
+            assert_eq!(
+                classify_hud_layout_file(at(saved), current, &KNOWN),
+                HudLayoutLoad::Stale { base: "classic".into() },
+                "saved {saved} current {current}"
+            );
+        }
+        assert_eq!(
+            classify_hud_layout_file(at(u32::MAX), u32::MAX, &KNOWN),
+            HudLayoutLoad::Loaded(at(u32::MAX))
+        );
+    }
+
+    #[test]
+    fn hlb7_registry_rev_out_of_u32_range_is_parse() {
+        for bad in ["-1", "4294967296", "1.5", "\"1\"", "null"] {
+            let raw = format!(
+                r#"{{"schema":"powrush_hud_layout_v1","registry_rev":{bad},"base":"classic","anchors":[]}}"#
+            );
+            assert_eq!(classify_hud_layout(&raw, 1, &KNOWN), HudLayoutLoad::Parse, "rev {bad}");
+        }
+    }
+
+    #[test]
+    fn hlb8_check_order_schema_then_rev_then_base_then_anchors() {
+        // Unknown schema wins over everything else.
+        let all_bad = HudLayoutFile {
+            schema: "powrush_hud_layout_v0".into(),
+            registry_rev: 9,
+            base: "compact".into(),
+            anchors: vec![anchor("NOPE")],
+        };
+        assert_eq!(classify_hud_layout_file(all_bad, 1, &KNOWN), HudLayoutLoad::Schema);
+        // Stale rev with a known base drops bad anchors without refusing.
+        let stale = HudLayoutFile { registry_rev: 9, anchors: vec![anchor("NOPE")], ..sample() };
+        assert_eq!(
+            classify_hud_layout_file(stale, 1, &KNOWN),
+            HudLayoutLoad::Stale { base: "classic".into() }
+        );
+        // Stale rev with an unknown base is refused with no base.
+        let stale_unknown = HudLayoutFile { registry_rev: 9, base: "compact".into(), ..sample() };
+        assert_eq!(
+            classify_hud_layout_file(stale_unknown, 1, &KNOWN),
+            HudLayoutLoad::Refused { base: None }
+        );
+        // Current rev, unknown base and bad anchor: refused with no base.
+        let bad_base = HudLayoutFile { base: "compact".into(), anchors: vec![anchor("NOPE")], ..sample() };
+        assert_eq!(
+            classify_hud_layout_file(bad_base, 1, &KNOWN),
+            HudLayoutLoad::Refused { base: None }
+        );
+    }
+
+    #[test]
+    fn hlb9_schema_and_base_are_exact_match() {
+        for schema in ["Powrush_hud_layout_v1", "powrush_hud_layout_v1 ", "", "powrush_hud_layout"] {
+            let file = HudLayoutFile { schema: schema.into(), ..sample() };
+            assert_eq!(classify_hud_layout_file(file, 1, &KNOWN), HudLayoutLoad::Schema, "{schema:?}");
+        }
+        for base in HUD_LAYOUT_PRESETS {
+            let file = HudLayoutFile { base: base.into(), ..sample() };
+            assert_eq!(classify_hud_layout_file(file.clone(), 1, &KNOWN), HudLayoutLoad::Loaded(file));
+        }
+        for base in ["Classic", "classic ", "", "MINIMAL"] {
+            let file = HudLayoutFile { base: base.into(), ..sample() };
+            assert_eq!(
+                classify_hud_layout_file(file, 1, &KNOWN),
+                HudLayoutLoad::Refused { base: None },
+                "{base:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hlb10_anchor_id_rules() {
+        let with = |anchors: Vec<HudLayoutAnchor>| HudLayoutFile { anchors, ..sample() };
+        let empty = with(vec![]);
+        assert_eq!(classify_hud_layout_file(empty.clone(), 1, &[]), HudLayoutLoad::Loaded(empty));
+        let two = with(vec![anchor("VOICE"), anchor("CORNER")]);
+        assert_eq!(classify_hud_layout_file(two.clone(), 1, &KNOWN), HudLayoutLoad::Loaded(two));
+        assert_eq!(
+            classify_hud_layout_file(with(vec![anchor("VOICE"), anchor("VOICE")]), 1, &KNOWN),
+            refused_classic(),
+            "duplicate id"
+        );
+        assert_eq!(
+            classify_hud_layout_file(with(vec![anchor("")]), 1, &["", "VOICE"]),
+            refused_classic(),
+            "empty id even when listed"
+        );
+        assert_eq!(
+            classify_hud_layout_file(with(vec![anchor("voice")]), 1, &KNOWN),
+            refused_classic(),
+            "ids are case-sensitive"
+        );
+        assert_eq!(
+            classify_hud_layout_file(with(vec![anchor("VOICE")]), 1, &[]),
+            refused_classic(),
+            "no known ids"
+        );
+        let mut hidden_bad = anchor("VOICE");
+        hidden_bad.hidden = true;
+        hidden_bad.width = 0.0;
+        assert_eq!(
+            classify_hud_layout_file(with(vec![hidden_bad]), 1, &KNOWN),
+            refused_classic(),
+            "a hidden anchor is still checked"
+        );
+        // One bad anchor after good ones refuses the whole file (no partial apply).
+        let mut late = anchor("CORNER");
+        late.y = f32::NAN;
+        assert_eq!(
+            classify_hud_layout_file(with(vec![anchor("VOICE"), late]), 1, &KNOWN),
+            refused_classic()
+        );
+    }
+
+    #[test]
+    fn hlb11_every_corner_round_trips_kebab_case() {
+        let table = [
+            (HudLayoutCorner::TopLeft, "top-left"),
+            (HudLayoutCorner::TopCentre, "top-centre"),
+            (HudLayoutCorner::TopRight, "top-right"),
+            (HudLayoutCorner::BottomLeft, "bottom-left"),
+            (HudLayoutCorner::BottomCentre, "bottom-centre"),
+            (HudLayoutCorner::BottomRight, "bottom-right"),
+        ];
+        for (corner, name) in table {
+            let json = serde_json::to_string(&corner).unwrap();
+            assert_eq!(json, format!("\"{name}\""));
+            assert_eq!(serde_json::from_str::<HudLayoutCorner>(&json).unwrap(), corner);
+        }
+        for bad in ["\"top-center\"", "\"TopLeft\"", "\"top_left\"", "\"\""] {
+            assert!(serde_json::from_str::<HudLayoutCorner>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hlb12_loaded_file_re_saves_to_the_same_bytes() {
+        let file = HudLayoutFile {
+            anchors: vec![anchor("VOICE"), anchor("CORNER")],
+            ..sample()
+        };
+        let once = file.to_json().unwrap();
+        let HudLayoutLoad::Loaded(back) = classify_hud_layout(&once, 1, &KNOWN) else {
+            panic!("did not load");
+        };
+        assert_eq!(back.to_json().unwrap(), once);
+    }
+
+    #[test]
+    fn hlb13_read_ok_with_non_json_text_is_parse() {
+        for raw in ["", " ", "{", "[]", "null"] {
+            assert_eq!(
+                classify_hud_layout_read(Ok(raw.into()), 1, &KNOWN),
+                HudLayoutLoad::Parse,
+                "{raw:?}"
+            );
+        }
+    }
 }
