@@ -24,7 +24,7 @@ Source: Sherif Botros, 2026-10-23 1:47 AM ET, verbatim: *"Override the art bible
 Unchanged: no art reuse across sites (site plates are look targets, never shipped assets); Sherif's four custom Ra-Thor/Grok images and videos are off-limits; CODEX_ART_PROMPTS.md remains the source for new art content; Fog is weather; particle caps; no second Camera3d.
 
 Open council questions (not resolved here):
-1. Site caption says "muted earth, plus one bold accent colour for each place" vs VISUAL-PASS-1 (a) "no brown or beige earth". Which wins for HANDS?
+1. Site caption says "muted earth, plus one bold accent colour for each place" vs VISUAL-PASS-1 (a) "no brown or beige earth". Which wins for HANDS? (Answered for Heartwood by "Heartwood colour" below.)
 2. "Gritty low-poly volume" (One shader family) vs painted look — keep low-poly silhouettes with painterly light/material, or raise geometry density?
 3. Atmospheric/volumetric haze (aerial perspective) vs "Climate fog behind plates, never through type" / "Fog is weather" — is distance haze allowed as constant atmosphere or only as weather?
 4. Dense vegetation/High–Ultra effects vs particle caps and "Grove light opt-in" — do caps scale per preset?
@@ -40,7 +40,7 @@ No second Camera3d. Grove light opt-in.
 | Place | Accent | Must | Must not |
 |---|---|---|---|
 | Sanctuary | warm gold well | blue-sky valley, one glow, readable plate | Brood Spire, fleet, brown / beige earth |
-| Heartwood | amber lamp | ribs **outside** water | ribs in the pool |
+| Heartwood | amber lamp | ribs **outside** water; one vivid family (see Heartwood colour) | ribs in the pool; brown / beige / muddy olive earth; bark haze |
 | Threshold | iron + tend seam | E Tends the pipe | harvest toast |
 | Depths | teal Peace | *Depths Peace · restored* | Take on that hex |
 
@@ -71,6 +71,17 @@ References only—no binary asset enters this repository. Sources remain the ste
 | `C-14` | Quellorian couple on a terrace | Cloth-light and person-scale tenderness; no loadout silhouette. |
 | `C-15` | Bridge overlooking Earth / nebula | Pale-gold frame around cosmic violet; bridge is Codex architecture, not Title Online chrome. |
 | `C-16` | Waterfall crystalline city | Luminous vertical city rhythm; Heartwood / Wards borrow only the restrained colour rhyme, never the city mesh. |
+
+## Heartwood colour (ART-BIBLE-HEARTWOOD-1, docs only)
+
+Heartwood is a living-wood **room**, not a brown one. The VISUAL-PASS-1 (a) ruling (no brown or beige earth) extends from the Sanctuary row to the Heartwood row, which answers open question 1 above for Heartwood: the bold accent is the amber lamp, and the rest of the room reads vivid rather than muted earth. Sherif's standing look rules apply to every Heartwood card: no brown, beige or muddy colour (olive, mustard, khaki and tan included), and no tree people.
+
+- **Palette**: from the powrush.com plates (lavender, violet, pearl; the Quellorian rhyme above for Heartwood / Wards), a deep indigo-violet dusk for sky, haze and fog (deep enough that the tells and the lamp still read over it); violet ring paths; orchid and plum for the wooden props. Jade is not on the plates or `visual-pass/TARGET_BOARD.md`; it is a council addition (ART-BIBLE-HEARTWOOD-1, 2026-12-12) for the floor only: a jade floor. The amber lamp (`HEARTWOOD_AMBER_LAMP`) is the single warm accent and the only warm colour on Heartwood's ground, sky, fog, ring paths and props (people's dress follows the Practices table above). It must still read over the haze.
+- **Living wood is a shape language**: capsule logs, hanging ribs, a shelf, rings. It is never a colour requirement. A wood prop may be orchid, plum, periwinkle or pearl; it is never bark-brown. Living wood is for the room and its props only; no character, NPC or golem is ever a living-wood shape.
+- **Not allowed on any Heartwood ground, sky, fog, ring path or prop**: the banned warm family (the project's `is_brown_beige_family`), warm yard earth, mustard, olive or khaki. A Heartwood card shows real-client boot-camera stills at Low, Medium and High with the banned-family share before and after.
+- **No tree people (Sherif, 2026-10-02; quoted exactly from VISUAL_TARGET.md L16)**: "No body built from bark, roots or trunk; no leaves or ferns as hair; no green plant skin, on any race, NPC or golem. Moss, vines, or a leaf emblem on armor or props is fine. A body made of plant is not." That holds however Heartwood's wood is shaped. Jade is for the floor only; it never becomes a body colour. The Cydruid is a human in a cyborg frame, and Heartwood stays a place, not a species. A card that adds or touches a colour adds a rig test (leaf, bark, green-skin, through child meshes) in the same card.
+- **Presentation only**: colour only. No new mesh, material pack, shader or particle. Low, Medium and High stay lag-free; Comfort is unchanged.
+- **Tests that pinned brown**: the Heartwood "living-wood earth" pins (warm R > G > B) in `climate_plane.rs` encoded the brown look. They are superseded by this section. The visual card replaces them; this amendment changes no code.
 
 ## Type / comforts
 
