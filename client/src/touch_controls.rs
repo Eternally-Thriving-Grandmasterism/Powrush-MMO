@@ -305,7 +305,7 @@ fn touch_overlay_button_clicks(
 
 fn touch_stick_drag(
     roots: Query<&Visibility, With<TouchOverlayRoot>>,
-    zones: Query<(&Interaction, &ComputedNode, &GlobalTransform), With<TouchStickZone>>,
+    zones: Query<(&Interaction, &ComputedNode, &bevy::ui::UiGlobalTransform), With<TouchStickZone>>,
     windows: Query<&Window>,
     touches: Res<Touches>,
     mut stick: ResMut<TouchStickState>,
@@ -321,29 +321,27 @@ fn touch_stick_drag(
     let Ok(window) = windows.single() else {
         return;
     };
-    let cursor = window.cursor_position();
+    // TOUCH-STICK-ZONE-1. UI nodes carry `UiGlobalTransform` (physical px, node centre), not
+    // `GlobalTransform`, so the old query matched no zone and the stick never moved. Cursor and
+    // touch positions are logical px; scale them to physical before the zone test.
+    let scale = window.scale_factor();
+    let cursor = window.physical_cursor_position();
 
     for (interaction, node, gt) in &zones {
-        let size = node.size();
-        let center = gt.translation().truncate();
-        // Bevy UI GlobalTransform origin is top-left-ish; approximate center.
-        let half = size * 0.5;
-        let mid = Vec2::new(center.x + half.x, center.y + half.y);
-
         let mut pointer: Option<Vec2> = None;
         if *interaction == Interaction::Pressed || *interaction == Interaction::Hovered {
-            if let Some(c) = cursor {
-                pointer = Some(c);
-            }
+            pointer = cursor;
         }
-        for touch in touches.iter() {
-            pointer = Some(touch.position());
-            break;
+        // Only a touch that started on this zone drives it; a press on a button elsewhere does not.
+        let zone_touch = touches.iter().find(|t| node.contains_point(*gt, t.start_position() * scale));
+        if let Some(touch) = zone_touch {
+            pointer = Some(touch.position() * scale);
         }
 
         if let Some(pos) = pointer {
-            if *interaction != Interaction::None || touches.iter().next().is_some() {
-                let delta = (pos - mid) / half.max(Vec2::splat(1.0));
+            if *interaction != Interaction::None || zone_touch.is_some() {
+                let Some(local) = node.normalize_point(*gt, pos) else { continue };
+                let delta = local * 2.0;
                 // UI Y grows down; movement Y grows up.
                 let axis = Vec2::new(delta.x, -delta.y).clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
                 let dead = 0.18;
@@ -457,6 +455,51 @@ mod tests {
             hidden.iter(app.world()).copied().next(),
             Some(Visibility::Hidden)
         );
+    }
+
+    /// TOUCH-STICK-ZONE-1. A visible overlay, one window, and the stick zone laid out by hand
+    /// (MinimalPlugins runs no UI layout): 120 px square, centre at (100, 700), scale 1.
+    fn stick_app() -> (App, Entity) {
+        let mut app = touch_app(false);
+        let win = app.world_mut().spawn(Window::default()).id();
+        app.update();
+        let mut zones = app.world_mut().query_filtered::<Entity, With<TouchStickZone>>();
+        let zone = zones.single(app.world()).unwrap();
+        app.world_mut().entity_mut(zone).insert((
+            ComputedNode { size: Vec2::splat(120.0), inverse_scale_factor: 1.0, ..default() },
+            bevy::ui::UiGlobalTransform::from_translation(Vec2::new(100.0, 700.0)),
+        ));
+        (app, win)
+    }
+
+    fn touch_down(app: &mut App, win: Entity, at: Vec2) {
+        app.world_mut().write_message(bevy::input::touch::TouchInput {
+            phase: bevy::input::touch::TouchPhase::Started,
+            position: at,
+            window: win,
+            force: None,
+            id: 7,
+        });
+        app.update();
+    }
+
+    /// TOUCH-STICK-ZONE-1. A touch on the right half of the stick zone pushes the stick right.
+    #[test]
+    fn tsz1_a_touch_on_the_zone_moves_the_stick() {
+        let (mut app, win) = stick_app();
+        touch_down(&mut app, win, Vec2::new(150.0, 700.0));
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(stick.active, "a touch on the stick zone did not move the stick: {stick:?}");
+        assert!(stick.axis.x > 0.5 && stick.axis.y.abs() < 0.01, "axis {:?}", stick.axis);
+    }
+
+    /// TOUCH-STICK-ZONE-1. A touch that starts off the zone (a button, the sky) leaves the stick still.
+    #[test]
+    fn tsz1_a_touch_off_the_zone_leaves_the_stick_still() {
+        let (mut app, win) = stick_app();
+        touch_down(&mut app, win, Vec2::new(1000.0, 300.0));
+        let stick = *app.world().resource::<TouchStickState>();
+        assert!(!stick.active && stick.axis == Vec2::ZERO, "a touch off the zone moved the stick: {stick:?}");
     }
 
     /// Q17. A touch sheet-Q or Use press does not survive the edit-mode clear.
