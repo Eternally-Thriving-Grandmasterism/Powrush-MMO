@@ -133,6 +133,7 @@ impl Plugin for HudEditModePlugin {
             .configure_sets(PreUpdate, PeaceRemapSet.after(bevy::input::InputSystems))
             .configure_sets(Update, InputMapSet)
             .add_systems(Startup, boot_load_hud_layout)
+            .add_systems(Update, retry_boot_load_hud_layout.run_if(resource_exists::<HudBootDeferred>))
             .add_systems(PreUpdate, guard_edit_mode_keys.after(PeaceRemapSet))
             .add_systems(
                 Update,
@@ -151,13 +152,42 @@ impl Plugin for HudEditModePlugin {
     }
 }
 
+/// HUD-MINIMIZE-BOOT-1. Present while boot found a 0×0 (minimized) window and has not loaded the
+/// saved layout yet.
+#[derive(Resource)]
+struct HudBootDeferred;
+
 fn boot_load_hud_layout(
+    mut commands: Commands,
     mut edit: ResMut<HudEditMode>,
     mut session: ResMut<HudSessionLayout>,
     mut active: ResMut<ActiveHudPreset>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let (view_w, view_h) = primary_view(&windows);
+    // HUD-MINIMIZE-BOOT-1. A minimized window reports 0×0: judging the layout there would drop it
+    // for the session. Wait for a real size (retry_boot_load_hud_layout); nothing is written.
+    if !(view_w > 0.0 && view_h > 0.0) {
+        commands.insert_resource(HudBootDeferred);
+        return;
+    }
+    let ids = known_anchor_ids();
+    let loaded = load_hud_layout(HUD_REGISTRY_REV, &ids);
+    apply_boot_load(loaded, view_w, view_h, &mut edit, &mut session, &mut active);
+}
+
+fn retry_boot_load_hud_layout(
+    mut commands: Commands,
+    mut edit: ResMut<HudEditMode>,
+    mut session: ResMut<HudSessionLayout>,
+    mut active: ResMut<ActiveHudPreset>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+) {
+    let (view_w, view_h) = primary_view(&windows);
+    if !(view_w > 0.0 && view_h > 0.0) {
+        return;
+    }
+    commands.remove_resource::<HudBootDeferred>();
     let ids = known_anchor_ids();
     let loaded = load_hud_layout(HUD_REGISTRY_REV, &ids);
     apply_boot_load(loaded, view_w, view_h, &mut edit, &mut session, &mut active);
@@ -267,6 +297,11 @@ fn drive_edit_mode(
         return;
     }
     let (view_w, view_h) = primary_view(&windows);
+    // HUD-EDIT-MINIMIZE-1. A minimized window reports 0×0. The editor stands still until it has
+    // a real size: no drag release is snapped against a 0×0 view, and the gate is not judged there.
+    if !(view_w > 0.0 && view_h > 0.0) {
+        return;
+    }
     let cursor = windows
         .iter()
         .next()
@@ -726,6 +761,11 @@ fn apply_resize_fallback(
         window.width().round() as i32,
         window.height().round() as i32,
     );
+    // HUD-MINIMIZE-KEEP-1. A minimized window reports 0×0. That is not a resize: keep the
+    // session layout and the last real size, so the restore is a no-op too.
+    if size.0 <= 0 || size.1 <= 0 {
+        return;
+    }
     if edit.active || session.anchors.is_none() {
         *seen = Some(size);
         return;
@@ -1550,6 +1590,145 @@ mod tests {
             let mut window = windows.single_mut(app.world_mut()).unwrap();
             window.resolution.set(200.0, 200.0);
         }
+        app.update();
+        assert!(app.world().resource::<HudSessionLayout>().anchors.is_none());
+        assert_eq!(file_bytes(&dir), before);
+    }
+
+    /// HUD-MINIMIZE-KEEP-1. A minimized window reports 0×0. That is not a resize: the session
+    /// layout survives it and the restore, and nothing is written.
+    #[test]
+    fn hmk1_minimize_keeps_the_session_layout() {
+        let dir = DirGuard::new();
+        save_hud_layout(&hidden_peer_file()).expect("hide");
+        let before = file_bytes(&dir);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Startup, spawn_proof_window)
+            .add_plugins(HudEditModePlugin);
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        assert!(app.world().resource::<HudSessionLayout>().anchors.is_some());
+        for (w, h) in [(0.0, 0.0), (1024.0, 640.0)] {
+            {
+                let mut windows = app
+                    .world_mut()
+                    .query_filtered::<&mut Window, With<PrimaryWindow>>();
+                let mut window = windows.single_mut(app.world_mut()).unwrap();
+                window.resolution.set(w, h);
+            }
+            app.update();
+            assert!(
+                app.world().resource::<HudSessionLayout>().anchors.is_some(),
+                "a {w}x{h} window dropped the session layout"
+            );
+        }
+        assert_eq!(file_bytes(&dir), before);
+    }
+
+    /// HUD-MINIMIZE-BOOT-1. A game that starts minimized reads a 0×0 view at boot. The saved
+    /// layout is not dropped for the session: it loads once the window has a real size. Nothing
+    /// is written.
+    #[test]
+    fn hmb1_boot_minimized_keeps_the_saved_layout() {
+        let dir = DirGuard::new();
+        save_hud_layout(&hidden_peer_file()).expect("hide");
+        let before = file_bytes(&dir);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(HudEditModePlugin);
+        crate::test_env::single_thread(&mut app);
+        // The window exists, at 0x0, before the first Startup runs.
+        let mut window = Window::default();
+        window.resolution.set(0.0, 0.0);
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.update();
+        app.update();
+        {
+            let mut windows = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>();
+            let mut window = windows.single_mut(app.world_mut()).unwrap();
+            assert_eq!(window.width(), 0.0, "the test window must start at 0x0");
+            window.resolution.set(1024.0, 640.0);
+        }
+        app.update();
+        app.update();
+        assert!(
+            app.world().resource::<HudSessionLayout>().anchors.is_some(),
+            "starting minimized dropped the saved layout for the session"
+        );
+        assert_eq!(file_bytes(&dir), before);
+    }
+
+    /// HUD-EDIT-MINIMIZE-1. A drag is in progress in the editor when the window is minimized
+    /// (0×0). The editor stands still: the staged layout is not re-snapped against a 0×0 view,
+    /// and the drag is still there when the window comes back.
+    #[test]
+    fn hem1_minimize_mid_drag_keeps_the_staged_layout() {
+        let (_dir, mut app) = plug_app();
+        let mut edit = classic_edit();
+        let origin = super::anchor_rect(
+            preset(HudPresetId::Classic).anchor("LEFT_STATUS_1"),
+            1024.0,
+            640.0,
+        );
+        let mut last = origin;
+        last.x0 += 300;
+        last.x1 += 300;
+        last.y0 += 200;
+        last.y1 += 200;
+        edit.drag = Some(super::EditDrag {
+            id: "LEFT_STATUS_1",
+            kind: super::DragKind::Move,
+            origin,
+            cursor0: Vec2::new(10.0, 100.0),
+            coded_width: 0.0,
+            last,
+        });
+        let before = edit.staged.clone();
+        app.insert_resource(edit);
+        let mut window = Window::default();
+        window.resolution.set(0.0, 0.0);
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.update();
+        app.update();
+        let edit = app.world().resource::<HudEditMode>();
+        assert!(
+            anchors_equivalent(&edit.staged, &before),
+            "a 0x0 window re-snapped the staged layout"
+        );
+        assert!(edit.drag.is_some(), "a 0x0 window ended the drag");
+    }
+
+    /// HUD-MINIMIZE-BOOT-1 (checker note on #36). The deferred-boot marker clears after the one
+    /// load, so a session edit made afterwards is not loaded over.
+    #[test]
+    fn hem2_deferred_boot_loads_once_and_keeps_session_edits() {
+        let dir = DirGuard::new();
+        save_hud_layout(&hidden_peer_file()).expect("hide");
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(HudEditModePlugin);
+        crate::test_env::single_thread(&mut app);
+        let mut window = Window::default();
+        window.resolution.set(0.0, 0.0);
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.update();
+        assert!(app.world().get_resource::<super::HudBootDeferred>().is_some());
+        {
+            let mut windows = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>();
+            windows.single_mut(app.world_mut()).unwrap().resolution.set(1024.0, 640.0);
+        }
+        app.update();
+        app.update();
+        assert!(app.world().get_resource::<super::HudBootDeferred>().is_none());
+        assert!(app.world().resource::<HudSessionLayout>().anchors.is_some());
+        // A session edit: the layout is cleared (as a real resize would). Later frames must not reload it.
+        app.world_mut().resource_mut::<HudSessionLayout>().anchors = None;
+        let before = file_bytes(&dir);
+        app.update();
         app.update();
         assert!(app.world().resource::<HudSessionLayout>().anchors.is_none());
         assert_eq!(file_bytes(&dir), before);

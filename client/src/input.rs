@@ -295,11 +295,15 @@ fn track_last_pointer_kind(
     mut touch: MessageReader<TouchInput>,
     gamepads: Query<&Gamepad>,
 ) {
-    if touch.read().next().is_some() {
+    // POINTER-KIND-DRAIN-1. Drain both readers every frame. Stopping at the first message left
+    // a same-frame click unread, and it flipped Touch back to Mouse one frame later.
+    let touched = touch.read().count() > 0;
+    let clicked = mouse.read().count() > 0;
+    if touched {
         *last = LastPointerKind::Touch;
         return;
     }
-    if mouse.read().next().is_some() {
+    if clicked {
         *last = LastPointerKind::Mouse;
         return;
     }
@@ -912,6 +916,71 @@ mod tests {
         assert!(keyboard.pressed(KeyCode::KeyW));
         assert!(!keyboard.just_pressed(KeyCode::KeyW));
         assert!(!keyboard.pressed(KeyCode::ArrowUp));
+    }
+
+    /// POINTER-KIND-DRAIN-1. Only the pointer tracker, with the two message streams it reads.
+    fn pointer_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins)
+            .add_message::<MouseButtonInput>()
+            .add_message::<TouchInput>()
+            .insert_resource(LastPointerKind::default())
+            .add_systems(Update, track_last_pointer_kind);
+        app
+    }
+
+    fn send_touch(app: &mut App, id: u64) {
+        app.world_mut().write_message(TouchInput {
+            phase: bevy::input::touch::TouchPhase::Started,
+            position: Vec2::new(10.0, 10.0),
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id,
+        });
+    }
+
+    fn send_click(app: &mut App) {
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state: bevy::input::ButtonState::Pressed,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+
+    /// POINTER-KIND-DRAIN-1. A touch and a mouse press in the same frame (a touch screen that also
+    /// emits a synthetic click) read as Touch, and stay Touch on the next, quiet frame.
+    #[test]
+    fn pkd1_touch_and_click_in_one_frame_stay_touch() {
+        let mut app = pointer_app();
+        send_touch(&mut app, 1);
+        send_click(&mut app);
+        app.update();
+        assert_eq!(*app.world().resource::<LastPointerKind>(), LastPointerKind::Touch);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<LastPointerKind>(),
+            LastPointerKind::Touch,
+            "a same-frame click was read a frame late and flipped the pointer to Mouse"
+        );
+    }
+
+    /// POINTER-KIND-DRAIN-1. Plain cases: a click alone is Mouse, a touch alone is Touch, a later
+    /// click after a touch is Mouse again.
+    #[test]
+    fn pkd1_single_streams_pick_their_kind() {
+        let mut app = pointer_app();
+        send_click(&mut app);
+        app.update();
+        assert_eq!(*app.world().resource::<LastPointerKind>(), LastPointerKind::Mouse);
+        send_touch(&mut app, 2);
+        send_touch(&mut app, 3);
+        app.update();
+        assert_eq!(*app.world().resource::<LastPointerKind>(), LastPointerKind::Touch);
+        app.update();
+        assert_eq!(*app.world().resource::<LastPointerKind>(), LastPointerKind::Touch);
+        send_click(&mut app);
+        app.update();
+        assert_eq!(*app.world().resource::<LastPointerKind>(), LastPointerKind::Mouse);
     }
 
     fn input_app() -> App {
