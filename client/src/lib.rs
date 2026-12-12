@@ -87,6 +87,7 @@ pub mod living_day;
 pub mod companion_bond;
 pub mod flow_weather;
 pub mod abundance_journey_echo;
+pub mod goals_book;
 pub mod world_answer;
 pub mod tend_flow_vfx;
 pub mod lattice_flow_share;
