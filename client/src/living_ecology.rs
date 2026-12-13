@@ -859,6 +859,85 @@ mod tests {
         c.red > c.green && c.green > c.blue && c.red - c.blue >= 0.12 && c.red <= 0.34
     }
 
+
+    /// CLASS-KIT-1 - the lance strip (class_kits::LanceTell) reuses the lunge tell's unlit neutral grey. It is one entity with no parent, inside no rig
+    /// (the player person, Mira, Ko, Ren, every descendant), it is not leaf, green-skin or bark, and no rig colour (StandardMaterial, painted, or traveler glb
+    /// factor) is within the ss1 hue tolerance (0.03 on the normalised linear colour) of it. A green control colour is flagged by the same check.
+    #[test]
+    fn ck1_the_lance_strip_is_neutral_grey_and_no_rig_wears_it() {
+        use crate::class_kits::{ClassKitsPlugin, LanceTell};
+        use crate::human_presence::{HumanPresence, HumanPresencePlugin};
+        use crate::local_human_sim::LocalHumanSimPlugin;
+        use crate::sky_backdrop::SkyBackdropPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_resource::<crate::climate_plane::AmbientcgTexCache>()
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>()
+            .add_plugins((LivingEcologyPlugin, SkyBackdropPlugin, HumanPresencePlugin, LocalHumanSimPlugin, ClassKitsPlugin));
+        app.finish();
+        app.cleanup();
+        app.world_mut().run_schedule(Startup);
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<Entity, With<LanceTell>>();
+        let strips: Vec<Entity> = q.iter(world).collect();
+        assert_eq!(strips.len(), 1, "one lance strip");
+        let strip = strips[0];
+        assert!(world.get::<ChildOf>(strip).is_none(), "the strip is parented to nothing");
+        let strip_colour = world.resource::<Assets<StandardMaterial>>().get(&world.get::<MeshMaterial3d<StandardMaterial>>(strip).expect("strip material").0).expect("material").base_color;
+        assert!(!is_leaf_or_green_skin(strip_colour) && !is_bark(strip_colour), "the strip is not leaf, green-skin or bark: {:?}", strip_colour.to_srgba());
+        let hue = |c: LinearRgba| { let m = c.red.max(c.green).max(c.blue).max(1e-6); [c.red / m, c.green / m, c.blue / m] };
+        let strip_hue = hue(strip_colour.to_linear());
+        let near = |c: Color| { let l = c.to_linear(); l.red.max(l.green).max(l.blue) > 0.02 && hue(l).iter().zip(&strip_hue).all(|(a, b)| (a - b).abs() < 0.03) };
+        let flagged = |c: Color| is_leaf_or_green_skin(c) || is_bark(c);
+        assert!(near(strip_colour) && !flagged(strip_colour), "the check sees the strip's own colour, and it is neither green nor bark");
+        assert!(flagged(Color::srgb(0.36, 0.84, 0.30)) && !near(Color::srgb(0.36, 0.84, 0.30)), "a green control colour is flagged");
+        assert!(flagged(Color::srgb(0.30, 0.22, 0.14)), "and a bark control");
+        let mut roots: Vec<(String, Entity)> = Vec::new();
+        let mut player = world.query_filtered::<Entity, With<HumanPresence>>();
+        roots.extend(player.iter(world).map(|e| ("player".to_string(), e)));
+        let mut named = world.query::<(Entity, &Name)>();
+        for (e, n) in named.iter(world) { if ["Mira", "Ko", "Ren"].contains(&n.as_str()) { roots.push((n.as_str().to_string(), e)); } }
+        for who in ["player", "Mira", "Ko", "Ren"] { assert!(roots.iter().any(|(n, _)| n == who), "{who} spawned"); }
+        let mut checked = 0u32;
+        let mut stack = roots.clone();
+        let mut seen = std::collections::HashSet::new();
+        while let Some((who, e)) = stack.pop() {
+            if !seen.insert(e) { continue; }
+            assert_ne!(e, strip, "{who}: the strip is inside this rig");
+            assert!(world.get::<LanceTell>(e).is_none(), "{who}: a rig child carries the strip marker");
+            if let Some(children) = world.get::<Children>(e) { stack.extend(children.iter().map(|c| (who.clone(), c))); }
+            if let Some(mat) = world.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                let c = world.resource::<Assets<StandardMaterial>>().get(&mat.0).expect("material").base_color;
+                assert!(!near(c), "{who} material {:?} is within 0.03 of the lance strip", c.to_srgba());
+                checked += 1;
+            }
+            if let Some(mat) = world.get::<MeshMaterial3d<crate::painterly_shader::PainterlyMaterial>>(e) {
+                let c = world.resource::<Assets<crate::painterly_shader::PainterlyMaterial>>().get(&mat.0).expect("painted").base.base_color;
+                assert!(!near(c), "{who} painted material {:?} is within 0.03 of the lance strip", c.to_srgba());
+                checked += 1;
+            }
+        }
+        assert!(checked >= 4, "rig materials reached: {checked}");
+        let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../assets/models/quaternius-modular-men");
+        let mut glb_materials = 0;
+        for who in ["mira", "ko", "ren"] {
+            let bytes = std::fs::read(dir.join(format!("{who}-traveler.glb"))).expect("traveler glb on disk");
+            let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+            let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + len]).expect("glb json chunk");
+            for m in json["materials"].as_array().expect("glb materials") {
+                let f = &m["pbrMetallicRoughness"]["baseColorFactor"];
+                let f = if f.is_array() { [f[0].as_f64().unwrap(), f[1].as_f64().unwrap(), f[2].as_f64().unwrap()] } else { [1.0; 3] };
+                let c = Color::linear_rgb(f[0] as f32, f[1] as f32, f[2] as f32);
+                assert!(!near(c), "{who} glb material {} {f:?} is within 0.03 of the lance strip", m["name"].as_str().unwrap_or(""));
+                glb_materials += 1;
+            }
+        }
+        assert!(glb_materials >= 20, "glb materials checked: {glb_materials}");
+    }
+
     /// CARD VP-SKY-1 — Clerk's no-tree-people check. Leaf, bark and
     /// green-skin materials appear only on the tree belt and the yard canopy
     /// and trunks; no character, NPC or golem rig gets one; ecology props

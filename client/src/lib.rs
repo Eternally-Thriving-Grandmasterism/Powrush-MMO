@@ -75,6 +75,7 @@ pub mod water;
 pub mod living_body;
 pub mod skill_xp;
 pub mod combat_core;
+pub mod class_kits;
 pub mod difficulty;
 pub mod grazer;
 pub mod droid;
@@ -447,6 +448,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(difficulty::DifficultyPlugin);
         app.add_plugins(skill_xp::SkillXpPlugin);
         app.add_plugins(combat_core::CombatCorePlugin);
+        app.add_plugins(class_kits::ClassKitsPlugin); // CLASS-KIT-1
         app.add_plugins(grazer::GrazerPlugin);
         app.add_plugins(droid::DroidPlugin);
         app.add_plugins(combat_text::CombatTextPlugin);

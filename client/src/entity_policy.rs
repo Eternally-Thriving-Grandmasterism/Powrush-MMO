@@ -103,6 +103,7 @@ fn policy(world: &World, id: Entity) -> Result<Policy, String> {
             || world.get::<ClearedTell>(id).is_some() || world.get::<DroidClearedTell>(id).is_some()
             || world.get::<DroidRiseTell>(id).is_some() || world.get::<BathMark>(id).is_some()
             || world.get::<WallMark>(id).is_some() // BULWARK-WALL-MARK-1: telegraph dots, NoCollide
+            || world.get::<crate::class_kits::LanceTell>(id).is_some() // CLASS-KIT-1: the lance strip is a ground telegraph, NoCollide
             || world.get::<HumanPresence>(id).is_some()
     };
     if has(id) { return Ok(Policy::NoCollide); }
@@ -262,6 +263,16 @@ fn assert_tells(app: &mut App) {
     assert_eq!(tells, 2 * LUNGE_TELL_DOTS as u32 + 4, "C6 tell count (2×LUNGE_TELL_DOTS + 4)");
 }
 fn boot() -> App { boot_with(|_| {}) }
+/// CLASS-KIT-1: with ClassKitsPlugin present the lance strip is declared NoCollide (a missing policy row fails here).
+#[test]
+fn ck1_the_lance_strip_is_declared_no_collide() {
+    let mut app = boot_with(|app| { app.add_plugins(crate::class_kits::ClassKitsPlugin); });
+    let strips: Vec<Entity> = { let mut q = app.world_mut().query_filtered::<Entity, With<crate::class_kits::LanceTell>>(); q.iter(app.world()).collect() };
+    assert_eq!(strips.len(), 1, "one lance strip");
+    assert!(app.world().get::<Mesh3d>(strips[0]).is_some(), "it is a mesh, so the policy sees it");
+    assert_eq!(policy(app.world(), strips[0]).ok(), Some(Policy::NoCollide));
+    assert_declared(&mut app);
+}
 /// `pre` runs before the first update, so Startup sees what it inserts.
 fn boot_with(pre: impl FnOnce(&mut App)) -> App {
     crate::loot_drops::tests::in_user_dir("entity-boot", |_| boot_in(pre)) // ENTITY-BOOT-DIR-1: boot never touches the real HOME user dir.
@@ -386,7 +397,7 @@ fn mesh3d_site_count_guard() {
         site!("light_gen.rs", 4), site!("living_ecology.rs", 7), site!("local_human_sim.rs", 0), site!("loot_glow.rs", 1), site!("waypoint.rs", 1),
         site!("mercy_harvest_nodes.rs", 1), site!("sky_backdrop.rs", 6), site!("stone_ground.rs", 1),
         site!("tend_flow_vfx.rs", 1), site!("vegetation.rs", 2), site!("water.rs", 3),
-        site!("wood_expedition.rs", 3), site!("yard_regrowth.rs", 2),
+        site!("wood_expedition.rs", 3), site!("yard_regrowth.rs", 2), site!("class_kits.rs", 1),
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();
