@@ -257,6 +257,22 @@ mod tests {
         assert_eq!(text, "• Defeat the Heartwood Prowler\n  Press Esc, open Places, choose Heartwood, then strike with left click.\n  Gives: A chance at a named find you can carry and equip. Your landed hits also train your combat skill.\n(done) The first hours: the book is yours\n(done) Swore the Wellsworn oath");
     }
 
+    /// JOURNEY-CLEAN-1 (G4): every row the plate's "What you have done" list renders, read from the real spawned Text, is player text.
+    #[test]
+    fn jc3_done_rows_are_player_text() {
+        use crate::abundance_journey_echo::*;
+        use bevy::prelude::*;
+        let mut lines: Vec<JourneyLine> = (0..6).map(|_| JourneyLine { text: "Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓".into(), kind: JourneyKind::Note }).collect();
+        lines.push(JourneyLine { text: "Flowed outward · lattice share (total 1.0)".into(), kind: JourneyKind::FlowOutward });
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).insert_resource({ let mut e = AbundanceJourneyEcho::default(); e.lines = lines; e }).add_systems(Startup, spawn_echo_panel).add_systems(Update, update_echo_body).update();
+        let w = app.world_mut();
+        let body = w.query_filtered::<&Text, With<JourneyEchoBody>>().single(w).unwrap().0.clone();
+        assert_eq!(body, "→ Flowed outward · lattice share (total 1.0)", "one real row, no sync rows, no '+N more'");
+        let done = goals_text(&derive_goals(&GoalsSnapshot { well_rank: Some(WellswornRank::Sworn), heartwood_clears: 1, reach: Some(crate::homeland::ReachStep::Done), ..book_held() }));
+        assert!(body.lines().chain(done.lines()).all(crate::player_words::is_player_text));
+    }
+
     /// GB10 — read-only: no resource writes, no saves, no new reward type.
     #[test]
     fn gb10_look_only() {

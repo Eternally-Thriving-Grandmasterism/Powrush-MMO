@@ -142,7 +142,6 @@ fn soft_idle_care(
 fn observe_successful_carries(
     mirror: Res<SteamAbundanceMirror>,
     mut transporters: ResMut<MercyTransporters>,
-    mut echo: ResMut<AbundanceJourneyEcho>,
 ) {
     if !transporters.enabled {
         return;
@@ -164,8 +163,8 @@ fn observe_successful_carries(
         "Mercy Transporter carried abundance to durable foundations · {}",
         note
     );
+    // JOURNEY-CLEAN-1: the sync note stays in the log and the status line, never in the journey.
     transporters.last_carry_note = Some(line.clone());
-    echo.push(JourneyKind::Note, line.clone());
     info!(target: "powrush::mercy_transport", carries = transporters.carries, "{line}");
 }
 
@@ -409,15 +408,13 @@ mod tests {
             (1, 5, Some(line.clone())),
             "several exports at once are one carry"
         );
-        assert_eq!(notes(&w), vec![line]);
+        assert!(notes(&w).is_empty(), "JOURNEY-CLEAN-1: a carry pushes no journey row");
         let w = observe(seen(0), mirror(1, true, None));
         assert_eq!(
-            notes(&w),
-            vec![
-                "Mercy Transporter carried abundance to durable foundations · abundance staged"
-                    .to_string()
-            ]
+            w.resource::<MercyTransporters>().last_carry_note.as_deref(),
+            Some("Mercy Transporter carried abundance to durable foundations · abundance staged")
         );
+        assert!(notes(&w).is_empty());
         let w = observe(
             MercyTransporters {
                 carries: u32::MAX,
@@ -444,6 +441,14 @@ mod tests {
             "resting transporters watch nothing"
         );
         assert!(notes(&w).is_empty());
+    }
+
+    /// JOURNEY-CLEAN-1 (G4): the real carry system with the real sync note keeps it on the status line and pushes no journey row.
+    #[test]
+    fn jc1_a_carry_never_pushes_a_journey_row() {
+        let w = observe(MercyTransporters::default(), mirror(1, true, Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓")));
+        assert!(w.resource::<MercyTransporters>().last_carry_note.as_deref().is_some_and(|n| n.ends_with("· journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓")));
+        assert!(w.resource::<AbundanceJourneyEcho>().lines.is_empty());
     }
 
     fn press(world: &mut World, keys: &[KeyCode]) {
