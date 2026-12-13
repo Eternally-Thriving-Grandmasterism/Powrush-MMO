@@ -504,12 +504,77 @@ pub fn set_pulse(epi: &mut impl std::ops::DerefMut<Target = FirstHarvestEpiphany
     }
 }
 
+/// COMBAT-FEEL-1 — hit-stop seconds by Comfort preset: the Prowler freezes on the hit frame (pose held, flash held at full),
+/// then the shove plays out. Reduced motion halves it (a pause is not camera motion). The lunge clock never pauses,
+/// so no damage or timing number changes. Council defaults, playtest-tunable; Sherif may veto.
+pub fn hit_stop_secs(preset: shared::local_settings::GraphicsPreset, reduced_motion: bool) -> f32 {
+    use shared::local_settings::GraphicsPreset as P;
+    let base = match preset { P::Mobile => 0.04, P::Low => 0.05, P::Medium => 0.06, P::High | P::Ultra => HIT_STOP_MAX };
+    if reduced_motion { base * 0.5 } else { base }
+}
+/// COMBAT-FEEL-1 — the longest hit-stop on any preset.
+pub const HIT_STOP_MAX: f32 = 0.07;
+/// COMBAT-FEEL-1 — knock-back metres by Comfort preset; zero under reduced motion. Visual only: reach reads the fight home.
+pub fn knock_m(preset: shared::local_settings::GraphicsPreset, reduced_motion: bool) -> f32 {
+    use shared::local_settings::GraphicsPreset as P;
+    if reduced_motion { return 0.0; }
+    match preset { P::Mobile => 0.15, P::Low => 0.20, P::Medium => 0.30, P::High | P::Ultra => 0.35 }
+}
+/// COMBAT-FEEL-1 — seconds the shove takes to ease back home after the stop.
+pub const KNOCK_SECS: f32 = 0.22;
+/// COMBAT-FEEL-1 — a counter hit shoves this much further (visual only).
+pub const COUNTER_KNOCK_MUL: f32 = 1.6;
+/// COMBAT-FEEL-1 — the shove t seconds after the hit: full while stopped, then easing out to 0 at stop + KNOCK_SECS.
+pub fn knock_offset(t: f32, stop: f32, knock: f32) -> f32 {
+    if !(0.0..stop + KNOCK_SECS).contains(&t) || knock <= 0.0 { return 0.0; }
+    if t < stop { return knock; }
+    let u = ((t - stop) / KNOCK_SECS).clamp(0.0, 1.0);
+    knock * (1.0 - u) * (1.0 - u)
+}
+/// COMBAT-FEEL-1 — the wind-up pose: over the tell the Prowler crouches (shorter, wider), so the lunge reads before it lands.
+pub const WINDUP_SQUASH: f32 = 0.18;
+pub fn windup_scale(lunge_timer: f32, reach: bool) -> Vec3 {
+    if !tell_visible(lunge_timer, reach) { return Vec3::ONE; }
+    let s = ((lunge_timer - (LUNGE_SECS - LUNGE_TELL_SECS)) / LUNGE_TELL_SECS).clamp(0.0, 1.0) * WINDUP_SQUASH;
+    Vec3::new(1.0 + 0.5 * s, 1.0 - s, 1.0 + 0.5 * s)
+}
+/// COMBAT-FEEL-1 — seconds after a dodge in which the next landed strike is a clean counter.
+pub const COUNTER_WINDOW_SECS: f32 = 0.9;
+/// COMBAT-FEEL-1 — the counter's float word. A new on-screen word: Sherif may veto it (then the effect ships wordless).
+pub const COUNTER_WORD: &str = "Counter";
+/// COMBAT-FEEL-1 — a dodge: the tell was up last frame and the player either stepped out of reach, or the lunge came due while airborne.
+pub fn lunge_dodged(t0: f32, dt: f32, reach_before: bool, reach: bool, grounded: bool) -> bool {
+    tell_visible(t0, reach_before) && (!reach || (t0 + dt.max(0.0) >= LUNGE_SECS && !ground_shot_connects(grounded)))
+}
+/// COMBAT-FEEL-1 — the whiff: a missed swing plays the swing file faster and quieter, so a miss never sounds like a landed swing.
+pub const WHIFF_SPEED: f32 = 1.6;
+pub const WHIFF_GAIN_MUL: f32 = 0.5;
+/// (speed, gain multiplier) for a strike: the full swing on a hit, the whiff on a miss.
+pub fn swing_sound(hit: bool) -> (f32, f32) { if hit { (1.0, 1.0) } else { (WHIFF_SPEED, WHIFF_GAIN_MUL) } }
+/// COMBAT-FEEL-1 — the hit-stop, shove and counter clock. Written by combat_fire (a hit) and predator_lunge (a dodge).
+#[derive(Resource, Default, Debug, Clone, Copy)]
+pub struct HitFeel {
+    pub at: f64,
+    pub stop: f32,
+    pub knock: f32,
+    pub dir: Vec2,
+    pub lean_held: f32,
+    pub counter_until: f64,
+    pub last_reach: bool,
+    pub counters: u32,
+}
+/// COMBAT-FEEL-1 — (stop, knock) from the Comfort preset and reduced motion; no settings reads as no stop and no shove.
+pub fn feel_terms(settings: Option<&crate::local_settings::LocalSettingsState>) -> (f32, f32) {
+    settings.map_or((0.0, 0.0), |s| (hit_stop_secs(s.inner.graphics_preset, s.inner.reduced_motion), knock_m(s.inner.graphics_preset, s.inner.reduced_motion)))
+}
+
 pub struct CombatCorePlugin;
 
 impl Plugin for CombatCorePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CombatState>()
             .init_resource::<StrikeBuffer>()
+            .init_resource::<HitFeel>()
             .init_resource::<FoundFinds>()
             .add_systems(Startup, (load_finds, check_music))
             .add_systems(Update, (show_find, music_bed).after(predator_lunge))
@@ -519,7 +584,7 @@ impl Plugin for CombatCorePlugin {
             .add_systems(Update, ability_tip_show.after(combat_fire))
             .add_systems(Update, (rise_tell_show, cleared_show).after(predator_respawn))
             .add_systems(Update, (combat_fire, predator_lunge, lunge_tell).chain().after(InputMapSet))
-            .add_systems(Update, hit_flash.after(combat_fire))
+            .add_systems(Update, hit_flash.after(combat_fire).after(predator_lunge))
             .add_systems(Update, predator_respawn.after(combat_fire).before(predator_lunge).before(hit_flash))
             .add_systems(FixedUpdate, hold_strike_buffer);
     }
@@ -598,7 +663,7 @@ pub fn combat_fire(
     ui: Query<&Interaction>,
     (care, mut epi): (Option<Res<CareCycleOffer>>, Option<ResMut<FirstHarvestEpiphany>>),
     (nearby, guidance): (Option<Res<NearbyMercyNode>>, Option<Res<FirstSessionGuidance>>),
-    bind: Option<Res<LivedHourBind>>,
+    (bind, feel, settings): (Option<Res<LivedHourBind>>, Option<ResMut<HitFeel>>, Option<Res<crate::local_settings::LocalSettingsState>>),
     (travel, presence): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>),
     mut combat: ResMut<CombatState>,
     skills: Option<ResMut<SkillXp>>,
@@ -693,7 +758,23 @@ pub fn combat_fire(
         crate::combat_text::hook_after_fire(&mut cmd, travel.current, pred_before / combat.div(), combat.predator_taken / combat.div(), hit, presence.position);
         let down = hit && combat.predator_taken >= HEALTH;
         play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), hit && !down); // COMBAT-FEEL-SFX-1: a landed hit only
-        play_swing(&mut cmd, assets.as_deref(), mute.as_deref());
+        play_swing_as(&mut cmd, assets.as_deref(), mute.as_deref(), hit); // COMBAT-FEEL-1: a miss plays the whiff
+        if let (true, Some(mut feel)) = (hit, feel) {
+            // COMBAT-FEEL-1: hit-stop and shove by Comfort preset; a hit inside the dodge window is a clean counter (no number changes).
+            let counter = now < feel.counter_until;
+            let (stop, knock) = feel_terms(settings.as_deref());
+            let home = fight_home(travel.current);
+            feel.at = now;
+            feel.stop = stop;
+            feel.knock = if counter { knock * COUNTER_KNOCK_MUL } else { knock };
+            feel.dir = Vec2::new(home[0] - presence.position.x, home[1] - presence.position.z).normalize_or_zero();
+            feel.lean_held = lean_at(combat.lunge_timer, reach);
+            if counter {
+                feel.counter_until = 0.0;
+                feel.counters = feel.counters.wrapping_add(1);
+                crate::combat_text::hook_counter(&mut cmd, presence.position);
+            }
+        }
         play_defeat(&mut cmd, assets.as_deref(), mute.as_deref(), down);
         let defeat = down && clears_area(travel.current);
         if let (true, Some(mut diff)) = (defeat, diff) {
@@ -758,6 +839,7 @@ pub(crate) fn predator_lunge(
     mut diff: Option<ResMut<AreaDifficulty>>,
     (mut seated, mut homed): (Local<Vec3>, Query<(&mut Transform, Has<Predator>), Or<(With<Predator>, With<LungeTell>, With<ClearedTell>)>>),
     (mut cmd, assets, mute, mut mats, tinted): (Commands, Option<Res<AssetServer>>, Option<Res<crate::local_settings::MasterMuteGain>>, Option<ResMut<Assets<StandardMaterial>>>, Query<(&MeshMaterial3d<StandardMaterial>, Has<Predator>, Has<RiseTell>), Or<(With<Predator>, With<LungeTell>, With<RiseTell>)>>),
+    mut feel: Option<ResMut<HitFeel>>,
 ) {
     let (Some(travel), Some(mut presence)) = (travel, presence) else {
         return;
@@ -782,6 +864,12 @@ pub(crate) fn predator_lunge(
     let before = combat.player_taken; // CL-C1: one edge per frame, read before the reseat
     let t0 = combat.lunge_timer;
     let defeated = predator_tick(&mut combat, time.delta_secs(), reach, grounded, tier);
+    let now = time.elapsed_secs_f64();
+    if let Some(feel) = feel.as_mut() {
+        // COMBAT-FEEL-1: jumping the lunge or stepping out of reach during the wind-up opens the counter window.
+        if lunge_dodged(t0, time.delta_secs(), feel.last_reach, reach, grounded) { feel.counter_until = now + f64::from(COUNTER_WINDOW_SECS); }
+        feel.last_reach = reach;
+    }
     combat.plate_secs = (combat.plate_secs - time.delta_secs()).max(0.0);
     crate::combat_text::hook_after_lunge(&mut cmd, t0, before, time.delta_secs(), reach, grounded, combat.player_taken, presence.position);
     if hurt_edge(before, combat.player_taken) {
@@ -792,9 +880,17 @@ pub(crate) fn predator_lunge(
         }
     }
     let ([hx, hz], lean) = (fight_home(travel.current), lean_at(combat.lunge_timer, reach));
-    let to = Vec2::new(p.x - hx, p.z - hz).normalize_or_zero() * lean + Vec2::new(hx, hz);
+    // COMBAT-FEEL-1: during the hit-stop the lean is held; after it the shove eases out along the strike direction.
+    let (lean, shove) = feel.as_deref().map_or((lean, Vec2::ZERO), |f| {
+        let since = (now - f.at) as f32;
+        let held = if (0.0..f.stop).contains(&since) { f.lean_held } else { lean };
+        (held, f.dir * knock_offset(since, f.stop, f.knock))
+    });
+    let to = Vec2::new(p.x - hx, p.z - hz).normalize_or_zero() * lean + Vec2::new(hx, hz) + shove;
+    let pose = windup_scale(combat.lunge_timer, reach);
     for (mut t, _) in homed.iter_mut().filter(|(_, predator)| *predator) {
         if (t.translation.x, t.translation.z) != (to.x, to.y) { (t.translation.x, t.translation.z) = (to.x, to.y); } // CL-C3: x/z only, absolute
+        if t.scale != pose { t.scale = pose; } // COMBAT-FEEL-1: the wind-up crouch; hit_flash runs after and wins during a flash
     }
     if defeated {
         reseat_at(travel.current, &mut combat, &mut presence);
@@ -846,8 +942,13 @@ pub fn swing_volume(mute: Option<&crate::local_settings::MasterMuteGain>) -> Opt
 }
 
 pub fn play_swing(cmd: &mut Commands, assets: Option<&AssetServer>, mute: Option<&crate::local_settings::MasterMuteGain>) {
+    play_swing_as(cmd, assets, mute, true);
+}
+/// COMBAT-FEEL-1 — the swing on a hit, the whiff (faster, quieter) on a miss.
+pub fn play_swing_as(cmd: &mut Commands, assets: Option<&AssetServer>, mute: Option<&crate::local_settings::MasterMuteGain>, hit: bool) {
     if let (true, Some(gain), Some(assets)) = (audio_output_safe(), swing_volume(mute), assets) {
-        cmd.spawn((AudioPlayer::<AudioSource>(assets.load(SWING_ASSET)), PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(gain))));
+        let (speed, mul) = swing_sound(hit);
+        cmd.spawn((AudioPlayer::<AudioSource>(assets.load(SWING_ASSET)), PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(gain * mul)).with_speed(speed)));
     }
 }
 
@@ -992,6 +1093,7 @@ fn hit_flash(
     gamepads: Query<Entity, With<Gamepad>>,
     mut rumble: MessageWriter<GamepadRumbleRequest>,
     travel: Option<Res<HexTravelState>>,
+    (feel, mut counters_seen): (Option<Res<HitFeel>>, Local<u32>),
 ) {
     let (Some(combat), Some(mut pool), Some(mut materials)) = (combat, pool, materials) else {
         return;
@@ -1007,7 +1109,11 @@ fn hit_flash(
         rumble_harvest(&mut rumble, gamepads.iter(), false);
         *since = (!kill).then_some(now);
     }
-    let strength = since.map_or(0.0, |at| flash_strength((now - at) as f32));
+    let stop = feel.as_deref().map_or(0.0, |f| f.stop);
+    if let Some(f) = feel.as_deref() {
+        if f.counters != std::mem::replace(&mut *counters_seen, f.counters) { pool.kick = pool.kick.max(KILL_KICK); } // COMBAT-FEEL-1: a counter kicks like a kill
+    }
+    let strength = since.map_or(0.0, |at| flash_strength(((now - at) as f32 - stop).max(0.0))); // COMBAT-FEEL-1: full flash through the stop
     if strength <= 0.0 {
         *since = None;
         if !live {
@@ -1484,6 +1590,51 @@ mod tests {
         world
     }
 
+    /// COMBAT-FEEL-1 — Comfort Low turns reduced_motion on as part of its preset bundle, and the saved settings hold ONE bool, so a Low
+    /// default cannot be told from a player's own choice. This pins that fact and the resulting feel; telling them apart needs a new
+    /// persisted field (a wider settings change), which this card does not make.
+    #[test]
+    fn cf1_low_default_reduced_motion_is_the_same_flag_as_the_players_own_choice() {
+        use shared::local_settings::{GraphicsPreset, LocalSettings};
+        let mut low = LocalSettings::peace_defaults();
+        low.set_graphics_preset(GraphicsPreset::Low);
+        assert!(low.reduced_motion, "Low's preset bundle sets reduced motion");
+        let default_feel = (hit_stop_secs(low.graphics_preset, low.reduced_motion), knock_m(low.graphics_preset, low.reduced_motion));
+        assert_eq!(default_feel, (0.025, 0.0), "Low default: half the 0.05 s stop, no shove");
+        let mut chosen = LocalSettings::peace_defaults();
+        chosen.set_graphics_preset(GraphicsPreset::Low);
+        chosen.reduced_motion = true; // a player who "turned it on" on Low writes the very same state
+        assert_eq!(chosen.reduced_motion, low.reduced_motion);
+        low.toggle_reduced_motion(); // a Low player who turns it OFF gets the full Low feel
+        assert_eq!((hit_stop_secs(low.graphics_preset, low.reduced_motion), knock_m(low.graphics_preset, low.reduced_motion)), (0.05, 0.20));
+        let mut med = LocalSettings::peace_defaults();
+        assert!(!med.reduced_motion);
+        med.toggle_reduced_motion(); // Medium and High never set the flag themselves, so on there it is the player's own choice
+        assert_eq!((hit_stop_secs(med.graphics_preset, med.reduced_motion), knock_m(med.graphics_preset, med.reduced_motion)), (0.03, 0.0));
+    }
+
+    #[test]
+    fn cf1_predator_lunge_opens_the_counter_on_a_jumped_lunge_only() {
+        use bevy::ecs::system::RunSystemOnce;
+        for (grounded, want) in [(false, true), (true, false)] {
+            let mut world = World::new();
+            let mut time = Time::<()>::default();
+            time.advance_by(std::time::Duration::from_secs_f32(0.02));
+            world.insert_resource(time);
+            world.insert_resource(HexTravelState { current: PlaceId::Heartwood });
+            world.insert_resource(LaunchDoor::InYard);
+            let [x, z] = PREDATOR_HOME;
+            world.insert_resource(SoftPresence { position: Vec3::new(x, if grounded { 0.0 } else { 0.8 }, z), velocity: Vec3::ZERO, grounded, prev_tick: None, curr_tick: None });
+            world.insert_resource(CombatState { lunge_timer: LUNGE_SECS - 0.01, ..Default::default() });
+            world.insert_resource(FirstHarvestEpiphany::default());
+            world.insert_resource(HitFeel { last_reach: true, ..Default::default() });
+            world.run_system_once(predator_lunge).unwrap();
+            let f = *world.resource::<HitFeel>();
+            assert_eq!(f.counter_until > 0.0, want, "grounded {grounded}: {f:?}");
+            assert!(f.last_reach);
+            assert_eq!(world.resource::<CombatState>().player_taken > 0, grounded, "a grounded lunge still lands, the jumped one misses");
+        }
+    }
     #[test]
     fn jump_dodge_predator_lunge_reads_presence_grounded() {
         let mut air = run_predator_lunge(0.0, false, 30, 0.0, LUNGE_SECS, 7);
@@ -1929,6 +2080,91 @@ mod tests {
         assert!(0.0 < hit_kick(false) && hit_kick(false) < hit_kick(true) && hit_kick(true) < 1.0);
     }
 
+    // COMBAT-FEEL-1 — hit-stop, shove, wind-up, dodge-counter and whiff.
+    #[test]
+    fn cf1_hit_stop_is_bounded_per_comfort_preset_and_halved_under_reduced_motion() {
+        use shared::local_settings::GraphicsPreset as P;
+        let order = [P::Mobile, P::Low, P::Medium, P::High, P::Ultra].map(|p| hit_stop_secs(p, false));
+        assert!(order.iter().all(|s| *s > 0.0 && *s <= HIT_STOP_MAX), "{order:?}");
+        assert!(order.windows(2).all(|w| w[0] <= w[1]), "lighter presets stop shorter: {order:?}");
+        for p in P::ALL { assert!((hit_stop_secs(p, true) - 0.5 * hit_stop_secs(p, false)).abs() < 1e-6, "{p:?} halved"); }
+        assert_eq!(feel_terms(None), (0.0, 0.0), "no settings, no stop and no shove");
+    }
+    #[test]
+    fn cf1_knock_back_eases_out_and_is_off_under_reduced_motion() {
+        use shared::local_settings::GraphicsPreset as P;
+        for p in P::ALL { assert_eq!(knock_m(p, true), 0.0, "{p:?}"); assert!(knock_m(p, false) > 0.0 && knock_m(p, false) <= 0.35); }
+        let (stop, k) = (0.06, 0.3);
+        assert_eq!((knock_offset(-0.01, stop, k), knock_offset(0.0, stop, k), knock_offset(0.05, stop, k)), (0.0, k, k));
+        assert_eq!(knock_offset(stop + KNOCK_SECS, stop, k), 0.0);
+        let tail: Vec<f32> = (0..=10).map(|i| knock_offset(stop + KNOCK_SECS * i as f32 / 10.0, stop, k)).collect();
+        assert!(tail.windows(2).all(|w| w[1] <= w[0]) && tail[0] == k, "{tail:?}");
+        assert!(tail[5] > 0.0 && tail[5] < 0.5 * k, "it eases out, not a snap: {tail:?}");
+        assert_eq!(knock_offset(0.01, stop, 0.0), 0.0);
+    }
+    #[test]
+    fn cf1_windup_crouch_shows_only_during_the_tell() {
+        assert_eq!(windup_scale(0.0, true), Vec3::ONE);
+        assert_eq!(windup_scale(LUNGE_SECS - LUNGE_TELL_SECS - 1e-3, true), Vec3::ONE);
+        assert_eq!(windup_scale(LUNGE_SECS - 1e-4, false), Vec3::ONE, "out of reach, no pose");
+        let deep = windup_scale(LUNGE_SECS - 1e-4, true);
+        assert!((deep.y - (1.0 - WINDUP_SQUASH)).abs() < 1e-3 && deep.x > 1.0 && deep.z > 1.0, "{deep:?}");
+        let mid = windup_scale(LUNGE_SECS - 0.5 * LUNGE_TELL_SECS, true);
+        assert!(mid.y < 1.0 && mid.y > deep.y, "the crouch deepens over the tell: {mid:?}");
+    }
+    #[test]
+    fn cf1_dodge_opens_the_counter_only_from_the_wind_up() {
+        let late = LUNGE_SECS - 0.01;
+        assert!(lunge_dodged(late, 0.02, true, true, false), "jumped the lunge");
+        assert!(!lunge_dodged(late, 0.02, true, true, true), "grounded: the lunge lands, no dodge");
+        assert!(lunge_dodged(late, 0.02, true, false, true), "stepped out during the tell");
+        assert!(!lunge_dodged(0.2, 0.02, true, false, true), "stepped out with no tell up");
+        assert!(!lunge_dodged(late, 0.0, true, true, false), "airborne but nothing came due");
+        assert!(!lunge_dodged(late, 0.02, false, true, false), "was not in reach last frame");
+    }
+    #[test]
+    fn cf1_counter_changes_no_damage_and_no_xp_and_shows_the_word_only() {
+        assert_eq!((HIT, LUNGE_HIT, XP_PER_LANDED_HIT), (8, 15, 10), "COMBAT-FEEL-1 changes no number");
+        let prod = include_str!("combat_core.rs").split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        let fire = &prod[prod.find("pub fn combat_fire(").unwrap()..];
+        let block = &fire[fire.find("if let (true, Some(mut feel)) = (hit, feel)").unwrap()..];
+        let block = &block[..block.find("\n        }\n").unwrap()];
+        assert!(["predator_taken", "player_taken", "xp", "skills", "land_hit"].iter().all(|w| !block.contains(w)), "the feel block touches no damage or XP");
+        assert!(fire.find("land_hit_paid(").unwrap() < fire.find("if let (true, Some(mut feel))").unwrap(), "the hit is decided before the feel runs");
+        let s = shared::local_settings::LocalSettings::peace_defaults();
+        let (mut log, mut float) = (crate::combat_text::CombatTextLog::default(), crate::combat_text::CombatTextFloaters::default());
+        let ev = crate::combat_text::CombatTextEvent { kind: crate::combat_text::CombatTextKind::Counter, amount: 0, at: Vec3::ZERO, name: PREDATOR_NAME };
+        crate::combat_text::apply_event(ev, &s, &mut log, &mut float);
+        let lines: Vec<&String> = log.rows.iter().chain(float.active.iter().map(|(l, _)| l)).collect();
+        assert!(!lines.is_empty() && lines.iter().all(|l| l.as_str() == COUNTER_WORD), "{lines:?}");
+        assert!(!COUNTER_WORD.chars().any(|c| c.is_ascii_digit()) && !COUNTER_WORD.to_lowercase().contains("cooldown"));
+    }
+    #[test]
+    fn cf1_a_miss_plays_the_whiff_not_the_swing() {
+        assert_eq!(swing_sound(true), (1.0, 1.0));
+        let (speed, mul) = swing_sound(false);
+        assert!(speed > 1.2 && mul < 1.0 && mul > 0.0, "the whiff is faster and quieter");
+        let prod = include_str!("combat_core.rs").split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        let fire = &prod[prod.find("pub fn combat_fire(").unwrap()..];
+        assert!(fire.contains("play_swing_as(&mut cmd, assets.as_deref(), mute.as_deref(), hit);"), "the swing call reads the hit");
+        assert!(fire.contains(concat!("play_hit", "(&mut cmd, assets.as_deref(), mute.as_deref(), hit && !down);")), "the thud stays on a landed hit only");
+    }
+    #[test]
+    fn cf1_flash_holds_through_the_hit_stop_and_a_counter_kicks_like_a_kill() {
+        let (mut app, handle) = flash_app();
+        app.insert_resource(HitFeel { stop: 0.06, ..Default::default() });
+        step(&mut app, 0.0);
+        app.world_mut().resource_mut::<CombatState>().predator_taken = HIT;
+        step(&mut app, 0.01);
+        step(&mut app, 0.05);
+        let full = flash_color_at(PlaceId::Heartwood, 1.0);
+        assert_eq!(app.world().resource::<Assets<StandardMaterial>>().get(&handle).unwrap().base_color, full, "still full flash inside the stop");
+        step(&mut app, FLASH_SECS + 0.07);
+        assert_ne!(app.world().resource::<Assets<StandardMaterial>>().get(&handle).unwrap().base_color, full, "the flash ends after stop + FLASH_SECS");
+        app.world_mut().resource_mut::<HitFeel>().counters = 1;
+        assert_eq!(step(&mut app, 0.01).0, KILL_KICK, "a counter kicks like a kill");
+    }
+
     /// Bare App: no plugins, one Predator material, one pad. `step` returns (kick, rumbles) per update.
     fn flash_app() -> (App, Handle<StandardMaterial>) {
         let mut app = App::new();
@@ -2368,7 +2604,7 @@ mod tests {
         let src = include_str!("combat_core.rs");
         let fire = &src[src.find("pub fn combat_fire(").unwrap()..];
         let fire = &fire[..fire.find("\n}\n").unwrap()];
-        assert_eq!(fire.matches("play_swing(").count(), 1);
+        assert_eq!((fire.matches("play_swing(").count(), fire.matches("play_swing_as(").count()), (0, 1)); // COMBAT-FEEL-1: one swing call, the whiff on a miss
         let (muted, zero) = (crate::local_settings::MasterMuteGain { gain: 1.0, muted: true }, crate::local_settings::MasterMuteGain { gain: 0.0, muted: false });
         assert_eq!((swing_volume(Some(&muted)), swing_volume(Some(&zero))), (None, None));
         assert!(include_str!("../../assets/asset-licenses.csv").contains("assets/audio/combat_swing.ogg"));
@@ -2818,6 +3054,129 @@ mod tests {
                 assert_eq!(pulse_of(app), (line.clone(), Visibility::Hidden), "{tag}");
             });
         }
+    }
+    /// COMBAT-FEEL-1 (Core's dead-copy law) — the real systems, end to end: a jumped lunge opens the counter window
+    /// (predator_lunge), the next strike lands through combat_fire, and the real combat_text_post spawns the float.
+    /// Returns the visible-float facts: (Counter floats, other floats, Counter float visible and on the UI camera, counters).
+    fn counter_float_run(tag: &str, preset: HudPresetId, dodge: bool) -> (usize, usize, bool, u32) {
+        use crate::ui_above_world::LivedUiCamera;
+        flv(tag, preset, PlaceId::Heartwood, FoundFinds::default(), |app, _| {
+            let [x, z] = fight_home(PlaceId::Heartwood);
+            app.add_plugins(crate::combat_text::CombatTextPlugin);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(20)));
+            app.insert_resource(SkillXp::default());
+            app.insert_resource(HitFeel { last_reach: true, ..Default::default() });
+            app.insert_resource(CombatState { lunge_timer: if dodge { LUNGE_SECS - 0.01 } else { 0.0 }, ..Default::default() });
+            app.insert_resource(SoftPresence { position: Vec3::new(x, if dodge { 0.8 } else { 0.0 }, z), velocity: Vec3::ZERO, grounded: !dodge, prev_tick: None, curr_tick: None });
+            app.insert_resource(ButtonInput::<MouseButton>::default());
+            app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow));
+            let ui_cam = app.world_mut().spawn(LivedUiCamera).id();
+            app.update(); // prime the clock: Bevy's first frame has a zero delta
+            app.add_systems(Update, (predator_lunge, combat_fire).chain());
+            assert_eq!(app.world().resource::<ActiveHudPreset>().id, Some(preset));
+            assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::InYard);
+            app.update(); // the jumped lunge comes due: the dodge opens the window
+            assert_eq!(app.world().resource::<HitFeel>().counter_until > 0.0, dodge, "{tag}: the dodge opens the counter window");
+            app.world_mut().resource_mut::<SoftPresence>().grounded = true;
+            app.world_mut().resource_mut::<SoftPresence>().position.y = 0.0;
+            let mut lmb = ButtonInput::<MouseButton>::default();
+            lmb.press(FIRE);
+            app.insert_resource(lmb);
+            app.update(); // the strike lands in combat_fire; combat_text_post spawns the floats
+            assert_eq!(app.world().resource::<CombatState>().strikes, 1, "{tag}: one strike");
+            let counters = app.world().resource::<HitFeel>().counters;
+            let mut floats = app.world_mut().query::<(&Text, &Visibility, &bevy::ui::UiTargetCamera)>();
+            let rows: Vec<(String, bool)> = floats.iter(app.world()).map(|(t, v, cam)| (t.as_str().to_string(), *v != Visibility::Hidden && cam.0 == ui_cam)).collect();
+            let word: Vec<&(String, bool)> = rows.iter().filter(|(t, _)| t == COUNTER_WORD).collect();
+            (word.len(), rows.len() - word.len(), !word.is_empty() && word.iter().all(|(_, shown)| *shown), counters)
+        })
+    }
+    /// COMBAT-FEEL-1 (councils: no garbled Counter) — the same real path as counter_float_run, read down to the spawned
+    /// floaters: the Counter float and the Hit float from the same strike must not land on the same screen line.
+    /// Returns (Counter lift, Hit lift, other lifts, same anchor, Hit y minus Counter y on screen, font px).
+    fn counter_lift_run(tag: &str, preset: HudPresetId) -> (f32, f32, Vec<f32>, bool, f32, f32) {
+        use crate::ui_above_world::LivedUiCamera;
+        use crate::combat_text::{float_screen_y, CombatFloater};
+        flv(tag, preset, PlaceId::Heartwood, FoundFinds::default(), |app, _| {
+            let [x, z] = fight_home(PlaceId::Heartwood);
+            app.add_plugins(crate::combat_text::CombatTextPlugin);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(20)));
+            app.insert_resource(SkillXp::default());
+            app.insert_resource(HitFeel { last_reach: true, ..Default::default() });
+            app.insert_resource(CombatState { lunge_timer: LUNGE_SECS - 0.01, ..Default::default() });
+            app.insert_resource(SoftPresence { position: Vec3::new(x, 0.8, z), velocity: Vec3::ZERO, grounded: false, prev_tick: None, curr_tick: None });
+            app.insert_resource(ButtonInput::<MouseButton>::default());
+            app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow));
+            app.world_mut().spawn(LivedUiCamera);
+            app.update(); // prime the clock: Bevy's first frame has a zero delta
+            app.add_systems(Update, (predator_lunge, combat_fire).chain());
+            app.update(); // the jumped lunge: the dodge opens the window
+            app.world_mut().resource_mut::<SoftPresence>().grounded = true;
+            app.world_mut().resource_mut::<SoftPresence>().position.y = 0.0;
+            let mut lmb = ButtonInput::<MouseButton>::default();
+            lmb.press(FIRE);
+            app.insert_resource(lmb);
+            app.update(); // the counter strike: Counter and Hit floats from the same strike
+            let font = crate::combat_text::combat_text_font_px(&app.world().resource::<crate::local_settings::LocalSettingsState>().inner);
+            let mut q = app.world_mut().query::<(&Text, &CombatFloater)>();
+            let rows: Vec<(String, f32, Vec3)> = q.iter(app.world()).map(|(t, f)| (t.as_str().to_string(), f.lift_px, f.anchor)).collect();
+            let counter: Vec<&(String, f32, Vec3)> = rows.iter().filter(|r| r.0 == COUNTER_WORD).collect();
+            let hit: Vec<&(String, f32, Vec3)> = rows.iter().filter(|r| r.0.starts_with("Hit ")).collect();
+            assert_eq!((counter.len(), hit.len()), (1, 1), "{tag}: one Counter and one Hit float from the strike: {rows:?}");
+            let others: Vec<f32> = rows.iter().filter(|r| r.0 != COUNTER_WORD).map(|r| r.1).collect();
+            let (c, h) = (counter[0], hit[0]);
+            let gap = float_screen_y(800.0, 300.0, 0.5, h.1) - float_screen_y(800.0, 300.0, 0.5, c.1);
+            (c.1, h.1, others, c.2 == h.2, gap, font)
+        })
+    }
+    #[test]
+    fn cf1_the_counter_float_sits_above_the_hit_float_in_classic_and_minimal() {
+        for (tag, preset) in [("cf1la", HudPresetId::Classic), ("cf1lb", HudPresetId::Minimal)] {
+            let (counter, hit, others, same_anchor, gap, font) = counter_lift_run(tag, preset);
+            let lift = font * crate::combat_text::COUNTER_LIFT_FONTS;
+            assert!(lift >= font, "{tag}: at least one font height");
+            assert!(same_anchor, "{tag}: both floats come from the same strike at the same anchor");
+            assert_eq!(hit, 0.0, "{tag}: the Hit float does not move");
+            assert!(others.iter().all(|l| *l == 0.0), "{tag}: no other float moves: {others:?}");
+            assert!((counter - lift).abs() < 1e-4, "{tag}: the Counter float is lifted by the chosen lift: {counter} vs {lift}");
+            assert!(gap >= lift - 1e-4, "{tag}: on screen the Counter line sits at least the lift above the Hit line, so they never overprint: {gap}");
+        }
+    }
+    #[test]
+    fn cf1_only_the_counter_word_is_lifted_and_other_floats_keep_their_place() {
+        use crate::combat_text::{float_lift_px, float_screen_y, COUNTER_LIFT_FONTS};
+        assert_eq!(float_lift_px(COUNTER_WORD, 12.0), 12.0 * COUNTER_LIFT_FONTS);
+        for line in ["Hit Heartwood Prowler 8", "Took 15", "Missed Heartwood Prowler", "Jump to dodge Heartwood Prowler", "Counter ", "counter", "Counter 8", ""] {
+            assert_eq!(float_lift_px(line, 12.0), 0.0, "{line:?}");
+        }
+        for (h, vy, rise) in [(800.0f32, 300.0f32, 0.0f32), (720.0, 10.0, 0.5), (1080.0, 900.0, 1.0)] {
+            assert_eq!(float_screen_y(h, vy, rise, 0.0), h - vy - rise * 24., "an unlifted float keeps the old place");
+        }
+    }
+    #[test]
+    fn cf1_a_dodged_lunge_then_a_strike_shows_the_counter_float_in_classic() {
+        assert_eq!(counter_float_run("cf1ca", HudPresetId::Classic, true), (1, 2, true, 1), "Classic: one visible Counter float beside the Hit float and the dodged lunge's Missed float");
+    }
+    #[test]
+    fn cf1_a_dodged_lunge_then_a_strike_shows_the_counter_float_in_minimal() {
+        assert_eq!(counter_float_run("cf1cb", HudPresetId::Minimal, true), (1, 2, true, 1), "Minimal: one visible Counter float beside the Hit float and the dodged lunge's Missed float");
+    }
+    #[test]
+    fn cf1_a_plain_strike_shows_no_counter_float_in_classic_or_minimal() {
+        for (tag, preset) in [("cf1cc", HudPresetId::Classic), ("cf1cd", HudPresetId::Minimal)] {
+            let (counter, other, shown, counters) = counter_float_run(tag, preset, false);
+            assert_eq!((counter, shown, counters), (0, false, 0), "{tag}: no dodge, no Counter word");
+            assert_eq!(other, 1, "{tag}: the ordinary Hit float is still there");
+        }
+    }
+    #[test]
+    fn cf1_the_counter_word_route_to_the_post_system_is_pinned_in_source() {
+        // The word must come out of line_for through the real post system, not just apply_event: pin the route in source.
+        let prod = include_str!("combat_text.rs").split("#[cfg(test)]\nmod tests {").next().unwrap();
+        assert!(prod.contains("CombatTextKind::Counter => crate::combat_core::COUNTER_WORD.to_string()"));
+        assert!(prod.contains("for ev in queue.events.drain(..) { apply_event(ev, &s, &mut log, &mut float); }"), "the post system applies every queued event");
+        let fire = include_str!("combat_core.rs").split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        assert_eq!(fire.matches("crate::combat_text::hook_counter(&mut cmd, presence.position);").count(), 1, "one counter push, in combat_fire");
     }
     #[test]
     fn ttv7_other_top_toast_occupants_stay_hidden_with_a_take_line() {
@@ -3777,7 +4136,7 @@ mod tests {").next().unwrap();
         assert!(["ControlPreset", "FollowOrbit", "BodyFacing", "Camera3d"].iter().all(|w| !prod.contains(w)));
         assert!(prod.contains("let plate_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(1);"));
         assert!(!prod.contains("plate_arm(&mut combat, reach, shell_equipped(finds.as_deref()))"), "shell arm gate");
-        assert_eq!(fire.matches("play_swing(").count(), 1);
+        assert_eq!((fire.matches("play_swing(").count(), fire.matches("play_swing_as(").count()), (0, 1)); // COMBAT-FEEL-1: one swing call, the whiff on a miss
         assert_eq!(prod.matches(concat!("play_hit", "(&mut cmd")).count(), 1);
     }
 }
