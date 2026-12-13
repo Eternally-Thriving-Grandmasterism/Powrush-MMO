@@ -1,5 +1,5 @@
 //! CLASS-KIT-1 — your class decides your kit on keys 1 to 4 (Sherif Q4 c); finds only add power inside that kit.
-//! Legionnaire plays the Bulwark kit (Strike, Plate, Wall); Skylance plays the Striker kit (Strike, Line lance, Step).
+//! Legionnaire plays the Bulwark kit (Strike, Plate, Wall); Vaultlance plays the Striker kit (Strike, Line lance, Step).
 //! Every other class, and Unset, keeps today's keys (Strike, Plate, Wall) until its own card lands.
 //! Readiness (Q3 a): each key's tip line is bright when ready and dim when not. No ring, no timer, no number, no banned word.
 use bevy::prelude::*;
@@ -19,7 +19,7 @@ pub enum KeyAction { Strike, Plate, Wall, Lance, Step, Empty }
 pub fn live_kit(class: ClassChoice) -> Option<ClassKit> {
     match class {
         ClassChoice::Legionnaire => Some(ClassKit::Bulwark),
-        ClassChoice::Skylance => Some(ClassKit::Striker),
+        ClassChoice::Vaultlance => Some(ClassKit::Striker),
         _ => None,
     }
 }
@@ -235,21 +235,21 @@ fn kit_tip_lines(time: Res<Time>, kit: Res<KitState>, combat: Res<CombatState>, 
 mod tests {
     use super::*;
 
-    const ALL: [ClassChoice; 7] = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Skylance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper];
+    const ALL: [ClassChoice; 7] = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Vaultlance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper];
 
     #[test]
     fn ck1_class_decides_the_keys_and_other_classes_keep_todays() {
         assert_eq!(key_actions(live_kit(ClassChoice::Legionnaire)), [KeyAction::Strike, KeyAction::Plate, KeyAction::Wall, KeyAction::Empty]);
-        assert_eq!(key_actions(live_kit(ClassChoice::Skylance)), [KeyAction::Strike, KeyAction::Lance, KeyAction::Step, KeyAction::Empty]);
+        assert_eq!(key_actions(live_kit(ClassChoice::Vaultlance)), [KeyAction::Strike, KeyAction::Lance, KeyAction::Step, KeyAction::Empty]);
         assert_eq!(live_kit(ClassChoice::Unset), None, "class Unset has no kit");
         for c in ALL {
             let k = key_actions(live_kit(c));
             assert_eq!(k[0], KeyAction::Strike, "{c:?}: key 1 is always the strike");
-            if !matches!(c, ClassChoice::Skylance) { assert_eq!(k, key_actions(None), "{c:?} keeps today's keys"); }
-            assert_eq!(live_kit(c).is_some(), matches!(c, ClassChoice::Legionnaire | ClassChoice::Skylance));
+            if !matches!(c, ClassChoice::Vaultlance) { assert_eq!(k, key_actions(None), "{c:?} keeps today's keys"); }
+            assert_eq!(live_kit(c).is_some(), matches!(c, ClassChoice::Legionnaire | ClassChoice::Vaultlance));
             if let Some(kit) = live_kit(c) { assert_eq!(c.kit(), Some(kit), "{c:?}: the live kit is the persona's own"); }
         }
-        assert_ne!(key_actions(live_kit(ClassChoice::Legionnaire)), key_actions(live_kit(ClassChoice::Skylance)), "two classes, two kits");
+        assert_ne!(key_actions(live_kit(ClassChoice::Legionnaire)), key_actions(live_kit(ClassChoice::Vaultlance)), "two classes, two kits");
     }
 
     #[test]
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn ck1_readiness_is_bright_or_dim_with_no_number_or_banned_word() {
-        let (mut c, mut k) = (CombatState::default(), KitState { class: ClassChoice::Skylance, ..default() });
+        let (mut c, mut k) = (CombatState::default(), KitState { class: ClassChoice::Vaultlance, ..default() });
         assert!(key_ready(KeyAction::Strike, &c, &k, 0.0) && key_ready(KeyAction::Lance, &c, &k, 0.0) && key_ready(KeyAction::Step, &c, &k, 0.0));
         k.lance_fire_at = Some(1.0);
         assert!(!key_ready(KeyAction::Lance, &c, &k, 0.5), "dim during its own tell");
