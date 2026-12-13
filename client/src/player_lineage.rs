@@ -50,10 +50,13 @@ impl Lineage {
 
     pub fn tint(self) -> Color {
         match self {
-            Self::Human => Color::srgb(0.20, 0.26, 0.24),
-            Self::Cydruid => Color::srgb(0.16, 0.42, 0.22),
+            // PLAYER-BODY-1: all five vivid and cool. No green (Sherif 2026-10-02: no green plant skin on any race; Cydruid is teal
+            // trim, not bark-skin: ART_BIBLE), no brown or beige. Human was olive-grey, Cydruid green, Draek a dull plum.
+            // Cydruid is a sea-azure, not the first teal (0.08, 0.58, 0.64): that teal sat in the hue of the Depths tended vein (DEPTHS-PURPOSE-1), which the rig test now forbids.
+            Self::Human => Color::srgb(0.14, 0.34, 0.80),
+            Self::Cydruid => Color::srgb(0.10, 0.50, 0.70),
             Self::Quellorian => Color::srgb(0.55, 0.78, 0.92),
-            Self::Draek => Color::srgb(0.42, 0.16, 0.28),
+            Self::Draek => Color::srgb(0.48, 0.20, 0.80),
             Self::Ambrosian => Color::srgb(0.78, 0.72, 0.88),
         }
     }
@@ -77,7 +80,7 @@ pub struct PlayerLineagePlugin;
 impl Plugin for PlayerLineagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerLineage>()
-            .add_systems(Update, (cycle_lineage, paint_body.after(crate::combat_core::predator_lunge), lineage_care));
+            .add_systems(Update, (cycle_lineage, paint_body.after(crate::combat_core::predator_lunge), paint_traveler_outfit.after(crate::combat_core::predator_lunge), lineage_care));
     }
 }
 
@@ -115,12 +118,13 @@ fn cycle_lineage(
 /// COMBAT-CORE-2a — the player body while Shell Plate is up. A look call; Sherif may veto at playtest.
 pub const PLATE_TINT: Color = Color::srgb(0.86, 0.60, 0.22);
 
-fn paint_body(
+#[allow(clippy::type_complexity)]
+pub(crate) fn paint_body(
     lineage: Res<PlayerLineage>,
     (combat, mut was_plate): (Option<Res<crate::combat_core::CombatState>>, Local<bool>),
     mut materials: ResMut<Assets<StandardMaterial>>,
     q: Query<&MeshMaterial3d<StandardMaterial>, With<HumanPresence>>,
-    roots: Query<Entity, (With<HumanPresence>, Without<Mesh3d>)>,
+    roots: Query<Entity, (With<HumanPresence>, Without<Mesh3d>, Without<crate::human_presence::TravelerBodyRoot>)>,
     children: Query<&Children>,
     scene_mats: Query<&MeshMaterial3d<StandardMaterial>>,
 ) {
@@ -151,6 +155,65 @@ fn paint_body(
             };
             if lineage_changed || mat.base_color != tint {
                 mat.base_color = tint;
+            }
+        }
+    }
+}
+
+/// PLAYER-BODY-1 — which part of the licensed rig's outfit a glTF material is. Only the outfit takes the lineage colour.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outfit {
+    Shirt,
+    Trousers,
+}
+
+/// PLAYER-BODY-1 — the casual outfit's cloth materials by glTF name ("Purple" shirt and shoe trim, "LightBlue" trousers).
+/// Skin, Eyes, Eyebrows, Hair and the white shoe sole are not outfit and keep their own colour.
+pub fn outfit_for_material(name: &str) -> Option<Outfit> {
+    match name {
+        "Purple" => Some(Outfit::Shirt),
+        "LightBlue" => Some(Outfit::Trousers),
+        _ => None,
+    }
+}
+
+/// PLAYER-BODY-1 — the colour of an outfit part: the shirt is the lineage tint (the Shell Plate amber while the Plate is up);
+/// the trousers are the lineage tint deepened, and never turn amber (a deep amber is brown).
+pub fn outfit_color(part: Outfit, lineage: Lineage, plate: bool) -> Color {
+    match part {
+        Outfit::Shirt => if plate { PLATE_TINT } else { lineage.tint() },
+        Outfit::Trousers => {
+            let c = lineage.tint().to_srgba();
+            Color::srgb(c.red * 0.55, c.green * 0.55, c.blue * 0.55)
+        }
+    }
+}
+
+/// PLAYER-BODY-1 — paint the player's own copy of the outfit materials. The rig's glTF materials are shared with the
+/// townsfolk's scene (same file), so each outfit mesh gets a cloned material the first time and only that clone is ever written.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn paint_traveler_outfit(
+    mut commands: Commands,
+    lineage: Res<PlayerLineage>,
+    combat: Option<Res<crate::combat_core::CombatState>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    roots: Query<Entity, (With<HumanPresence>, With<crate::human_presence::TravelerBodyRoot>)>,
+    children: Query<&Children>,
+    cloth: Query<(&bevy::gltf::GltfMaterialName, &MeshMaterial3d<StandardMaterial>, Option<&Outfit>)>,
+) {
+    let plate = combat.is_some_and(|c| c.plate_secs > 0.0);
+    for root in &roots {
+        for desc in children.iter_descendants(root) {
+            let Ok((name, handle, own)) = cloth.get(desc) else { continue };
+            let Some(part) = outfit_for_material(&name.0) else { continue };
+            let want = outfit_color(part, lineage.current, plate);
+            if own.is_some() {
+                if let Some(mut mat) = materials.get_mut(&handle.0) {
+                    if mat.base_color != want { mat.base_color = want; }
+                }
+            } else if let Some(shared) = materials.get(&handle.0).cloned() {
+                let mine = materials.add(StandardMaterial { base_color: want, ..shared });
+                commands.entity(desc).insert((MeshMaterial3d(mine), part));
             }
         }
     }
@@ -573,6 +636,143 @@ mod tests {
             assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human);
             tap(&mut app, KeyCode::KeyC);
             assert_eq!(current(&app), Lineage::Cydruid, "the plugin schedules cycle_lineage");
+        }
+    }
+
+    /// PLAYER-BODY-1: the licensed rig's outfit, the five lineage colours and the shared-material guard.
+    mod pb1 {
+        use super::super::*;
+        use crate::combat_core::CombatState;
+        use crate::human_presence::TravelerBodyRoot;
+        use bevy::gltf::GltfMaterialName;
+
+        const ALL: [Lineage; 5] = [Lineage::Human, Lineage::Cydruid, Lineage::Quellorian, Lineage::Draek, Lineage::Ambrosian];
+
+        /// Leaf / needle green and green skin: green clearly leads both other channels (as in the ss1 rig test).
+        fn is_leaf_or_green_skin(c: Color) -> bool { let c = c.to_srgba(); c.green > c.red + 0.08 && c.green > c.blue + 0.08 }
+        /// Bark brown: warm, R > G > B with a clear spread, darker than tan.
+        fn is_bark(c: Color) -> bool { let c = c.to_srgba(); c.red > c.green && c.green > c.blue && c.red - c.blue >= 0.12 && c.red <= 0.34 }
+        /// The banned brown / beige family: a warm R >= G >= B order with any spread.
+        fn is_brown_or_beige(c: Color) -> bool { let c = c.to_srgba(); c.red >= c.green && c.green >= c.blue && c.red - c.blue >= 0.03 }
+
+        /// Every lineage colour is vivid (clear chroma) and cool: no green plant skin, no bark, no brown or beige.
+        #[test]
+        fn pb1_every_lineage_colour_is_vivid_and_never_green_bark_or_brown() {
+            for l in ALL {
+                let c = l.tint();
+                let s = c.to_srgba();
+                assert!(!is_leaf_or_green_skin(c) && !is_bark(c) && !is_brown_or_beige(c), "{l:?} {s:?}");
+                assert!(s.red.max(s.green).max(s.blue) - s.red.min(s.green).min(s.blue) >= 0.15, "{l:?} is vivid: {s:?}");
+                assert!(s.blue >= s.red, "{l:?} is cool: {s:?}");
+            }
+            // The two that were wrong before this card: Cydruid was green plant skin, Human was olive-grey.
+            assert!(is_leaf_or_green_skin(Color::srgb(0.16, 0.42, 0.22)) && !is_leaf_or_green_skin(Lineage::Cydruid.tint()));
+            assert_ne!(Lineage::Human.tint(), Color::srgb(0.20, 0.26, 0.24));
+            assert_eq!(Lineage::Human.tint(), crate::human_presence::BODY_EARTH, "the capsule's first colour is the Human tint");
+        }
+
+        /// Only the cloth takes the lineage colour: the rig's own material names decide, read from the real glb on disk.
+        #[test]
+        fn pb1_outfit_mapping_matches_the_real_glb_materials() {
+            let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/models/quaternius-modular-men");
+            let bytes = std::fs::read(dir.join("ko-traveler.glb")).expect("rig glb on disk");
+            let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+            let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + len]).expect("glb json chunk");
+            let names: Vec<String> = json["materials"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect();
+            assert!(["Skin", "Eyebrows", "Eye", "Hair", "White", "LightBlue", "Purple"].iter().all(|n| names.iter().any(|x| x == n)), "{names:?}");
+            let outfit: Vec<&String> = names.iter().filter(|n| outfit_for_material(n).is_some()).collect();
+            assert_eq!(outfit, ["LightBlue", "Purple"], "only the cloth is repainted");
+            assert_eq!(outfit_for_material("Purple"), Some(Outfit::Shirt));
+            assert_eq!(outfit_for_material("LightBlue"), Some(Outfit::Trousers));
+            for keep in ["Skin", "Eye", "Eyebrows", "Hair", "White", "Moustache", ""] {
+                assert_eq!(outfit_for_material(keep), None, "{keep}");
+            }
+        }
+
+        /// Shirt = lineage tint (amber under the Plate); trousers = the deepened lineage tint, never amber or brown.
+        #[test]
+        fn pb1_outfit_colours() {
+            for l in ALL {
+                assert_eq!(outfit_color(Outfit::Shirt, l, false), l.tint());
+                assert_eq!(outfit_color(Outfit::Shirt, l, true), PLATE_TINT);
+                let t = outfit_color(Outfit::Trousers, l, false);
+                assert_eq!(outfit_color(Outfit::Trousers, l, true), t, "the Plate never turns the trousers amber");
+                let (ts, ls) = (t.to_srgba(), l.tint().to_srgba());
+                assert!(ts.red < ls.red + 1e-6 && ts.green < ls.green + 1e-6 && ts.blue < ls.blue + 1e-6, "{l:?}: deeper, not lighter");
+                assert!(ts.red + ts.green + ts.blue < 0.7 * (ls.red + ls.green + ls.blue), "{l:?}: clearly deeper than the shirt, so the two read as two garments");
+                assert!(!is_leaf_or_green_skin(t) && !is_bark(t) && !is_brown_or_beige(t), "{l:?} trousers {ts:?}");
+            }
+        }
+
+        fn outfit_app() -> App {
+            let mut app = App::new();
+            app.init_resource::<PlayerLineage>().init_resource::<Assets<StandardMaterial>>().init_resource::<CombatState>();
+            app.add_systems(Update, paint_traveler_outfit);
+            crate::test_env::single_thread(&mut app);
+            app
+        }
+        fn shared(app: &mut App, c: Color) -> Handle<StandardMaterial> {
+            app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: c, perceptual_roughness: 0.37, ..default() })
+        }
+        fn base(app: &App, h: &Handle<StandardMaterial>) -> Color { app.world().resource::<Assets<StandardMaterial>>().get(h).unwrap().base_color }
+        fn handle(app: &App, e: Entity) -> Handle<StandardMaterial> { app.world().get::<MeshMaterial3d<StandardMaterial>>(e).unwrap().0.clone() }
+
+        /// The rig's glTF materials are shared with the townsfolk scene of the same file: the player paints clones, never the
+        /// shared asset. Skin and the other non-cloth materials keep their own handle and colour. A body without the rig marker,
+        /// and the townsfolk, are untouched. A lineage change recolours the clone in place (no new asset); the Plate swaps the shirt.
+        #[test]
+        fn pb1_paint_clones_the_cloth_and_never_touches_shared_or_other_bodies() {
+            let mut app = outfit_app();
+            let skin_c = Color::srgb(0.73, 0.61, 0.48);
+            let (purple, light, skin) = (shared(&mut app, Color::srgb(0.2, 0.1, 0.3)), shared(&mut app, Color::srgb(0.1, 0.2, 0.3)), shared(&mut app, skin_c));
+            let root = app.world_mut().spawn((HumanPresence, TravelerBodyRoot)).id();
+            let mut kids = Vec::new();
+            for (name, h) in [("Purple", &purple), ("LightBlue", &light), ("Skin", &skin)] {
+                kids.push(app.world_mut().spawn((GltfMaterialName(name.into()), MeshMaterial3d(h.clone()), ChildOf(root))).id());
+            }
+            // The townsfolk: same shared handles, no player root.
+            let npc = app.world_mut().spawn(HumanPresence).id();
+            let npc_kid = app.world_mut().spawn((GltfMaterialName("Purple".into()), MeshMaterial3d(purple.clone()), ChildOf(npc))).id();
+            app.update();
+            app.update();
+            let (shirt, trousers, skin_e) = (kids[0], kids[1], kids[2]);
+            assert_ne!(handle(&app, shirt), purple, "the shirt wears its own clone");
+            assert_ne!(handle(&app, trousers), light, "the trousers wear their own clone");
+            assert_eq!(handle(&app, skin_e), skin, "skin keeps the shared handle");
+            assert_eq!(base(&app, &skin), skin_c, "and its colour");
+            assert_eq!(base(&app, &purple), Color::srgb(0.2, 0.1, 0.3), "the shared Purple is never written");
+            assert_eq!(base(&app, &light), Color::srgb(0.1, 0.2, 0.3), "the shared LightBlue is never written");
+            assert_eq!(handle(&app, npc_kid), purple, "the townsfolk keep the shared material");
+            assert_eq!(base(&app, &handle(&app, shirt)), Lineage::Human.tint());
+            assert_eq!(base(&app, &handle(&app, trousers)), outfit_color(Outfit::Trousers, Lineage::Human, false));
+            assert_eq!(app.world().resource::<Assets<StandardMaterial>>().get(&handle(&app, shirt)).unwrap().perceptual_roughness, 0.37, "the clone keeps the rest of the material");
+            // A lineage change recolours in place: same handles.
+            let (hs, ht) = (handle(&app, shirt), handle(&app, trousers));
+            app.world_mut().resource_mut::<PlayerLineage>().current = Lineage::Draek;
+            app.update();
+            assert_eq!((handle(&app, shirt), handle(&app, trousers)), (hs.clone(), ht.clone()), "no new asset on a change");
+            assert_eq!(base(&app, &hs), Lineage::Draek.tint());
+            assert_eq!(base(&app, &ht), outfit_color(Outfit::Trousers, Lineage::Draek, false));
+            // The Plate: amber shirt on the edge, trousers hold, back to the lineage when it drops.
+            app.world_mut().resource_mut::<CombatState>().plate_secs = 1.0;
+            app.update();
+            assert_eq!((base(&app, &hs), base(&app, &ht)), (PLATE_TINT, outfit_color(Outfit::Trousers, Lineage::Draek, false)));
+            app.world_mut().resource_mut::<CombatState>().plate_secs = 0.0;
+            app.update();
+            assert_eq!(base(&app, &hs), Lineage::Draek.tint());
+        }
+
+        /// The primitive-lane painter must not flatten the rig: skin, hair and eyes stay their own colours.
+        #[test]
+        fn pb1_the_flat_painter_leaves_the_rig_alone() {
+            let mut app = App::new();
+            app.init_resource::<PlayerLineage>().init_resource::<Assets<StandardMaterial>>();
+            app.add_systems(Update, paint_body);
+            let skin = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: Color::srgb(0.73, 0.61, 0.48), ..default() });
+            let root = app.world_mut().spawn((HumanPresence, TravelerBodyRoot)).id();
+            app.world_mut().spawn((MeshMaterial3d(skin.clone()), ChildOf(root)));
+            app.update();
+            assert_eq!(base(&app, &skin), Color::srgb(0.73, 0.61, 0.48));
         }
     }
 }
