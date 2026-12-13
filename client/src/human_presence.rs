@@ -1414,6 +1414,7 @@ fn apply_locomotion(
         Option<Res<crate::vegetation::FieldTrunks>>,
         Option<Res<crate::wood_expedition::WoodHub>>,
         Option<Res<crate::hex_travel::HexTravelState>>,
+        Option<Res<crate::homeland::HomelandSolids>>,
     ),
 ) {
     // PLAYTEST-STRAFE-FIX-1 — snapshot last tick's end before integrating.
@@ -1549,7 +1550,7 @@ fn apply_locomotion(
     for spot in yard_rocks_shown(realm).then_some(YARD_ROCK_SPOTS).into_iter().flatten() {
         crate::collide::push_out_of_rock(&mut presence.position, &mut vel, spot, STAND, feet);
     }
-    crate::collide::push_out_clear(&mut presence.position, &mut vel, field.chain(owned).chain(crate::collide::prop_solids(trees.3.as_ref().map(|s| s.current), realm)));
+    crate::collide::push_out_clear(&mut presence.position, &mut vel, field.chain(owned).chain(crate::collide::prop_solids(trees.3.as_ref().map(|s| s.current), realm)).chain(trees.4.iter().flat_map(|h| h.0.iter().copied())));
     if crate::water::water_shown(realm) { push_out_of_moat(&mut presence.position, &mut vel); }
     let plan = crate::terrain::live_plan(settings.as_deref());
     push_out_of_riser_lips(&mut presence.position, &mut vel, plan, realm, pre_y);
@@ -6963,6 +6964,28 @@ mod tests {
                 assert!(at.y == STAND && rs_gap(spot, at).abs() <= 0.05, "{spot} {at}");
             }
         }
+    }
+
+    // HOMELAND-PILOT-1 — real locomotion: the beacon base and each gate pylon stop the walk at their disc; the road through the gate does not.
+    #[test]
+    fn hp13_the_beacon_base_and_gate_pylons_stop_the_walk_and_the_road_stays_open() {
+        use crate::homeland::{solid_discs, HomelandSolids, BEACON_SOLID_R, BEACON_SPOT, GATE_SPOT, PYLON_OFFSET, PYLON_SOLID_R};
+        let end = |solid: bool, from: Vec2, dir: Vec2| {
+            let mut app = rock_collide_1_app(None, Vec3::ZERO);
+            app.init_resource::<HomelandSolids>();
+            if solid { app.world_mut().resource_mut::<HomelandSolids>().0 = solid_discs().to_vec(); }
+            sp_walk(&mut app, from, dir, 120)[119].xz()
+        };
+        let beacon = Vec2::from(BEACON_SPOT);
+        let [gx, gz] = GATE_SPOT;
+        for (centre, r) in [(beacon, BEACON_SOLID_R), (Vec2::new(gx, gz - PYLON_OFFSET), PYLON_SOLID_R), (Vec2::new(gx, gz + PYLON_OFFSET), PYLON_SOLID_R)] {
+            let from = centre + Vec2::new(2.0, 0.0);
+            let stopped = end(true, from, Vec2::NEG_X);
+            assert!((stopped.distance(centre) - r - PLAYER_TRUNK_RADIUS).abs() <= 0.03 && stopped.x > centre.x, "stops at the disc {centre}: {stopped}");
+            assert!(end(false, from, Vec2::NEG_X).x < centre.x - 0.2, "with no solid the same walk goes through {centre}");
+        }
+        let through = end(true, Vec2::new(gx - 2.0, gz), Vec2::X);
+        assert!(through.x > gx + 1.0 && (through.y - gz).abs() < 0.05, "the road runs through the gate: {through}");
     }
 
     // CARD CRYSTAL-SOLID-1 — real locomotion plus the spawned ecology under dress_for_climate. The four spires as (spot,

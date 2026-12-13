@@ -92,12 +92,12 @@ fn static_within(pos: Vec3, realm: Option<u8>, discs: &[(Vec2, f32)], eps: f32) 
 /// grounded or airborne. A move outside the fixed tick (teleport, respawn) or a place change re-seats without firing.
 /// CARD CONTACT-SFX-1 — that same fire plays the existing footstep, with rumble off and with no pad.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn rumble_static_contact(presence: Res<crate::human_presence::SoftPresence>, feel: Option<Res<crate::local_settings::LocalFeedbackFeel>>, pads: Query<Entity, With<Gamepad>>, mut rumble: MessageWriter<bevy::input::gamepad::GamepadRumbleRequest>, trees: (Option<Res<crate::living_practice_loop::SoftPlayerRealm>>, Option<Res<crate::vegetation::FieldTrunks>>, Option<Res<crate::wood_expedition::WoodHub>>, Option<Res<crate::hex_travel::HexTravelState>>), mut seat: Local<Option<(bool, Vec3, Option<shared::hex_travel::PlaceId>, Option<u8>)>>, mut cmd: Commands, assets: Option<Res<AssetServer>>, mute: Option<Res<crate::local_settings::MasterMuteGain>>) {
+fn rumble_static_contact(presence: Res<crate::human_presence::SoftPresence>, feel: Option<Res<crate::local_settings::LocalFeedbackFeel>>, pads: Query<Entity, With<Gamepad>>, mut rumble: MessageWriter<bevy::input::gamepad::GamepadRumbleRequest>, trees: (Option<Res<crate::living_practice_loop::SoftPlayerRealm>>, Option<Res<crate::vegetation::FieldTrunks>>, Option<Res<crate::wood_expedition::WoodHub>>, Option<Res<crate::hex_travel::HexTravelState>>, Option<Res<crate::homeland::HomelandSolids>>), mut seat: Local<Option<(bool, Vec3, Option<shared::hex_travel::PlaceId>, Option<u8>)>>, mut cmd: Commands, assets: Option<Res<AssetServer>>, mute: Option<Res<crate::local_settings::MasterMuteGain>>) {
     use crate::living_ecology::{yard_trees_shown, YARD_TREE_SPOTS, YARD_TRUNK_R};
     let (realm, place, at) = (trees.0.as_ref().and_then(|r| r.current), trees.3.as_ref().map(|t| t.current), presence.position);
     let yard = yard_trees_shown(realm).then_some(YARD_TREE_SPOTS).into_iter().flatten().map(|s| (s.xz(), YARD_TRUNK_R));
     let owned = crate::wood_expedition::owned_blocker(trees.2.as_deref(), place, realm);
-    let discs: Vec<_> = yard.chain(trees.1.iter().flat_map(|f| f.0.iter().copied())).chain(owned).chain(prop_solids(place, realm)).collect();
+    let discs: Vec<_> = yard.chain(trees.1.iter().flat_map(|f| f.0.iter().copied())).chain(owned).chain(prop_solids(place, realm)).chain(trees.4.iter().flat_map(|h| h.0.iter().copied())).collect();
     let near = |eps| static_within(at, realm, &discs, eps);
     let armed = match *seat { Some((armed, last, p, r)) if (p, r) == (place, realm) && presence.prev_tick.is_some_and(|t| t.xz().distance(last.xz()) <= CONTACT_IN) => armed, _ => !near(CONTACT_IN) };
     let fire = armed && near(CONTACT_IN);

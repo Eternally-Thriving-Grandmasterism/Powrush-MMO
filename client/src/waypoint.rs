@@ -37,7 +37,7 @@ pub const PULSE_SECS: f32 = 3.2;
 pub const PULSE_DEPTH: f32 = 0.18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaypointKind { Glow, Tree }
+pub enum WaypointKind { Glow, Tree, Chain }
 
 /// Everything the choice of target reads, gathered by the system and passed by value so the rule is one plain function.
 #[derive(Debug, Clone)]
@@ -54,13 +54,23 @@ pub struct WaypointInputs {
     pub tree: Option<Vec3>,
     /// A node is already within Use reach.
     pub node_in_range: bool,
+    /// HOMELAND-PILOT-1: where the homeland chain's next step is (the beacon or the gate), when the card is not dismissed or hidden.
+    pub chain: Option<Vec3>,
 }
 
 fn flat(a: Vec3, b: Vec3) -> f32 { Vec2::new(a.x - b.x, a.z - b.z).length() }
 
 /// The one place the pillar stands, or None. The card decides: no card, no pillar.
 pub fn waypoint_target(i: &WaypointInputs) -> Option<(WaypointKind, Vec3)> {
-    if !i.in_yard || !i.card_up { return None; }
+    if !i.in_yard { return None; }
+    if let Some(card) = card_target(i) { return Some(card); }
+    // HOMELAND-PILOT-1: once the card names no glow or tree, the pillar stands at the homeland chain's next place, until you are in reach of it.
+    let at = i.chain?;
+    (!i.gather_cue && !i.node_in_range && flat(i.player, at) > crate::homeland::SPOT_REACH).then_some((WaypointKind::Chain, at))
+}
+
+fn card_target(i: &WaypointInputs) -> Option<(WaypointKind, Vec3)> {
+    if !i.card_up { return None; }
     if i.gather_cue {
         let tree = i.tree?;
         return (flat(i.player, tree) > ARRIVE_RADIUS).then_some((WaypointKind::Tree, tree));
@@ -137,6 +147,7 @@ fn update_waypoint_cue(
     ),
     nodes: Query<(&Transform, &MercyHarvestNode)>,
     tree: Query<&Transform, With<OwnedTree>>,
+    chain: Option<Res<crate::homeland::HomelandChain>>,
 ) {
     let next = (|| {
         let g = guidance.as_deref()?;
@@ -153,6 +164,7 @@ fn update_waypoint_cue(
             nodes: nodes.iter().map(|(t, n)| (t.translation, n.harvests > 0)).collect(),
             tree: tree.iter().next().map(|t| t.translation),
             node_in_range: nearby.as_deref().is_some_and(|n| n.in_range),
+            chain: if g.dismissed || hidden_by_bind { None } else { chain.as_deref().and_then(|c| crate::homeland::chain_target(c.step, c.shown)) },
         };
         waypoint_target(&inputs)
     })();
@@ -230,7 +242,7 @@ mod tests {
         WaypointInputs {
             in_yard: true, card_up: true, objective, gather_cue: false, player: Vec3::new(0.0, 0.9, 0.0),
             nodes: vec![(Vec3::new(3.6, 0.55, 0.0), false), (Vec3::new(-2.4, 0.55, 3.1), false), (Vec3::new(1.2, 0.55, -3.4), false)],
-            tree: Some(Vec3::new(14.0, 0.0, 9.0)), node_in_range: false,
+            tree: Some(Vec3::new(14.0, 0.0, 9.0)), node_in_range: false, chain: None,
         }
     }
     fn settings(preset: GraphicsPreset, reduced: bool) -> LocalSettingsState {
@@ -310,6 +322,43 @@ mod tests {
         assert!(waypoint_target(&i).is_none(), "arrived");
         i.tree = None;
         assert!(waypoint_target(&i).is_none(), "no tree, no pillar");
+    }
+
+    /// WP13 — HOMELAND-PILOT-1: with no glow to name, the pillar stands at the chain's next place (beacon, then gate, then beacon); a glow step still wins;
+    /// in reach, in a node's reach, on the tree line or outside the yard it is gone.
+    #[test]
+    fn wp13_the_pillar_points_at_the_homeland_chain_when_the_card_names_no_glow() {
+        let beacon = Vec3::new(crate::homeland::BEACON_SPOT[0], 0.0, crate::homeland::BEACON_SPOT[1]);
+        let base = WaypointInputs { chain: Some(beacon), ..inputs(GuidanceObjective::FreeExploration) };
+        assert_eq!(waypoint_target(&base), Some((WaypointKind::Chain, beacon)));
+        assert_eq!(waypoint_target(&WaypointInputs { card_up: false, ..base.clone() }), Some((WaypointKind::Chain, beacon)), "the chain pillar outlives the first-hours card");
+        assert_eq!(waypoint_target(&WaypointInputs { objective: GuidanceObjective::MoveAround, chain: Some(beacon), ..base.clone() }).unwrap().0, WaypointKind::Glow, "a glow step wins");
+        assert!(waypoint_target(&WaypointInputs { player: beacon + Vec3::new(2.0, 0.9, 0.0), ..base.clone() }).is_none(), "in reach of the beacon");
+        assert!(waypoint_target(&WaypointInputs { player: beacon + Vec3::new(3.0, 0.9, 0.0), ..base.clone() }).is_some(), "just outside reach");
+        assert!(waypoint_target(&WaypointInputs { node_in_range: true, ..base.clone() }).is_none(), "a node in reach keeps the card's prompt");
+        assert!(waypoint_target(&WaypointInputs { gather_cue: true, tree: None, ..base.clone() }).is_none(), "the tree line cue is not talked over");
+        assert!(waypoint_target(&WaypointInputs { in_yard: false, ..base.clone() }).is_none());
+        assert!(waypoint_target(&WaypointInputs { chain: None, ..base }).is_none(), "no chain place, no pillar");
+    }
+
+    /// WP14 — HOMELAND-PILOT-1 wiring: in a real app the pillar follows the chain step and goes with H, with the dress hidden or at the Prowler step.
+    #[test]
+    fn wp14_the_real_pillar_follows_the_homeland_chain_step() {
+        use crate::homeland::{chain_target, HomelandChain, ReachStep};
+        let mut app = app_with(PlaceId::Sanctuary, GuidanceObjective::FreeExploration, &[], settings(GraphicsPreset::Medium, false));
+        let cue = |app: &mut App, step: ReachStep, shown: bool| { app.insert_resource(HomelandChain { step, shown, raised_at: None }); tick(app, 0.1); tick(app, 0.1); app.world().resource::<WaypointCue>().target };
+        for step in [ReachStep::Muster, ReachStep::Road, ReachStep::Report] {
+            assert_eq!(cue(&mut app, step, true), chain_target(step, true).map(|p| (WaypointKind::Chain, p)), "{step:?}");
+        }
+        assert_ne!(chain_target(ReachStep::Muster, true), chain_target(ReachStep::Road, true), "the beacon and the gate are different places");
+        assert_eq!(cue(&mut app, ReachStep::Prowler, true), None, "the fight is in Heartwood");
+        assert_eq!(cue(&mut app, ReachStep::Done, true), None);
+        assert_eq!(cue(&mut app, ReachStep::Muster, false), None, "another people has no homeland pillar");
+        assert_eq!(roots(&mut app).len(), 0);
+        assert!(cue(&mut app, ReachStep::Muster, true).is_some() && roots(&mut app).len() == 1, "one pillar stands");
+        app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = true;
+        tick(&mut app, 0.1); tick(&mut app, 0.1);
+        assert_eq!(app.world().resource::<WaypointCue>().target, None, "H takes the pillar away");
     }
 
     /// WP5 — colours: Sanctuary is a vivid gold, no brown or beige in any Place, Heartwood stays off the warm side beside the amber lamp, three different colours.
