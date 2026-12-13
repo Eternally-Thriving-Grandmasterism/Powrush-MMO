@@ -27,6 +27,12 @@ pub const HINT_LINE: &str = "E tend the sapling · it grows back sooner";
 pub const TENDED_LINE: &str = "Tended the sapling · it grows faster";
 pub const GROWN_LINE: &str = "Your tree has grown back";
 
+/// CARD YARD-REGROWTH-1 AMEND 2: true for exactly the three sapling lines, word for word.
+/// The clean-yard hide lets these through (as TAKE-TEND-VISIBLE-1 did for take and tend lines). No prefix, no pattern.
+pub fn pulse_line_is_sapling(line: &str) -> bool {
+    line == HINT_LINE || line == TENDED_LINE || line == GROWN_LINE
+}
+
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct YardRegrowth {
     pub active: bool,
@@ -267,9 +273,11 @@ mod tests {
         let mut app = app_with(true, false, true);
         tick(&mut app, 1.0, false);
         assert_eq!(line(&app), HINT_LINE);
+        assert!(crate::hud_presets::pulse_passes_clean_hide(&line(&app)), "the hint the system wrote shows in the clean yard");
         assert!(app.world().resource::<YardRegrowth>().active);
         tick(&mut app, 0.1, true);
         assert_eq!((app.world().resource::<YardRegrowth>().tends, line(&app)), (1, TENDED_LINE.to_string()));
+        assert!(crate::hud_presets::pulse_passes_clean_hide(&line(&app)), "the tended line the system wrote shows in the clean yard");
         tick(&mut app, 0.1, true);
         assert_eq!(app.world().resource::<YardRegrowth>().tends, 1, "inside the gap");
         tick(&mut app, 100.0, false);
@@ -277,6 +285,7 @@ mod tests {
         tick(&mut app, 100.0, false);
         assert!(!app.world().resource::<WoodHub>().is_depleted(), "grown back");
         assert_eq!(line(&app), GROWN_LINE);
+        assert!(crate::hud_presets::pulse_passes_clean_hide(&line(&app)), "the grown line the system wrote shows in the clean yard");
         assert_eq!(*app.world().resource::<YardRegrowth>(), YardRegrowth::default());
         app.world_mut().resource_mut::<WoodHub>().shutdown();
     }
@@ -319,6 +328,27 @@ mod tests {
         tick(&mut app, 1.0, true);
         assert_eq!((app.world().resource::<YardRegrowth>().tends, line(&app)), (0, String::new()));
         app.world_mut().resource_mut::<WoodHub>().shutdown();
+    }
+
+    #[test]
+    fn yr2_only_the_three_sapling_lines_pass_the_clean_yard_hide() {
+        for l in [HINT_LINE, TENDED_LINE, GROWN_LINE] {
+            assert!(pulse_line_is_sapling(l) && crate::hud_presets::pulse_passes_clean_hide(l), "{l}");
+        }
+        for l in [
+            "", "E tend the sapling", "E tend the sapling · it grows back sooner ", " E tend the sapling · it grows back sooner",
+            "e tend the sapling · it grows back sooner", "A tend the sapling · it grows back sooner", "Tended the sapling", "Tended the sapling · it grows faster!",
+            "Tended the sapling · it grows faster · Tended North Well", "Your tree has grown back.", "Your tree has grown", "your tree has grown back",
+            "Your tree is a sapling", "E tend the sapling · it grows back sooner · Your tree has grown back",
+        ] {
+            assert!(!pulse_line_is_sapling(l) && !crate::hud_presets::pulse_passes_clean_hide(l), "{l:?}");
+        }
+        let hud = include_str!("hud_presets.rs");
+        let prod = &hud[..hud.find("#[cfg(test)]").expect("test mod")];
+        assert_eq!(prod.matches("crate::yard_regrowth::pulse_line_is_sapling(pulse_line)").count(), 1, "one call, in the clean-hide list");
+        let me = include_str!("yard_regrowth.rs");
+        let me_prod = &me[..me.find("#[cfg(test)]").expect("test mod")];
+        assert_eq!(me_prod.matches("line == ").count(), 3, "three exact comparisons, no pattern");
     }
 
     fn draw_app(active: bool, live: bool) -> App {
