@@ -115,6 +115,9 @@ pub fn derive_goals(s: &GoalsSnapshot) -> Vec<Goal> {
     open
 }
 
+/// GOALS-ALWAYS-1: the title of the first open goal, the one the Now card keeps on screen. None when nothing is waiting. Titles are the list's own words.
+pub fn current_goal_title(s: &GoalsSnapshot) -> Option<String> { derive_goals(s).into_iter().find(|g| !g.done).map(|g| g.title) }
+
 /// The text of the goals half. Open goals as three short lines each; done goals as one line.
 pub fn goals_text(goals: &[Goal]) -> String {
     let open: Vec<&Goal> = goals.iter().filter(|g| !g.done).collect();
