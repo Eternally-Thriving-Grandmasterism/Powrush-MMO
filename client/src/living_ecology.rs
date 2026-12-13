@@ -1166,6 +1166,117 @@ mod tests {
         assert!(glb_materials >= 20, "glb materials checked: {glb_materials}");
     }
 
+    /// PLAYER-BODY-1 RIG TEST. Every colour the card gives the player stays off the green, bark and brown families, in both lanes,
+    /// for all five lineages (the Cydruid tint was green plant skin before this card), with and without the Shell Plate; and none of
+    /// them reaches the townsfolk rigs. Capsule lane: the real player root, painted by the real painter for each lineage. Rig lane:
+    /// the glTF scene cannot load headless, so its materials are read from the real file on disk (every non-cloth material keeps
+    /// its own factor) and the cloth takes the real outfit colours.
+    #[test]
+    fn pb1_player_colours_stay_off_green_bark_brown_and_off_the_townsfolk() {
+        use crate::human_presence::{HumanPresence, HumanPresencePlugin};
+        use crate::local_human_sim::LocalHumanSimPlugin;
+        use crate::player_lineage::{outfit_color, outfit_for_material, paint_body, Lineage, Outfit, PlayerLineage, PLATE_TINT};
+        use crate::sky_backdrop::SkyBackdropPlugin;
+        let all = [Lineage::Human, Lineage::Cydruid, Lineage::Quellorian, Lineage::Draek, Lineage::Ambrosian];
+        let banned = |c: Color| {
+            let s = c.to_srgba();
+            is_leaf_or_green_skin(c) || is_bark(c) || (s.red >= s.green && s.green >= s.blue && s.red - s.blue >= 0.03)
+        };
+        assert!(banned(Color::srgb(0.16, 0.42, 0.22)) && banned(Color::srgb(0.30, 0.25, 0.18)) && !banned(Color::srgb(0.14, 0.34, 0.80)), "the check flags the old Cydruid green and a bark brown, passes the Human blue");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_resource::<crate::climate_plane::AmbientcgTexCache>()
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>()
+            .init_resource::<PlayerLineage>()
+            .add_plugins((LivingEcologyPlugin, SkyBackdropPlugin, HumanPresencePlugin, LocalHumanSimPlugin));
+        app.finish();
+        app.cleanup();
+        app.world_mut().run_schedule(Startup);
+        let walk = |world: &World, root: Entity| -> Vec<(Entity, Color)> {
+            let mut out = Vec::new();
+            let mut stack = vec![root];
+            while let Some(e) = stack.pop() {
+                if let Some(children) = world.get::<Children>(e) { stack.extend(children.iter()); }
+                if let Some(mat) = world.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                    out.push((e, world.resource::<Assets<StandardMaterial>>().get(&mat.0).expect("material").base_color));
+                }
+            }
+            out
+        };
+        let player: Vec<Entity> = { let w = app.world_mut(); let mut q = w.query_filtered::<Entity, With<HumanPresence>>(); q.iter(w).collect() };
+        assert_eq!(player.len(), 1, "one player root");
+        let mut capsule_colours = 0;
+        for l in all {
+            app.world_mut().resource_mut::<PlayerLineage>().current = l;
+            { use bevy::ecs::system::RunSystemOnce; app.world_mut().run_system_once(paint_body).expect("paint_body runs"); }
+            for (_, c) in walk(app.world(), player[0]) {
+                if c == Color::srgb(0.86, 0.66, 0.29) { continue; } // the single gold accent at the hand, a different material
+                assert_eq!(c, l.tint(), "{l:?}: the capsule takes the lineage colour");
+                assert!(!banned(c), "{l:?} capsule {:?}", c.to_srgba());
+                capsule_colours += 1;
+            }
+        }
+        assert!(capsule_colours >= 5 * 6, "capsule parts checked: {capsule_colours}");
+        // The rig lane, from the real file.
+        let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../assets/models/quaternius-modular-men");
+        let bytes = std::fs::read(dir.join("ko-traveler.glb")).expect("rig glb on disk");
+        let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + len]).expect("glb json chunk");
+        let mut kept = Vec::new();
+        for m in json["materials"].as_array().expect("glb materials") {
+            let name = m["name"].as_str().unwrap_or("");
+            let f = &m["pbrMetallicRoughness"]["baseColorFactor"];
+            let f = if f.is_array() { [f[0].as_f64().unwrap(), f[1].as_f64().unwrap(), f[2].as_f64().unwrap()] } else { [1.0; 3] };
+            if outfit_for_material(name).is_none() {
+                let c = Color::linear_rgb(f[0] as f32, f[1] as f32, f[2] as f32);
+                assert!(!is_leaf_or_green_skin(c) && (name == "Hair" || !is_bark(c)), "rig material {name} {:?}", c.to_srgba()); // a brown mop of hair is hair; the skin and cloth are never bark
+                kept.push(c);
+            }
+        }
+        assert!(kept.len() >= 5, "kept materials: {}", kept.len());
+        let mut cloth = Vec::new();
+        for l in all {
+            for plate in [false, true] {
+                for part in [Outfit::Shirt, Outfit::Trousers] {
+                    let c = outfit_color(part, l, plate);
+                    if plate && part == Outfit::Shirt { assert_eq!(c, PLATE_TINT); continue; } // the one amber Plate state, a look call of its own
+                    assert!(!banned(c), "{l:?} {part:?} plate {plate}: {:?}", c.to_srgba());
+                    cloth.push(c);
+                }
+            }
+        }
+        // None of the new colours reaches the townsfolk: Mira, Ko and Ren's materials sit outside every player colour's hue.
+        let hue = |c: LinearRgba| { let m = c.red.max(c.green).max(c.blue).max(1e-6); [c.red / m, c.green / m, c.blue / m] };
+        let mut watched: Vec<[f32; 3]> = all.iter().map(|l| hue(l.tint().to_linear())).collect();
+        watched.extend(cloth.iter().map(|c| hue(c.to_linear())));
+        let near = |c: Color| { let l = c.to_linear(); let h = hue(l); l.red.max(l.green).max(l.blue) > 0.02 && watched.iter().any(|t| h.iter().zip(t).all(|(a, b)| (a - b).abs() < 0.03)) };
+        assert!(near(Lineage::Human.tint()) && !near(Color::srgb(0.9, 0.8, 0.1)), "the check flags a player colour, passes yellow");
+        let npcs: Vec<Entity> = { let w = app.world_mut(); let mut q = w.query::<(Entity, &Name)>(); q.iter(w).filter(|(_, n)| ["Mira", "Ko", "Ren"].contains(&n.as_str())).map(|(e, _)| e).collect() };
+        assert_eq!(npcs.len(), 3);
+        let mut npc_checked = 0;
+        for npc in npcs {
+            for (_, c) in walk(app.world(), npc) {
+                assert!(!near(c), "townsfolk material {:?} sits in a player hue", c.to_srgba());
+                npc_checked += 1;
+            }
+        }
+        assert!(npc_checked >= 3, "townsfolk materials checked: {npc_checked}");
+        // None of the player's colours sits in the hue of a Depths vein, the Deep Lantern post or its bulb at any stage (DEPTHS-PURPOSE-1).
+        {
+            use crate::depths_landing::{lantern_look, vein_look};
+            let mut depths: Vec<Color> = vec![vein_look(false).0, vein_look(true).0, Color::srgb(0.26, 0.22, 0.62)];
+            depths.extend((0..=3).map(|st| lantern_look(st).0));
+            let depths_hues: Vec<[f32; 3]> = depths.iter().map(|c| hue(c.to_linear())).collect();
+            let in_depths = |c: Color| { let l = c.to_linear(); let h = hue(l); l.red.max(l.green).max(l.blue) > 0.02 && depths_hues.iter().any(|t| h.iter().zip(t).all(|(a, b)| (a - b).abs() < 0.03)) };
+            assert!(in_depths(vein_look(true).0) && !in_depths(Color::srgb(0.9, 0.8, 0.1)), "the check flags a vein colour, passes yellow");
+            for l in all { assert!(!in_depths(l.tint()), "{l:?} tint sits in a Depths prop hue: {:?}", l.tint().to_srgba()); }
+            for c in &cloth { assert!(!in_depths(*c), "cloth {:?} sits in a Depths prop hue", c.to_srgba()); }
+        }
+    }
+
     #[test]
     fn place_mood_dress_maps_realm_to_four_places() {
         assert_eq!(place_for_realm(Some(0)), SchedulePlace::Sanctuary);

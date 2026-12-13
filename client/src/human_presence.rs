@@ -205,8 +205,8 @@ const HIP_PIVOT_X: f32 = 0.115;
 const HIP_PIVOT_Y: f32 = -0.20;
 const ACCENT_R: f32 = 0.055;
 
-/// HANDS desaturated earth body. One material family for every part.
-const BODY_EARTH: Color = Color::srgb(0.20, 0.26, 0.24);
+/// The capsule body's first colour (Low lane, and before the first lineage paint): the Human lineage tint. One material family for every part.
+pub(crate) const BODY_EARTH: Color = Color::srgb(0.14, 0.34, 0.80); // PLAYER-BODY-1: the Human lineage tint (was olive-grey 0.20, 0.26, 0.24)
 /// The one Sanctuary accent (ART_BIBLE HANDS lane) — warm gold at the hand.
 const SANCTUARY_GOLD: Color = Color::srgb(0.86, 0.66, 0.29);
 
@@ -234,6 +234,54 @@ struct AuthoredBodyRoot;
 /// Child that holds the UAL1 `WorldAssetRoot` scene (Bevy 0.20 SceneRoot rename).
 #[derive(Component)]
 struct AuthoredBodyScene;
+
+/// PLAYER-BODY-1 — the root of the player when it wears the licensed Quaternius skinned rig (Medium/High, file on disk).
+/// Like [`AuthoredBodyRoot`] it carries no PersonPart children and no Mesh3d.
+#[derive(Component)]
+pub(crate) struct TravelerBodyRoot;
+
+/// PLAYER-BODY-1 — the scene child of a [`TravelerBodyRoot`]; the stance lean is written on it.
+#[derive(Component)]
+struct TravelerBodyScene;
+
+/// PLAYER-BODY-1 — the Walk clip is bound to the rig's AnimationPlayer.
+#[derive(Component)]
+struct TravelerBodyWalkReady;
+
+/// PLAYER-BODY-1 — the loading handle of the player rig's glTF (its one named clip).
+#[derive(Resource)]
+struct TravelerBodyGltf(Handle<Gltf>);
+
+/// PLAYER-BODY-1 — the licensed rig (CC0, assets/asset-licenses.csv): the casual outfit. Same family as the townsfolk.
+pub const PLAYER_BODY_GLB: &str = "models/quaternius-modular-men/ko-traveler.glb";
+const PLAYER_BODY_WALK: &str = "CharacterArmature|Walk";
+/// Ground speed (m/s) the Walk clip covers at rate 1.0 (the townsfolk's pacing constant).
+const PLAYER_WALK_CLIP_SPEED: f32 = 1.35;
+/// Seconds into the Walk clip where the feet pass together: the idle stand.
+const PLAYER_IDLE_AT: f32 = 0.333;
+/// Below this ground speed the rig stands.
+const PLAYER_IDLE_SPEED: f32 = 0.15;
+/// A sprint plays the Walk clip faster, never past this rate (there is no run clip in the licensed subset).
+const PLAYER_RATE_MAX: f32 = 2.2;
+/// Whole-figure lean per radian of the capsule waist pitch (reach and bow tells keep reading on the rig).
+const PLAYER_LEAN_PER_WAIST: f32 = 0.7;
+
+/// PLAYER-BODY-1 — which lane the player spawns in. The rig wears only on a preset that prefers an optional glb (Medium and
+/// High), when the file is really on disk, the glTF plugin is loaded and the private UAL1 body is not already the lane.
+/// Low never takes it: Low stays capsule-readable.
+pub fn traveler_body_lane(plan: &mesh_lod::MeshLodPlan, glb_on_disk: bool, gltf_loaded: bool, ual1_lane: bool) -> bool {
+    !ual1_lane && gltf_loaded && mesh_lod::use_optional_glb(plan, glb_on_disk)
+}
+
+/// PLAYER-BODY-1 — Walk clip rate for a ground speed: 0 (stand) under [`PLAYER_IDLE_SPEED`], else speed over the clip's own pace.
+pub fn body_walk_rate(speed: f32) -> f32 {
+    if speed < PLAYER_IDLE_SPEED { 0.0 } else { (speed / PLAYER_WALK_CLIP_SPEED).clamp(0.5, PLAYER_RATE_MAX) }
+}
+
+/// PLAYER-BODY-1 — whole-figure lean from the existing stance pure functions.
+pub fn body_lean(attend: f32, tell: BodyTell, speed: f32) -> f32 {
+    waist_pitch(attend, bow_tell(tell, speed)) * PLAYER_LEAN_PER_WAIST
+}
 
 /// Pending UAL1 glTF handle while named clips are still loading.
 #[derive(Resource)]
@@ -860,6 +908,7 @@ impl Plugin for HumanPresencePlugin {
                         attach_ual1_animation_player,
                         pick_ual1_clip,
                     ),
+                    (attach_traveler_body_walk, pace_traveler_body, pose_traveler_body.after(pose_person)),
                 ),
             )
             .add_systems(FixedUpdate, apply_locomotion);
@@ -873,6 +922,7 @@ fn spawn_human_presence(
     asset_server: Res<AssetServer>,
     existing: Query<Entity, With<HumanPresence>>,
     feel: Option<Res<LocalMeshLodFeel>>,
+    gltfs: Option<Res<Assets<Gltf>>>,
 ) {
     if existing.iter().next().is_some() {
         return;
@@ -888,6 +938,16 @@ fn spawn_human_presence(
     // today's primitives below byte-for-byte. Lane is chosen once at Startup.
     if mesh_lod::use_optional_glb(&plan, mesh_lod::optional_ual1_standard_glb_present()) {
         spawn_authored_ual1_presence(&mut commands, &asset_server);
+        return;
+    }
+    // PLAYER-BODY-1: Medium/High with the licensed rig on disk wear it; Low keeps the capsules below.
+    if traveler_body_lane(
+        &plan,
+        crate::title_screen::gltf_integration::asset_file_present(PLAYER_BODY_GLB),
+        gltfs.is_some(),
+        false,
+    ) {
+        spawn_traveler_body(&mut commands, &asset_server);
         return;
     }
     // One material family for every part, so the lineage tint still paints the
@@ -1795,6 +1855,100 @@ fn spawn_authored_ual1_presence(commands: &mut Commands, asset_server: &AssetSer
         target: "powrush::presence",
         "authored UAL1 body on the climate plane — primitives lane skipped"
     );
+}
+
+/// PLAYER-BODY-1 — the player as the licensed skinned rig. Feet sit at the scene origin; SoftPresence y is hip height (STAND).
+fn spawn_traveler_body(commands: &mut Commands, asset_server: &AssetServer) {
+    commands.insert_resource(TravelerBodyGltf(asset_server.load(PLAYER_BODY_GLB)));
+    commands
+        .spawn((
+            Transform::from_xyz(0.0, STAND, 0.0),
+            Visibility::default(),
+            HumanPresence,
+            TravelerBodyRoot,
+            Name::new("HumanPresence"),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(PLAYER_BODY_GLB))),
+                Transform::from_xyz(0.0, -STAND, 0.0),
+                Visibility::default(),
+                TravelerBodyScene,
+                Name::new("PlayerBodyScene"),
+            ));
+        });
+    info!(target: "powrush::presence", "player wears the licensed Quaternius rig — primitives lane skipped");
+}
+
+/// PLAYER-BODY-1 — bind the Walk clip to the rig's AnimationPlayer once the glTF and its scene are in.
+fn attach_traveler_body_walk(
+    mut commands: Commands,
+    handle: Option<Res<TravelerBodyGltf>>,
+    gltfs: Res<Assets<Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    pending: Query<Entity, (With<TravelerBodyRoot>, Without<TravelerBodyWalkReady>)>,
+    children: Query<&Children>,
+    mut players: Query<(Entity, &mut AnimationPlayer), Without<AnimationGraphHandle>>,
+) {
+    let Some(handle) = handle else { return };
+    let Some(gltf) = gltfs.get(&handle.0) else { return };
+    let Some(walk) = gltf.named_animations.get(PLAYER_BODY_WALK) else { return };
+    for root in &pending {
+        let mut graph_handle = None;
+        for desc in children.iter_descendants(root) {
+            let Ok((entity, mut player)) = players.get_mut(desc) else { continue };
+            let gh = graph_handle.get_or_insert_with(|| {
+                let (graph, nodes) = AnimationGraph::from_clips([walk.clone()]);
+                (graphs.add(graph), nodes[0])
+            });
+            let mut transitions = AnimationTransitions::new();
+            transitions.play(&mut player, gh.1, Duration::ZERO).repeat();
+            commands.entity(entity).insert((AnimationGraphHandle(gh.0.clone()), transitions));
+        }
+        if graph_handle.is_some() {
+            commands.entity(root).insert(TravelerBodyWalkReady);
+        }
+    }
+}
+
+/// PLAYER-BODY-1 — the clip follows the real ground speed; at rest the rig holds the standing frame.
+fn pace_traveler_body(
+    presence: Res<SoftPresence>,
+    roots: Query<Entity, (With<TravelerBodyRoot>, With<TravelerBodyWalkReady>)>,
+    children: Query<&Children>,
+    mut players: Query<(&AnimationTransitions, &mut AnimationPlayer)>,
+    mut stood: Local<bool>,
+) {
+    let speed = Vec2::new(presence.velocity.x, presence.velocity.z).length();
+    let rate = body_walk_rate(speed);
+    let standing = rate == 0.0;
+    for root in &roots {
+        for desc in children.iter_descendants(root) {
+            let Ok((transitions, mut player)) = players.get_mut(desc) else { continue };
+            let Some(active) = transitions.get_main_animation().and_then(|n| player.animation_mut(n)) else { continue };
+            if standing {
+                if !*stood { active.seek_to(PLAYER_IDLE_AT); }
+                active.set_speed(0.0);
+            } else {
+                active.set_speed(rate);
+            }
+        }
+    }
+    *stood = standing;
+}
+
+/// PLAYER-BODY-1 — the stance still reads on the rig: the whole figure leans with the reach and bow tells.
+fn pose_traveler_body(
+    presence: Res<SoftPresence>,
+    attend: Res<PersonAttend>,
+    body: Option<Res<LivingBody>>,
+    mut scenes: Query<&mut Transform, With<TravelerBodyScene>>,
+) {
+    let speed = Vec2::new(presence.velocity.x, presence.velocity.z).length();
+    let tell = body.as_ref().map(|b| b.tell()).unwrap_or_default();
+    for mut tf in &mut scenes {
+        tf.rotation = Quat::from_rotation_x(body_lean(attend.level, tell, speed));
+    }
 }
 
 /// Build the nine-clip AnimationGraph once the UAL1 glTF named animations load.
@@ -2829,7 +2983,7 @@ mod tests {
             assert_eq!(character_material_plan(p), metal);
         }
         assert_eq!(SANCTUARY_GOLD, Color::srgb(0.86, 0.66, 0.29));
-        assert_eq!(BODY_EARTH, Color::srgb(0.20, 0.26, 0.24));
+        assert_eq!(BODY_EARTH, Color::srgb(0.14, 0.34, 0.80));
     }
 
     #[test]
@@ -7669,7 +7823,7 @@ mod tests {
         let hp = include_str!("human_presence.rs").split(cut).next().unwrap();
         assert_eq!([col.matches("fn prop_solids(").count(), col.matches("prop_solids(").count(), hp.matches("prop_solids(").count()], [1, 3, 1]);
         assert_eq!([col.matches("WARD_FOOTPRINT_RADIUS").count(), col.matches("ResMut<").count(), col.matches("add_systems").count(), col.matches("Collider").count()], [1, 1, 3, 5]);
-        assert_eq!([hp.matches("ResMut<").count(), hp.matches("add_systems").count(), hp.matches("push_out_of_rock(").count(), col.matches("push_out_of_rock(").count()], [20, 4, 1, 3]);
+        assert_eq!([hp.matches("ResMut<").count(), hp.matches("add_systems").count(), hp.matches("push_out_of_rock(").count(), col.matches("push_out_of_rock(").count()], [21, 4, 1, 3]); // PLAYER-BODY-1: 21st ResMut is the rig walk graph (Assets<AnimationGraph>); it touches no collision state
         assert!(col.contains("pub(crate) fn push_out_of_rock(pos: &mut Vec3, vel: &mut Vec3, spot: Vec3, stand: f32, feet: f32) {") && !col.contains("rapier") && !col.contains("avian"));
     }
 
@@ -8146,5 +8300,81 @@ mod tests {
         let after: Vec<Quat> = q.iter(app.world()).filter(|(p, _)| matches!(p, PersonPart::Waist | PersonPart::Shoulder(_))).map(|(_, tf)| tf.rotation).collect();
         assert_eq!(after, posed, "LOD switch kept the pose");
         ll1_check(&mut app, presence_lod_scale(High), "posed High");
+    }
+
+    /// PLAYER-BODY-1. The rig lane is Medium and High only, and only when the file is really on disk, the glTF assets exist and
+    /// the private UAL1 body is not already the lane. Low never wears it (Low stays capsule-readable).
+    #[test]
+    fn pb1_the_rig_lane_is_medium_and_high_with_the_file() {
+        let plan = |p| mesh_lod::plan_for_preset(p);
+        for p in [GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra] {
+            assert!(traveler_body_lane(&plan(p), true, true, false), "{p:?}");
+            assert!(!traveler_body_lane(&plan(p), false, true, false), "{p:?}: no file");
+            assert!(!traveler_body_lane(&plan(p), true, false, false), "{p:?}: no glTF assets");
+            assert!(!traveler_body_lane(&plan(p), true, true, true), "{p:?}: UAL1 already the lane");
+        }
+        for p in [GraphicsPreset::Mobile, GraphicsPreset::Low] {
+            assert!(!traveler_body_lane(&plan(p), true, true, false), "{p:?} stays capsule");
+        }
+    }
+
+    /// PLAYER-BODY-1. The clip follows the real ground speed: still under the idle speed, the clip's own pace at 1.35 m/s,
+    /// faster as the player sprints and never past the cap; the idle frame sits inside the 1.333 s Walk clip.
+    #[test]
+    fn pb1_walk_rate_follows_speed_and_idles() {
+        assert_eq!(body_walk_rate(0.0), 0.0);
+        assert_eq!(body_walk_rate(PLAYER_IDLE_SPEED - 0.01), 0.0);
+        assert!(body_walk_rate(PLAYER_IDLE_SPEED) > 0.0);
+        assert!((body_walk_rate(PLAYER_WALK_CLIP_SPEED) - 1.0).abs() < 1e-6);
+        assert!(body_walk_rate(2.7) > body_walk_rate(1.35) && body_walk_rate(1.35) > body_walk_rate(0.8));
+        assert_eq!(body_walk_rate(40.0), PLAYER_RATE_MAX, "capped");
+        assert!(body_walk_rate(0.2) >= 0.5, "a slow shuffle still reads as steps");
+        const _: () = assert!(PLAYER_IDLE_AT > 0.0 && PLAYER_IDLE_AT < 1.3333); // the idle frame is inside the Walk clip
+    }
+
+    /// PLAYER-BODY-1. The stance still reads on the rig: no lean at rest, the reach and bow tells lean the whole figure forward, small.
+    #[test]
+    fn pb1_the_rig_leans_with_the_stance() {
+        assert_eq!(body_lean(0.0, BodyTell::default(), 0.0), 0.0);
+        let reach = body_lean(1.0, BodyTell::default(), 0.0);
+        assert!(reach > 0.1 && reach < 0.35, "a reach leans {reach} rad");
+        assert!(body_lean(0.5, BodyTell::default(), 0.0) < reach, "half a reach leans less");
+    }
+
+    /// PLAYER-BODY-1. The real startup system picks the lane: Medium with the licensed file on disk spawns the rig root
+    /// (no Mesh3d, no PersonPart children, the scene child), Low spawns the capsule stack as before.
+    #[test]
+    fn pb1_startup_picks_the_lane() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize().unwrap();
+        for (preset, rig) in [(GraphicsPreset::Medium, true), (GraphicsPreset::High, true), (GraphicsPreset::Low, false)] {
+            crate::test_env::with_bevy_asset_root(&root, || {
+                let mut app = App::new();
+                app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+                    .init_asset::<Mesh>()
+                    .init_asset::<StandardMaterial>()
+                    .init_asset::<Gltf>()
+                    .init_asset::<bevy::world_serialization::WorldAsset>()
+                    .insert_resource(LocalMeshLodFeel { preset })
+                    .add_systems(Startup, spawn_human_presence);
+                crate::test_env::single_thread(&mut app);
+                app.update();
+                let world = app.world_mut();
+                let mut q = world.query_filtered::<(Entity, Has<TravelerBodyRoot>, Has<Mesh3d>), With<HumanPresence>>();
+                let rows: Vec<_> = q.iter(world).collect();
+                assert_eq!(rows.len(), 1, "{preset:?}: one player");
+                assert_eq!((rows[0].1, rows[0].2), (rig, !rig), "{preset:?}: rig lane {rig}");
+                let mut scenes = world.query_filtered::<&Transform, With<TravelerBodyScene>>();
+                if rig {
+                    let tf = scenes.single(world).expect("one scene child");
+                    assert_eq!(tf.translation, Vec3::new(0.0, -STAND, 0.0), "feet on the ground");
+                    assert!(world.contains_resource::<TravelerBodyGltf>());
+                    let mut parts = world.query::<&PersonPart>();
+                    assert_eq!(parts.iter(world).count(), 0, "no capsule joints on the rig");
+                } else {
+                    assert_eq!(scenes.iter(world).count(), 0);
+                    assert!(!world.contains_resource::<TravelerBodyGltf>());
+                }
+            });
+        }
     }
 }
