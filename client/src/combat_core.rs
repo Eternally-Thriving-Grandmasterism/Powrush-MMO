@@ -94,6 +94,20 @@ pub struct CombatState {
     /// BULWARK-WALL-1 — the droid's shot tell is up this frame. Only writer: `droid::walled_shot_step`.
     pub droid_tell: bool,
     pub strike_terms: Option<(bool, bool, bool, bool)>, // COMBAT-FAIR-1: grab, plate, ui, prompts; None stays open
+    /// COMBAT-PACE-1 — how many internal points of `predator_taken` make one shown point of the Prowler's toughness.
+    /// 0 reads as 1 (the full 200 pool). Written only by `combat_fire`, from the tier.
+    pub pool_div: u32,
+}
+
+/// COMBAT-PACE-1 — Sheltered and Steady Prowler toughness is HEALTH / 2 = 100 (13 plain hits instead of 25). Sworn and Unbroken keep 200.
+/// `predator_taken` stays in the 200 space, so every "down" test still reads HEALTH; only damage and the shown numbers divide.
+/// Council default, playtest-tunable; Sherif may veto.
+pub const PREDATOR_LIGHT_DIV: u32 = 2;
+pub const fn pool_div_for(tier: DifficultyTier) -> u32 { if hides_cues(tier) { 1 } else { PREDATOR_LIGHT_DIV } }
+impl CombatState {
+    pub fn div(&self) -> u32 { self.pool_div.max(1) }
+    /// The Prowler's toughness as shown: left and total, e.g. (92, 100).
+    pub fn shown_pool(&self) -> (u32, u32) { (HEALTH.saturating_sub(self.predator_taken).div_ceil(self.div()), HEALTH / self.div()) }
 }
 
 /// COMBAT-CORE-2a — COMBAT_AND_PVP.md:456 "Plate, 3 s, incoming damage reduced by 30%".
@@ -381,7 +395,7 @@ pub fn land_hit_paid(combat: &mut CombatState, skills: &mut SkillXp, reach: bool
     if !reach || combat.predator_taken >= HEALTH {
         return (false, None);
     }
-    combat.predator_taken = combat.predator_taken.saturating_add(HIT + equipped_strike_bonus(finds)).min(HEALTH);
+    combat.predator_taken = combat.predator_taken.saturating_add((HIT + equipped_strike_bonus(finds)) * combat.div()).min(HEALTH);
     if skills.combat_day_hits < crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY {
         skills.combat_day_hits += 1;
         (true, skills.gain(COMBAT, premium_paid(tier, XP_PER_LANDED_HIT, row, SKILL_PREMIUM_LIVE)))
@@ -448,15 +462,15 @@ pub fn reseat_at(place: PlaceId, combat: &mut CombatState, presence: &mut SoftPr
 
 /// FEEL-PASS-1 — the line for one FIRE that passed `fire_allowed`. `gained` is the real XP change.
 pub fn fire_cue(place: PlaceId, combat: &CombatState, hit: bool, gained: u32) -> Option<String> {
-    let remaining = HEALTH.saturating_sub(combat.predator_taken);
-    if hit && remaining == 0 {
+    let ((remaining, total), kill) = (combat.shown_pool(), combat.predator_taken >= HEALTH);
+    if hit && kill {
         return Some(format!("{PREDATOR_NAME} is down"));
     }
     if hit {
         let xp = if gained > 0 { format!(" · +{gained} combat XP") } else { String::new() };
-        return Some(format!("{PREDATOR_NAME} {remaining} / {HEALTH}{xp}"));
+        return Some(format!("{PREDATOR_NAME} {remaining} / {total}{xp}"));
     }
-    (predator_present(place) && remaining > 0).then(|| format!("Missed {PREDATOR_NAME}"))
+    (predator_present(place) && !kill).then(|| format!("Missed {PREDATOR_NAME}"))
 }
 
 /// TOTAL-LEVEL-2 — a crossing hit shows the level line; a crossing kill joins it to "is down".
@@ -674,8 +688,9 @@ pub fn combat_fire(
         let before = skills.xp[COMBAT];
         let row = runs.as_deref().and_then(|r| r.row(travel.current, tier));
         let pred_before = combat.predator_taken;
+        combat.pool_div = pool_div_for(tier); // COMBAT-PACE-1: the live strike path only; the pure helpers stay on the full pool
         let (hit, level) = land_hit_paid(&mut combat, &mut skills, reach, tier, row, finds.as_deref());
-        crate::combat_text::hook_after_fire(&mut cmd, travel.current, pred_before, combat.predator_taken, hit, presence.position);
+        crate::combat_text::hook_after_fire(&mut cmd, travel.current, pred_before / combat.div(), combat.predator_taken / combat.div(), hit, presence.position);
         let down = hit && combat.predator_taken >= HEALTH;
         play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), hit && !down); // COMBAT-FEEL-SFX-1: a landed hit only
         play_swing(&mut cmd, assets.as_deref(), mute.as_deref());
@@ -690,7 +705,8 @@ pub fn combat_fire(
         if let (true, false, Some(f)) = (down, clears_area(travel.current), finds.as_mut()) { if f.first_find(combat.strikes, travel.current as u32) { save_finds(f); } }
         let gained = skills.xp[COMBAT].saturating_sub(before);
         if let (Some(line), Some(epi)) = (fire_line(travel.current, &combat, hit, gained, level), epi.as_mut()) {
-            let line = cue_line(tier, line, HEALTH.saturating_sub(combat.predator_taken), HEALTH);
+            let (left, total) = combat.shown_pool();
+            let line = cue_line(tier, line, left, total);
             set_pulse(epi, line, now + CUE_SECS);
         }
     }
@@ -2188,16 +2204,17 @@ mod tests {
     }
 
     #[test]
-    fn rewards_unbroken_day_pays_300_and_hit_21_nothing() {
+    fn rewards_unbroken_day_pays_to_the_cap_and_the_next_hit_nothing() {
         let (mut c, mut s) = (CombatState::default(), SkillXp::default());
-        assert_eq!(crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY, 20);
-        for _ in 0..20 {
+        let cap = crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY;
+        assert_eq!(cap, 38); // COMBAT-PACE-1: was 20
+        for _ in 0..cap {
             c.predator_taken = 0;
             assert!(land_hit_on(&mut c, &mut s, true, DifficultyTier::Unbroken).0);
         }
-        assert_eq!(s.xp[COMBAT], 300);
+        assert_eq!(s.xp[COMBAT], 15 * cap);
         c.predator_taken = 0;
-        assert!(land_hit_on(&mut c, &mut s, true, DifficultyTier::Unbroken).0 && s.xp[COMBAT] == 300, "hit 21 pays nothing");
+        assert!(land_hit_on(&mut c, &mut s, true, DifficultyTier::Unbroken).0 && s.xp[COMBAT] == 15 * cap, "the hit past the cap pays nothing");
         let (mut c, mut s) = (CombatState::default(), SkillXp::default());
         land_hit_on(&mut c, &mut s, true, DifficultyTier::Sheltered);
         assert_eq!(s.xp[COMBAT], 10, "Sheltered is exactly x1.00");
@@ -2418,7 +2435,8 @@ mod tests {
         assert_eq!(blow.world().resource::<CombatState>().predator_taken, HEALTH);
         assert_eq!(speeds(&mut blow), (n, 0));
         let mut ordinary = strike(0);
-        assert_eq!(ordinary.world().resource::<CombatState>().predator_taken, HIT);
+        let o = ordinary.world().resource::<CombatState>();
+        assert_eq!(o.predator_taken / o.div(), HIT, "COMBAT-PACE-1: the shown hit is still 8");
         assert_eq!(speeds(&mut ordinary).0, 0);
     }
 
@@ -2470,7 +2488,7 @@ mod tests {
             assert_eq!(strike(finds, 0), ((true, None), HIT, XP_PER_LANDED_HIT));
         }
         let storied = FoundFinds { equipped: Some(NAMED_FINDS[5].name), ..all.clone() };
-        let fire = |f| { let w = home_frame(combat_fire, f, CombatState::default(), DifficultyTier::Sheltered); (w.resource::<CombatState>().predator_taken, w.resource::<SkillXp>().xp[COMBAT]) };
+        let fire = |f| { let w = home_frame(combat_fire, f, CombatState::default(), DifficultyTier::Sheltered); (w.resource::<CombatState>().predator_taken / w.resource::<CombatState>().div(), w.resource::<SkillXp>().xp[COMBAT]) };
         assert_eq!([fire(None), fire(Some(all.clone())), fire(Some(storied.clone()))], [(HIT, XP_PER_LANDED_HIT), (HIT, XP_PER_LANDED_HIT), (HIT + 3, XP_PER_LANDED_HIT)]);
         for t in crate::difficulty::TIERS {
             let hurt = |f| home_frame(predator_lunge, f, CombatState::default(), t).resource::<CombatState>().player_taken;
@@ -3075,10 +3093,10 @@ mod tests {
             app.world_mut().resource_mut::<CombatState>().lunge_timer = CC2A_TELL;
             cc2a_keys(app, &[KeyCode::Digit1, KeyCode::Digit2]);
             let c = app.world().resource::<CombatState>();
-            assert_eq!((c.strikes, c.predator_taken, cc2a_tints(app)), (1, HIT + 1, vec![crate::player_lineage::Lineage::Human.tint()]));
+            assert_eq!((c.strikes, c.predator_taken / c.div(), cc2a_tints(app)), (1, HIT + 1, vec![crate::player_lineage::Lineage::Human.tint()]));
             cc2a_keys(app, &[KeyCode::Digit2]);
             let (c, buf) = (app.world().resource::<CombatState>(), app.world().resource::<StrikeBuffer>());
-            assert_eq!((c.strikes, c.predator_taken, buf.fire, buf.until), (1, HIT + 1, false, None));
+            assert_eq!((c.strikes, c.predator_taken / c.div(), buf.fire, buf.until), (1, HIT + 1, false, None));
         });
     }
 
@@ -3120,9 +3138,9 @@ mod tests {
         while c.predator_taken < HEALTH { assert!(land_hit_paid(&mut c, &mut s, true, DifficultyTier::Sheltered, None, finds).0); n += 1; } (n, s.xp[COMBAT])
     }
     #[test] fn sc1_s1_one_strike_lands_8_on_every_tier() { assert_eq!(crate::difficulty::TIERS.map(|t| { let mut c = CombatState::default(); assert!(land_hit_on(&mut c, &mut SkillXp::default(), true, t).0); c.predator_taken }), [8; 4]); }
-    #[test] fn sc1_s2_24_strikes_leave_192_the_25th_downs_and_the_kill_pays_200() {
+    #[test] fn sc1_s2_24_strikes_leave_192_the_25th_downs_and_the_kill_pays_250() {
         let (mut c, mut s) = (CombatState::default(), SkillXp::default());
-        assert!((0..24).all(|_| land_hit(&mut c, &mut s, true)) && c.predator_taken == 192 && land_hit(&mut c, &mut s, true) && c.predator_taken == HEALTH && sc1_kill(None) == (25, 200));
+        assert!((0..24).all(|_| land_hit(&mut c, &mut s, true)) && c.predator_taken == 192 && land_hit(&mut c, &mut s, true) && c.predator_taken == HEALTH && sc1_kill(None) == (25, 250));
     }
     #[test] fn sc1_s3_kept_proven_storied_land_9_10_11_and_kill_in_23_20_19() {
         let all = FoundFinds { names: shared::temper::NAMED_FINDS.iter().map(|f| f.name).collect(), ..Default::default() };
@@ -3143,9 +3161,10 @@ mod tests {
     #[test] fn sc1_s6_slot_tooltip_reads_8_and_reach() {
         let text = slot_tooltip(0).unwrap(); assert!(text == SH_STRIKE && ["class", "soon", "coming", "unlock", "cooldown"].iter().all(|b| !text.to_lowercase().contains(b)), "{text}");
     }
-    #[test] fn sc1_s7_ten_xp_a_landed_hit_and_hits_21_to_25_pay_nothing() {
-        let (mut c, mut s, mut paid) = (CombatState::default(), SkillXp::default(), vec![]); for _ in 0..25 { if c.predator_taken >= HEALTH { c.predator_taken = 0 } let xp = s.xp[COMBAT]; assert!(land_hit(&mut c, &mut s, true)); paid.push(s.xp[COMBAT] - xp); }
-        assert_eq!((XP_PER_LANDED_HIT, s.xp[COMBAT], &paid[..20], &paid[20..]), (10, 200, &[10; 20][..], &[0; 5][..]));
+    #[test] fn sc1_s7_ten_xp_a_landed_hit_and_the_hits_past_the_cap_pay_nothing() {
+        let cap = crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY as usize;
+        let (mut c, mut s, mut paid) = (CombatState::default(), SkillXp::default(), vec![]); for _ in 0..cap + 5 { if c.predator_taken >= HEALTH { c.predator_taken = 0 } let xp = s.xp[COMBAT]; assert!(land_hit(&mut c, &mut s, true)); paid.push(s.xp[COMBAT] - xp); }
+        assert_eq!((XP_PER_LANDED_HIT, s.xp[COMBAT], &paid[..cap], &paid[cap..]), (10, 10 * cap as u32, &vec![10; cap][..], &[0; 5][..]));
     }
     #[test] fn sc1_s8_a_25_strike_first_kill_finds_the_tend_hook() {
         let find = |n| { let mut f = FoundFinds::default(); assert!(f.first_find(n, PlaceId::Sanctuary as u32)); f.names[0] };
@@ -3167,10 +3186,77 @@ mod tests {
     fn sf1<R>(tag: &str, at: [f32; 2], deg: f32, body: impl FnOnce(&mut App) -> R) -> R {
         yard(tag, HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, [PREDATOR_HOME[0] + at[0], PREDATOR_HOME[1] + at[1]], |app| { app.world_mut().spawn((crate::human_presence::HumanPresence, Transform::default())); sf1_yaw(app, deg); body(app) })
     }
-    fn sf1_hit(app: &mut App, keys: &[KeyCode]) -> (u32, u32) { cc2a_keys(app, keys); let c = app.world().resource::<CombatState>(); (c.strikes, c.predator_taken) }
+    fn sf1_hit(app: &mut App, keys: &[KeyCode]) -> (u32, u32) { cc2a_keys(app, keys); let c = app.world().resource::<CombatState>(); (c.strikes, c.predator_taken / c.div()) } // COMBAT-PACE-1: shown points
     fn sf1_at(deg: f32) -> u32 { sf1(&format!("sf1d{deg}"), [0.0, -2.0], deg, |app| sf1_hit(app, &[KeyCode::Digit1]).1) }
     #[test] fn sf1_f1_facing_away_in_reach_is_a_counted_miss() {
-        sf1("sf1f1", [0.0, -2.0], 180.0, |app| { assert_eq!(sf1_hit(app, &[KeyCode::Digit1]), (1, HIT)); assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, format!("{PREDATOR_NAME} {} / {HEALTH} · +{XP_PER_LANDED_HIT} combat XP", HEALTH - HIT)); });
+        sf1("sf1f1", [0.0, -2.0], 180.0, |app| { assert_eq!(sf1_hit(app, &[KeyCode::Digit1]), (1, HIT)); assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, format!("{PREDATOR_NAME} {} / {} · +{XP_PER_LANDED_HIT} combat XP", HEALTH / PREDATOR_LIGHT_DIV - HIT, HEALTH / PREDATOR_LIGHT_DIV)); });
+    }
+    // COMBAT-PACE-1 — Sheltered and Steady Prowler toughness 100 (13 plain hits); Sworn and Unbroken keep 200 (25 hits).
+    fn cp1_hits_to_down(div: u32, bonus: u32) -> u32 {
+        let (mut c, mut s, mut n) = (CombatState { pool_div: div, ..Default::default() }, SkillXp::default(), 0);
+        while c.predator_taken < HEALTH { n += 1; if bonus == 0 { assert!(land_hit(&mut c, &mut s, true)); } else { c.predator_taken = (c.predator_taken + (HIT + bonus) * c.div()).min(HEALTH); } }
+        n
+    }
+    fn cp1_live(tier: DifficultyTier, taken: u32) -> World {
+        let (mut w, mut lmb, [x, z]) = (World::new(), ButtonInput::<MouseButton>::default(), fight_home(PlaceId::Heartwood));
+        lmb.press(FIRE);
+        w.insert_resource(Time::<()>::default()); w.insert_resource(lmb); w.insert_resource(LaunchDoor::InYard);
+        w.insert_resource(HexTravelState { current: PlaceId::Heartwood }); w.insert_resource(SoftPresence { position: Vec3::new(x, STAND_HEIGHT, z), ..default() });
+        w.insert_resource(CombatState { predator_taken: taken, ..default() }); w.insert_resource(SkillXp::default()); w.insert_resource(FirstHarvestEpiphany::default());
+        w.insert_resource(AreaDifficulty { default: tier, ..default() }); w.insert_resource(FoundFinds::default()); w.spawn((Window { focused: true, ..default() }, PrimaryWindow));
+        w.run_system_once(combat_fire).unwrap(); w
+    }
+    #[test] fn cp1_c1_the_pool_divides_on_sheltered_and_steady_only() {
+        assert_eq!(TIERS_CP1.map(pool_div_for), [PREDATOR_LIGHT_DIV, PREDATOR_LIGHT_DIV, 1, 1]);
+        assert_eq!((PREDATOR_LIGHT_DIV, HEALTH / PREDATOR_LIGHT_DIV, CombatState::default().div()), (2, 100, 1));
+    }
+    const TIERS_CP1: [DifficultyTier; 4] = [DifficultyTier::Sheltered, DifficultyTier::Steady, DifficultyTier::Sworn, DifficultyTier::Unbroken];
+    #[test] fn cp1_c2_a_live_sheltered_strike_takes_eight_of_a_hundred_and_the_line_says_so() {
+        let w = cp1_live(DifficultyTier::Sheltered, 0);
+        let c = w.resource::<CombatState>();
+        assert_eq!((c.predator_taken, c.shown_pool()), (2 * HIT, (92, 100)));
+        assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, format!("{PREDATOR_NAME} 92 / 100 · +{XP_PER_LANDED_HIT} combat XP"));
+        let w = cp1_live(DifficultyTier::Steady, 0);
+        assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, format!("{PREDATOR_NAME} 92 / 100 · +12 combat XP"), "Steady pays its x1.15 as before");
+    }
+    #[test] fn cp1_c3_a_live_sworn_strike_still_takes_eight_of_two_hundred_and_hides_the_number() {
+        for t in [DifficultyTier::Sworn, DifficultyTier::Unbroken] {
+            let w = cp1_live(t, 0);
+            let c = w.resource::<CombatState>();
+            assert_eq!((c.predator_taken, c.shown_pool()), (HIT, (192, 200)), "{t:?}");
+            assert!(!w.resource::<FirstHarvestEpiphany>().pulse_line.contains('/'), "{t:?}: cues hidden as before");
+        }
+    }
+    #[test] fn cp1_c4_thirteen_plain_hits_down_a_light_prowler_and_twenty_five_a_full_one() {
+        assert_eq!((cp1_hits_to_down(PREDATOR_LIGHT_DIV, 0), cp1_hits_to_down(1, 0)), (13, 25));
+        // gear +1, +2, +3 shorten it to 12, 10 and 10 hits: a light Prowler never takes fewer than ten.
+        assert_eq!([1, 2, 3].map(|b| cp1_hits_to_down(PREDATOR_LIGHT_DIV, b)), [12, 10, 10]);
+        let w = cp1_live(DifficultyTier::Sheltered, 2 * HIT * 12);
+        assert_eq!(w.resource::<CombatState>().predator_taken, HEALTH, "the 13th live hit downs it");
+        assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, format!("{PREDATOR_NAME} is down"));
+        assert_eq!(w.resource::<SkillXp>().xp[COMBAT], XP_PER_LANDED_HIT, "the kill pays the hit and nothing extra");
+        let w = cp1_live(DifficultyTier::Sheltered, 2 * HIT * 11);
+        assert_eq!(w.resource::<CombatState>().shown_pool(), (4, 100), "after 12 live hits");
+    }
+    #[test] fn cp1_c5_the_daily_cap_is_still_hits_and_a_kill_pays_no_extra() {
+        let cap = crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY;
+        assert!(cap > 2 * 13 && cap <= 3 * 13, "the cap falls inside the third light kill: {cap}");
+        let (mut c, mut s) = (CombatState { pool_div: PREDATOR_LIGHT_DIV, ..Default::default() }, SkillXp::default());
+        let mut paid = 0;
+        for _ in 0..3 {
+            c.predator_taken = 0;
+            while c.predator_taken < HEALTH { let x = s.xp[COMBAT]; assert!(land_hit(&mut c, &mut s, true)); paid += s.xp[COMBAT] - x; }
+        }
+        assert_eq!((s.combat_day_hits, paid), (cap, XP_PER_LANDED_HIT * cap));
+    }
+    #[test] fn cp1_c6_the_live_path_scales_the_damage_number_back_to_what_the_player_sees() {
+        let prod = include_str!("combat_core.rs").split("
+#[cfg(test)]
+mod tests {").next().unwrap();
+        assert!(prod.contains("pred_before / combat.div(), combat.predator_taken / combat.div()"), "floating damage reads the shown pool");
+        assert!(prod.contains("combat.pool_div = pool_div_for(tier);") && !prod.contains("pool_div = 1"));
+        let w = cp1_live(DifficultyTier::Sheltered, 0);
+        assert_eq!(w.resource::<CombatState>().predator_taken / w.resource::<CombatState>().div(), HIT, "the shown hit is still the 8 the docs name");
     }
     #[test] fn sf1_f2_facing_the_predator_lands_8() { assert_eq!(sf1_at(0.0), 8); }
     #[test] fn sf1_f3_59_lands_61_and_180_miss() { assert_eq!([59.0, 61.0, 180.0, -59.0, -61.0].map(sf1_at), [8, 8, 8, 8, 8]); }
@@ -3216,7 +3302,7 @@ mod tests {
         assert!(prod.matches("fn facing_ok(").count() <= 1 && !reach.contains("facing") && !fire[..fire.find("plate_arm(&mut combat, reach").unwrap()].contains("facing_ok("));
     }
     /// 1/60 s steps; the predator damage after each.
-    fn sf1_steps(app: &mut App, n: usize) -> u32 { (0..n).for_each(|_| tick(app, 1.0 / 60.0)); app.world().resource::<CombatState>().predator_taken }
+    fn sf1_steps(app: &mut App, n: usize) -> u32 { (0..n).for_each(|_| tick(app, 1.0 / 60.0)); app.world().resource::<CombatState>().predator_taken / app.world().resource::<CombatState>().div() }
     #[test] fn sf1_f11_buffered_press_lands_once_on_a_turn_inside_the_window_and_never_after() {
         sf1("sf1f11a", [0.0, -2.0], 180.0, |app| { app.init_resource::<StrikeBuffer>(); cc2a_keys(app, &[KeyCode::Digit1]); sf1_steps(app, 3); sf1_yaw(app, 0.0); assert_eq!(sf1_steps(app, 3), 8, "turned at 0.05 s"); assert_eq!(sf1_steps(app, 30), 8, "one hit"); });
         sf1("sf1f11b", [0.0, -2.0], 180.0, |app| { app.init_resource::<StrikeBuffer>(); cc2a_keys(app, &[KeyCode::Digit1]); let late = sf1_steps(app, 12); sf1_yaw(app, 0.0); assert_eq!(sf1_steps(app, 30), late, "turned at 0.2 s"); });
@@ -3563,7 +3649,8 @@ mod tests {
                             let before = if droid { app.world().resource::<crate::droid::DroidState>().taken } else { app.world().resource::<CombatState>().predator_taken };
                             if how == 0 { cf1_lmb(app); } else if how == 1 { cf1_rt2(app); } else { cc2a_keys(app, &[KeyCode::Digit1]); }
                             let after = if droid { app.world().resource::<crate::droid::DroidState>().taken } else { app.world().resource::<CombatState>().predator_taken };
-                            assert_eq!(after.saturating_sub(before), HIT, "{tag} {bearing}/{yaw} press {how}");
+                            let scale = if droid { 1 } else { app.world().resource::<CombatState>().div() }; // COMBAT-PACE-1: the droid keeps its own 200 pool
+                            assert_eq!(after.saturating_sub(before) / scale, HIT, "{tag} {bearing}/{yaw} press {how}");
                         }
                     }
                 }
