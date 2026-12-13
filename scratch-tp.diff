@@ -1,0 +1,29 @@
+diff --git a/client/src/level_up.rs b/client/src/level_up.rs
+index fdb0fea5..0013cd78 100644
+--- a/client/src/level_up.rs
++++ b/client/src/level_up.rs
+@@ -271,3 +271,12 @@ mod tests {
+         for banned in ["ButtonInput", "PlayerInput", "KeyCode", "MouseButton"] { assert!(!prod.contains(banned), "the moment never reads or blocks input: {banned}"); }
+     }
+ }
++
++// SCRATCH ONLY (HIT-XP-1 Hands stills, never committed): F7 gives Combat the XP to the next level and plays the moment; F6 puts Combat
++// 5 XP short of the next level (so the next hit crosses it); F9 stands the player 1.3 m east of this place's fight home so strikes land.
++pub fn scratch_hx_keys(keys: Option<Res<ButtonInput<KeyCode>>>, mut skills: Option<ResMut<crate::skill_xp::SkillXp>>, mut cmd: Commands, mut p: Option<ResMut<crate::human_presence::SoftPresence>>, travel: Option<Res<crate::hex_travel::HexTravelState>>) {
++    let Some(k) = keys else { return };
++    if k.just_pressed(KeyCode::F7) { if let Some(s) = skills.as_deref_mut() { let lv = crate::skill_xp::level_for_xp(s.xp[4]); let need = crate::skill_xp::xp_for_level(lv + 1).saturating_sub(s.xp[4]); if let Some(l) = s.gain(4, need) { push_level_up(&mut cmd, 4, l); } } }
++    if k.just_pressed(KeyCode::F6) { if let Some(s) = skills.as_deref_mut() { let lv = crate::skill_xp::level_for_xp(s.xp[4]); let need = crate::skill_xp::xp_for_level(lv + 1).saturating_sub(s.xp[4]); if need > 5 { s.gain(4, need - 5); } } }
++    if k.just_pressed(KeyCode::F9) { if let (Some(p), Some(t)) = (p.as_deref_mut(), travel) { let h = crate::combat_core::fight_home(t.current); p.position.x = h[0] + 1.3; p.position.z = h[1]; } }
++}
+diff --git a/client/src/lib.rs b/client/src/lib.rs
+index 94708cd2..7d2bcdd3 100644
+--- a/client/src/lib.rs
++++ b/client/src/lib.rs
+@@ -456,6 +456,7 @@ impl Plugin for PowrushClientBundle {
+         app.add_plugins(droid::DroidPlugin);
+         app.add_plugins(combat_text::CombatTextPlugin);
+         app.add_plugins(level_up::LevelUpPlugin);
++        app.add_systems(Update, level_up::scratch_hx_keys); // SCRATCH ONLY
+         app.add_plugins(loot_glow::LootGlowPlugin);
+         app.add_plugins(waypoint::WaypointPlugin);
+         app.add_plugins(homeland::HomelandPlugin);

@@ -1,0 +1,26 @@
+diff --git a/client/src/class_kits.rs b/client/src/class_kits.rs
+index 353eb188..6ba2123e 100644
+--- a/client/src/class_kits.rs
++++ b/client/src/class_kits.rs
+@@ -324,3 +324,9 @@ mod tests {
+         assert_eq!(key_line(KeyAction::Wall), "Wall, 4 m, 4 s, blocks shots.");
+     }
+ }
++
++// SCRATCH ONLY (HIT-XP-1 Hands before-frames on main, never committed): F9 stands the player 1.3 m east of this place's fight home.
++pub fn scratch_hx_f9(keys: Option<bevy::prelude::Res<bevy::prelude::ButtonInput<bevy::prelude::KeyCode>>>, mut p: Option<bevy::prelude::ResMut<crate::human_presence::SoftPresence>>, travel: Option<bevy::prelude::Res<crate::hex_travel::HexTravelState>>) {
++    let Some(k) = keys else { return };
++    if k.just_pressed(bevy::prelude::KeyCode::F9) { if let (Some(p), Some(t)) = (p.as_deref_mut(), travel) { let h = crate::combat_core::fight_home(t.current); p.position.x = h[0] + 1.3; p.position.z = h[1]; } }
++}
+diff --git a/client/src/lib.rs b/client/src/lib.rs
+index fcaeacad..f83ef668 100644
+--- a/client/src/lib.rs
++++ b/client/src/lib.rs
+@@ -450,6 +450,7 @@ impl Plugin for PowrushClientBundle {
+         app.add_plugins(skill_xp::SkillXpPlugin);
+         app.add_plugins(combat_core::CombatCorePlugin);
+         app.add_plugins(class_kits::ClassKitsPlugin); // CLASS-KIT-1
++        app.add_systems(Update, class_kits::scratch_hx_f9); // SCRATCH ONLY
+         app.add_plugins(grazer::GrazerPlugin);
+         app.add_plugins(droid::DroidPlugin);
+         app.add_plugins(combat_text::CombatTextPlugin);
