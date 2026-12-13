@@ -2742,6 +2742,65 @@ mod tests {
         ttv_pulse_visible("ttv10m", HudPresetId::Minimal, vec![line.clone()], Visibility::Hidden);
         ttv_pulse_visible("ttv10g", HudPresetId::Management, vec![line], Visibility::Visible);
     }
+    /// CARD YARD-REGROWTH-1 AMEND 2 — the three sapling lines on the real Pulse slab.
+    fn sapling_lines() -> Vec<String> {
+        use crate::yard_regrowth::{GROWN_LINE, HINT_LINE, TENDED_LINE};
+        vec![HINT_LINE.to_string(), TENDED_LINE.to_string(), GROWN_LINE.to_string()]
+    }
+    /// Near misses of the three lines. None of them passes the older rules either, so none is filtered out below.
+    fn sapling_near_misses() -> Vec<String> {
+        [
+            "E tend the sapling", "Tended the sapling", "Your tree has grown back.", "Tended the sapling · it grows faster!", "your tree has grown back",
+            "E tend the sapling · it grows back sooner ", " Your tree has grown back", "e tend the sapling · it grows back sooner", "TENDED THE SAPLING · IT GROWS FASTER",
+            "Your tree has grown", "Your tree is a sapling", "E tend the sapling · it grows back sooner · Take at North Well",
+        ].map(String::from).to_vec()
+    }
+    fn not_on_the_sapling_list() -> Vec<String> {
+        let mut v = lines_that_are_not_take_or_tend();
+        v.extend(sapling_near_misses());
+        v
+    }
+    #[test]
+    fn yr2_classic_yard_sapling_lines_visible() { ttv_pulse_visible("yr2a", HudPresetId::Classic, sapling_lines(), Visibility::Visible); }
+    #[test]
+    fn yr2_minimal_yard_sapling_lines_visible() { ttv_pulse_visible("yr2b", HudPresetId::Minimal, sapling_lines(), Visibility::Visible); }
+    #[test]
+    fn yr2_management_sapling_lines_stay_visible() { ttv_pulse_visible("yr2c", HudPresetId::Management, sapling_lines(), Visibility::Visible); }
+    #[test]
+    fn yr2_lines_not_on_the_list_stay_hidden_in_classic_and_minimal() {
+        // the older allowed lines (finds, tells, level-ups) are skipped here; every other line must be hidden
+        // The near misses are never filtered, so a rule that is too broad cannot hide itself by passing them.
+        let near = sapling_near_misses();
+        let older = |l: &String| !(pulse_line_is_take_or_tend(l) || l == LUNGE_TELL_TEXT || l == crate::droid::DROID_TELL_TEXT || shared::temper::NAMED_FINDS.iter().any(|f| crate::loot_drops::find_line(f) == *l));
+        let mut hidden: Vec<String> = not_on_the_sapling_list().into_iter().filter(|l| older(l) && !l.ends_with(&level_up_line(crate::skill_xp::COMBAT, 2))).collect();
+        hidden.retain(|l| !crate::hud_presets::pulse_passes_clean_hide(l) || near.contains(l));
+        assert!(hidden.len() >= 20 && near.iter().all(|l| hidden.contains(l)), "{}", hidden.len());
+        assert!(hidden.iter().all(|l| !crate::yard_regrowth::pulse_line_is_sapling(l)));
+        ttv_pulse_visible("yr2d", HudPresetId::Classic, hidden.clone(), Visibility::Hidden);
+        ttv_pulse_visible("yr2e", HudPresetId::Minimal, hidden, Visibility::Hidden);
+    }
+    #[test]
+    fn yr2_a_sapling_line_hides_after_the_cue_and_with_pause_or_places() {
+        let line = sapling_lines()[0].clone();
+        flv("yr2f", HudPresetId::Classic, PlaceId::Sanctuary, FoundFinds::default(), |app, _| {
+            { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); }
+            app.update();
+            assert_eq!(pulse_of(app), (line.clone(), Visibility::Visible));
+            app.world_mut().resource_mut::<bevy::time::Time<bevy::time::Virtual>>().set_max_delta(std::time::Duration::from_secs(5));
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(CUE_SECS + 0.05)));
+            app.update();
+            assert_eq!(pulse_of(app), (line.clone(), Visibility::Hidden));
+        });
+        for (tag, pause, places) in [("yr2g", true, false), ("yr2h", false, true)] {
+            flv(tag, HudPresetId::Classic, PlaceId::Sanctuary, FoundFinds::default(), |app, _| {
+                app.world_mut().resource_mut::<HouseLabel>().settings_open = pause;
+                app.world_mut().resource_mut::<PlacesPlate>().open = places;
+                { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); }
+                app.update(); app.update();
+                assert_eq!(pulse_of(app), (line.clone(), Visibility::Hidden), "{tag}");
+            });
+        }
+    }
     #[test]
     fn ttv7_other_top_toast_occupants_stay_hidden_with_a_take_line() {
         let ids = [ID_PICKUP, ID_THRIVING, ID_SOVEREIGN, ID_WHISPER, ID_WELCOME];
