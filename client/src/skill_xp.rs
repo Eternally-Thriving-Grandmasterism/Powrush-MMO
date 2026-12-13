@@ -93,7 +93,7 @@ pub fn skills_with_combat_on_load(
 /// COMBAT-XP-PACE-1 — paying combat hits per UTC day (`epoch_secs / 86400`; rolls 8 PM ET
 /// in summer, 7 PM ET in winter). Council reading of COMBAT_AND_PVP.md:73. Playtest-tunable;
 /// Sherif may veto.
-pub const COMBAT_PAYING_HITS_PER_DAY: u32 = 20;
+pub const COMBAT_PAYING_HITS_PER_DAY: u32 = 38; // COMBAT-PACE-1: 20 -> 38, about three 13-hit Sheltered kills' worth of landed hits
 
 /// COMBAT-XP-PACE-1 — UTC day key: `epoch_secs / 86400`.
 pub fn day_key(epoch_secs: u64) -> u32 {
