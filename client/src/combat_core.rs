@@ -94,6 +94,8 @@ pub struct CombatState {
     /// BULWARK-WALL-1 — the droid's shot tell is up this frame. Only writer: `droid::walled_shot_step`.
     pub droid_tell: bool,
     pub strike_terms: Option<(bool, bool, bool, bool)>, // COMBAT-FAIR-1: grab, plate, ui, prompts; None stays open
+    /// CLASS-KIT-1 - an allocate, voice, ledger, satchel or realm panel is open, so the digit keys belong to it. Written by combat_fire (not gate), read by class_kits::kit_keys.
+    pub digits_blocked: bool,
     /// COMBAT-PACE-1 — how many internal points of `predator_taken` make one shown point of the Prowler's toughness.
     /// 0 reads as 1 (the full 200 pool). Written only by `combat_fire`, from the tier.
     pub pool_div: u32,
@@ -116,8 +118,9 @@ pub const PLATE_SECS: f32 = 3.0;
 pub fn plate_hit(hit: u32) -> u32 { (hit * 70 + 50) / 100 }
 /// COMBAT-CORE-2a — the equipped owned find carries the Shell ward.
 pub fn shell_equipped(finds: Option<&FoundFinds>) -> bool { finds.and_then(FoundFinds::equipped_find).is_some_and(|f| f.ward == Some(shared::temper::WardKind::Shell)) }
-/// CLASS-KIT-EQUIP-1 — the kit a carried find equips (COMBAT_AND_PVP.md:451). Only Shell → Bulwark (:456) exists; COUNCIL CHOICE (t2570u).
-pub fn equipped_kit(finds: Option<&FoundFinds>) -> Option<shared::persona::ClassKit> { shell_equipped(finds).then_some(shared::persona::ClassKit::Bulwark) }
+/// CLASS-KIT-1 (Sherif Q4 c) — the class decides the kit; a find never grants one (the Shell once granted Bulwark, CLASS-KIT-EQUIP-1).
+/// The Shell now adds power inside a kit that has Plate (class_kits::shell_plate_bonus).
+pub fn equipped_kit(class: shared::persona::ClassChoice) -> Option<shared::persona::ClassKit> { crate::class_kits::live_kit(class) }
 /// COMBAT-CORE-2a — key 2 raises Plate only inside the visible tell, once per lunge, never while it is up. True when it armed.
 /// BULWARK-PLATE-DROID-1 — the droid's visible shot tell (`droid_tell`) arms it too, like `wall_raise`; the 3 s Plate outlasts the 0.5 s tell.
 pub fn plate_arm(combat: &mut CombatState, reach: bool, shell: bool) -> bool {
@@ -664,7 +667,7 @@ pub fn combat_fire(
     (care, mut epi): (Option<Res<CareCycleOffer>>, Option<ResMut<FirstHarvestEpiphany>>),
     (nearby, guidance): (Option<Res<NearbyMercyNode>>, Option<Res<FirstSessionGuidance>>),
     (bind, feel, settings): (Option<Res<LivedHourBind>>, Option<ResMut<HitFeel>>, Option<Res<crate::local_settings::LocalSettingsState>>),
-    (travel, presence): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>),
+    (travel, presence, kitst): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>, Option<Res<crate::class_kits::KitState>>),
     mut combat: ResMut<CombatState>,
     skills: Option<ResMut<SkillXp>>,
     input: Option<Res<PlayerInput>>,
@@ -699,6 +702,9 @@ pub fn combat_fire(
     );
     let plate_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(1); // COMBAT-CORE-2a: key 2, digit path only
     let wall_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(2); // BULWARK-WALL-1: key 3, digit path only
+    // CLASS-KIT-1: the class's kit decides keys 2 and 3; a kit without Plate or Wall (Skylance) leaves them to class_kits.
+    let kit_keys = kitst.as_deref().map_or(crate::class_kits::key_actions(None), |k| k.keys());
+    let (plate_key, wall_key) = (plate_key && kit_keys[1] == crate::class_kits::KeyAction::Plate, wall_key && kit_keys[2] == crate::class_kits::KeyAction::Wall);
     let pressed = strike_pressed(fire, input.and_then(|i| i.ability_slot), gate);
     let pulse = buffer.as_ref().is_some_and(|b| b.fire);
     let pulse = pulse || plate_key; // key 2 also wakes the fire path; the strike below re-reads the buffer
@@ -711,6 +717,7 @@ pub fn combat_fire(
         #[allow(deprecated)]
         let ui_busy = ui.iter().any(|i| *i != Interaction::None);
         combat.strike_terms = Some((grab, plate_open, ui_busy, prompts));
+        combat.digits_blocked = !gate; // CLASS-KIT-1: the same panel gate Plate and Wall already obey
     }
     let (true, Some(travel), Some(presence), Some(mut skills)) = (pressed || pulse, travel, presence, skills) else {
         return;
@@ -730,7 +737,11 @@ pub fn combat_fire(
     let plate_open = plate.as_deref().is_some_and(places_plate_open);
     let allowed = fire_allowed(grab, plate_open, ui.iter().any(|i| *i != Interaction::None), prompts);
     let reach = in_reach(travel.current, &combat, presence.position.x, presence.position.z);
+    let plate_before = combat.plate_secs;
     if plate_key && allowed { plate_arm(&mut combat, reach, true); }
+    if combat.plate_secs > plate_before { // CLASS-KIT-1: a Shell adds inside the Bulwark kit only
+        combat.plate_secs += crate::class_kits::shell_plate_bonus(shell_equipped(finds.as_deref()), kitst.as_deref().and_then(|k| crate::class_kits::live_kit(k.class)));
+    }
     if wall_key && allowed { wall_raise(&mut combat, [presence.position.x, presence.position.z]); }
     if (pressed || buffer.as_ref().is_some_and(|b| b.fire)) && reach {
         let home = fight_home(travel.current);
@@ -1178,7 +1189,12 @@ fn spawn_ability_tip(mut commands: Commands) {
     use crate::{hud_anchor_registry::{HudSlab, ACTION_BAR, ID_ABILITY_TIP}, ui_kit::{TITLE_BORDER, TITLE_PLATE_BG, TITLE_TEXT_PRIMARY}};
     let node = Node { position_type: PositionType::Absolute, bottom: ACTION_BAR.bottom(), right: ACTION_BAR.right(), width: Val::Px(240.0), padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(Val::Px(1.5)), ..default() };
     commands.spawn((node, BackgroundColor(TITLE_PLATE_BG), crate::ui_frame::plate_frame(), BorderColor::all(TITLE_BORDER), Visibility::Hidden, HudSlab(ID_ABILITY_TIP))).with_children(|tip| {
-        tip.spawn((Text::new(format!("{}\n{}\n{}", slot_tooltip(0).unwrap_or_default(), slot_tooltip(1).unwrap_or_default(), slot_tooltip(2).unwrap_or_default())), TextFont { font_size: FontSize::Px(15.5 / 1.2), ..default() }, TextColor(TITLE_TEXT_PRIMARY)));
+        // CLASS-KIT-1: key 1's line is the root; keys 2 and 3 are spans that class_kits rewrites per kit and dims when not ready.
+        let font = TextFont { font_size: FontSize::Px(15.5 / 1.2), ..default() };
+        tip.spawn((Text::new(slot_tooltip(0).unwrap_or_default()), font.clone(), TextColor(TITLE_TEXT_PRIMARY))).with_children(|t| {
+            t.spawn((TextSpan::new(format!("\n{}", slot_tooltip(1).unwrap_or_default())), font.clone(), TextColor(TITLE_TEXT_PRIMARY), crate::class_kits::KitTipLine(1)));
+            t.spawn((TextSpan::new(format!("\n{}", slot_tooltip(2).unwrap_or_default())), font.clone(), TextColor(TITLE_TEXT_PRIMARY), crate::class_kits::KitTipLine(2)));
+        });
     });
 }
 /// ABILITY-TOOLTIP-SHOW-1 A2 — the tip's own Visibility, set each frame after `combat_fire` (`set_if_neq`, TIP-NEQ-1):
@@ -3311,6 +3327,107 @@ mod tests {
     }
     const CC2A_TELL: f32 = LUNGE_SECS - LUNGE_TELL_SECS;
 
+
+    // CLASS-KIT-1 wiring — the class decides keys 2 and 3 in the live yard.
+    fn ck1<R>(tag: &str, class: shared::persona::ClassChoice, shell: Option<usize>, body: impl FnOnce(&mut App) -> R) -> R {
+        cc2a(tag, DifficultyTier::Sheltered, shell, |app| {
+            app.add_plugins(crate::class_kits::ClassKitsPlugin);
+            app.world_mut().resource_mut::<crate::class_kits::KitState>().class = class;
+            tick(app, 0.0);
+            body(app)
+        })
+    }
+    #[test]
+    fn ck1_w1_skylance_key2_lances_after_its_tell_and_never_plates_or_pays_xp() {
+        ck1("ck1w1", shared::persona::ClassChoice::Skylance, Some(0), |app| {
+            let xp = app.world().resource::<SkillXp>().xp;
+            cc2a_press_at(app, CC2A_TELL);
+            let (c, k) = (app.world().resource::<CombatState>().clone(), *app.world().resource::<crate::class_kits::KitState>());
+            assert_eq!((c.plate_secs, c.plate_armed), (0.0, false), "no Plate in the Striker kit");
+            assert!(k.lance_fire_at.is_some() && c.predator_taken == 0, "the lance waits out its tell");
+            let div = c.div();
+            for _ in 0..30 { tick(app, 1.0 / 60.0); }
+            let (c, k) = (app.world().resource::<CombatState>().clone(), *app.world().resource::<crate::class_kits::KitState>());
+            assert_eq!((c.predator_taken, k.lances_landed, k.lance_fire_at), (crate::class_kits::LANCE_HIT * div, 1, None));
+            assert_eq!(app.world().resource::<SkillXp>().xp, xp, "no hit XP in this card");
+        });
+    }
+    #[test]
+    fn ck1_w2_legionnaire_shell_holds_plate_half_a_second_longer_and_unset_is_unchanged() {
+        for (class, want) in [(shared::persona::ClassChoice::Legionnaire, PLATE_SECS + crate::class_kits::SHELL_PLATE_BONUS_SECS), (shared::persona::ClassChoice::Unset, PLATE_SECS), (shared::persona::ClassChoice::Harrier, PLATE_SECS)] {
+            ck1("ck1w2", class, Some(0), |app| {
+                cc2a_press_at(app, CC2A_TELL);
+                assert!((app.world().resource::<CombatState>().plate_secs - want).abs() < 1e-4, "{class:?}");
+            });
+        }
+        ck1("ck1w2b", shared::persona::ClassChoice::Legionnaire, None, |app| {
+            cc2a_press_at(app, CC2A_TELL);
+            assert!((app.world().resource::<CombatState>().plate_secs - PLATE_SECS).abs() < 1e-4, "Legionnaire has Plate without any find");
+        });
+    }
+    #[test]
+    fn ck1_w3_skylance_key3_steps_6_m_and_never_raises_a_wall() {
+        ck1("ck1w3", shared::persona::ClassChoice::Skylance, None, |app| {
+            app.world_mut().resource_mut::<CombatState>().droid_tell = true;
+            let p0 = app.world().resource::<SoftPresence>().position;
+            cc2a_keys(app, &[KeyCode::Digit3]);
+            let (c, p1) = (app.world().resource::<CombatState>().clone(), app.world().resource::<SoftPresence>().position);
+            assert_eq!((c.wall_secs, c.wall_armed), (0.0, false));
+            assert!((Vec2::new(p1.x - p0.x, p1.z - p0.z).length() - crate::class_kits::STEP_M).abs() < 0.05, "{p0} -> {p1}");
+            assert_eq!(app.world().resource::<crate::class_kits::KitState>().steps, 1);
+            cc2a_keys(app, &[KeyCode::Digit3]);
+            assert_eq!(app.world().resource::<crate::class_kits::KitState>().steps, 1, "dim until it rests");
+        });
+    }
+    #[test]
+    fn ck1_w5_an_open_panel_owns_the_digits_so_lance_and_step_do_not_fire() {
+        for panel in 0..5 {
+            ck1("ck1w5", shared::persona::ClassChoice::Skylance, None, |app| {
+                app.init_resource::<crate::human_inventory::HumanInventory>();
+                app.init_resource::<crate::rbe_allocate_choice::RbeAllocateChoice>();
+                app.init_resource::<crate::coop_voice::VoiceYard>();
+                app.init_resource::<crate::ledger_bind::LedgerYard>();
+                app.init_resource::<crate::human_soft_panels::HumanSoftPanels>();
+                let open = |app: &mut App, on: bool| match panel {
+                    0 => app.world_mut().resource_mut::<crate::human_inventory::HumanInventory>().open = on,
+                    1 => app.world_mut().resource_mut::<crate::rbe_allocate_choice::RbeAllocateChoice>().panel_open = on,
+                    2 => app.world_mut().resource_mut::<crate::coop_voice::VoiceYard>().sash_open = on,
+                    3 => app.world_mut().resource_mut::<crate::ledger_bind::LedgerYard>().sash_open = on,
+                    _ => app.world_mut().resource_mut::<crate::human_soft_panels::HumanSoftPanels>().realm_open = on,
+                };
+                open(app, true);
+                let p0 = app.world().resource::<SoftPresence>().position;
+                cc2a_keys(app, &[KeyCode::Digit2]);
+                cc2a_keys(app, &[KeyCode::Digit3]);
+                let (k, p1) = (*app.world().resource::<crate::class_kits::KitState>(), app.world().resource::<SoftPresence>().position);
+                assert!(k.lance_fire_at.is_none() && k.steps == 0 && p1 == p0, "panel {panel}: nothing arms or moves while it is open");
+                open(app, false);
+                tick(app, 0.0);
+                cc2a_keys(app, &[KeyCode::Digit2]);
+                assert!(app.world().resource::<crate::class_kits::KitState>().lance_fire_at.is_some(), "panel {panel}: closed, the lance arms");
+                cc2a_keys(app, &[KeyCode::Digit3]);
+                let (k, p2) = (*app.world().resource::<crate::class_kits::KitState>(), app.world().resource::<SoftPresence>().position);
+                assert!(k.steps == 1 && p2 != p0, "panel {panel}: closed, the Step moves");
+            });
+        }
+    }
+    #[test]
+    fn ck1_w4_the_tip_shows_the_class_keys() {
+        ck1("ck1w4", shared::persona::ClassChoice::Skylance, None, |app| {
+            app.world_mut().resource_mut::<FirstSessionGuidance>().dismiss(); tick(app, 0.0);
+            let tips = ats_tips(app);
+            assert_eq!(tips[0].1, vec![format!("{SH_STRIKE}\nLine lance, hits the whole line, jumping or not, after 0.4 s, 20.\nStep, 6 m, no damage.")]);
+        });
+        ck1("ck1w4b", shared::persona::ClassChoice::Legionnaire, None, |app| {
+            tick(app, 0.0);
+            assert_eq!(ats_tips(app)[0].1, vec![format!("{SH_STRIKE}\n{ATS_PLATE}\n{ATS_WALL}")]);
+        });
+        // The Shell tip states the true length inside the Bulwark kit (3.5 s), and the plain 3 s without a Shell.
+        ck1("ck1w4c", shared::persona::ClassChoice::Legionnaire, Some(0), |app| {
+            tick(app, 0.0); tick(app, 0.0);
+            assert_eq!(ats_tips(app)[0].1, vec![format!("{SH_STRIKE}\nPlate, 3.5 s, incoming damage reduced by 30%.\n{ATS_WALL}")]);
+        });
+    }
     #[test]
     fn cc2a_s1_shell_key2_in_tell_plates_lunges_for_three_seconds() {
         cc2a("cc2a1", DifficultyTier::Sheltered, Some(0), |app| {
@@ -3732,7 +3849,10 @@ mod tests {").next().unwrap();
     fn ats_tips(app: &mut App) -> Vec<(Visibility, Vec<String>)> {
         let w = app.world_mut();
         let roots: Vec<_> = w.query::<(Entity, &HudSlab, &Visibility)>().iter(w).filter(|(_, s, _)| s.0 == ID_ABILITY_TIP).map(|(e, _, v)| (e, *v)).collect();
-        roots.into_iter().map(|(e, v)| (v, w.query::<(&Text, &ChildOf)>().iter(w).filter(|(_, c)| c.parent() == e).map(|(t, _)| t.as_str().to_string()).collect())).collect()
+        let texts: Vec<(Entity, Entity, String)> = w.query::<(Entity, &Text, &ChildOf)>().iter(w).map(|(te, t, c)| (te, c.parent(), t.as_str().to_string())).collect();
+        let spans: Vec<(Entity, String)> = w.query::<(&TextSpan, &ChildOf)>().iter(w).map(|(s, c)| (c.parent(), s.0.clone())).collect();
+        // CLASS-KIT-1: a tip line is its root text plus its spans, in spawn order.
+        roots.into_iter().map(|(e, v)| (v, texts.iter().filter(|(_, p, _)| *p == e).map(|(te, _, t)| t.clone() + &spans.iter().filter(|(p, _)| p == te).map(|(_, s)| s.as_str()).collect::<String>()).collect())).collect()
     }
     fn ats_all(app: &mut App, want: Visibility) -> bool { ats_tips(app).iter().all(|t| t.0 == want) }
     fn ats_yielded(app: &App) -> bool { app.world().resource::<HudYielded>().0.contains(&ID_ABILITY_TIP) }
@@ -3808,13 +3928,14 @@ mod tests {").next().unwrap();
         assert_eq!((c.wall_secs, c.wall_armed, c.plate_secs, c.plate_armed), (0.0, false, 0.0, false));
     }
     #[test]
-    fn class_kit_equip_1_only_shell_equips_bulwark() {
-        use shared::{persona::ClassKit, temper::NAMED_FINDS};
-        assert_eq!((equipped_kit(None), equipped_kit(Some(&FoundFinds::default()))), (None, None));
+    fn class_kit_1_the_class_decides_the_kit_and_no_find_grants_one() {
+        use shared::{persona::{ClassChoice, ClassKit}, temper::NAMED_FINDS};
         let all = FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), ..Default::default() };
-        let kits: Vec<_> = NAMED_FINDS.iter().map(|f| { let geared = FoundFinds { equipped: Some(f.name), ..all.clone() };
-            assert_eq!(equipped_kit(Some(&geared)), shell_equipped(Some(&geared)).then_some(ClassKit::Bulwark), "{}", f.name); equipped_kit(Some(&geared)) }).collect();
-        assert!(kits.contains(&Some(ClassKit::Bulwark)) && kits.contains(&None));
+        assert!(NAMED_FINDS.iter().any(|f| shell_equipped(Some(&FoundFinds { equipped: Some(f.name), ..all.clone() }))), "a Shell find still exists");
+        for c in [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Skylance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper] {
+            assert_eq!(equipped_kit(c), crate::class_kits::live_kit(c), "{c:?}");
+        }
+        assert_eq!((equipped_kit(ClassChoice::Legionnaire), equipped_kit(ClassChoice::Skylance), equipped_kit(ClassChoice::Unset)), (Some(ClassKit::Bulwark), Some(ClassKit::Striker), None));
     }
     #[test]
     fn bulwark_wall_1_raise_only_in_tell_once_and_blocks_within_half_width() {

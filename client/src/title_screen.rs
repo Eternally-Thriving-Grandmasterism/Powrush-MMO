@@ -1317,7 +1317,8 @@ pub fn class_choice_btn_label(class: ClassChoice) -> String {
     }
 }
 
-/// CLASS-KIT-EQUIP-1 (t2555u 1a): "no kit" until the class's own kit equips, then the kit name.
+/// CLASS-KIT-1 (Sherif Q4 c): the class decides the kit, so a class with a live kit (Legionnaire, Skylance) shows its kit name; equipped is that class kit
+/// (combat_core::equipped_kit(class)), never a find. Every other class still reads "no kit".
 pub fn class_kit_btn_label(class: ClassChoice, equipped: Option<ClassKit>) -> String {
     match class.kit() {
         Some(kit) if equipped == Some(kit) => format!("Class · {} · {} · no matchmaking", class.as_str(), kit.as_str()),
@@ -5686,12 +5687,11 @@ fn paint_persona_guidance(persona: Res<PersonaCreatorState>, mut guidance: Query
 fn refresh_persona_class_label(
     persona: Res<PersonaCreatorState>,
     mut class: Query<&mut Text, With<PersonaClassLabel>>,
-    finds: Option<Res<crate::loot_drops::FoundFinds>>,
 ) {
     if !persona.open || !PERSONA_CREATOR_ENABLED {
         return;
     }
-    let label = class_kit_btn_label(persona.draft.presentation.class, crate::combat_core::equipped_kit(finds.as_deref()));
+    let label = class_kit_btn_label(persona.draft.presentation.class, crate::combat_core::equipped_kit(persona.draft.presentation.class));
     for mut text in &mut class {
         set_btn_section_text(&mut text, &label);
     }
