@@ -1,0 +1,40 @@
+diff --git a/client/src/human_presence.rs b/client/src/human_presence.rs
+index 763e92f6..08069678 100644
+--- a/client/src/human_presence.rs
++++ b/client/src/human_presence.rs
+@@ -8401,3 +8401,23 @@ mod tests {
+         }
+     }
+ }
++// F9/F10 = teleport to SCRATCH_A / SCRATCH_B = x,z,yaw[,distance[,pitch]] (yaw -1.5708 faces east, 1.5708 west, 0 north); F11 sets the guidance objective to FreeExploration; F8 forces a toast probe.
++/// SCRATCH ONLY (throwaway stills for HOMELAND-PILOT-1, never committed): F9 / F10 put the player at "x,z,yaw" read from SCRATCH_A / SCRATCH_B.
++pub(crate) fn scratch_place(keys: Option<Res<ButtonInput<KeyCode>>>, mut p: Option<ResMut<SoftPresence>>, mut orbit: Option<ResMut<FollowOrbit>>, mut facing: Option<ResMut<BodyFacing>>) {
++    let (Some(k), Some(p)) = (keys, p.as_deref_mut()) else { return };
++    for (key, var) in [(KeyCode::F9, "SCRATCH_A"), (KeyCode::F10, "SCRATCH_B")] {
++        if !k.just_pressed(key) { continue; }
++        let v: Vec<f32> = std::env::var(var).unwrap_or_default().split(',').filter_map(|s| s.trim().parse().ok()).collect();
++        if v.len() < 3 { continue; }
++        (p.position.x, p.position.z) = (v[0], v[1]);
++        if let Some(o) = orbit.as_deref_mut() { o.yaw = v[2]; if v.len() > 3 { o.distance = v[3]; } if v.len() > 4 { o.pitch = v[4]; } }
++        if let Some(f) = facing.as_deref_mut() { f.yaw = camera_forward_yaw(v[2]); }
++    }
++}
++fn scratch_free(keys: Option<Res<ButtonInput<KeyCode>>>, mut g: Option<ResMut<crate::first_session_guidance::FirstSessionGuidance>>) {
++    if keys.is_some_and(|k| k.just_pressed(KeyCode::F11)) { if let Some(g) = g.as_deref_mut() { g.objective = crate::first_session_guidance::GuidanceObjective::FreeExploration; } }
++}
++fn scratch_toast(keys: Option<Res<ButtonInput<KeyCode>>>, time: Res<Time>, mut inv: ResMut<crate::human_inventory::HumanInventory>) {
++    if keys.is_some_and(|k| k.just_pressed(KeyCode::F8)) { inv.pickup_until = time.elapsed_secs_f64() + 10.0; inv.pickup_line = "SCRATCH toast probe".to_string(); }
++}
++pub(crate) fn scratch_register(app: &mut App) { app.add_systems(Update, (scratch_place, scratch_free, scratch_toast)); } // SCRATCH ONLY
+diff --git a/client/src/lib.rs b/client/src/lib.rs
+index fcaeacad..970b42a1 100644
+--- a/client/src/lib.rs
++++ b/client/src/lib.rs
+@@ -456,6 +456,7 @@ impl Plugin for PowrushClientBundle {
+         app.add_plugins(loot_glow::LootGlowPlugin);
+         app.add_plugins(waypoint::WaypointPlugin);
+         app.add_plugins(homeland::HomelandPlugin);
++        human_presence::scratch_register(app); // SCRATCH ONLY
+         app.add_plugins(run_ledger::RunLedgerPlugin);
+         app.add_plugins(first_whisper::FirstWhisperPlugin);
+         app.add_plugins(first_hour_camera::FirstHourCameraPlugin);
