@@ -28,13 +28,19 @@ const LOG_CAP: usize = 8;
 #[cfg(test)]
 static PENDING: std::sync::Mutex<Vec<CombatTextEvent>> = std::sync::Mutex::new(Vec::new());
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CombatTextKind { Dealt, Missed, Taken, EnemyMissed, Tip }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CombatTextKind { Dealt, Missed, Taken, EnemyMissed, Tip, Counter }
 #[derive(Clone, Copy, PartialEq, Debug)] pub struct CombatTextEvent { pub kind: CombatTextKind, pub amount: u32, pub at: Vec3, pub name: &'static str }
 #[derive(Resource, Default, Debug)] pub struct CombatTextQueue { pub events: Vec<CombatTextEvent> }
 #[derive(Resource, Default, Debug)] pub struct CombatTextLog { pub rows: Vec<String> }
 #[derive(Resource, Default, Debug)] pub struct CombatTextFloaters { pub active: Vec<(String, Vec3)> }
 #[derive(Resource, Default, Debug)] struct CombatLogRendered { rows: Vec<String>, visible: bool }
-#[derive(Component)] struct CombatFloater { anchor: Vec3, until: f64 }
+#[derive(Component)] pub(crate) struct CombatFloater { pub(crate) anchor: Vec3, pub(crate) until: f64, pub(crate) lift_px: f32 }
+/// COMBAT-FEEL-1 — the Counter float sits this many font heights above the Hit float it lands with, so the two never overprint.
+pub(crate) const COUNTER_LIFT_FONTS: f32 = 2.0;
+/// COMBAT-FEEL-1 — screen lift for a float line: the Counter word only; every other float keeps its place.
+pub(crate) fn float_lift_px(line: &str, font_px: f32) -> f32 { if line == crate::combat_core::COUNTER_WORD { font_px * COUNTER_LIFT_FONTS } else { 0.0 } }
+/// Screen y of a float before the hive clamp. The lift is subtracted in screen pixels, so it moves the float up on screen.
+pub(crate) fn float_screen_y(window_h: f32, viewport_y: f32, rise: f32, lift_px: f32) -> f32 { window_h - viewport_y - rise * 24. - lift_px }
 #[derive(Component)] struct CombatLogRoot;
 
 #[cfg(test)]
@@ -91,6 +97,10 @@ pub fn hook_combat_tip(s: &mut LocalSettings, _at: Vec3, _name: &'static str) ->
 pub fn hook_after_fire(cmd: &mut Commands, place: PlaceId, b: u32, a: u32, hit: bool, at: Vec3) {
     cmd_push(cmd, events_player_strike(place, b, a, hit, at));
 }
+/// COMBAT-FEEL-1 — the clean counter's float, pushed by combat_fire on a hit inside the dodge window.
+pub fn hook_counter(cmd: &mut Commands, at: Vec3) {
+    cmd_push(cmd, vec![ev(CombatTextKind::Counter, 0, at, PREDATOR_NAME)]);
+}
 pub fn hook_after_lunge(cmd: &mut Commands, t0: f32, p0: u32, dt: f32, reach: bool, grounded: bool, p1: u32, at: Vec3) {
     cmd_push(cmd, events_lunge_after(p0, p1, wrap_count(t0, dt, reach, LUNGE_SECS), grounded, at, PREDATOR_NAME));
 }
@@ -116,12 +126,14 @@ fn line_for(ev: &CombatTextEvent, log: bool) -> String {
         CombatTextKind::Taken => format!("{PLACEHOLDER_TAKEN_FLOAT} {}", ev.amount),
         CombatTextKind::Missed | CombatTextKind::EnemyMissed => format!("{} {}", if log { PLACEHOLDER_MISSED_LOG } else { PLACEHOLDER_MISSED_FLOAT }, ev.name),
         CombatTextKind::Tip => if log { PLACEHOLDER_TIP_LOG.into() } else { format!("{PLACEHOLDER_TIP_FLOAT} {}", ev.name) },
+        CombatTextKind::Counter => crate::combat_core::COUNTER_WORD.to_string(), // COMBAT-FEEL-1: the word only, never a number
     }
 }
 pub fn apply_event(ev: CombatTextEvent, s: &LocalSettings, log: &mut CombatTextLog, float: &mut CombatTextFloaters) {
     let show = match ev.kind {
         CombatTextKind::Dealt => s.combat_show_dealt, CombatTextKind::Taken => s.combat_show_taken,
         CombatTextKind::Missed | CombatTextKind::EnemyMissed => s.combat_show_missed, CombatTextKind::Tip => true,
+        CombatTextKind::Counter => s.combat_show_dealt,
     };
     if !show { return; }
     if s.combat_log_on { log.rows.push(line_for(&ev, true)); if log.rows.len() > LOG_CAP { log.rows.drain(0..log.rows.len() - LOG_CAP); } }
@@ -164,7 +176,8 @@ fn combat_text_post(
     for ev in queue.events.drain(..) { apply_event(ev, &s, &mut log, &mut float); }
     let Ok(ui_cam) = ui.single() else { return };
     for (line, at) in float.active.drain(..) {
-        cmd.spawn((CombatFloater { anchor: at, until: now + f64::from(FLOAT_SECS) }, Node { position_type: PositionType::Absolute, ..default() }, UiTargetCamera(ui_cam), Text::new(line), TextFont { font_size: FontSize::Px(font_px), ..default() }, TextColor(color)));
+        let lift_px = float_lift_px(&line, font_px); // COMBAT-FEEL-1: the Counter float reads above the Hit line
+        cmd.spawn((CombatFloater { anchor: at, until: now + f64::from(FLOAT_SECS), lift_px }, Node { position_type: PositionType::Absolute, ..default() }, UiTargetCamera(ui_cam), Text::new(line), TextFont { font_size: FontSize::Px(font_px), ..default() }, TextColor(color)));
     }
     if let (Ok((cam, gt)), Ok(window)) = (world.single(), win.single()) {
         let h = window.resolution.height();
@@ -175,7 +188,7 @@ fn combat_text_post(
             if now >= f.until { cmd.entity(e).despawn(); continue; }
             let rise = ((f.until - now) / f64::from(FLOAT_SECS)) as f32;
             if let Ok(vp) = cam.world_to_viewport(gt, f.anchor + Vec3::Y * (1.2 - rise)) {
-                let mut screen = Vec2::new(vp.x, h - vp.y - rise * 24.);
+                let mut screen = Vec2::new(vp.x, float_screen_y(h, vp.y, rise, f.lift_px));
                 if let Some(center) = hive_center { screen = hive_clamp_screen(center, screen, hive_r); }
                 node.left = Val::Px(screen.x); node.top = Val::Px(screen.y);
             }
