@@ -71,6 +71,8 @@ pub mod provenance_journal; // PROVENANCE-1 (COUNCIL CHOICE PATHS; t2614u self-h
 pub mod override_gate; // OVERRIDE-1 (COUNCIL CHOICE PATHS; t2614u self-heal override gate, kill > freeze > seat rank > automation, wraps append and undo)
 pub mod self_heal; // REMEDY-1 (COUNCIL CHOICE PATHS; t2614u self-heal remedies, on copies, digests from state, writes through the override gate)
 pub mod incident_record; // INCIDENT-RECORD-1 (COUNCIL CHOICE PATHS; t2614u self-heal incident record, deterministic ids, folds findings, derives the human-only bit)
+pub mod infamy; // PK-RULES-1 (co-direction card 7; the PK infamy number, four marks, decay, good deeds, jail; pure integer rules, Online grey)
+pub mod pk_rules; // PK-RULES-1 (co-direction card 7; stances, safe zones, Aegis, who may hit, the capped zero-sum take, anti-feed guards; no client, no net)
 
 #[cfg(feature = "full_rbe")]
 #[path = "rbe_queries.rs"]
