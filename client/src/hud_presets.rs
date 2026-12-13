@@ -1252,6 +1252,7 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || combat_level
         || crate::first_harvest_epiphany::pulse_line_is_take_or_tend(pulse_line)
         || crate::yard_regrowth::pulse_line_is_sapling(pulse_line)
+        || crate::depths_landing::is_vein_line(pulse_line) // DEPTHS-PURPOSE-1
 }
 
 pub fn lived_classic_coded_joiner_overlap(
