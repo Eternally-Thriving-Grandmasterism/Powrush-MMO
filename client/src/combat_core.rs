@@ -51,7 +51,8 @@ pub const HIT: u32 = 8;
 pub const LUNGE_HIT: u32 = 15;
 pub const LUNGE_SECS: f32 = 1.5;
 pub const REACH: f32 = HARVEST_REACH; // both sides reuse the harvest reach
-pub const XP_PER_LANDED_HIT: u32 = 10; // tuning value, set in playtest
+/// HIT-XP-1 — what one plain strike pays on the full 200 pool: its share of the Prowler's worth (hit_xp.rs), 10 as before.
+pub const XP_PER_LANDED_HIT: u32 = crate::hit_xp::base_hit_xp(HIT, HEALTH, crate::hit_xp::foe_worth(HEALTH));
 /// Teeth band: past the lamp, pond, Wards and threshold node, inside PLAY_HALF.
 pub const PREDATOR_HOME: [f32; 2] = [-18.0, -18.0];
 /// COMBAT-REACH-1 — the Sanctuary practice fight, south of the Stavehold gate on the Contested side.
@@ -93,6 +94,9 @@ pub struct CombatState {
     pub wall_at: [f32; 2],
     /// BULWARK-WALL-1 — the droid's shot tell is up this frame. Only writer: `droid::walled_shot_step`.
     pub droid_tell: bool,
+    /// HIT-XP-1 — the hit XP book (per-foe cap, minute soft cap) and the clock combat_fire stamps before a hit (0 in the pure helpers).
+    pub hit_xp: crate::hit_xp::HitXpBook,
+    pub hit_clock: f64,
     pub strike_terms: Option<(bool, bool, bool, bool)>, // COMBAT-FAIR-1: grab, plate, ui, prompts; None stays open
     /// CLASS-KIT-1 - an allocate, voice, ledger, satchel or realm panel is open, so the digit keys belong to it. Written by combat_fire (not gate), read by class_kits::kit_keys.
     pub digits_blocked: bool,
@@ -369,7 +373,7 @@ pub fn strike_buffer_step(
     run
 }
 
-/// A landed hit pays XP. The kill itself pays nothing extra.
+/// A landed hit pays XP by the share of the Prowler it took (HIT-XP-1). The kill itself pays nothing extra.
 pub fn land_hit(combat: &mut CombatState, skills: &mut SkillXp, reach: bool) -> bool {
     land_hit_crossing(combat, skills, reach).0
 }
@@ -398,13 +402,42 @@ pub fn land_hit_paid(combat: &mut CombatState, skills: &mut SkillXp, reach: bool
     if !reach || combat.predator_taken >= HEALTH {
         return (false, None);
     }
-    combat.predator_taken = combat.predator_taken.saturating_add((HIT + equipped_strike_bonus(finds)) * combat.div()).min(HEALTH);
+    let before = combat.predator_taken;
+    if before == 0 { combat.hit_xp.new_foe(); } // HIT-XP-1: an untouched Prowler is a new foe life
+    let swing = (HIT + equipped_strike_bonus(finds)) * combat.div();
+    combat.predator_taken = combat.predator_taken.saturating_add(swing).min(HEALTH);
     if skills.combat_day_hits < crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY {
+        // HIT-XP-1: the Prowler is hostile and has no regen or leash, so those guards read false here. The hit counts its whole swing
+        // (the killing blow too, so a kill by hits pays what it did before); the per-foe cap bounds the total.
+        let hit = crate::hit_xp::FoeHit { kind: crate::hit_xp::FoeKind::Hostile, dealt: swing, max: HEALTH, worth: crate::hit_xp::foe_worth(HEALTH / combat.div()), full_regen: false, leashing: false };
+        let base = combat.hit_xp.pay(hit, combat.hit_clock);
+        if base == 0 { return (true, None); }
         skills.combat_day_hits += 1;
-        (true, skills.gain(COMBAT, premium_paid(tier, XP_PER_LANDED_HIT, row, SKILL_PREMIUM_LIVE)))
+        (true, skills.gain(COMBAT, premium_paid(tier, base, row, SKILL_PREMIUM_LIVE)))
     } else {
         (true, None) // COMBAT-XP-PACE-1: past the daily cap `gain` never runs
     }
+}
+
+/// HIT-XP-1 (Core RETURN 7677214222) — one foe a kit line (the Vaultlance Line lance) hit: its kind, its own foe-life paid count, the
+/// line's whole damage on it, and that foe's max and worth. Players, non-hostile creatures and training targets pay 0 through the book.
+pub struct LineFoe<'a> { pub kind: crate::hit_xp::FoeKind, pub paid: &'a mut u32, pub dealt: u32, pub max: u32, pub worth: u32 }
+
+/// HIT-XP-1 — a line pays every foe it hit its own share, exactly like a strike: that foe's per-foe cap, the player's minute soft cap,
+/// one daily paying hit per foe that pays, and the tier premium. Returns the XP gained and the last level crossed.
+pub fn line_hits_paid(book: &mut crate::hit_xp::HitXpBook, skills: &mut SkillXp, foes: &mut [LineFoe], now: f64, tier: DifficultyTier, row: Option<RunRow>) -> (u32, Option<u32>) {
+    let (mut gained, mut level) = (0, None);
+    for f in foes.iter_mut() {
+        if skills.combat_day_hits >= crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY { break; } // COMBAT-XP-PACE-1
+        let hit = crate::hit_xp::FoeHit { kind: f.kind, dealt: f.dealt, max: f.max, worth: f.worth, full_regen: false, leashing: false };
+        let base = book.pay_on(f.paid, hit, now);
+        if base == 0 { continue; }
+        skills.combat_day_hits += 1;
+        let before = skills.xp[COMBAT];
+        if let Some(l) = skills.gain(COMBAT, premium_paid(tier, base, row, SKILL_PREMIUM_LIVE)) { level = Some(l); }
+        gained += skills.xp[COMBAT].saturating_sub(before);
+    }
+    (gained, level)
 }
 
 /// COMBAT-JUMP-DODGE-1 — a due shot connects only when the player is grounded.
@@ -765,6 +798,7 @@ pub fn combat_fire(
         let row = runs.as_deref().and_then(|r| r.row(travel.current, tier));
         let pred_before = combat.predator_taken;
         combat.pool_div = pool_div_for(tier); // COMBAT-PACE-1: the live strike path only; the pure helpers stay on the full pool
+        combat.hit_clock = now; // HIT-XP-1: the minute soft cap reads this
         let (hit, level) = land_hit_paid(&mut combat, &mut skills, reach, tier, row, finds.as_deref());
         crate::combat_text::hook_after_fire(&mut cmd, travel.current, pred_before / combat.div(), combat.predator_taken / combat.div(), hit, presence.position);
         let down = hit && combat.predator_taken >= HEALTH;
@@ -796,6 +830,8 @@ pub fn combat_fire(
         }
         if let (true, false, Some(f)) = (down, clears_area(travel.current), finds.as_mut()) { if f.first_find(combat.strikes, travel.current as u32) { save_finds(f); } }
         let gained = skills.xp[COMBAT].saturating_sub(before);
+        if gained > 0 { crate::combat_text::hook_xp(&mut cmd, gained, presence.position); } // HIT-XP-1: the small +XP float
+        if let Some(l) = level { crate::level_up::push_level_up(&mut cmd, COMBAT, l); } // HIT-XP-1: the level-up moment
         if let (Some(line), Some(epi)) = (fire_line(travel.current, &combat, hit, gained, level), epi.as_mut()) {
             let (left, total) = combat.shown_pool();
             let line = cue_line(tier, line, left, total);
@@ -2730,7 +2766,8 @@ mod tests {
         for ((name, standing, bonus), f) in table.into_iter().zip(NAMED_FINDS.iter()) {
             let geared = FoundFinds { equipped: Some(name), ..all.clone() };
             assert_eq!((f.name, f.standing()), (name, standing));
-            assert_eq!(strike(Some(&geared), 0), ((true, None), HIT + bonus, XP_PER_LANDED_HIT), "{name}");
+            // HIT-XP-1: hit XP follows the damage, so a geared strike pays its larger share (and the Prowler falls in fewer hits).
+            assert_eq!(strike(Some(&geared), 0), ((true, None), HIT + bonus, crate::hit_xp::base_hit_xp(HIT + bonus, HEALTH, crate::hit_xp::foe_worth(HEALTH))), "{name}");
             assert!(HIT + bonus <= 18 && strike(Some(&geared), HEALTH - HIT).1 == HEALTH, "{name} clamps at HEALTH");
         }
         let unowned = FoundFinds { names: vec![NAMED_FINDS[0].name], equipped: Some(NAMED_FINDS[5].name), ..Default::default() };
@@ -2741,7 +2778,7 @@ mod tests {
         }
         let storied = FoundFinds { equipped: Some(NAMED_FINDS[5].name), ..all.clone() };
         let fire = |f| { let w = home_frame(combat_fire, f, CombatState::default(), DifficultyTier::Sheltered); (w.resource::<CombatState>().predator_taken / w.resource::<CombatState>().div(), w.resource::<SkillXp>().xp[COMBAT]) };
-        assert_eq!([fire(None), fire(Some(all.clone())), fire(Some(storied.clone()))], [(HIT, XP_PER_LANDED_HIT), (HIT, XP_PER_LANDED_HIT), (HIT + 3, XP_PER_LANDED_HIT)]);
+        assert_eq!([fire(None), fire(Some(all.clone())), fire(Some(storied.clone()))], [(HIT, XP_PER_LANDED_HIT), (HIT, XP_PER_LANDED_HIT), (HIT + 3, crate::hit_xp::base_hit_xp((HIT + 3) * PREDATOR_LIGHT_DIV, HEALTH, crate::hit_xp::foe_worth(HEALTH / PREDATOR_LIGHT_DIV)))]); // HIT-XP-1: the bigger swing pays its share
         for t in crate::difficulty::TIERS {
             let hurt = |f| home_frame(predator_lunge, f, CombatState::default(), t).resource::<CombatState>().player_taken;
             assert_eq!([hurt(None), hurt(Some(storied.clone()))], [enemy_hit(t, LUNGE_HIT); 2], "{t:?} lunge ignores the slot");
@@ -3102,7 +3139,7 @@ mod tests {
             assert_eq!(app.world().resource::<CombatState>().strikes, 1, "{tag}: one strike");
             let counters = app.world().resource::<HitFeel>().counters;
             let mut floats = app.world_mut().query::<(&Text, &Visibility, &bevy::ui::UiTargetCamera)>();
-            let rows: Vec<(String, bool)> = floats.iter(app.world()).map(|(t, v, cam)| (t.as_str().to_string(), *v != Visibility::Hidden && cam.0 == ui_cam)).collect();
+            let rows: Vec<(String, bool)> = floats.iter(app.world()).map(|(t, v, cam)| (t.as_str().to_string(), *v != Visibility::Hidden && cam.0 == ui_cam)).filter(|(t, _)| !t.ends_with(" XP")).collect(); // HIT-XP-1: the +XP float has its own test (hx6)
             let word: Vec<&(String, bool)> = rows.iter().filter(|(t, _)| t == COUNTER_WORD).collect();
             (word.len(), rows.len() - word.len(), !word.is_empty() && word.iter().all(|(_, shown)| *shown), counters)
         })
@@ -3139,7 +3176,7 @@ mod tests {
             let counter: Vec<&(String, f32, Vec3)> = rows.iter().filter(|r| r.0 == COUNTER_WORD).collect();
             let hit: Vec<&(String, f32, Vec3)> = rows.iter().filter(|r| r.0.starts_with("Hit ")).collect();
             assert_eq!((counter.len(), hit.len()), (1, 1), "{tag}: one Counter and one Hit float from the strike: {rows:?}");
-            let others: Vec<f32> = rows.iter().filter(|r| r.0 != COUNTER_WORD).map(|r| r.1).collect();
+            let others: Vec<f32> = rows.iter().filter(|r| r.0 != COUNTER_WORD && !r.0.ends_with(" XP")).map(|r| r.1).collect(); // HIT-XP-1: the +XP float sits one font up (hx6)
             let (c, h) = (counter[0], hit[0]);
             let gap = float_screen_y(800.0, 300.0, 0.5, h.1) - float_screen_y(800.0, 300.0, 0.5, c.1);
             (c.1, h.1, others, c.2 == h.2, gap, font)
@@ -3338,7 +3375,7 @@ mod tests {
         })
     }
     #[test]
-    fn ck1_w1_vaultlance_key2_lances_after_its_tell_and_never_plates_or_pays_xp() {
+    fn ck1_w1_vaultlance_key2_lances_after_its_tell_never_plates_and_pays_its_hit_xp() {
         ck1("ck1w1", shared::persona::ClassChoice::Vaultlance, Some(0), |app| {
             let xp = app.world().resource::<SkillXp>().xp;
             cc2a_press_at(app, CC2A_TELL);
@@ -3349,7 +3386,13 @@ mod tests {
             for _ in 0..30 { tick(app, 1.0 / 60.0); }
             let (c, k) = (app.world().resource::<CombatState>().clone(), *app.world().resource::<crate::class_kits::KitState>());
             assert_eq!((c.predator_taken, k.lances_landed, k.lance_fire_at), (crate::class_kits::LANCE_HIT * div, 1, None));
-            assert_eq!(app.world().resource::<SkillXp>().xp, xp, "no hit XP in this card");
+            // HIT-XP-1 (Core RETURN 7677214222): the lance pays its share of the Prowler like a strike, after the premium.
+            let base = crate::hit_xp::base_hit_xp(crate::class_kits::LANCE_HIT * div, HEALTH, crate::hit_xp::foe_worth(HEALTH / div));
+            let row = app.world().get_resource::<RunLedger>().and_then(|r| r.row(app.world().resource::<HexTravelState>().current, DifficultyTier::Sheltered));
+            let now = app.world().resource::<SkillXp>().xp;
+            assert!(base > 0 && now[COMBAT] - xp[COMBAT] == premium_paid(DifficultyTier::Sheltered, base, row, SKILL_PREMIUM_LIVE), "{base} -> {:?}", now);
+            assert!((0..now.len()).all(|i| i == COMBAT || now[i] == xp[i]), "only Combat moves");
+            assert_eq!(app.world().resource::<SkillXp>().combat_day_hits, 1, "one daily paying hit");
         });
     }
     #[test]
@@ -4259,5 +4302,85 @@ mod tests {").next().unwrap();
         assert!(!prod.contains("plate_arm(&mut combat, reach, shell_equipped(finds.as_deref()))"), "shell arm gate");
         assert_eq!((fire.matches("play_swing(").count(), fire.matches("play_swing_as(").count()), (0, 1)); // COMBAT-FEEL-1: one swing call, the whiff on a miss
         assert_eq!(prod.matches(concat!("play_hit", "(&mut cmd")).count(), 1);
+    }
+
+    /// HIT-XP-1 HX9 (Core RETURN 7677214222) — one lance across two Prowlers pays each its own share, each under its own per-foe cap; a
+    /// player, a non-hostile creature and a training target on the line pay 0; the shared minute soft cap and the daily cap still bind.
+    #[test]
+    fn hx9_a_lance_across_two_prowlers_pays_each_capped() {
+        use crate::hit_xp::{foe_cap, foe_worth, FoeKind::*, HitXpBook};
+        let (worth, dealt) = (foe_worth(HEALTH), crate::class_kits::LANCE_HIT);
+        let lance = |paid: [u32; 2], kinds: [crate::hit_xp::FoeKind; 2], book: &mut HitXpBook, s: &mut SkillXp| {
+            let (mut a, mut b) = (paid[0], paid[1]);
+            let r = { let mut foes = [LineFoe { kind: kinds[0], paid: &mut a, dealt, max: HEALTH, worth }, LineFoe { kind: kinds[1], paid: &mut b, dealt, max: HEALTH, worth }]; line_hits_paid(book, s, &mut foes, 0.0, DifficultyTier::Sheltered, None) };
+            (r, [a, b])
+        };
+        let share = crate::hit_xp::base_hit_xp(dealt, HEALTH, worth);
+        assert_eq!(share, 25);
+        let mut s = SkillXp::default();
+        let ((g, _), paid) = lance([0, foe_cap(worth) - 5], [Hostile, Hostile], &mut HitXpBook::default(), &mut s);
+        assert_eq!((paid, g, s.xp[COMBAT], s.combat_day_hits), ([share, foe_cap(worth)], share + 5, share + 5, 2), "each pays, the second only up to its cap");
+        let ((g, _), paid) = lance([foe_cap(worth), foe_cap(worth)], [Hostile, Hostile], &mut HitXpBook::default(), &mut SkillXp::default());
+        assert_eq!((g, paid), (0, [foe_cap(worth); 2]), "both capped: nothing");
+        for k in [Player, NonHostile, Training] {
+            let mut s = SkillXp::default();
+            let ((g, _), paid) = lance([0, 0], [k, Hostile], &mut HitXpBook::default(), &mut s);
+            assert_eq!((g, paid, s.combat_day_hits), (share, [0, share], 1), "{k:?} pays 0 and uses no daily hit");
+        }
+        let mut s = SkillXp::default();
+        s.combat_day_hits = crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY - 1;
+        let ((g, _), paid) = lance([0, 0], [Hostile, Hostile], &mut HitXpBook::default(), &mut s);
+        assert_eq!((g, paid), (share, [share, 0]), "the daily cap stops the second");
+        let mut book = HitXpBook { foe_paid: 0, window: vec![(0.0, crate::hit_xp::MINUTE_SOFT_CAP)] };
+        let ((g, _), _) = lance([0, 0], [Hostile, Hostile], &mut book, &mut SkillXp::default());
+        assert_eq!(g, 2 * (share * crate::hit_xp::PAST_SOFT_CAP_PCT / 100), "past the minute soft cap each pays a quarter");
+    }
+
+    /// HIT-XP-1 HX5 — wiring: a real combat_fire hit pays its share of the Prowler, pushes the +XP float with the XP really gained, and a
+    /// crossing pushes the level-up moment; a hit past the per-foe cap pays nothing and pushes no float.
+    #[test]
+    fn hx5_a_real_strike_pays_by_damage_pushes_the_xp_float_and_the_level_up() {
+        use bevy::ecs::system::RunSystemOnce;
+        let strike = |combat: CombatState, xp: u32| {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<AudioSource>();
+            let mut lmb = ButtonInput::<MouseButton>::default();
+            lmb.press(FIRE);
+            let [x, z] = fight_home(PlaceId::Heartwood);
+            let mut skills = SkillXp::default();
+            skills.xp[COMBAT] = xp;
+            app.insert_resource(lmb).insert_resource(LaunchDoor::InYard).insert_resource(HexTravelState { current: PlaceId::Heartwood }).insert_resource(SoftPresence { position: Vec3::new(x, STAND_HEIGHT, z), ..Default::default() }).insert_resource(combat).insert_resource(skills).insert_resource(crate::local_settings::MasterMuteGain { gain: 1.0, muted: false })
+                .init_resource::<crate::combat_text::CombatTextQueue>().init_resource::<crate::level_up::LevelUpQueue>();
+            app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow));
+            app.world_mut().run_system_once(combat_fire).unwrap();
+            app
+        };
+        let lvl2 = crate::skill_xp::xp_for_level(2);
+        let mut app = strike(CombatState::default(), lvl2 - 1);
+        let gained = app.world().resource::<SkillXp>().xp[COMBAT] - (lvl2 - 1);
+        let taken = app.world().resource::<CombatState>().predator_taken;
+        assert!(gained > 0 && taken > 0);
+        let worth = crate::hit_xp::foe_worth(app.world().resource::<CombatState>().shown_pool().1);
+        assert_eq!(app.world().resource::<CombatState>().hit_xp.foe_paid, crate::hit_xp::base_hit_xp(taken, HEALTH, worth), "paid by the share taken"); // a first hit takes its whole swing
+        let xp_evs: Vec<u32> = app.world_mut().resource::<crate::combat_text::CombatTextQueue>().events.iter().filter(|e| e.kind == crate::combat_text::CombatTextKind::Xp).map(|e| e.amount).collect();
+        assert_eq!(xp_evs, vec![gained], "the float shows what was really gained");
+        assert_eq!(app.world().resource::<crate::level_up::LevelUpQueue>().ups, vec![(COMBAT, 2)]);
+        let capped = CombatState { predator_taken: 8, hit_xp: crate::hit_xp::HitXpBook { foe_paid: crate::hit_xp::foe_cap(crate::hit_xp::foe_worth(HEALTH)), window: vec![] }, ..Default::default() };
+        let mut app = strike(capped, 0);
+        assert!(app.world().resource::<CombatState>().predator_taken > 8, "the hit still lands");
+        assert_eq!(app.world().resource::<SkillXp>().xp[COMBAT], 0, "past the per-foe cap it pays nothing");
+        assert!(app.world_mut().resource::<crate::combat_text::CombatTextQueue>().events.iter().all(|e| e.kind != crate::combat_text::CombatTextKind::Xp));
+        assert_eq!(app.world().resource::<SkillXp>().combat_day_hits, 0, "an unpaid hit does not use the daily paying-hit count");
+    }
+
+    /// HIT-XP-1 HX7 — an untouched Prowler is a new foe life: a book left at the per-foe cap pays again on a fresh Prowler, but not on one already hit.
+    #[test]
+    fn hx7_a_fresh_prowler_starts_the_per_foe_cap_over() {
+        let full = crate::hit_xp::HitXpBook { foe_paid: crate::hit_xp::foe_cap(crate::hit_xp::foe_worth(HEALTH)), window: vec![] };
+        let (mut c, mut s) = (CombatState { hit_xp: full.clone(), ..Default::default() }, SkillXp::default());
+        assert!(land_hit(&mut c, &mut s, true));
+        assert_eq!((s.xp[COMBAT], c.hit_xp.foe_paid), (XP_PER_LANDED_HIT, XP_PER_LANDED_HIT), "a fresh Prowler pays from 0");
+        let (mut c, mut s) = (CombatState { predator_taken: HIT, hit_xp: full, ..Default::default() }, SkillXp::default());
+        assert!(land_hit(&mut c, &mut s, true) && s.xp[COMBAT] == 0, "the same life stays capped");
     }
 }

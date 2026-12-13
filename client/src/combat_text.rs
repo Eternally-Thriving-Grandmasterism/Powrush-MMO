@@ -28,7 +28,7 @@ const LOG_CAP: usize = 8;
 #[cfg(test)]
 static PENDING: std::sync::Mutex<Vec<CombatTextEvent>> = std::sync::Mutex::new(Vec::new());
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CombatTextKind { Dealt, Missed, Taken, EnemyMissed, Tip, Counter }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CombatTextKind { Dealt, Missed, Taken, EnemyMissed, Tip, Counter, Xp }
 #[derive(Clone, Copy, PartialEq, Debug)] pub struct CombatTextEvent { pub kind: CombatTextKind, pub amount: u32, pub at: Vec3, pub name: &'static str }
 #[derive(Resource, Default, Debug)] pub struct CombatTextQueue { pub events: Vec<CombatTextEvent> }
 #[derive(Resource, Default, Debug)] pub struct CombatTextLog { pub rows: Vec<String> }
@@ -37,8 +37,14 @@ static PENDING: std::sync::Mutex<Vec<CombatTextEvent>> = std::sync::Mutex::new(V
 #[derive(Component)] pub(crate) struct CombatFloater { pub(crate) anchor: Vec3, pub(crate) until: f64, pub(crate) lift_px: f32 }
 /// COMBAT-FEEL-1 — the Counter float sits this many font heights above the Hit float it lands with, so the two never overprint.
 pub(crate) const COUNTER_LIFT_FONTS: f32 = 2.0;
+/// HIT-XP-1 — the +XP float sits one font height above the Hit float, under the Counter (2), so none of the three overprint.
+pub(crate) const XP_LIFT_FONTS: f32 = 1.0;
+/// HIT-XP-1 — PROPOSAL for Sherif's veto: the +XP float, e.g. "+11 XP".
+pub fn xp_float(amount: u32) -> String { format!("+{amount} XP") }
 /// COMBAT-FEEL-1 — screen lift for a float line: the Counter word only; every other float keeps its place.
-pub(crate) fn float_lift_px(line: &str, font_px: f32) -> f32 { if line == crate::combat_core::COUNTER_WORD { font_px * COUNTER_LIFT_FONTS } else { 0.0 } }
+pub(crate) fn float_lift_px(line: &str, font_px: f32) -> f32 {
+    if line == crate::combat_core::COUNTER_WORD { font_px * COUNTER_LIFT_FONTS } else if line.starts_with('+') && line.ends_with(" XP") { font_px * XP_LIFT_FONTS } else { 0.0 }
+}
 /// Screen y of a float before the hive clamp. The lift is subtracted in screen pixels, so it moves the float up on screen.
 pub(crate) fn float_screen_y(window_h: f32, viewport_y: f32, rise: f32, lift_px: f32) -> f32 { window_h - viewport_y - rise * 24. - lift_px }
 #[derive(Component)] struct CombatLogRoot;
@@ -101,6 +107,10 @@ pub fn hook_after_fire(cmd: &mut Commands, place: PlaceId, b: u32, a: u32, hit: 
 pub fn hook_counter(cmd: &mut Commands, at: Vec3) {
     cmd_push(cmd, vec![ev(CombatTextKind::Counter, 0, at, PREDATOR_NAME)]);
 }
+/// HIT-XP-1 — the +XP float for the XP a landed hit really paid (after caps and the tier premium). Float only, never a log row.
+pub fn hook_xp(cmd: &mut Commands, gained: u32, at: Vec3) {
+    if gained > 0 { cmd_push(cmd, vec![ev(CombatTextKind::Xp, gained, at, PREDATOR_NAME)]); }
+}
 pub fn hook_after_lunge(cmd: &mut Commands, t0: f32, p0: u32, dt: f32, reach: bool, grounded: bool, p1: u32, at: Vec3) {
     cmd_push(cmd, events_lunge_after(p0, p1, wrap_count(t0, dt, reach, LUNGE_SECS), grounded, at, PREDATOR_NAME));
 }
@@ -127,6 +137,7 @@ fn line_for(ev: &CombatTextEvent, log: bool) -> String {
         CombatTextKind::Missed | CombatTextKind::EnemyMissed => format!("{} {}", if log { PLACEHOLDER_MISSED_LOG } else { PLACEHOLDER_MISSED_FLOAT }, ev.name),
         CombatTextKind::Tip => if log { PLACEHOLDER_TIP_LOG.into() } else { format!("{PLACEHOLDER_TIP_FLOAT} {}", ev.name) },
         CombatTextKind::Counter => crate::combat_core::COUNTER_WORD.to_string(), // COMBAT-FEEL-1: the word only, never a number
+        CombatTextKind::Xp => xp_float(ev.amount),
     }
 }
 pub fn apply_event(ev: CombatTextEvent, s: &LocalSettings, log: &mut CombatTextLog, float: &mut CombatTextFloaters) {
@@ -134,8 +145,10 @@ pub fn apply_event(ev: CombatTextEvent, s: &LocalSettings, log: &mut CombatTextL
         CombatTextKind::Dealt => s.combat_show_dealt, CombatTextKind::Taken => s.combat_show_taken,
         CombatTextKind::Missed | CombatTextKind::EnemyMissed => s.combat_show_missed, CombatTextKind::Tip => true,
         CombatTextKind::Counter => s.combat_show_dealt,
+        CombatTextKind::Xp => s.combat_show_dealt, // HIT-XP-1: optional, off with the dealt numbers
     };
     if !show { return; }
+    if ev.kind == CombatTextKind::Xp { if s.combat_floating_on { float.active.push((line_for(&ev, false), ev.at)); } return; }
     if s.combat_log_on { log.rows.push(line_for(&ev, true)); if log.rows.len() > LOG_CAP { log.rows.drain(0..log.rows.len() - LOG_CAP); } }
     if s.combat_floating_on { float.active.push((line_for(&ev, false), ev.at)); }
 }
@@ -400,5 +413,22 @@ mod tests {
         assert_eq!(q.events.len(), 1, "the post system left the pending event where it was");
         let prod = include_str!("combat_text.rs").split("#[cfg(test)]\nmod tests {").next().unwrap();
         assert_eq!(prod.matches("take_pending(").count(), 1, "only the take_pending definition, no caller outside tests");
+    }
+
+    /// HIT-XP-1 HX6 — the +XP float: one font height up (between Hit and Counter), off with the dealt numbers or floats, never a log row.
+    #[test]
+    fn hx6_the_xp_float_sits_between_hit_and_counter_and_is_optional() {
+        assert_eq!(xp_float(11), "+11 XP");
+        assert_eq!((float_lift_px("Hit Heartwood Prowler 8", 20.0), float_lift_px(&xp_float(11), 20.0), float_lift_px(crate::combat_core::COUNTER_WORD, 20.0)), (0.0, 20.0, 40.0));
+        let e = CombatTextEvent { kind: CombatTextKind::Xp, amount: 11, at: Vec3::ZERO, name: PREDATOR_NAME };
+        let on = LocalSettings { combat_show_dealt: true, combat_floating_on: true, combat_log_on: true, ..LocalSettings::peace_defaults() };
+        let (mut log, mut fl) = (CombatTextLog::default(), CombatTextFloaters::default());
+        apply_event(e, &on, &mut log, &mut fl);
+        assert_eq!((log.rows.len(), fl.active.iter().map(|x| x.0.clone()).collect::<Vec<_>>()), (0, vec!["+11 XP".to_string()]));
+        for off in [LocalSettings { combat_show_dealt: false, ..on.clone() }, LocalSettings { combat_floating_on: false, ..on.clone() }] {
+            let (mut log, mut fl) = (CombatTextLog::default(), CombatTextFloaters::default());
+            apply_event(e, &off, &mut log, &mut fl);
+            assert!(log.rows.is_empty() && fl.active.is_empty());
+        }
     }
 }

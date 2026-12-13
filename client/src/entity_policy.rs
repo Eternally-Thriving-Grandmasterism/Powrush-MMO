@@ -85,6 +85,8 @@ fn by_name(name: &str) -> Option<Result<Policy, String>> {
     if name == "HomelandBeaconBase" { return Some(Ok(Policy::Solid(crate::homeland::BEACON_SOLID_R))); }
     if name.starts_with("HomelandGatePylon") { return Some(Ok(Policy::Solid(crate::homeland::PYLON_SOLID_R))); }
     if name.starts_with("Homeland") { return Some(Ok(Policy::NoCollide)); }
+    // HIT-XP-1: the level-up column and sparks are look-only light around the player.
+    if name.starts_with("LevelUp") { return Some(Ok(Policy::NoCollide)); }
     if name == "ThresholdPeaceNode" { return Some(Ok(Policy::Trigger(THRESHOLD_SHELF_USE_RADIUS))); }
     if name == "DepthsVein" { return Some(Ok(Policy::Trigger(crate::depths_landing::VEIN_USE_RADIUS))); }
     if matches!(name, "DepthsLantern" | "DepthsLanternBulb") { return Some(Ok(Policy::NoCollide)); }
@@ -292,6 +294,18 @@ fn hp10_the_homeland_dress_is_declared() {
     assert_eq!(named.iter().filter(|(_, p)| matches!(p, Policy::Solid(_))).count(), crate::homeland::solid_discs().len(), "one declared solid per collision disc");
     assert_declared(&mut app);
 }
+/// HIT-XP-1 (AMEND 7676343181) — a played level-up: the column and every spark are declared NoCollide (dropping the row fails here).
+#[test]
+fn hx8_the_level_up_burst_is_declared_no_collide() {
+    let mut app = boot_with(|app| { app.add_plugins(crate::level_up::LevelUpPlugin); });
+    app.world_mut().resource_mut::<crate::level_up::LevelUpQueue>().ups.push((4, 2));
+    app.update();
+    let ids = mesh_ids(&mut app);
+    let named: Vec<(String, Result<Policy, String>)> = ids.into_iter().filter_map(|id| { let n = app.world().get::<Name>(id)?.as_str().to_string(); n.starts_with("LevelUp").then(|| (n, policy(app.world(), id))) }).collect();
+    assert!(named.iter().any(|(n, _)| n == "LevelUpColumn") && named.iter().any(|(n, _)| n == "LevelUpSpark"), "the burst played: {named:?}");
+    for (n, p) in &named { assert_eq!(p.clone().ok(), Some(Policy::NoCollide), "{n}"); }
+    assert_declared(&mut app);
+}
 /// `pre` runs before the first update, so Startup sees what it inserts.
 fn boot_with(pre: impl FnOnce(&mut App)) -> App {
     crate::loot_drops::tests::in_user_dir("entity-boot", |_| boot_in(pre)) // ENTITY-BOOT-DIR-1: boot never touches the real HOME user dir.
@@ -416,7 +430,7 @@ fn mesh3d_site_count_guard() {
         site!("light_gen.rs", 4), site!("living_ecology.rs", 7), site!("local_human_sim.rs", 0), site!("loot_glow.rs", 1), site!("waypoint.rs", 1),
         site!("mercy_harvest_nodes.rs", 1), site!("sky_backdrop.rs", 6), site!("stone_ground.rs", 1),
         site!("tend_flow_vfx.rs", 1), site!("vegetation.rs", 2), site!("water.rs", 3),
-        site!("wood_expedition.rs", 3), site!("yard_regrowth.rs", 2), site!("class_kits.rs", 1), site!("homeland.rs", 1),
+        site!("wood_expedition.rs", 3), site!("yard_regrowth.rs", 2), site!("class_kits.rs", 1), site!("homeland.rs", 1), site!("level_up.rs", 2),
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();

@@ -172,6 +172,7 @@ fn award_skill_xp(
     mut state: ResMut<FirstHarvestEpiphany>,
     mut last: Local<(u32, u32, Option<Vec2>)>,
     (travel, diff): (Option<Res<HexTravelState>>, Option<Res<AreaDifficulty>>),
+    mut cmd: Commands,
 ) {
     let tier = match (travel, diff) { (Some(t), Some(d)) => d.tier(t.current), _ => DifficultyTier::Sheltered };
     let (h, t) = (state.harvests_this_session, state.tends_this_session);
@@ -197,6 +198,7 @@ fn award_skill_xp(
     for (skill, level) in ups.into_iter().filter_map(|(s, l)| Some((s, l?))) {
         state.pulse_line = level_up_line(skill, level);
         state.pulse_until = now + 4.2;
+        crate::level_up::push_level_up(&mut cmd, skill, level); // HIT-XP-1: the chime, column and toast for every skill
     }
 }
 
