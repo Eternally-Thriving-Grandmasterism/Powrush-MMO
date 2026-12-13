@@ -36,7 +36,7 @@ const STEP: f32 = 0.1;
 const CELLS: usize = (2.0 * PLAY_HALF / STEP + 0.5) as usize + 1;
 /// (place, dress realm, shown solids, C5 uses). Sanctuary rows pick the realm; Heartwood and Depths assert the travel sync's.
 const PLACES: [(PlaceId, Option<u8>, usize, usize); 7] = [
-    (PlaceId::Sanctuary, None, 11, 7), (PlaceId::Sanctuary, Some(0), 11, 7), (PlaceId::Sanctuary, Some(1), 7, 7),
+    (PlaceId::Sanctuary, None, 16, 7), (PlaceId::Sanctuary, Some(0), 16, 7), (PlaceId::Sanctuary, Some(1), 7, 7),
     (PlaceId::Sanctuary, Some(2), 5, 7), (PlaceId::Sanctuary, Some(4), 7, 7), (PlaceId::Heartwood, Some(2), 8, 8), (PlaceId::Depths, Some(3), 0, 7),
 ];
 /// Owning card per walk-through. The row is that mesh's only declaration.
@@ -90,7 +90,8 @@ fn policy(world: &World, id: Entity) -> Result<Policy, String> {
     if let Some(prop) = world.get::<EcologyProp>(id) {
         return match prop.kind {
             PropKind::Tree if world.get::<CamTrunk>(id).is_some() => Ok(Policy::Solid(YARD_TRUNK_R)),
-            PropKind::Tree | PropKind::Mycelium => Ok(Policy::NoCollide),
+            // LEVEL-DRESS-1: grove-edge rocks and logs are low dressing outside the play paths, so they do not push.
+            PropKind::Tree | PropKind::Mycelium | PropKind::Decor => Ok(Policy::NoCollide),
             PropKind::Stone => Ok(Policy::Solid(YARD_ROCK_R)),
             PropKind::Deer => gap("deer"),
             PropKind::Crystal => Ok(Policy::Solid(YARD_CRYSTAL_R)),
@@ -382,7 +383,7 @@ fn mesh3d_site_count_guard() {
         site!("gltf_integration.rs", 1), site!("climate_plane.rs", 10), site!("combat_core.rs", 4), site!("depths_landing.rs", 5),
         site!("droid.rs", 3), site!("flow_weather.rs", 2), site!("grazer.rs", 1),
         site!("heartwood_lip.rs", 4), site!("heartwood_wards.rs", 1), site!("human_presence.rs", 9),
-        site!("light_gen.rs", 4), site!("living_ecology.rs", 6), site!("local_human_sim.rs", 0), site!("loot_glow.rs", 1), site!("waypoint.rs", 1),
+        site!("light_gen.rs", 4), site!("living_ecology.rs", 7), site!("local_human_sim.rs", 0), site!("loot_glow.rs", 1), site!("waypoint.rs", 1),
         site!("mercy_harvest_nodes.rs", 1), site!("sky_backdrop.rs", 6), site!("stone_ground.rs", 1),
         site!("tend_flow_vfx.rs", 1), site!("vegetation.rs", 2), site!("water.rs", 3),
         site!("wood_expedition.rs", 3), site!("yard_regrowth.rs", 2),

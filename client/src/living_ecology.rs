@@ -57,6 +57,7 @@ pub(crate) enum PropKind {
     Deer,
     Crystal,
     Mycelium,
+    Decor,
 }
 
 #[derive(Component)]
@@ -218,6 +219,31 @@ pub const YARD_TREE_SPOTS: [Vec3; 5] = [
 ];
 /// CARD PT-COLLIDE-1 — yard trunk radius, same as the trunk `Cylinder` in `spawn_ecology`.
 pub const YARD_TRUNK_R: f32 = 0.22;
+/// LEVEL-DRESS-1: the yard trees are layered conifers at every preset. Canopy tier k sits YARD_TIER_RISE[k] above the base tier
+/// at vegetation::TIER_SCALE[k] size, so no yard tree is a lone cone.
+pub const YARD_TIER_RISE: [f32; 3] = [0.0, 1.0, 1.8];
+/// LEVEL-DRESS-1: wine-red wood for the yard trunks and grove logs (the same wood as vegetation trunks), not bark brown.
+pub const YARD_WOOD_SRGB: [f32; 3] = [0.30, 0.13, 0.16];
+/// LEVEL-DRESS-1: the tint over the bark texture when it is on disk (texture x tint lands near wine, blue over green).
+pub const YARD_WOOD_TEX_TINT: [f32; 3] = [0.80, 0.32, 0.80];
+/// LEVEL-DRESS-1: a cool slate for the grove-edge rocks, not mud or beige.
+pub const DECOR_STONE_SRGB: [f32; 3] = [0.36, 0.40, 0.52];
+/// LEVEL-DRESS-1: fallen logs take a lighter wine wood of their own, so no tree material sits off a tree.
+pub const LOG_WOOD_SRGB: [f32; 3] = [0.40, 0.17, 0.24];
+/// LEVEL-DRESS-1: rocks then logs at the grove edges (x, z, yaw), all out of the four lanes and the open centre.
+pub const GROVE_EDGE_ROCKS: usize = 4;
+pub const GROVE_EDGE_DECOR: [(f32, f32, f32); 7] = [
+    (9.5, -7.0, 0.4),
+    (-10.0, -6.5, 1.7),
+    (-9.0, 8.5, 2.9),
+    (10.5, 8.0, 4.2),
+    (7.0, -11.0, 0.6),
+    (-7.5, -11.5, 2.4),
+    (12.5, -5.5, 1.2),
+];
+/// LEVEL-DRESS-1: tags the grove-edge rocks and logs.
+#[derive(Component)]
+pub struct GroveDecor;
 /// CARD PT-COLLIDE-1 — yard trees show in realm 0 and 2, so only there they push.
 pub const fn yard_trees_shown(realm: Option<u8>) -> bool {
     matches!(realm, None | Some(0) | Some(2))
@@ -311,15 +337,20 @@ fn spawn_ecology(
         &canopy,
         crate::painterly_mat::PainterlyRole::Foliage,
     );
-    let wood = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
-        Color::srgb(0.28, 0.18, 0.10),
+    let mut wood_mat = crate::climate_plane::ambientcg_tiled_pbr(
+        Color::srgb(YARD_WOOD_SRGB[0], YARD_WOOD_SRGB[1], YARD_WOOD_SRGB[2]),
         0.9,
         "Bark012",
         Vec2::new(1.0, 3.0),
         color_only,
         asset_server.as_deref(),
         tex_cache.as_deref_mut(),
-    ));
+    );
+    // LEVEL-DRESS-1: the tan bark texture times this tint reads as wine wood on screen, not bark brown.
+    if wood_mat.base_color_texture.is_some() {
+        wood_mat.base_color = Color::srgb(YARD_WOOD_TEX_TINT[0], YARD_WOOD_TEX_TINT[1], YARD_WOOD_TEX_TINT[2]);
+    }
+    let wood = materials.add(wood_mat);
     let leaf = painted.add(crate::painterly_mat::painterly_material(
         crate::painterly_mat::PainterlyRole::Foliage,
         YARD_LEAF,
@@ -336,20 +367,22 @@ fn spawn_ecology(
             crate::vegetation::CamTrunk,
             PropMesh { rel: "models/kenney-nature-kit/tree_default.glb", primitive: 0, fit: PropMeshFit::Trunk },
         ));
-        commands.spawn((
-            (
-                Mesh3d(canopy.clone()),
-                MeshMaterial3d(leaf.clone()),
-                Transform::from_translation(pos + Vec3::Y * 1.35)
-                    .with_rotation(Quat::from_rotation_y(yard_prop_yaw(pos.x, pos.z))),
-            ),
-            EcologyProp { kind: PropKind::Tree },
-            crate::painterly_mat::PainterlyMat {
-                role: crate::painterly_mat::PainterlyRole::Foliage,
-                authored: YARD_LEAF,
-            },
-            PropMesh { rel: "models/kenney-nature-kit/tree_default.glb", primitive: 1, fit: PropMeshFit::Canopy },
-        ));
+        for (rise, scale) in YARD_TIER_RISE.into_iter().zip(crate::vegetation::TIER_SCALE).take(crate::vegetation::CANOPY_TIERS as usize) {
+            commands.spawn((
+                (
+                    Mesh3d(canopy.clone()),
+                    MeshMaterial3d(leaf.clone()),
+                    Transform::from_translation(pos + Vec3::Y * (1.35 + rise))
+                        .with_rotation(Quat::from_rotation_y(yard_prop_yaw(pos.x, pos.z)))
+                        .with_scale(Vec3::splat(scale)),
+                ),
+                EcologyProp { kind: PropKind::Tree },
+                crate::painterly_mat::PainterlyMat {
+                    role: crate::painterly_mat::PainterlyRole::Foliage,
+                    authored: YARD_LEAF,
+                },
+            ));
+        }
     }
 
     let mut rock_mesh = Mesh::from(Sphere::new(YARD_ROCK_MESH_R));
@@ -378,6 +411,31 @@ fn spawn_ecology(
                 kind: PropKind::Stone,
             },
         ));
+    }
+
+    let decor_stone = materials.add(StandardMaterial {
+        base_color: Color::srgb(DECOR_STONE_SRGB[0], DECOR_STONE_SRGB[1], DECOR_STONE_SRGB[2]),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+    let log_mesh = meshes.add(Cylinder::new(0.26, 2.2));
+    let log_wood = materials.add(StandardMaterial {
+        base_color: Color::srgb(LOG_WOOD_SRGB[0], LOG_WOOD_SRGB[1], LOG_WOOD_SRGB[2]),
+        perceptual_roughness: 0.85,
+        ..default()
+    });
+    for (i, (x, z, yaw)) in GROVE_EDGE_DECOR.into_iter().enumerate() {
+        let is_log = i >= GROVE_EDGE_ROCKS;
+        let (mesh, mat, tf) = if is_log {
+            let turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+            (log_mesh.clone(), log_wood.clone(), Transform::from_xyz(x, 0.26, z).with_rotation(turn))
+        } else {
+            (rock.clone(), decor_stone.clone(), Transform::from_xyz(x, 0.18, z).with_scale(YARD_ROCK_SCALE * 0.8).with_rotation(Quat::from_rotation_y(yaw)))
+        };
+        let mut e = commands.spawn(((Mesh3d(mesh), MeshMaterial3d(mat), tf), EcologyProp { kind: PropKind::Decor }, GroveDecor));
+        if !is_log {
+            e.insert(PropMesh { rel: "models/kenney-nature-kit/stone_smallFlatA.glb", primitive: 0, fit: PropMeshFit::Stone });
+        }
     }
 
     let deer_mesh = meshes.add(Capsule3d::new(0.16, 0.55));
@@ -509,6 +567,7 @@ fn dress_for_climate(
             PropKind::Deer => matches!(id, 0 | 2),
             PropKind::Crystal => crystals_shown(realm.current),
             PropKind::Mycelium => id == 3,
+            PropKind::Decor => yard_trees_shown(realm.current),
         };
         vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
     }
@@ -630,6 +689,31 @@ mod tests {
         assert!(moved, "jitter left the primitive unchanged");
     }
 
+    /// LEVEL-DRESS-1: every yard tree is a trunk with three canopy tiers that climb and shrink (no glb cone swap at any preset,
+    /// see props_wire_f3), and the grove-edge rocks and logs stand out of the four lanes, the open centre and the yard trees.
+    #[test]
+    fn ld1_yard_trees_are_layered_and_grove_decor_stays_off_the_paths() {
+        let mut app = ecology_build();
+        let mut q = app.world_mut().query::<(&Transform, &EcologyProp, Option<&crate::painterly_mat::PainterlyMat>)>();
+        let mut tiers: Vec<Transform> = q.iter(app.world()).filter(|(_, p, m)| p.kind == PropKind::Tree && m.is_some()).map(|(t, _, _)| *t).collect();
+        assert_eq!(tiers.len(), YARD_TREE_SPOTS.len() * crate::vegetation::TIER_SCALE.len());
+        tiers.sort_by(|a, b| a.translation.y.total_cmp(&b.translation.y));
+        for spot in YARD_TREE_SPOTS {
+            let mine: Vec<&Transform> = tiers.iter().filter(|t| (t.translation.x - spot.x).abs() < 1e-4 && (t.translation.z - spot.z).abs() < 1e-4).collect();
+            assert_eq!(mine.len(), 3, "{spot:?} has three canopy tiers");
+            assert!(mine.windows(2).all(|w| w[1].translation.y > w[0].translation.y + 0.5 && w[1].scale.x < w[0].scale.x), "{spot:?} tiers climb and shrink");
+        }
+        let mut d = app.world_mut().query::<(&Transform, &EcologyProp, &GroveDecor)>();
+        let decor: Vec<Transform> = d.iter(app.world()).map(|(t, p, _)| { assert!(p.kind == PropKind::Decor); *t }).collect();
+        assert_eq!(decor.len(), GROVE_EDGE_DECOR.len());
+        for t in decor {
+            let xz = Vec2::new(t.translation.x, t.translation.z);
+            assert!(!crate::vegetation::in_lane(xz, 0.5), "{xz:?} sits in a lane");
+            assert!(xz.length() >= crate::vegetation::YARD_CLEAR, "{xz:?} sits in the open centre");
+            assert!(YARD_TREE_SPOTS.iter().all(|s| Vec2::new(s.x, s.z).distance(xz) >= 2.0), "{xz:?} crowds a yard tree");
+        }
+    }
+
     fn ecology_build() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -661,7 +745,7 @@ mod tests {
         )>();
         for (mesh, tf, prop, painted) in q.iter(app.world()) {
             match prop.kind {
-                PropKind::Tree if painted.is_some() => canopy.push((mesh.0.clone(), *tf)),
+                PropKind::Tree if painted.is_some() && tf.scale == Vec3::ONE => canopy.push((mesh.0.clone(), *tf)),
                 PropKind::Stone => rocks.push((mesh.0.clone(), *tf)),
                 _ => {}
             }
@@ -930,8 +1014,8 @@ mod tests {
                 }
             }
         }
-        // 5 yard trunks + 5 canopies + full and low belts (bark + needle each).
-        assert_eq!(tree_leaf, 5 + 5 + 4);
+        // 5 yard trunks + 5 trees x 3 canopy tiers (LEVEL-DRESS-1) + full and low belts (bark + needle each).
+        assert_eq!(tree_leaf, 5 + 5 * 3 + 4);
     }
 
     /// CARD SANCTUARY-STONE-1 — Sherif's no-tree-people rule for a card that adds a material colour. The Sanctuary stone tint is a
@@ -1455,10 +1539,10 @@ mod tests {
         let mut app = App::new();
         app.set_error_handler(bevy::ecs::error::ignore).add_plugins((MinimalPlugins, AssetPlugin { file_path: root.join("assets").into_os_string().into_string().unwrap(), watch_for_changes_override: Some(false), use_asset_processor_override: Some(false), ..AssetPlugin::default() }, bevy::image::ImagePlugin::default(), bevy::mesh::MeshPlugin, bevy::gltf::GltfPlugin::default(), bevy::world_serialization::WorldSerializationPlugin)).init_resource::<crate::climate_plane::AmbientcgTexCache>().init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<crate::painterly_shader::PainterlyMaterial>().insert_resource(crate::local_settings::LocalMeshLodFeel { preset: shared::local_settings::GraphicsPreset::Medium }).insert_resource(crate::living_practice_loop::SoftPlayerRealm { current: Some(0) }).add_plugins((LivingEcologyPlugin, crate::climate_plane::ClimatePlanePlugin));
         app.finish(); app.cleanup(); crate::test_env::single_thread(&mut app); app.world_mut().run_schedule(Startup);
-        assert_eq!(app.world_mut().query::<&PropMesh>().iter(app.world()).count(), 22);
+        assert_eq!(app.world_mut().query::<&PropMesh>().iter(app.world()).count(), 21);
         let snap = |w: &mut World| { let mut v: Vec<_> = w.query::<(Entity, &PropMesh, &Mesh3d)>().iter(w).filter(|(_, p, _)| matches!(p.fit, PropMeshFit::Trunk | PropMeshFit::Stone)).map(|(e, p, m)| (e, p.fit, m.0.id())).collect(); v.sort_by_key(|a| a.0); v };
         let before = snap(app.world_mut());
-        assert_eq!((before.iter().filter(|(_, f, _)| *f == PropMeshFit::Stone).count(), before.iter().filter(|(_, f, _)| *f == PropMeshFit::Trunk).count()), (12, 5));
+        assert_eq!((before.iter().filter(|(_, f, _)| *f == PropMeshFit::Stone).count(), before.iter().filter(|(_, f, _)| *f == PropMeshFit::Trunk).count()), (16, 5));
         let swapped = |w: &World| before.iter().all(|(e, _, h0)| w.get::<Mesh3d>(*e).is_some_and(|m| m.0.id() != *h0) && !matches!(w.get::<Visibility>(*e), Some(Visibility::Hidden)));
         for _ in 0..2400 { crate::test_env::with_bevy_asset_root(&root, || { app.update(); tick_global_task_pools_on_main_thread(); }); if swapped(app.world()) { break; } }
         assert!(swapped(app.world()));
@@ -1470,10 +1554,10 @@ mod tests {
             match m.indices() { Some(Indices::U16(ix)) => ix.iter().for_each(|&u| dot(u as usize)), Some(Indices::U32(ix)) => ix.iter().for_each(|&u| dot(u as usize)), None => (0..p.len()).for_each(dot) };
             (y0, y1, r)
         };
-        let (th, ch, sh, tt, ct, se) = { let w = app.world_mut(); let mut q = w.query::<(Entity, &PropMesh, &Mesh3d, &Transform)>(); let t = q.iter(w).find(|(_, p, _, _)| p.fit == PropMeshFit::Trunk).unwrap(); let c = q.iter(w).find(|(_, p, _, _)| p.fit == PropMeshFit::Canopy).unwrap(); let s = q.iter(w).find(|(_, p, _, _)| p.fit == PropMeshFit::Stone).unwrap(); (t.2.0.clone(), c.2.0.clone(), s.2.0.clone(), t.3.translation, c.3.translation, s.0) };
+        let (th, sh, tt, se) = { let w = app.world_mut(); let mut q = w.query::<(Entity, &PropMesh, &Mesh3d, &Transform, Option<&GroveDecor>)>(); assert!(q.iter(w).all(|(_, p, _, _, _)| p.fit != PropMeshFit::Canopy), "LEVEL-DRESS-1: yard canopies stay layered tiers, no glb cone swap"); let t = q.iter(w).find(|(_, p, _, _, _)| p.fit == PropMeshFit::Trunk).unwrap(); let s = q.iter(w).find(|(_, p, _, _, g)| p.fit == PropMeshFit::Stone && g.is_none()).unwrap(); (t.2.0.clone(), s.2.0.clone(), t.3.translation, s.0) };
         let ma = app.world().resource::<Assets<Mesh>>();
-        let (ty0, ty1, txz) = drawn(ma.get(&th).unwrap()); let (cy0, _, cxz) = drawn(ma.get(&ch).unwrap()); let (_, _, sxz) = drawn(ma.get(&sh).unwrap());
-        assert!((txz - YARD_TRUNK_R).abs() <= 0.01 && (tt.y + ty0).abs() <= 0.02 && (ct.y + cy0 - (tt.y + ty1)).abs() <= 0.05 && (ct.x - tt.x).abs() <= 0.02 && (ct.z - tt.z).abs() <= 0.02 && cxz > 0.35 && ma.get(&ch).unwrap().attribute(Mesh::ATTRIBUTE_COLOR).is_some());
+        let (ty0, ty1, txz) = drawn(ma.get(&th).unwrap()); let (_, _, sxz) = drawn(ma.get(&sh).unwrap());
+        assert!((txz - YARD_TRUNK_R).abs() <= 0.01 && (tt.y + ty0).abs() <= 0.02 && (tt.y + ty1 - 2.4).abs() <= 0.05);
         app.world_mut().insert_resource(crate::local_settings::LocalMeshLodFeel { preset: shared::local_settings::GraphicsPreset::Low }); app.update();
         assert!((app.world().get::<Transform>(se).unwrap().scale.x - place_dress_lod_scale(shared::local_settings::GraphicsPreset::Low)).abs() < f32::EPSILON && sxz > 0.1 && sxz < 0.5);
     }

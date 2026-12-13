@@ -38,13 +38,19 @@ pub const YARD_CLEAR: f32 = 8.0;
 pub const CAMERA_XZ: Vec2 = Vec2::new(0.0, 14.0);
 pub const CAMERA_CLEAR: f32 = 3.5;
 /// CARD AREA-FIXED-1 — Medium's on-plate field trees `(x, z, scale, yaw)`. Index 4 moved from (-5.0787816, 19.00453) to (-4, 20) so it clears SITES[3].
-pub const FIELD_TREES: [(f32, f32, f32, f32); 6] = [
+pub const FIELD_TREES: [(f32, f32, f32, f32); 11] = [
     (17.05229, 4.9707484, 1.1020373, 0.6993568),
     (-23.160284, 2.6975183, 1.0499687, 4.6129804),
     (8.546237, 9.991444, 0.9333809, 5.0855203),
     (2.3413286, -24.607092, 1.1062529, 6.27478),
     (-4.0, 20.0, 1.6484184, 2.8240364),
     (19.47901, -2.0900872, 1.2478663, 2.8375225),
+    // LEVEL-DRESS-1: the fence tree line along the far edge, out of the lanes. Five keep Medium at the cheap instance cap.
+    (-21.0, -25.4, 1.05, 0.4),
+    (-12.5, -25.6, 0.95, 1.9),
+    (7.5, -25.5, 1.0, 4.4),
+    (14.5, -25.3, 1.08, 5.6),
+    (21.5, -25.6, 0.97, 0.9),
 ];
 /// Sit just above the yard plate (`y = 0`) and the valley floor (`y = -0.02`).
 /// On a lower VP-TERRAIN-1 shelf, [`seated_y`] adds the shelf drop.
@@ -53,6 +59,20 @@ const GROUND_LIFT: f32 = 0.03;
 pub const TRUNK_HEIGHT: f32 = 1.35;
 const CANOPY_SIT: f32 = 0.78;
 const VEG_SEED: u32 = 0x56E6_1D01;
+
+/// CARD LEVEL-DRESS-1 — a tree is a layered conifer: this many canopy tiers on one trunk, each a smaller copy of the one under it.
+pub const CANOPY_TIERS: u32 = 3;
+/// CARD LEVEL-DRESS-1 — tier k sits this far (times the plant scale) above the first tier and is this much of its size.
+pub const TIER_RISE: [f32; 3] = [0.0, 0.80, 1.45];
+pub const TIER_SCALE: [f32; 3] = [1.0, 0.74, 0.50];
+/// CARD LEVEL-DRESS-1 — the four walking lanes out of the yard (along the x and z axes: toward the fence and the mountains,
+/// back toward the boot camera, and to either side) stay free of plants for this half-width, metres.
+pub const LANE_HALF: f32 = 2.6;
+/// CARD LEVEL-DRESS-1 — groves sit on these bearings (radians, between the lanes), so plants gather into clumps that frame the view.
+pub const GROVE_BEARINGS: [f32; 8] = [0.52, 1.05, 2.09, 2.62, 3.67, 4.19, 5.24, 5.76];
+/// CARD LEVEL-DRESS-1 — grove centres repeat outward every GROVE_STEP metres along each bearing; a plant sits within the spread of one.
+pub const GROVE_STEP: f32 = 7.0;
+pub const GROVE_SPREAD: (f32, f32) = (0.6, 3.6);
 
 /// Mobile, Low, and Medium instance counts stay at or under this.
 pub const CHEAP_INSTANCE_CAP: u32 = 96;
@@ -64,8 +84,8 @@ pub const DENSE_MIN_FACTOR: u32 = 4;
 const TUFT_SRGB: [f32; 3] = [0.20, 0.42, 0.18];
 const SHRUB_SRGB: [f32; 3] = [0.14, 0.36, 0.16];
 const CANOPY_SRGB: [f32; 3] = [0.12, 0.34, 0.15];
-/// Bark. Earth pass-through, so the hue is the one that ships.
-const TRUNK_SRGB: [f32; 3] = [0.29, 0.20, 0.13];
+/// Bark. Earth pass-through, so the hue is the one that ships. LEVEL-DRESS-1: a deep wine-red wood (blue over green), never mud brown.
+const TRUNK_SRGB: [f32; 3] = [0.30, 0.13, 0.16];
 
 /// What a plant is before it becomes instance parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,9 +140,9 @@ impl VegPlan {
         self.tufts + self.shrubs + self.trees
     }
 
-    /// Tuft, shrub, and tree canopy are one instance each. A trunk is the second.
+    /// Tuft and shrub are one instance each. A tree is a trunk plus CANOPY_TIERS canopy tiers (LEVEL-DRESS-1).
     pub const fn instances(self) -> u32 {
-        self.tufts + self.shrubs + self.trees * 2
+        self.tufts + self.shrubs + self.trees * (1 + CANOPY_TIERS)
     }
 
     pub const fn fine_plants(self) -> u32 {
@@ -425,12 +445,11 @@ pub fn vegetation_instances(plants: &[VegPlant]) -> Vec<VegInstance> {
             VegKind::Tree => {
                 let ground = seated_y(plant.x, plant.z);
                 push_instance(plant, VegPart::Trunk, ground, &mut out);
-                push_instance(
-                    plant,
-                    VegPart::Canopy,
-                    ground + TRUNK_HEIGHT * plant.scale * CANOPY_SIT,
-                    &mut out,
-                );
+                let first = ground + TRUNK_HEIGHT * plant.scale * CANOPY_SIT;
+                for k in 0..CANOPY_TIERS as usize {
+                    let tier = VegPlant { scale: plant.scale * TIER_SCALE[k], ..*plant };
+                    push_instance(&tier, VegPart::Canopy, first + TIER_RISE[k] * plant.scale, &mut out);
+                }
             }
         }
     }
@@ -539,20 +558,47 @@ fn ring_point(main: &mut Rng, inner: f32, outer: f32, margin: f32) -> Vec2 {
     let mut spare: Option<Rng> = None;
     for _ in 0..32 {
         let rng = match spare.as_mut() { Some(spare) => spare, None => &mut *main };
-        let angle = rng.next_f32() * TAU;
+        let pick = rng.next_f32();
         let t = rng.next_f32();
-        let radius = (inner * inner + t * (outer * outer - inner * inner)).sqrt();
-        let point = Vec2::new(angle.cos() * radius, angle.sin() * radius);
+        let point = grove_point(pick, t, inner, outer);
         let camera_ok = point.distance(CAMERA_XZ) >= CAMERA_CLEAR;
-        if camera_ok && crate::terrain::seat_clear(point.x, point.y, margin) {
+        let in_ring = point.length() >= inner && point.length() <= outer && !in_lane(point, margin);
+        if camera_ok && in_ring && crate::terrain::seat_clear(point.x, point.y, margin) {
             return point;
         }
-        if camera_ok && spare.is_none() {
+        if camera_ok && in_ring && spare.is_none() { // LEVEL-DRESS-1: a lane or ring miss retries on the main stream, like the camera pad
             spare = Some(Rng::new(main.0 ^ 0x5EED_5EED));
         }
     }
     let mid = (inner + outer) * 0.5;
     Vec2::new(0.0, -1.0) * mid
+}
+
+/// CARD LEVEL-DRESS-1 — inside a walking lane (with the plant's footprint).
+pub fn in_lane(p: Vec2, margin: f32) -> bool {
+    p.x.abs() < LANE_HALF + margin || p.y.abs() < LANE_HALF + margin
+}
+
+/// CARD LEVEL-DRESS-1 — grove centres for a ring: every bearing, every GROVE_STEP from the inner edge outward.
+pub fn grove_centres(inner: f32, outer: f32) -> Vec<Vec2> {
+    let mut out = Vec::new();
+    let mut r = inner + GROVE_SPREAD.1;
+    while r <= outer - GROVE_SPREAD.0 {
+        for b in GROVE_BEARINGS { out.push(Vec2::new(b.cos(), b.sin()) * r); }
+        r += GROVE_STEP;
+    }
+    if out.is_empty() { for b in GROVE_BEARINGS { out.push(Vec2::new(b.cos(), b.sin()) * (inner + outer) * 0.5); } }
+    out
+}
+
+/// CARD LEVEL-DRESS-1 — one draw picks the grove and the bearing around it, the other the distance from its centre.
+pub fn grove_point(pick: f32, t: f32, inner: f32, outer: f32) -> Vec2 {
+    let centres = grove_centres(inner, outer);
+    let scaled = pick.clamp(0.0, 0.999_999) * centres.len() as f32;
+    let i = (scaled as usize).min(centres.len() - 1);
+    let around = scaled.fract() * TAU;
+    let d = GROVE_SPREAD.0 + t * (GROVE_SPREAD.1 - GROVE_SPREAD.0);
+    centres[i] + Vec2::new(around.cos(), around.sin()) * d
 }
 
 /// Fully inside the plate: Chebyshev distance of the footprint is under [`crate::terrain::PLAY_HALF`].
@@ -928,7 +974,7 @@ mod tests {
             assert!(plan.instances() <= CHEAP_INSTANCE_CAP, "{preset:?}");
             assert!(plan.instances() < medium.instances() * DENSE_MIN_FACTOR);
             let instances = field(preset);
-            assert!(instances.len() as u32 <= CHEAP_INSTANCE_CAP && instances.len() as u32 == plan.instances() - 2 * rim_drop(preset) + 2 * FIELD_TREES.len() as u32, "{preset:?}");
+            assert!(instances.len() as u32 <= CHEAP_INSTANCE_CAP && instances.len() as u32 == plan.instances() - (1 + CANOPY_TIERS) * rim_drop(preset) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32, "{preset:?}");
             assert!(instances.iter().all(|inst| inst.lod == VegLodTier::Coarse));
             assert_eq!(draws(preset), 4, "{preset:?}");
         }
@@ -968,8 +1014,8 @@ mod tests {
         assert!(ultra.instances() > high.instances());
         assert!(ultra.fine_segments > high.fine_segments);
         assert!(ultra.reach > high.reach);
-        assert_eq!(field(GraphicsPreset::High).len() as u32, high.instances() - 2 * rim_drop(GraphicsPreset::High) + 2 * FIELD_TREES.len() as u32);
-        assert_eq!(field(GraphicsPreset::Ultra).len() as u32, ultra.instances() - 2 * rim_drop(GraphicsPreset::Ultra) + 2 * FIELD_TREES.len() as u32);
+        assert_eq!(field(GraphicsPreset::High).len() as u32, high.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::High) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32);
+        assert_eq!(field(GraphicsPreset::Ultra).len() as u32, ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32);
         assert_eq!(draws(GraphicsPreset::High), 8);
         assert_eq!(draws(GraphicsPreset::Ultra), 8);
         let high_field = field(GraphicsPreset::High);
@@ -1110,7 +1156,7 @@ mod tests {
             for inst in field(preset) {
                 let xz = Vec2::new(inst.translation.x, inst.translation.z);
                 assert!(xz.length() + 1.0e-3 >= YARD_CLEAR, "{preset:?} {xz:?}");
-                assert!(xz.length() <= plan.reach + 1.0e-3 || (matches!(inst.part, VegPart::Trunk | VegPart::Canopy) && FIELD_TREES.iter().any(|&(x, z, s, _)| inst.translation.x.to_bits() == x.to_bits() && inst.translation.z.to_bits() == z.to_bits() && inst.scale.to_bits() == s.to_bits()) && matches!(preset, GraphicsPreset::Mobile | GraphicsPreset::Low)), "{preset:?} {xz:?}");
+                assert!(xz.length() <= plan.reach + 1.0e-3 || (matches!(inst.part, VegPart::Trunk | VegPart::Canopy) && FIELD_TREES.iter().any(|&(x, z, s, _)| inst.translation.x.to_bits() == x.to_bits() && inst.translation.z.to_bits() == z.to_bits() && TIER_SCALE.iter().any(|k| inst.scale.to_bits() == (s * k).to_bits())) && matches!(preset, GraphicsPreset::Mobile | GraphicsPreset::Low | GraphicsPreset::Medium)), "{preset:?} {xz:?}");
                 assert!(
                     xz.distance(CAMERA_XZ) + 1.0e-3 >= CAMERA_CLEAR,
                     "{preset:?} {xz:?}"
@@ -1132,7 +1178,7 @@ mod tests {
         for preset in GraphicsPreset::ALL {
             let plants = vegetation_plants(preset);
             let instances = vegetation_instances(&plants);
-            assert_eq!(instances.len() as u32, vegetation_plan(preset).instances() - 2 * rim_drop(preset) + 2 * FIELD_TREES.len() as u32);
+            assert_eq!(instances.len() as u32, vegetation_plan(preset).instances() - (1 + CANOPY_TIERS) * rim_drop(preset) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32);
             for inst in &instances {
                 let ground = seated_y(inst.translation.x, inst.translation.z);
                 match inst.part {
@@ -1145,9 +1191,13 @@ mod tests {
                         );
                     }
                     VegPart::Canopy => {
-                        let canopy = ground + TRUNK_HEIGHT * inst.scale * CANOPY_SIT;
+                        // LEVEL-DRESS-1: tier k of a tree of scale s has scale s * TIER_SCALE[k] and sits TIER_RISE[k] * s above the first tier.
+                        let on_tier = (0..CANOPY_TIERS as usize).any(|k| {
+                            let s = inst.scale / TIER_SCALE[k];
+                            (inst.translation.y - (ground + TRUNK_HEIGHT * s * CANOPY_SIT + TIER_RISE[k] * s)).abs() < 1.0e-4
+                        });
                         assert!(
-                            (inst.translation.y - canopy).abs() < 1.0e-4,
+                            on_tier,
                             "{preset:?} canopy {}",
                             inst.translation.y
                         );
@@ -1156,7 +1206,9 @@ mod tests {
                 if play_footprint(inst.translation.x, inst.translation.z) {
                     let base = match inst.part {
                         VegPart::Canopy => {
-                            inst.translation.y - TRUNK_HEIGHT * inst.scale * CANOPY_SIT
+                            // LEVEL-DRESS-1: the lowest tier that explains this instance (see the check above).
+                            (0..CANOPY_TIERS as usize).map(|k| { let s = inst.scale / TIER_SCALE[k]; inst.translation.y - TRUNK_HEIGHT * s * CANOPY_SIT - TIER_RISE[k] * s })
+                                .min_by(|a, b| (a - GROUND_LIFT).abs().total_cmp(&(b - GROUND_LIFT).abs())).unwrap()
                         }
                         _ => inst.translation.y,
                     };
@@ -1175,7 +1227,9 @@ mod tests {
                 assert!(instances.iter().all(|inst| {
                     let base = match inst.part {
                         VegPart::Canopy => {
-                            inst.translation.y - TRUNK_HEIGHT * inst.scale * CANOPY_SIT
+                            // LEVEL-DRESS-1: the lowest tier that explains this instance (see the check above).
+                            (0..CANOPY_TIERS as usize).map(|k| { let s = inst.scale / TIER_SCALE[k]; inst.translation.y - TRUNK_HEIGHT * s * CANOPY_SIT - TIER_RISE[k] * s })
+                                .min_by(|a, b| (a - GROUND_LIFT).abs().total_cmp(&(b - GROUND_LIFT).abs())).unwrap()
                         }
                         _ => inst.translation.y,
                     };
@@ -1266,9 +1320,9 @@ mod tests {
         let mut app = boot(GraphicsPreset::Low);
         app.update();
         let low_plan = vegetation_plan(GraphicsPreset::Low);
-        assert_eq!(tally(&mut app), ((low_plan.instances() - 2 * rim_drop(GraphicsPreset::Low) + 2 * FIELD_TREES.len() as u32) as usize, 4, 4));
+        assert_eq!(tally(&mut app), ((low_plan.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Low) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize, 4, 4));
         app.update();
-        assert_eq!(tally(&mut app).0, (low_plan.instances() - 2 * rim_drop(GraphicsPreset::Low) + 2 * FIELD_TREES.len() as u32) as usize);
+        assert_eq!(tally(&mut app).0, (low_plan.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Low) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize);
 
         app.world_mut()
             .resource_mut::<LocalSettingsState>()
@@ -1276,7 +1330,7 @@ mod tests {
             .set_graphics_preset(GraphicsPreset::Ultra);
         app.update();
         let ultra = vegetation_plan(GraphicsPreset::Ultra);
-        assert_eq!(tally(&mut app), ((ultra.instances() - 2 * rim_drop(GraphicsPreset::Ultra) + 2 * FIELD_TREES.len() as u32) as usize, 8, 4));
+        assert_eq!(tally(&mut app), ((ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize, 8, 4));
 
         let world = app.world_mut();
         let rows = veg_rows(world);
@@ -1336,7 +1390,7 @@ mod tests {
         assert_eq!(tally(&mut app).0, 0);
         app.world_mut().resource_mut::<SoftPlayerRealm>().current = Some(0);
         app.update();
-        assert_eq!(tally(&mut app).0, (ultra.instances() - 2 * rim_drop(GraphicsPreset::Ultra) + 2 * FIELD_TREES.len() as u32) as usize);
+        assert_eq!(tally(&mut app).0, (ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize);
     }
 
     #[test]
@@ -1524,9 +1578,9 @@ mod tests {
                 let (lo, hi) = (YARD_CLEAR * YARD_CLEAR, plan.reach * plan.reach);
                 let mut xz = Vec2::new(0.0, -0.5 * (YARD_CLEAR + plan.reach));
                 for _ in 0..32 {
-                    let (angle, t) = (rng.next_f32() * TAU, rng.next_f32());
-                    let at = Vec2::new(angle.cos(), angle.sin()) * (lo + t * (hi - lo)).sqrt();
-                    if at.distance(CAMERA_XZ) >= CAMERA_CLEAR { xz = at; break; }
+                    let (pick, t) = (rng.next_f32(), rng.next_f32());
+                    let at = grove_point(pick, t, lo.sqrt(), hi.sqrt()); // LEVEL-DRESS-1: the grove draw, same two draws as before
+                    if at.distance(CAMERA_XZ) >= CAMERA_CLEAR && at.length() >= lo.sqrt() && at.length() <= hi.sqrt() && !in_lane(at, footprint(p.kind, 1.70)) { xz = at; break; }
                 }
                 let (scale, yaw) = (scale_for(p.kind, &mut rng), rng.next_f32() * TAU);
                 let near = xz.distance(Vec2::new(p.x, p.z)) <= 1e-4 && (scale - p.scale).abs() <= 1e-4 && (yaw - p.yaw).abs() <= 1e-4;
@@ -1538,9 +1592,9 @@ mod tests {
         use GraphicsPreset::*;
         assert_eq!(got, [(Mobile, (0, 0)), (Low, (0, 0)), (Medium, (0, 0)), (High, (0, 0)), (Ultra, (0, 0))], "R-A moat, R-B riser bands (preset, (plants, trees))");
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [4_977_910_624_845_426_786_u64, 5_406_203_946_631_942_282, 5_463_391_990_647_875_874, 6_546_106_936_470_760_472, 14_272_927_958_549_254_827], "fnv per preset");
+        assert_eq!(snaps, [639472162219111068_u64, 6633748806896719391, 9754296339916638860, 7426702583090449011, 9359494030051332767], "fnv per preset"); // LEVEL-DRESS-1 grove placement
         #[cfg(target_os = "linux")]
-        assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [16_299_235_579_857_560_432, 17_570_237_570_076_176_632, 10_695_891_394_775_656_112, 7_237_517_018_070_735_542, 10_731_098_675_358_656_381], "AF3 decor fnv");
+        assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [10359823672225572871_u64, 5111191329916450464, 14626186700791806775, 1277932165180990404, 17106775098008066592], "AF3 decor fnv"); // LEVEL-DRESS-1
     }
 
     /// CARD TREE-SEAT-1 (c) / WOOD-RELOC-BAND-1 — the fields after the wood
@@ -1566,14 +1620,14 @@ mod tests {
             }
         }
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [5_794_683_358_818_501_250, 10_788_153_226_833_934_184, 6_546_106_936_470_760_472, 7_934_142_782_234_534_191, 6_546_106_936_470_760_472, 16_250_089_940_685_114_046, 16_732_598_206_749_751_520, 15_940_187_983_008_124_691], "fnv per site x {{High, Ultra}}");
+        assert_eq!(snaps, [7426702583090449011_u64, 9359494030051332767, 7426702583090449011, 6278256450974860734, 7426702583090449011, 9359494030051332767, 7426702583090449011, 9359494030051332767], "fnv per site x {{High, Ultra}}"); // LEVEL-DRESS-1 grove placement
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps[2], 6_546_106_936_470_760_472, "SITES[1] High cross-check == TREE-SEAT-1 High pin");
+        assert_eq!(snaps[2], 7426702583090449011, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // LEVEL-DRESS-1
     }
 
     /// CARD AREA-FIXED-1 — scattered trees dropped because they are not fully outside the outer square.
     fn rim_drop(preset: GraphicsPreset) -> u32 {
-        [2, 4, 6, 22, 29][GraphicsPreset::ALL.iter().position(|p| *p == preset).unwrap()]
+        [2, 4, 6, 21, 38][GraphicsPreset::ALL.iter().position(|p| *p == preset).unwrap()]
     }
 
     /// CARD PLATE-EDGE-CUE-1 V1 — trees per tier are [`FIELD_TREES`] plus the off-plate scatter; no trunk disc meets a rail.
@@ -1585,7 +1639,7 @@ mod tests {
         let trees = |preset| vegetation_plants(preset).into_iter().filter(|p| p.kind == VegKind::Tree).collect::<Vec<_>>();
         let got: Vec<u32> = GraphicsPreset::ALL.iter().map(|&preset| trees(preset).len() as u32).collect();
         let want: Vec<u32> = GraphicsPreset::ALL.iter().map(|&preset| vegetation_plan(preset).trees - rim_drop(preset) + FIELD_TREES.len() as u32).collect();
-        assert_eq!(got, [6, 6, 6, 12, 25], "trees per tier");
+        assert_eq!(got, [11, 11, 11, 18, 21], "trees per tier"); // LEVEL-DRESS-1: grove placement
         assert_eq!(got, want, "plan minus rim drop");
         for preset in GraphicsPreset::ALL {
             for p in trees(preset) {
@@ -1686,7 +1740,7 @@ mod tests {
                 .iter()
                 .filter(|p| p.kind == VegKind::Tree && !trunk_on_plate(p.x, p.z, p.scale))
                 .count();
-            assert_eq!(off, if preset == GraphicsPreset::High { 6 } else { 19 }, "{preset:?}");
+            assert_eq!(off, if preset == GraphicsPreset::High { 7 } else { 10 }, "{preset:?}"); // LEVEL-DRESS-1: grove placement
         }
     }
 
@@ -1733,5 +1787,70 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// LEVEL-DRESS-1. The four walking lanes stay clear, every scattered plant stands in a grove, the plaza centre is open,
+    /// and a tree is a trunk plus three tiers, each smaller and higher than the one under it.
+    #[test]
+    fn ld1_lanes_clear_plants_in_groves_and_layered_trees() {
+        for preset in GraphicsPreset::ALL {
+            let plan = vegetation_plan(preset);
+            let plants = vegetation_plants(preset);
+            for p in plants.iter().filter(|p| !FIELD_TREES.iter().any(|&(x, z, _, _)| x == p.x && z == p.z)) {
+                let xz = Vec2::new(p.x, p.z);
+                assert!(!in_lane(xz, 0.0), "{preset:?} plant in a lane at {xz:?}");
+                assert!(xz.length() >= YARD_CLEAR, "{preset:?} plant in the open centre at {xz:?}");
+                let (inner, outer) = ring_for(&plan, p.lod);
+                let fallback = Vec2::new(0.0, -1.0) * (inner + outer) * 0.5;
+                if xz.distance(fallback) > 1e-3 {
+                    assert!(grove_centres(inner, outer).iter().any(|c| c.distance(xz) <= GROVE_SPREAD.1 + 1e-3), "{preset:?} plant {xz:?} stands in no grove");
+                }
+            }
+            let tree = plants.iter().find(|p| p.kind == VegKind::Tree).copied().expect("a tree");
+            let parts = vegetation_instances(&[tree]);
+            assert_eq!(parts.iter().filter(|i| i.part == VegPart::Trunk).count(), 1);
+            let tiers: Vec<&VegInstance> = parts.iter().filter(|i| i.part == VegPart::Canopy).collect();
+            assert_eq!(tiers.len(), TIER_SCALE.len(), "{preset:?} three canopy tiers per tree");
+            assert!(tiers.windows(2).all(|w| w[1].translation.y > w[0].translation.y && w[1].scale < w[0].scale), "{preset:?} tiers climb and shrink");
+            assert!(plan.instances() <= CHEAP_INSTANCE_CAP || plan.dense, "{preset:?} cheap tiers stay under the cap");
+        }
+        assert!(in_lane(Vec2::new(0.5, -15.0), 0.0) && in_lane(Vec2::new(-15.0, 1.0), 0.0) && !in_lane(Vec2::new(9.0, -9.0), 0.0));
+    }
+
+    /// LEVEL-DRESS-1 RIG TEST. The one new colour is the trunk wood. It is not leaf, green, bark or mud brown, and no character rig
+    /// material (the three traveler glbs on disk, the player's capsule and every lineage tint) sits within the 0.03 hue tolerance of it.
+    #[test]
+    fn ld1_trunk_wood_is_not_bark_brown_or_green_and_no_rig_wears_it() {
+        // Every new LEVEL-DRESS-1 colour: the vegetation trunk, the yard trunk and log wood, and the grove-edge rock slate.
+        let colours = [("vegetation trunk", TRUNK_SRGB), ("yard wood", crate::living_ecology::YARD_WOOD_SRGB), ("grove rock", crate::living_ecology::DECOR_STONE_SRGB), ("grove log", crate::living_ecology::LOG_WOOD_SRGB), ("yard bark tint", crate::living_ecology::YARD_WOOD_TEX_TINT)];
+        assert_eq!(TRUNK_SRGB, crate::living_ecology::YARD_WOOD_SRGB, "one wine wood for every trunk and log");
+        let lin = |c: Color| { let l = c.to_linear(); [l.red, l.green, l.blue] };
+        let hue = |l: [f32; 3]| { let m = l[0].max(l[1]).max(l[2]).max(1e-6); [l[0] / m, l[1] / m, l[2] / m] };
+        let mut checked = 0;
+        for (name, c) in colours {
+            assert!(!(c[0] >= c[1] && c[1] >= c[2] && c[0] - c[2] >= 14.0 / 255.0), "{name} is not in the warm-brown family");
+            assert!(c[1] < c[0].max(c[2]) && c[1] < c[2], "{name} is not green-led: blue over green");
+            let own = hue(lin(Color::srgb(c[0], c[1], c[2])));
+            let near = |l: [f32; 3]| l[0].max(l[1]).max(l[2]) > 0.02 && hue(l).iter().zip(own).all(|(a, b)| (a - b).abs() < 0.03);
+            assert!(near(lin(Color::srgb(c[0], c[1], c[2]))) && !near(lin(Color::srgb(0.9, 0.8, 0.1))), "the check flags {name}, passes gold");
+            let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/models/quaternius-modular-men");
+            for f in std::fs::read_dir(&dir).expect("rig dir").flatten() {
+                if f.path().extension().and_then(|e| e.to_str()) != Some("glb") { continue; }
+                let bytes = std::fs::read(f.path()).unwrap();
+                let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+                let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + len]).unwrap();
+                for m in json["materials"].as_array().into_iter().flatten() {
+                    let f = &m["pbrMetallicRoughness"]["baseColorFactor"];
+                    let l = if f.is_array() { [f[0].as_f64().unwrap() as f32, f[1].as_f64().unwrap() as f32, f[2].as_f64().unwrap() as f32] } else { [1.0; 3] };
+                    assert!(!near(l), "rig material {} in {:?} sits in the {name} hue", m["name"], f);
+                    checked += 1;
+                }
+            }
+            for l in [crate::player_lineage::Lineage::Human, crate::player_lineage::Lineage::Cydruid, crate::player_lineage::Lineage::Quellorian, crate::player_lineage::Lineage::Draek, crate::player_lineage::Lineage::Ambrosian] {
+                assert!(!near(lin(l.tint())), "{l:?} tint sits in the {name} hue");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 50, "rig materials checked: {checked}");
     }
 }
