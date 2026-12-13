@@ -86,6 +86,7 @@ pub mod loot_glow;
 pub mod waypoint;
 pub mod hit_xp; // HIT-XP-1: damage-scaled hit XP with anti-farm caps
 pub mod level_up; // HIT-XP-1: the level-up chime, golden column and toast
+pub mod player_words; // JOURNEY-CLEAN-1: is_player_text, the seed of the plain-words guard
 pub mod homeland; // HOMELAND-PILOT-1 (co-direction card 3, Q12 c): the Human homeland dressed into the yard, with a four-step first chain
 pub mod living_freshness;
 pub mod living_day;

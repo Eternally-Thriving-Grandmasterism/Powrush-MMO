@@ -78,10 +78,12 @@ pub struct AbundanceJourneyEcho {
 
 impl AbundanceJourneyEcho {
     pub fn push(&mut self, kind: JourneyKind, text: impl Into<String>) {
-        self.lines.push(JourneyLine {
-            text: text.into(),
-            kind,
-        });
+        let text = text.into();
+        // JOURNEY-CLEAN-1: the same line twice in a row is one row, so a note can't flood the list.
+        if self.lines.last().is_some_and(|l| l.text == text) {
+            return;
+        }
+        self.lines.push(JourneyLine { text, kind });
         self.cap_lines();
         self.dirty = true;
     }
@@ -251,7 +253,7 @@ fn save_journey_persist(
     echo.dirty = false;
 }
 
-fn spawn_echo_panel(mut commands: Commands) {
+pub(crate) fn spawn_echo_panel(mut commands: Commands) {
     commands
         .spawn((
             (
@@ -367,19 +369,31 @@ fn update_echo_visibility(
     }
 }
 
-fn update_echo_body(
+/// JOURNEY-CLEAN-1: the rows "What you have done" shows, newest first: player text only, each text once.
+/// Old saves keep their machine rows on disk; they are only left off the screen.
+fn shown_lines(lines: &[JourneyLine]) -> Vec<&JourneyLine> {
+    let mut shown: Vec<&JourneyLine> = Vec::new();
+    for l in lines.iter().rev() {
+        if crate::player_words::is_player_text(&l.text) && !shown.iter().any(|s| s.text == l.text) {
+            shown.push(l);
+        }
+    }
+    shown
+}
+
+pub(crate) fn update_echo_body(
     echo: Res<AbundanceJourneyEcho>,
     mut q: Query<&mut Text, With<JourneyEchoBody>>,
 ) {
     if !echo.is_changed() {
         return;
     }
-    let body = if echo.lines.is_empty() {
+    let lines = shown_lines(&echo.lines);
+    let body = if lines.is_empty() {
         "• Acts of thriving will echo here".to_string()
     } else {
-        echo.lines
+        lines
             .iter()
-            .rev()
             .take(JOURNEY_ECHO_SHOWN)
             .map(|l| {
                 let mark = match l.kind {
@@ -392,7 +406,7 @@ fn update_echo_body(
             })
             .collect::<Vec<_>>()
             .join("\n")
-            + &more_hint(echo.lines.len(), JOURNEY_ECHO_SHOWN)
+            + &more_hint(lines.len(), JOURNEY_ECHO_SHOWN)
     };
     for mut text in &mut q {
         **text = body.clone();
@@ -829,6 +843,21 @@ mod tests {
             assert_eq!(std::fs::read_to_string(journey_file(scratch.path())).unwrap(), raw, "boot leaves the tag bytes as written");
             assert!(!journey_sibling(scratch.path(), ".bak").exists());
         });
+    }
+
+    /// JOURNEY-CLEAN-1 (G4): a line pushed twice in a row is one row; the shown rows are player text, each once.
+    #[test]
+    fn jc2_journey_rows_are_player_text_and_never_repeat() {
+        let mut e = AbundanceJourneyEcho::default();
+        e.push(JourneyKind::Note, "Swore the oath");
+        e.push(JourneyKind::Note, "Swore the oath");
+        assert_eq!(e.lines.len(), 1);
+        for _ in 0..6 { e.lines.push(JourneyLine { text: "Mercy Transporter carried abundance · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓".into(), kind: JourneyKind::Note }); }
+        e.push(JourneyKind::Note, "Felled a tree");
+        e.push(JourneyKind::Note, "Swore the oath");
+        let shown: Vec<&str> = shown_lines(&e.lines).iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(shown, vec!["Swore the oath", "Felled a tree"], "newest first, sync rows off, repeats once");
+        assert_eq!(e.lines.len(), 9, "old rows stay in the save; only the screen drops them");
     }
 
     fn thirty_lines() -> Vec<JourneyLine> {
