@@ -48,7 +48,7 @@ use crate::hud_anchor_registry::{HudSlab, CLIMATE_STATE};
 use crate::skirmish_well::{tick_well_glow_breath, well_glow_pulse};
 use crate::first_session_guidance::{
     first_minutes_people_want_line, first_minutes_people_want_line_for_place, want_for_place,
-    FirstSessionGuidance, DEPTHS_WANT, HEARTWOOD_WANT, SANCTUARY_PEOPLE, SANCTUARY_WANT,
+    FirstSessionGuidance, GoalLine, DEPTHS_WANT, HEARTWOOD_WANT, SANCTUARY_PEOPLE, SANCTUARY_WANT,
 };
 use crate::heartwood_lip::ThresholdShelfSession;
 use crate::hex_travel::HexTravelState;
@@ -346,6 +346,9 @@ fn in_range_use_line(name: &str, caption: &str, hint: &str, key: &str) -> String
     format!("[{key}] Use · {name} · {caption} · {hint}")
 }
 
+/// The slab's last few params, grouped to stay under Bevy's 16-param limit (GOALS-ALWAYS-1 added the goal line).
+type SlabExtras<'w, 's> = (Res<'w, Time>, Option<Res<'w, AreaDifficulty>>, Local<'s, DangerHold>, Query<'w, 's, (), With<Gamepad>>, Option<Res<'w, GoalLine>>);
+
 fn update_climate_state_slab(
     nearby: Res<NearbyMercyNode>,
     bind: Res<LivedHourBind>,
@@ -365,7 +368,7 @@ fn update_climate_state_slab(
         With<ClimateStateRoot>,
     >,
     mut text_q: Query<(&mut Text, &mut TextFont), With<ClimateStateText>>,
-    (time, diff, mut hold, pads): (Res<Time>, Option<Res<AreaDifficulty>>, Local<DangerHold>, Query<(), With<Gamepad>>),
+    (time, diff, mut hold, pads, goal): SlabExtras,
 ) {
     if danger_line_due(hold.last, travel.current) {
         hold.last = Some(travel.current);
@@ -494,6 +497,12 @@ fn update_climate_state_slab(
         first_minutes,
         guidance_hidden,
     ));
+    // GOALS-ALWAYS-1: the Now card always keeps the current goal as its last line, with H on or off.
+    let line = match goal.as_deref().map(|g| g.0.as_str()).filter(|g| !g.is_empty()) {
+        Some(goal) if line.is_empty() => goal.to_string(),
+        Some(goal) => format!("{line}\n{goal}"),
+        None => line,
+    };
     let slab_px = settings
         .as_ref()
         .map(|state| climate_slab_font_px(state.inner.text_scale))
@@ -2005,6 +2014,20 @@ mod tests {
     }
     fn slab_text(app: &mut App) -> String { app.world_mut().query_filtered::<&Text, With<ClimateStateText>>().single(app.world()).unwrap().as_str().to_string() }
     fn slab_state(app: &mut App, state: NodeState) -> String { app.world_mut().resource_mut::<LivedHourBind>().hour.nodes[0].state = state; app.update(); slab_text(app) }
+    /// GA1b — GOALS-ALWAYS-1: the real Now card carries the current goal as its last line, with H up or down, and no goal line when there is no goal.
+    #[test]
+    fn ga1b_the_now_card_keeps_the_goal_line_under_h() {
+        let goal = "Tend a glowing node · J Goals";
+        let mut app = slab_app(NodeState::Glowing, Default::default());
+        app.insert_resource(GoalLine(goal.into())); app.update();
+        let up = slab_text(&mut app);
+        assert!(up.ends_with(&format!("\n{goal}")), "{up}");
+        app.world_mut().resource_mut::<LivedHourBind>().guidance_hidden = true; app.update();
+        let down = slab_text(&mut app);
+        assert!(down.ends_with(&format!("\n{goal}")) || down == goal, "H keeps the goal line: {down}");
+        app.world_mut().resource_mut::<GoalLine>().0.clear(); app.update();
+        assert!(!slab_text(&mut app).contains("J Goals"), "no goal, no line");
+    }
     #[test]
     fn pad_prompts_2a_f2_slab_under_pad() {
         use shared::local_settings::{LocalSettings, PeaceKey};

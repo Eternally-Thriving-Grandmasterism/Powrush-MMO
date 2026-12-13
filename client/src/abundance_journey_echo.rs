@@ -413,33 +413,49 @@ pub(crate) fn update_echo_body(
     }
 }
 
+/// GOALS-ALWAYS-1 — everything the goals list reads, as one system parameter: the plate and the Now card's goal line build the same snapshot.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct GoalState<'w> {
+    pub guidance: Option<Res<'w, FirstSessionGuidance>>,
+    wood: Option<Res<'w, WoodView>>,
+    hour: Option<Res<'w, HourSacred>>,
+    well: Option<Res<'w, WellswornState>>,
+    diff: Option<Res<'w, AreaDifficulty>>,
+    travel: Option<Res<'w, HexTravelState>>,
+    realm: Option<Res<'w, SoftPlayerRealm>>,
+    lineage: Option<Res<'w, crate::player_lineage::PlayerLineage>>,
+    chain: Option<Res<'w, crate::homeland::HomelandChain>>,
+}
+
+impl GoalState<'_> {
+    pub(crate) fn snapshot(&self) -> GoalsSnapshot {
+        let mut snap = GoalsSnapshot::default();
+        if let Some(g) = self.guidance.as_deref() { snap.objective = g.objective.clone(); snap.nodes_required = g.nodes_required(); }
+        let place = self.travel.as_ref().map(|t| t.current);
+        snap.place = place.unwrap_or(PlaceId::Sanctuary);
+        let realm_id = self.realm.as_ref().and_then(|r| r.current);
+        snap.tree_ready = self.wood.as_deref().is_some_and(|w| w.standing && w.unit == 0) && wood_live(place, realm_id);
+        if let Some(h) = self.hour.as_deref() { snap.hour_two_held = h.complete; snap.hour_three_held = h.hour_three_complete && h.complete; }
+        if let Some(w) = self.well.as_deref() { snap.well_rank = w.rank; snap.well_step = w.step; }
+        if let Some(d) = self.diff.as_deref() { snap.heartwood_clears = d.clears[slot(PlaceId::Heartwood)]; }
+        // HOMELAND-PILOT-1: a Human carries the homeland chain everywhere (the Prowler step is fought in Heartwood).
+        if self.lineage.as_deref().is_none_or(|l| l.current == crate::player_lineage::Lineage::Human) { snap.reach = self.chain.as_deref().map(|c| c.step); }
+        snap
+    }
+}
+
+/// GOALS-ALWAYS-1 — the cue beside the goal line once the first tend is done, and the line it frames. Proposed words, for Sherif's veto.
+pub const GOALS_CUE: &str = "J Goals";
+pub fn goal_line(title: &str, cue: bool) -> String { if cue { format!("{title} · {GOALS_CUE}") } else { title.to_string() } }
+
 /// GOALS-BOOK-1 — rebuild the goals text from live state while the plate is open.
-#[allow(clippy::too_many_arguments)]
 fn update_goals_body(
     echo: Res<AbundanceJourneyEcho>,
-    guidance: Option<Res<FirstSessionGuidance>>,
-    wood: Option<Res<WoodView>>,
-    hour: Option<Res<HourSacred>>,
-    well: Option<Res<WellswornState>>,
-    diff: Option<Res<AreaDifficulty>>,
-    travel: Option<Res<HexTravelState>>,
-    realm: Option<Res<SoftPlayerRealm>>,
-    (lineage, chain): (Option<Res<crate::player_lineage::PlayerLineage>>, Option<Res<crate::homeland::HomelandChain>>),
+    state: GoalState,
     mut q: Query<&mut Text, With<GoalsBookBody>>,
 ) {
     if !echo.panel_open { return; }
-    let mut snap = GoalsSnapshot::default();
-    if let Some(g) = guidance.as_deref() { snap.objective = g.objective.clone(); snap.nodes_required = g.nodes_required(); }
-    let place = travel.as_ref().map(|t| t.current);
-    snap.place = place.unwrap_or(PlaceId::Sanctuary);
-    let realm_id = realm.as_ref().and_then(|r| r.current);
-    snap.tree_ready = wood.as_deref().is_some_and(|w| w.standing && w.unit == 0) && wood_live(place, realm_id);
-    if let Some(h) = hour.as_deref() { snap.hour_two_held = h.complete; snap.hour_three_held = h.hour_three_complete && h.complete; }
-    if let Some(w) = well.as_deref() { snap.well_rank = w.rank; snap.well_step = w.step; }
-    if let Some(d) = diff.as_deref() { snap.heartwood_clears = d.clears[slot(PlaceId::Heartwood)]; }
-    // HOMELAND-PILOT-1: a Human carries the homeland chain everywhere (the Prowler step is fought in Heartwood).
-    if lineage.as_deref().is_none_or(|l| l.current == crate::player_lineage::Lineage::Human) { snap.reach = chain.as_deref().map(|c| c.step); }
-    let body = goals_text(&derive_goals(&snap));
+    let body = goals_text(&derive_goals(&state.snapshot()));
     for mut text in &mut q {
         if text.as_str() != body { **text = body.clone(); }
     }

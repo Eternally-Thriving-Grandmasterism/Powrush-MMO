@@ -796,6 +796,7 @@ pub struct FirstSessionGuidancePlugin;
 impl Plugin for FirstSessionGuidancePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FirstSessionGuidance>()
+            .init_resource::<GoalLine>()
             .init_resource::<Signpost>()
             .add_systems(Startup, (spawn_guidance_strip, load_signpost))
             .add_systems(
@@ -808,6 +809,7 @@ impl Plugin for FirstSessionGuidancePlugin {
                         .after(crate::mercy_harvest_nodes::update_care_cycle_strip),
                     update_signpost,
                     update_guidance_text,
+                    update_goal_line,
                 )
                     .chain(),
             );
@@ -840,7 +842,7 @@ pub(crate) fn spawn_guidance_strip(mut commands: Commands) {
         .with_children(|parent| {
             parent.spawn((
                 (
-Text::new(card_line(GuidanceObjective::MoveAround.prompt())),
+Text::new(GuidanceObjective::MoveAround.prompt()),
 TextFont { font_size: FontSize::Px(17.0 / 1.2), ..default() },
 TextColor(TITLE_TEXT_PRIMARY),
 ),
@@ -1054,7 +1056,8 @@ fn lived_card_line_for(
     if guidance.objective == GuidanceObjective::HarvestWithInteract && need > 0 {
         spoken = format!("{spoken} · {}/{need}", guidance.nodes_tended.min(need));
     }
-    let spoken = card_line(&spoken);
+    // GOALS-ALWAYS-1: the movement hint is just keys; "H hides" is told by the toast on the first H.
+    let spoken = if guidance.objective == GuidanceObjective::MoveAround { spoken } else { card_line(&spoken) };
     match door_line_on_card(guidance) {
         Some(door) => format!("{spoken}\n{door}"),
         None => spoken,
@@ -1213,25 +1216,60 @@ pub(crate) fn update_guidance_text(
     }
 }
 
+/// GOALS-ALWAYS-1 — the one line the first H says, on the Pulse. Proposed words, for Sherif's veto.
+pub const H_TOAST: &str = "Hidden. Press H to show it again.";
+const H_TOAST_SECS: f64 = 4.0;
+
+/// GOALS-ALWAYS-1 — the Now card's goal line: the first open goal's title, and "J Goals" beside it once the first tend is done.
+/// Empty outside the yard or with no goal waiting. Only the Now card reads it.
+#[derive(Resource, Default, Debug, PartialEq, Eq)]
+pub struct GoalLine(pub String);
+
+pub(crate) fn update_goal_line(
+    mut line: ResMut<GoalLine>,
+    door: Option<Res<LaunchDoor>>,
+    saved: Option<Res<crate::reveal::RevealState>>,
+    state: crate::abundance_journey_echo::GoalState,
+) {
+    use crate::reveal::{effective, shown, Element};
+    let in_yard = door.as_deref().copied() == Some(LaunchDoor::InYard);
+    let (tends, hours) = state.guidance.as_deref().map_or((0, false), |g| (g.harvests_completed, g.hour_three_held));
+    let rung = effective(saved.as_deref(), in_yard, tends, hours);
+    let next = if in_yard && shown(Element::NowCard, rung) {
+        crate::goals_book::current_goal_title(&state.snapshot()).map(|t| crate::abundance_journey_echo::goal_line(&t, shown(Element::GoalsKey, rung))).unwrap_or_default()
+    } else { String::new() };
+    if line.0 != next { line.0 = next; }
+}
+
+/// GOALS-ALWAYS-1 — H is a reversible toggle. It flips `guidance_hidden` (the prompts, the want clause and the care prompts go quiet), never the goal line,
+/// the goal or the waypoint, and a second press brings everything back. The first H on a save says how to undo it, once.
+/// The plates that capture keys (the same four toggle_transporters reads).
+type KeyCapture<'w> = (Option<Res<'w, LaunchDoor>>, Option<Res<'w, crate::title_screen::HouseLabel>>, Option<Res<'w, crate::licences_screen::LicencesScreen>>, Option<Res<'w, crate::hex_travel::PlacesPlate>>);
+
 pub(crate) fn handle_guidance_dismiss_input(
     keyboard: Res<ButtonInput<KeyCode>>,
-    mut guidance: ResMut<FirstSessionGuidance>,
     bind: Option<ResMut<LivedHourBind>>,
-    mut sign: Option<ResMut<Signpost>>,
+    time: Option<Res<Time>>,
+    mut told: (Option<ResMut<crate::reveal::RevealState>>, Option<ResMut<FirstHarvestEpiphany>>),
+    ctx: KeyCapture,
+    edit: Option<Res<crate::hud_edit_mode::HudEditMode>>,
 ) {
-    if !keyboard.just_pressed(KeyCode::KeyH) {
+    // Same gate as its sibling key handlers (toggle_transporters): an H typed into a field or pressed over a capturing plate does nothing and spends no toast.
+    if crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) || edit.as_deref().is_some_and(|e| e.active) || !keyboard.just_pressed(KeyCode::KeyH) {
         return;
     }
-    if guidance.active {
-        guidance.dismiss();
-        if let Some(mut bind) = bind {
-            bind.guidance_hidden = true;
+    let Some(mut bind) = bind else { return };
+    bind.toggle_guidance();
+    if !bind.guidance_hidden {
+        // Shown again: the "Hidden. Press H…" toast has done its job, so it goes with the second press.
+        if let Some(epi) = told.1.as_mut().filter(|e| e.pulse_line == H_TOAST) {
+            crate::combat_core::set_pulse(epi, String::new(), 0.0);
         }
+        return;
     }
-    // Session hide. Arrival and the 45s timeout still write powrush_signpost.json.
-    if let Some(mut sign) = sign {
-        sign.seen = true;
-        sign.until = None;
+    let first = told.0.as_mut().is_none_or(|r| !std::mem::replace(&mut r.h_told, true));
+    if let (true, Some(epi)) = (first, told.1.as_mut()) {
+        crate::combat_core::set_pulse(epi, H_TOAST.to_string(), time.map_or(0.0, |t| t.elapsed_secs_f64()) + H_TOAST_SECS);
     }
 }
 
@@ -1733,10 +1771,20 @@ mod tests {
         app.world_mut().run_system_once(handle_guidance_dismiss_input).unwrap();
         app.world_mut().run_system_once(update_guidance_text).unwrap();
         app.world_mut().run_system_once(update_guidance_visibility).unwrap();
-        assert!(!signpost_showing(app.world().resource::<Signpost>()));
-        assert_eq!(guidance_card_section(&mut app).1, "");
+        // GOALS-ALWAYS-1: H hides the strip and keeps the signpost pending, so a second H brings it back.
+        assert!(signpost_showing(app.world().resource::<Signpost>()));
+        assert_eq!(guidance_card_section(&mut app).1, card_line(SIGNPOST_LINE));
         assert_eq!(guidance_strip_visibility(&mut app), Visibility::Hidden);
         assert!(!dir.join(SIGNPOST_SAVE).exists(), "H does not write powrush_signpost.json");
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::KeyH);
+            keys.clear();
+            keys.press(KeyCode::KeyH);
+        }
+        app.world_mut().run_system_once(handle_guidance_dismiss_input).unwrap();
+        app.world_mut().run_system_once(update_guidance_visibility).unwrap();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible, "the second H shows the signpost again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3918,7 +3966,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// CARD HOUR-CARD-END-1 — H hush dismisses and hides. It does not persist.
+    /// CARD HOUR-CARD-END-1 — H hush hides. It does not persist. GOALS-ALWAYS-1: it is a toggle now, and it no longer dismisses the card.
     #[test]
     fn hour_card_end_h_hush_writes_nothing() {
         use bevy::ecs::schedule::SingleThreadedExecutor;
@@ -3940,9 +3988,18 @@ mod tests {
         crate::test_env::single_thread(&mut app);
         app.update();
         let guidance = app.world().resource::<FirstSessionGuidance>();
-        assert!(guidance.dismissed);
-        assert!(!guidance.active);
+        assert!(!guidance.dismissed);
+        assert!(guidance.active);
         assert!(app.world().resource::<LivedHourBind>().guidance_hidden);
+        assert!(!dir.join("powrush_lived_tick.json").exists());
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::KeyH);
+            keys.clear();
+            keys.press(KeyCode::KeyH);
+        }
+        app.update();
+        assert!(!app.world().resource::<LivedHourBind>().guidance_hidden, "the second H shows it again");
         assert!(!dir.join("powrush_lived_tick.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4168,19 +4225,21 @@ mod tests {
         assert_eq!(paint_guidance(&mut app), counted(approach, 1, 2));
 
         app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(l5_demo_bind());
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyH);
         app.world_mut()
             .run_system_once(handle_guidance_dismiss_input)
             .unwrap();
-        assert_eq!(paint_guidance(&mut app), "");
-        assert!(guide(&mut app).dismissed);
+        // GOALS-ALWAYS-1: H hides the strip (its Visibility) and leaves the card, its goal and its text alone; a second H shows it again.
+        assert_eq!(paint_guidance(&mut app), counted(approach, 1, 2));
+        assert!(!guide(&mut app).dismissed && guide(&mut app).active && app.world().resource::<LivedHourBind>().guidance_hidden);
         put_body(&mut app, outside);
         ordinary_inputs_unchanged(&app);
-        assert_eq!(paint_guidance(&mut app), "");
-        guide(&mut app).dismissed = false;
-        guide(&mut app).active = true;
+        assert_eq!(paint_guidance(&mut app), counted(tend, 1, 2));
+        tap_h(&mut app);
+        assert!(!app.world().resource::<LivedHourBind>().guidance_hidden);
         assert_eq!(paint_guidance(&mut app), counted(tend, 1, 2));
         put_body(&mut app, 0.0);
         ordinary_inputs_unchanged(&app);
@@ -4496,7 +4555,11 @@ mod tests {
     }
     #[test] fn pad_prompts_f1_keyboard_floor() {
         let (_l, _d, _r, mut app) = pp_boot("f1");
-        for (obj, _, _) in pp_rows() { assert_eq!(pp_show(&mut app, &obj), card_line(obj.prompt()), "{obj:?}"); }
+        for (obj, _, _) in pp_rows() {
+            // GOALS-ALWAYS-1: the first-minute movement hint is bare, with no "· H hides" tail; every other prompt keeps it.
+            let want = if obj == GuidanceObjective::MoveAround { obj.prompt().to_string() } else { card_line(obj.prompt()) };
+            assert_eq!(pp_show(&mut app, &obj), want, "{obj:?}");
+        }
     }
     #[test] fn pad_prompts_f2_pad_swaps_head_keeps_tail() {
         let (_l, _d, _r, mut app) = pp_boot("f2"); pp_pad(&mut app);
@@ -4542,7 +4605,7 @@ mod tests {
     #[test] fn pad_prompts_f6_embassy_and_h() {
         let (_l, _d, _r, mut app) = pp_boot("f6"); pp_pad(&mut app);
         assert_eq!(pp_show(&mut app, &GuidanceObjective::EmbassySeat), card_line(GuidanceObjective::EmbassySeat.prompt()));
-        assert!(pp_show(&mut app, &GuidanceObjective::MoveAround).ends_with("  · H hides"));
+        assert_eq!(pp_show(&mut app, &GuidanceObjective::MoveAround), "left stick walk · LB jump · LT sprint", "GOALS-ALWAYS-1: the movement hint is just keys");
     }
     #[test] fn pad_prompts_f7_refine_cue() {
         let (_l, _d, _r, mut app) = pp_boot("f7"); let (hour, fac, fab) = refine_gate();
@@ -4557,7 +4620,7 @@ mod tests {
         pp_pad(&mut app);
         let cfg = app.world().resource::<LocalSettingsState>().inner.clone();
         let jump = pp_show(&mut app, &GuidanceObjective::MoveAround);
-        assert_eq!(jump, card_line("left stick walk · LB jump · LT sprint"), "F8 jump");
+        assert_eq!(jump, "left stick walk · LB jump · LT sprint", "F8 jump");
         let share = pp_show(&mut app, &GuidanceObjective::ShareAbundance);
         assert_eq!(share.rsplit_once("flow, ").unwrap().1.split("  · H hides").next().unwrap(), "D-pad Right keeps in reserve", "F8 reserve");
         assert_eq!(share, card_line("D-pad Up share · D-pad Left gives to flow, D-pad Right keeps in reserve"), "F8 flow");
@@ -4568,5 +4631,123 @@ mod tests {
                 assert!(!text.split_whitespace().any(|word| word == key), "F8 {obj:?} {key} {text}");
             }
         }
+    }
+
+    // ---- GOALS-ALWAYS-1 ----
+    fn tap_h(app: &mut App) {
+        use bevy::ecs::system::RunSystemOnce;
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::KeyH);
+            keys.clear();
+            keys.press(KeyCode::KeyH);
+        }
+        app.world_mut().run_system_once(handle_guidance_dismiss_input).unwrap();
+        app.update();
+    }
+
+    /// GA7 — H obeys the key-capture gate: on the title door and with Places open an H press changes nothing (no hide, no toast, h_told kept);
+    /// in the yard it still toggles and tells once.
+    #[test]
+    fn ga7_h_does_nothing_on_a_capturing_plate() {
+        let mut app = ga_app();
+        let quiet = |app: &App| (app.world().resource::<LivedHourBind>().guidance_hidden, app.world().resource::<crate::reveal::RevealState>().h_told, app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone());
+        app.insert_resource(LaunchDoor::Title);
+        tap_h(&mut app);
+        assert_eq!(quiet(&app), (false, false, String::new()), "title door: H does nothing");
+        app.insert_resource(LaunchDoor::InYard);
+        let mut places = crate::hex_travel::PlacesPlate::default();
+        places.open = true;
+        app.insert_resource(places);
+        tap_h(&mut app);
+        assert_eq!(quiet(&app), (false, false, String::new()), "Places open: H does nothing");
+        app.world_mut().resource_mut::<crate::hex_travel::PlacesPlate>().open = false;
+        tap_h(&mut app);
+        assert_eq!(quiet(&app), (true, true, H_TOAST.to_string()), "in the yard H hides and tells once");
+    }
+
+    /// A fresh yard through the real strip, visibility and goal-line systems: no nodes tended, three glows present.
+    fn ga_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<GoalLine>()
+            .init_resource::<crate::reveal::RevealState>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .insert_resource(ButtonInput::<KeyCode>::default())
+            .insert_resource(LaunchDoor::InYard)
+            .insert_resource(l5_demo_bind())
+            .add_systems(Startup, spawn_guidance_strip)
+            .add_systems(Update, (update_guidance_visibility, update_goal_line).chain());
+        app.world_mut().resource_mut::<FirstSessionGuidance>().nodes_present = 3;
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        app
+    }
+
+    /// GA1 — H is a toggle. It hides the prompt strip and nothing else: the goal stays, the card is not dismissed, the goal line keeps updating while hidden
+    /// (the "J Goals" cue arrives after the first tend), and a second H brings the strip back.
+    #[test]
+    fn ga1_h_toggles_and_never_hides_the_goal_line() {
+        let mut app = ga_app();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible);
+        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glowing nodes", "the goal is on screen before any key");
+        tap_h(&mut app);
+        let g = app.world().resource::<FirstSessionGuidance>();
+        assert!(app.world().resource::<LivedHourBind>().guidance_hidden && g.active && !g.dismissed, "H hides, it does not dismiss");
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Hidden);
+        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glowing nodes", "H keeps the goal line");
+        app.world_mut().resource_mut::<FirstSessionGuidance>().harvests_completed = 1;
+        app.update();
+        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glowing nodes · J Goals", "the goal line is live while H holds the rest down");
+        tap_h(&mut app);
+        assert!(!app.world().resource::<LivedHourBind>().guidance_hidden);
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible, "a second H restores everything");
+        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glowing nodes · J Goals");
+        app.world_mut().insert_resource(LaunchDoor::Title);
+        app.update();
+        assert_eq!(app.world().resource::<GoalLine>().0, "", "no goal line outside the yard");
+    }
+
+    /// GA2 — the first H on a save says how to undo it, once; the answer is saved with the save and no later H says it again.
+    #[test]
+    fn ga2_first_h_says_how_to_bring_it_back() {
+        let mut app = ga_app();
+        tap_h(&mut app);
+        let epi = app.world().resource::<FirstHarvestEpiphany>();
+        assert_eq!((epi.pulse_line.as_str(), epi.pulse_until > 0.0), (H_TOAST, true));
+        assert!(app.world().resource::<crate::reveal::RevealState>().h_told);
+        assert!(crate::hud_presets::pulse_passes_clean_hide(H_TOAST), "the clean-yard HUD lets the toast through");
+        assert!(H_TOAST.chars().count() <= 44);
+        tap_h(&mut app);
+        assert!(!app.world().resource::<LivedHourBind>().guidance_hidden);
+        assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "", "the second H shows it again and takes the toast away");
+        tap_h(&mut app);
+        assert!(app.world().resource::<LivedHourBind>().guidance_hidden);
+        assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "", "the second hide on this save says nothing");
+    }
+
+    /// GA4 — every goal line is the list's own first title for its step, on one line. The 44-character doctrine cap holds for the whole first-hours chain;
+    /// the two homeland titles that are longer with the cue are pinned here as a known gap, so no other title can grow past the cap unseen.
+    #[test]
+    fn ga4_every_goal_line_is_one_short_line() {
+        use crate::homeland::ReachStep;
+        let mut over = Vec::new();
+        let mut check = |what: String, title: String| {
+            let line = crate::abundance_journey_echo::goal_line(&title, true);
+            assert!(!line.contains('\n') && !title.is_empty(), "{what}: {line}");
+            if line.chars().count() > 44 { over.push(line); }
+        };
+        let mut o = GuidanceObjective::MoveAround;
+        for _ in 0..16 {
+            let snap = crate::goals_book::GoalsSnapshot { objective: o.clone(), nodes_required: 3, ..Default::default() };
+            check(format!("{o:?}"), crate::goals_book::current_goal_title(&snap).expect("the oath is always open before it is sworn"));
+            o = o.next();
+        }
+        for (step, book) in [(ReachStep::Muster, false), (ReachStep::Road, false), (ReachStep::Prowler, false), (ReachStep::Prowler, true), (ReachStep::Report, true)] {
+            check(format!("{step:?}"), step.goal(book).unwrap().0.to_string());
+        }
+        assert_eq!(over, ["Walk the Coalition road to the gate · J Goals", "Finish the first hours to open the way out · J Goals"], "GAP: homeland titles over 44 with the cue");
+        assert_eq!(crate::abundance_journey_echo::goal_line("Tend a glowing node", false), "Tend a glowing node");
     }
 }

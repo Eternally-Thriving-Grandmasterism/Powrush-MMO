@@ -1,6 +1,6 @@
 //! WAYPOINT-1 (gameplay-audit-1 card 2). One quiet pillar in the world marks where the guidance card is sending the player.
-//! It is the card's soft cue made visible: it appears only while the guidance card is up, so H (hush) takes it away with the card, and
-//! it never carries text, a counter or a second tracker. It reads the guidance, the Mercy nodes, the owned tree, the settings and the
+//! It is the card's soft cue made visible: it appears only while the guidance card is up and it survives H (GOALS-ALWAYS-1: the pillar follows the
+//! goal, not the card's decoration), and it never carries text, a counter or a second tracker. It reads the guidance, the Mercy nodes, the owned tree, the settings and the
 //! Place, and writes none of them. Look only: no verb, no state, no save, no sound.
 //! What it points at: the nearest untended glow while the card says walk / walk to a glow / tend the glow, and the owned tree while the
 //! card's own gather line is up. Every other step names a key or a plate, not a place, so it shows nothing.
@@ -15,7 +15,6 @@ use crate::hex_travel::HexTravelState;
 use crate::human_presence::SoftPresence;
 use crate::living_practice_loop::SoftPlayerRealm;
 use crate::local_settings::LocalSettingsState;
-use crate::lived_hour_bind::LivedHourBind;
 use crate::mercy_harvest_nodes::{MercyHarvestNode, NearbyMercyNode};
 use crate::title_screen::LaunchDoor;
 use crate::wood_expedition::{OwnedTree, WoodView};
@@ -37,13 +36,13 @@ pub const PULSE_SECS: f32 = 3.2;
 pub const PULSE_DEPTH: f32 = 0.18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaypointKind { Glow, Tree, Chain }
+pub enum WaypointKind { Glow, Tree, Chain, Spot }
 
 /// Everything the choice of target reads, gathered by the system and passed by value so the rule is one plain function.
 #[derive(Debug, Clone)]
 pub struct WaypointInputs {
     pub in_yard: bool,
-    /// The guidance card is up (active, not dismissed with H, not hidden by the bind plate).
+    /// The guidance card is up (active and not dismissed by the book end). H does not take it away.
     pub card_up: bool,
     pub objective: GuidanceObjective,
     /// The card's own tree line ("Your tree is ready · chop it for wood") is showing.
@@ -54,8 +53,10 @@ pub struct WaypointInputs {
     pub tree: Option<Vec3>,
     /// A node is already within Use reach.
     pub node_in_range: bool,
-    /// HOMELAND-PILOT-1: where the homeland chain's next step is (the beacon or the gate), when the card is not dismissed or hidden.
+    /// HOMELAND-PILOT-1: where the homeland chain's next step is (the beacon or the gate), when the card is not dismissed. H does not take it away.
     pub chain: Option<Vec3>,
+    /// GOALS-ALWAYS-1: where the Ledger, plant or Embassy-lamp step happens in the world, when that step has a place. None today (see the update system).
+    pub spot: Option<Vec3>,
 }
 
 fn flat(a: Vec3, b: Vec3) -> f32 { Vec2::new(a.x - b.x, a.z - b.z).length() }
@@ -74,6 +75,10 @@ fn card_target(i: &WaypointInputs) -> Option<(WaypointKind, Vec3)> {
     if i.gather_cue {
         let tree = i.tree?;
         return (flat(i.player, tree) > ARRIVE_RADIUS).then_some((WaypointKind::Tree, tree));
+    }
+    // GOALS-ALWAYS-1: the Ledger, plant and Embassy-lamp steps point at their place when they have one.
+    if matches!(i.objective, GuidanceObjective::OpenLedger | GuidanceObjective::BindEscort | GuidanceObjective::PlantHouse | GuidanceObjective::PlantFabricator | GuidanceObjective::EmbassySeat) {
+        return i.spot.filter(|p| flat(i.player, *p) > ARRIVE_RADIUS).map(|p| (WaypointKind::Spot, p));
     }
     // Exhaustive on purpose: a new guidance step has to say whether it names a place.
     let names_a_glow = match i.objective {
@@ -134,7 +139,6 @@ fn update_waypoint_cue(
     mut cue: ResMut<WaypointCue>,
     guidance: Option<Res<FirstSessionGuidance>>,
     door: Option<Res<LaunchDoor>>,
-    bind: Option<Res<LivedHourBind>>,
     nearby: Option<Res<NearbyMercyNode>>,
     presence: Option<Res<SoftPresence>>,
     travel: Option<Res<HexTravelState>>,
@@ -151,20 +155,22 @@ fn update_waypoint_cue(
 ) {
     let next = (|| {
         let g = guidance.as_deref()?;
-        let hidden_by_bind = bind.as_deref().is_some_and(|b| b.guidance_hidden);
         let place = travel.as_ref().map(|t| t.current);
         let realm_id = realm.as_ref().and_then(|r| r.current);
         let gather = loop_cue(g, loop_state.0.as_deref(), loop_state.1.as_deref(), loop_state.2.as_deref(), loop_state.3.as_deref(), place, realm_id) == Some(LOOP_GATHER_CUE);
         let inputs = WaypointInputs {
             in_yard: door.as_deref().copied() == Some(LaunchDoor::InYard),
-            card_up: g.active && !g.dismissed && !hidden_by_bind,
+            // GOALS-ALWAYS-1: the pillar follows the goal, not the card's decoration, so H (guidance_hidden) no longer takes it away.
+            card_up: g.active && !g.dismissed,
             objective: g.objective.clone(),
             gather_cue: gather,
             player: presence.as_ref().map_or(Vec3::ZERO, |p| p.position),
             nodes: nodes.iter().map(|(t, n)| (t.translation, n.harvests > 0)).collect(),
             tree: tree.iter().next().map(|t| t.translation),
             node_in_range: nearby.as_deref().is_some_and(|n| n.in_range),
-            chain: if g.dismissed || hidden_by_bind { None } else { chain.as_deref().and_then(|c| crate::homeland::chain_target(c.step, c.shown)) },
+            chain: if g.dismissed { None } else { chain.as_deref().and_then(|c| crate::homeland::chain_target(c.step, c.shown)) },
+            // None: the Ledger is a plate, the House stake is planted where you stand and the Embassy lamp is a slab, so none has a world position yet.
+            spot: None,
         };
         waypoint_target(&inputs)
     })();
@@ -242,7 +248,7 @@ mod tests {
         WaypointInputs {
             in_yard: true, card_up: true, objective, gather_cue: false, player: Vec3::new(0.0, 0.9, 0.0),
             nodes: vec![(Vec3::new(3.6, 0.55, 0.0), false), (Vec3::new(-2.4, 0.55, 3.1), false), (Vec3::new(1.2, 0.55, -3.4), false)],
-            tree: Some(Vec3::new(14.0, 0.0, 9.0)), node_in_range: false, chain: None,
+            tree: Some(Vec3::new(14.0, 0.0, 9.0)), node_in_range: false, chain: None, spot: None,
         }
     }
     fn settings(preset: GraphicsPreset, reduced: bool) -> LocalSettingsState {
@@ -291,7 +297,7 @@ mod tests {
     fn wp2_the_pillar_follows_the_card() {
         let base = inputs(GuidanceObjective::ApproachGlowingNode);
         assert!(waypoint_target(&base).is_some());
-        assert!(waypoint_target(&WaypointInputs { card_up: false, ..base.clone() }).is_none(), "H or the bind plate hides the card");
+        assert!(waypoint_target(&WaypointInputs { card_up: false, ..base.clone() }).is_none(), "no card up, no pillar");
         assert!(waypoint_target(&WaypointInputs { in_yard: false, ..base.clone() }).is_none(), "title / naming doors");
         assert!(waypoint_target(&WaypointInputs { node_in_range: true, ..base.clone() }).is_none(), "in reach the card hides too");
         assert!(waypoint_target(&WaypointInputs { nodes: vec![], ..base.clone() }).is_none(), "nothing to point at");
@@ -358,7 +364,7 @@ mod tests {
         assert!(cue(&mut app, ReachStep::Muster, true).is_some() && roots(&mut app).len() == 1, "one pillar stands");
         app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = true;
         tick(&mut app, 0.1); tick(&mut app, 0.1);
-        assert_eq!(app.world().resource::<WaypointCue>().target, None, "H takes the pillar away");
+        assert_eq!(app.world().resource::<WaypointCue>().target, None, "a dismissed card (the book end) takes the pillar away");
     }
 
     /// WP5 — colours: Sanctuary is a vivid gold, no brown or beige in any Place, Heartwood stays off the warm side beside the amber lamp, three different colours.
@@ -404,10 +410,44 @@ mod tests {
         assert!(r.len() == 1 && near(r[0], glow), "{r:?}");
         app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = true;
         tick(&mut app, 0.1);
-        assert!(roots(&mut app).is_empty() && parts(&mut app) == 0, "H takes it away with the card");
+        assert!(roots(&mut app).is_empty() && parts(&mut app) == 0, "a dismissed card (the book end) takes it away with the card");
         app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = false;
         tick(&mut app, 0.1); tick(&mut app, 0.1);
         assert_eq!(roots(&mut app).len(), 1, "the card is back, so is the pillar");
+    }
+
+    /// GA3 — GOALS-ALWAYS-1: the pillar follows the goal, not the card's decoration. A real H (hide) and a second H leave it standing; it leaves only with a
+    /// dismissed card and comes back with it. The Ledger, plant and Embassy-lamp steps point at their place when they have one, and show nothing when they do not.
+    #[test]
+    fn ga3_the_pillar_survives_h_and_the_goal_steps_get_a_place() {
+        use crate::first_session_guidance::handle_guidance_dismiss_input;
+        let glow = Vec3::new(3.6, 0.55, 0.0);
+        let mut app = app_with(PlaceId::Sanctuary, GuidanceObjective::MoveAround, &[(glow, 0)], settings(GraphicsPreset::Medium, false));
+        app.insert_resource(ButtonInput::<KeyCode>::default()).add_systems(Update, handle_guidance_dismiss_input)
+            .insert_resource(crate::lived_hour_bind::LivedHourBind { hour: shared::climate_node::LivedHour::new_demo(), climate: Default::default(), standing: Default::default(), week: Default::default(), last_line: String::new(), guidance_hidden: false, focus_id: None, climate_slab: None });
+        let tap_h = |app: &mut App| { { let mut k = app.world_mut().resource_mut::<ButtonInput<KeyCode>>(); k.release(KeyCode::KeyH); k.clear(); k.press(KeyCode::KeyH); } tick(app, 0.1); app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear(); tick(app, 0.1); };
+        tick(&mut app, 0.1); tick(&mut app, 0.1);
+        assert!(near(roots(&mut app)[0], glow));
+        tap_h(&mut app);
+        assert!(app.world().resource::<crate::lived_hour_bind::LivedHourBind>().guidance_hidden, "H is down");
+        let r = roots(&mut app);
+        assert!(r.len() == 1 && near(r[0], glow), "H leaves the pillar standing: {r:?}");
+        tap_h(&mut app);
+        assert!(!app.world().resource::<crate::lived_hour_bind::LivedHourBind>().guidance_hidden && roots(&mut app).len() == 1, "a second H changes nothing");
+        app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = true;
+        tick(&mut app, 0.1);
+        assert!(roots(&mut app).is_empty(), "no card, no pillar");
+        app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = false;
+        tick(&mut app, 0.1); tick(&mut app, 0.1);
+        assert_eq!(roots(&mut app).len(), 1, "the card is back, so is the pillar");
+        let spot = Vec3::new(8.0, 0.0, -5.0);
+        for o in [GuidanceObjective::OpenLedger, GuidanceObjective::BindEscort, GuidanceObjective::PlantHouse, GuidanceObjective::PlantFabricator, GuidanceObjective::EmbassySeat] {
+            let i = WaypointInputs { spot: Some(spot), ..inputs(o.clone()) };
+            assert_eq!(waypoint_target(&i), Some((WaypointKind::Spot, spot)), "{o:?} points at its place");
+            assert!(waypoint_target(&WaypointInputs { spot: None, ..i.clone() }).is_none(), "{o:?}: no place, no pillar");
+            assert!(waypoint_target(&WaypointInputs { player: spot, ..i }).is_none(), "{o:?}: standing on it");
+        }
+        assert_eq!(waypoint_target(&WaypointInputs { spot: Some(spot), ..inputs(GuidanceObjective::MoveAround) }).unwrap().0, WaypointKind::Glow, "a glow step still points at the glow");
     }
 
     /// WP8 — tending the glow moves the one pillar to the next glow; it is never two pillars.

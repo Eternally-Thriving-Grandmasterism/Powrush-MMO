@@ -730,7 +730,9 @@ pub(crate) fn action_bar_prompts_showing(
                 nearby.in_range,
                 nearby.nodes_exist,
                 epi.first_harvest_lived,
-                guidance.dismissed,
+                // GOALS-ALWAYS-1: H hides the care prompt too; it used to do so only by dismissing the whole card. In the first minute (MoveAround) the pinned
+                // design stays: a hidden strip hands the bar to this prompt (move_around_yields_the_care_prompt_only_when_guidance_is_hidden).
+                guidance.dismissed || (guidance_hidden && guidance.objective != GuidanceObjective::MoveAround),
                 epi.prompt_visible(now, guidance),
             )
         })
@@ -1325,6 +1327,7 @@ mod tests {
             .init_resource::<NearbyMercyNode>()
             .init_resource::<CareCycleOffer>()
             .insert_resource(LaunchDoor::InYard)
+            .insert_resource(crate::lived_hour_bind::LivedHourBind { hour: shared::climate_node::LivedHour::new_demo(), climate: Default::default(), standing: Default::default(), week: Default::default(), last_line: String::new(), guidance_hidden: false, focus_id: None, climate_slab: None })
             .init_resource::<ButtonInput<KeyCode>>()
             .add_systems(
                 Update,
@@ -1409,7 +1412,7 @@ mod tests {
         assert_eq!(app.world().resource::<LivingPracticeLoop>().celebrate_until, 40.0);
         assert_eq!(strip_vis::<LivingPracticeStrip>(&mut app), Visibility::Hidden);
 
-        // H still dismisses while Guidance is hidden by the care strip.
+        // H still works while Guidance is hidden by the care strip. GOALS-ALWAYS-1: it hides now, and no longer dismisses.
         {
             let mut guidance = app.world_mut().resource_mut::<FirstSessionGuidance>();
             guidance.active = true;
@@ -1418,8 +1421,9 @@ mod tests {
         app.world_mut().resource_mut::<CareCycleOffer>().active = true;
         press(&mut app, KeyCode::KeyH);
         let guidance = app.world().resource::<FirstSessionGuidance>();
-        assert!(guidance.dismissed);
-        assert!(!guidance.active);
+        assert!(!guidance.dismissed);
+        assert!(guidance.active);
+        assert!(app.world().resource::<crate::lived_hour_bind::LivedHourBind>().guidance_hidden);
         assert_eq!(guidance.shown_at_seconds, 12.5);
         assert_eq!(strip_vis::<FirstSessionGuidanceStrip>(&mut app), Visibility::Hidden);
     }
@@ -1545,6 +1549,57 @@ mod tests {
 
     fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> HudRect {
         HudRect { x0, y0, x1, y1 }
+    }
+
+    /// GA5 (⟲HX) — GOALS-ALWAYS-1: the HIT-XP-1 level-up moment never lands on the Now card. Its words ride the Pulse (top, centred) and its toast stands at 22% of
+    /// the height, centred; the Now card is the bottom-left ClimateState slab. At both window sizes none of the three rectangles shares any area.
+    #[test]
+    fn ga5_the_level_up_moment_never_shares_the_now_card() {
+        for (view_w, view_h) in [(1024.0_f32, 640.0_f32), (1280.0, 800.0)] {
+            let now = model_b(ID_CLIMATE_STATE, view_w, view_h);
+            let pulse = PULSE.rect(view_w, view_h);
+            let (cx, top) = ((view_w / 2.0) as i32, (view_h * 0.22) as i32);
+            let toast = HudRect { x0: cx - 150, y0: top, x1: cx + 150, y1: top + 46 + 22 + 16 };
+            assert_eq!(now.overlap_area(pulse), 0, "the Pulse at {view_w}x{view_h}");
+            assert_eq!(now.overlap_area(toast), 0, "the level-up toast at {view_w}x{view_h}");
+        }
+    }
+
+    /// HB1 — GOALS-ALWAYS-1: with the real H handler, the goal line shows on every press count: fresh, after one H, after two. One H takes the hideable parts off
+    /// (the strip and the pillar's decoration); the Now card line stays; two Hs bring everything back. Counted on the real systems, not the whole client.
+    #[test]
+    fn hb1_h_hides_decoration_and_keeps_the_goal() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<crate::first_session_guidance::GoalLine>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(crate::lived_hour_bind::LivedHourBind { hour: shared::climate_node::LivedHour::new_demo(), climate: Default::default(), standing: Default::default(), week: Default::default(), last_line: String::new(), guidance_hidden: false, focus_id: None, climate_slab: None })
+            .add_systems(Update, crate::first_session_guidance::handle_guidance_dismiss_input);
+        app.world_mut().resource_mut::<crate::first_session_guidance::GoalLine>().0 = "Tend a glowing node · J Goals".into();
+        let seen = |app: &App| {
+            let hidden = app.world().resource::<crate::lived_hour_bind::LivedHourBind>().guidance_hidden;
+            let goal = !app.world().resource::<crate::first_session_guidance::GoalLine>().0.is_empty();
+            (hidden, goal, app.world().resource::<FirstSessionGuidance>().dismissed)
+        };
+        assert_eq!(seen(&app), (false, true, false), "fresh: everything up, goal on");
+        {
+            // H hides the world care prompt too, and a second H brings it back.
+            let (epi, near) = (FirstHarvestEpiphany::default(), NearbyMercyNode { in_range: false, nodes_exist: true, ..Default::default() });
+            let guidance = FirstSessionGuidance { objective: GuidanceObjective::HarvestWithInteract, ..Default::default() };
+            assert!(action_bar_prompts_showing(None, Some(&epi), Some(&near), &guidance, 0.0, false).1, "up: the care prompt shows");
+            assert!(!action_bar_prompts_showing(None, Some(&epi), Some(&near), &guidance, 0.0, true).1, "H hides the care prompt");
+        }
+        for want in [(true, true, false), (false, true, false)] {
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.release(KeyCode::KeyH);
+                keys.clear();
+                keys.press(KeyCode::KeyH);
+            }
+            app.update();
+            assert_eq!(seen(&app), want, "after an H the goal stays and nothing is dismissed for good");
+        }
     }
 
     fn model_b(id: &str, view_w: f32, view_h: f32) -> HudRect {

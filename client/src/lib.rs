@@ -87,6 +87,7 @@ pub mod waypoint;
 pub mod hit_xp; // HIT-XP-1: damage-scaled hit XP with anti-farm caps
 pub mod level_up; // HIT-XP-1: the level-up chime, golden column and toast
 pub mod player_words; // JOURNEY-CLEAN-1: is_player_text, the seed of the plain-words guard
+pub mod reveal; // GOALS-ALWAYS-1: the reveal-ladder table (G11) and its saved rung
 pub mod homeland; // HOMELAND-PILOT-1 (co-direction card 3, Q12 c): the Human homeland dressed into the yard, with a four-step first chain
 pub mod living_freshness;
 pub mod living_day;
@@ -415,6 +416,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(InputPlugin);
         app.add_plugins(touch_controls::TouchControlsPlugin);
         app.add_plugins(first_session_guidance::FirstSessionGuidancePlugin);
+        app.add_plugins(reveal::RevealPlugin);
         app.add_plugins(thriving_moments::ThrivingMomentsPlugin);
         app.add_plugins(living_practice_loop::LivingPracticeLoopPlugin);
         app.add_plugins(rbe_allocate_choice::RbeAllocateChoicePlugin);

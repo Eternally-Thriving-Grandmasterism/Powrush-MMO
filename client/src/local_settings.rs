@@ -671,6 +671,7 @@ fn apply_local_settings_runtime(
     mut colorblind: ResMut<LocalColorblindWells>,
     mut mesh_lod: ResMut<LocalMeshLodFeel>,
     mut bind: ResMut<LivedHourBind>,
+    mut last_hide: Local<Option<bool>>,
 ) {
     if !settings.is_changed() {
         return;
@@ -682,8 +683,11 @@ fn apply_local_settings_runtime(
     *feedback = LocalFeedbackFeel::from_settings(&settings.inner);
     *colorblind = LocalColorblindWells::from_settings(&settings.inner);
     *mesh_lod = LocalMeshLodFeel::from_settings(&settings.inner);
-    // Only when settings change (UI) — H session toggles are not overwritten every frame.
-    bind.guidance_hidden = settings.inner.hide_slabs;
+    // Only when the Hide setting itself changes (UI) — H session toggles are not overwritten every frame.
+    // GOALS-ALWAYS-1: `persist_dirty_settings` marks the settings changed every frame, so this gate must be the value, not the tick.
+    if last_hide.replace(settings.inner.hide_slabs) != Some(settings.inner.hide_slabs) {
+        bind.guidance_hidden = settings.inner.hide_slabs;
+    }
 }
 
 fn persist_dirty_settings(mut settings: ResMut<LocalSettingsState>) {
@@ -1490,5 +1494,31 @@ mod tests {
             assert!(state.mark_and_persist());
             assert_eq!(n.current(), None, "a good save says nothing");
         });
+    }
+
+    /// GA6 — GOALS-ALWAYS-1: the real apply and persist systems, run every frame as in the client, leave an H toggle alone, and the Hide setting still wins when it changes.
+    #[test]
+    fn ga6_h_survives_the_settings_apply_every_frame() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(LocalSettingsState { inner: LocalSettings::default(), dirty: false })
+            .init_resource::<LocalLookFeel>().init_resource::<MasterMuteGain>().init_resource::<LocalUiFeel>().init_resource::<LocalFeedbackFeel>()
+            .init_resource::<LocalColorblindWells>().init_resource::<LocalMeshLodFeel>().init_resource::<ActiveHudPreset>()
+            .insert_resource(LivedHourBind { hour: shared::climate_node::LivedHour::new_demo(), climate: Default::default(), standing: Default::default(), week: Default::default(), last_line: String::new(), guidance_hidden: false, focus_id: None, climate_slab: None })
+            .add_systems(Update, (apply_local_settings_runtime, persist_dirty_settings).chain());
+        for _ in 0..3 { app.update(); }
+        app.world_mut().resource_mut::<LivedHourBind>().toggle_guidance();
+        for _ in 0..5 { app.update(); }
+        assert!(app.world().resource::<LivedHourBind>().guidance_hidden, "an H toggle is not wiped by the next frame");
+        app.world_mut().resource_mut::<LocalSettingsState>().inner.hide_slabs = true;
+        app.update();
+        assert!(app.world().resource::<LivedHourBind>().guidance_hidden, "Hide guidance on");
+        app.world_mut().resource_mut::<LivedHourBind>().toggle_guidance();
+        for _ in 0..3 { app.update(); }
+        assert!(!app.world().resource::<LivedHourBind>().guidance_hidden, "a second H still shows it");
+        app.world_mut().resource_mut::<LocalSettingsState>().inner.hide_slabs = false;
+        app.world_mut().resource_mut::<LivedHourBind>().guidance_hidden = true;
+        app.update();
+        assert!(!app.world().resource::<LivedHourBind>().guidance_hidden, "turning Hide guidance off in settings shows it");
     }
 }
