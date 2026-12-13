@@ -152,7 +152,7 @@ fn spawn_lance_tell(mut commands: Commands, (mut meshes, mut materials): (ResMut
     commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, LanceTell));
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn kit_keys(
     time: Res<Time>,
     mut kit: ResMut<KitState>,
@@ -163,6 +163,7 @@ fn kit_keys(
     body: Query<&Transform, (With<HumanPresence>, Without<Predator>)>,
     pred: Query<&Transform, With<Predator>>,
     mut cmd: Commands,
+    (mut skills, diff, runs): (Option<ResMut<crate::skill_xp::SkillXp>>, Option<Res<crate::difficulty::AreaDifficulty>>, Option<Res<crate::run_ledger::RunLedger>>),
 ) {
     let now = time.elapsed_secs_f64();
     let keys = kit.keys();
@@ -201,6 +202,20 @@ fn kit_keys(
             if combat.predator_taken > before {
                 kit.lances_landed = kit.lances_landed.wrapping_add(1);
                 crate::combat_text::hook_after_fire(&mut cmd, place, before / combat.div(), combat.predator_taken / combat.div(), true, p.position);
+                // HIT-XP-1 (Core RETURN 7677214222): the lance pays every foe on its line through the same hit-XP book as a strike.
+                if let Some(skills) = skills.as_deref_mut() {
+                    let div = combat.div();
+                    if before == 0 { combat.hit_xp.new_foe(); }
+                    let tier = diff.as_deref().map_or(crate::difficulty::DifficultyTier::Sheltered, |d| d.tier(place));
+                    let row = runs.as_deref().and_then(|r| r.row(place, tier));
+                    combat.hit_clock = now;
+                    let mut paid = combat.hit_xp.foe_paid;
+                    let prowler = crate::combat_core::LineFoe { kind: crate::hit_xp::FoeKind::Hostile, paid: &mut paid, dealt: LANCE_HIT * div, max: HEALTH, worth: crate::hit_xp::foe_worth(HEALTH / div) };
+                    let (gained, level) = crate::combat_core::line_hits_paid(&mut combat.hit_xp, skills, &mut [prowler], now, tier, row);
+                    combat.hit_xp.foe_paid = paid;
+                    crate::combat_text::hook_xp(&mut cmd, gained, p.position);
+                    if let Some(l) = level { crate::level_up::push_level_up(&mut cmd, crate::skill_xp::COMBAT, l); }
+                }
             }
         }
         let _ = t;

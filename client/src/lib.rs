@@ -84,6 +84,8 @@ pub mod run_ledger;
 pub mod loot_drops;
 pub mod loot_glow;
 pub mod waypoint;
+pub mod hit_xp; // HIT-XP-1: damage-scaled hit XP with anti-farm caps
+pub mod level_up; // HIT-XP-1: the level-up chime, golden column and toast
 pub mod homeland; // HOMELAND-PILOT-1 (co-direction card 3, Q12 c): the Human homeland dressed into the yard, with a four-step first chain
 pub mod living_freshness;
 pub mod living_day;
@@ -453,6 +455,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(grazer::GrazerPlugin);
         app.add_plugins(droid::DroidPlugin);
         app.add_plugins(combat_text::CombatTextPlugin);
+        app.add_plugins(level_up::LevelUpPlugin);
         app.add_plugins(loot_glow::LootGlowPlugin);
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
