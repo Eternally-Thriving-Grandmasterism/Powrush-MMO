@@ -30,12 +30,14 @@ pub struct GoalsSnapshot {
     pub well_step: DrawStep,
     /// Times the Heartwood Prowler has been cleared on this save.
     pub heartwood_clears: u8,
+    /// HOMELAND-PILOT-1: the homeland chain's step, for a person who has a homeland (a Human today); None for everyone else.
+    pub reach: Option<crate::homeland::ReachStep>,
 }
 
 impl Default for GoalsSnapshot {
     fn default() -> Self {
         Self { objective: GuidanceObjective::MoveAround, nodes_required: 0, tree_ready: false, place: PlaceId::Sanctuary, hour_two_held: false,
-               hour_three_held: false, well_rank: None, well_step: DrawStep::Empty, heartwood_clears: 0 }
+               hour_three_held: false, well_rank: None, well_step: DrawStep::Empty, heartwood_clears: 0, reach: None }
     }
 }
 
@@ -95,11 +97,16 @@ fn oath_done(s: &GoalsSnapshot) -> bool { matches!(s.well_rank, Some(WellswornRa
 pub fn derive_goals(s: &GoalsSnapshot) -> Vec<Goal> {
     let mut open = Vec::new();
     if let Some(g) = step_goal(s) { open.push(g); }
+    let reach_goal = s.reach.and_then(|r| r.goal(s.hour_three_held));
+    if let Some((title, how, reward)) = reach_goal { open.push(goal(title, how, reward)); }
     if s.tree_ready && s.place == PlaceId::Sanctuary { open.push(tree_goal()); }
-    if s.hour_three_held && s.heartwood_clears == 0 { open.push(prowler_goal()); }
+    // HOMELAND-PILOT-1: the chain's Prowler step already names the Prowler, so it is not listed twice.
+    let chain_names_prowler = s.reach == Some(crate::homeland::ReachStep::Prowler);
+    if s.hour_three_held && s.heartwood_clears == 0 && !chain_names_prowler { open.push(prowler_goal()); }
     if !oath_done(s) { open.push(oath_goal(s)); }
     open.truncate(GOALS_SHOWN);
     let mut finished = Vec::new();
+    if s.reach == Some(crate::homeland::ReachStep::Done) { finished.push(done(crate::homeland::DONE_LINE)); }
     if s.hour_three_held { finished.push(done("The first hours: the book is yours")); }
     if oath_done(s) { finished.push(done("Swore the Wellsworn oath")); }
     if s.heartwood_clears > 0 { finished.push(done("Defeated the Heartwood Prowler")); }
@@ -191,6 +198,23 @@ mod tests {
         let goals = derive_goals(&s);
         let titles: Vec<&str> = open(&goals).iter().map(|g| g.title.as_str()).collect();
         assert_eq!(titles, ["Open your satchel", "Chop your tree for wood", "Defeat the Heartwood Prowler"]);
+    }
+
+    /// HP9 — HOMELAND-PILOT-1: a Human's homeland step sits right under the hours step; the chain's Prowler step is not listed twice;
+    /// the finished chain shows as done; everyone else's list is unchanged.
+    #[test]
+    fn hp9_the_homeland_chain_shows_on_the_goals_plate() {
+        use crate::homeland::ReachStep as R;
+        let titles = |s: &GoalsSnapshot| open(&derive_goals(s)).iter().map(|g| g.title.clone()).collect::<Vec<_>>();
+        let fresh = GoalsSnapshot { reach: Some(R::Muster), ..snap(O::MoveAround) };
+        assert_eq!(titles(&fresh), ["Tend three glowing nodes", "Answer the muster beacon", "Draw from the Verdant well"]);
+        let road = GoalsSnapshot { reach: Some(R::Road), ..book_held() };
+        assert_eq!(titles(&road), ["Walk the Coalition road to the gate", "Defeat the Heartwood Prowler", "Draw from the Verdant well"]);
+        let prowler = GoalsSnapshot { reach: Some(R::Prowler), ..book_held() };
+        assert_eq!(titles(&prowler).iter().filter(|t| t.contains("Prowler")).count(), 1, "the Prowler is named once");
+        let done = derive_goals(&GoalsSnapshot { reach: Some(R::Done), heartwood_clears: 1, ..book_held() });
+        assert!(done.iter().any(|g| g.done && g.title == crate::homeland::DONE_LINE));
+        assert_eq!(derive_goals(&book_held()), derive_goals(&GoalsSnapshot { reach: None, ..book_held() }), "no homeland, no change");
     }
 
     /// GB6 — the oath goal walks its own steps: draw, carry, swear.

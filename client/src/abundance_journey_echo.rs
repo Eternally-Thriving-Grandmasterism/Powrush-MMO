@@ -410,6 +410,7 @@ fn update_goals_body(
     diff: Option<Res<AreaDifficulty>>,
     travel: Option<Res<HexTravelState>>,
     realm: Option<Res<SoftPlayerRealm>>,
+    (lineage, chain): (Option<Res<crate::player_lineage::PlayerLineage>>, Option<Res<crate::homeland::HomelandChain>>),
     mut q: Query<&mut Text, With<GoalsBookBody>>,
 ) {
     if !echo.panel_open { return; }
@@ -422,6 +423,8 @@ fn update_goals_body(
     if let Some(h) = hour.as_deref() { snap.hour_two_held = h.complete; snap.hour_three_held = h.hour_three_complete && h.complete; }
     if let Some(w) = well.as_deref() { snap.well_rank = w.rank; snap.well_step = w.step; }
     if let Some(d) = diff.as_deref() { snap.heartwood_clears = d.clears[slot(PlaceId::Heartwood)]; }
+    // HOMELAND-PILOT-1: a Human carries the homeland chain everywhere (the Prowler step is fought in Heartwood).
+    if lineage.as_deref().is_none_or(|l| l.current == crate::player_lineage::Lineage::Human) { snap.reach = chain.as_deref().map(|c| c.step); }
     let body = goals_text(&derive_goals(&snap));
     for mut text in &mut q {
         if text.as_str() != body { **text = body.clone(); }

@@ -80,6 +80,11 @@ fn by_name(name: &str) -> Option<Result<Policy, String>> {
         || matches!(name, "HumanPresence" | "HeartwoodBath" | "LightGenProp");
     if nocollide { return Some(Ok(Policy::NoCollide)); }
     if matches!(name, "ClimateGround" | "DepthsLanding") { return Some(Ok(Policy::Walkable)); }
+    // HOMELAND-PILOT-1: the road is walked on; the beacon, flags and gate are look-only dressing.
+    if name.starts_with("HomelandRoad") { return Some(Ok(Policy::Walkable)); }
+    if name == "HomelandBeaconBase" { return Some(Ok(Policy::Solid(crate::homeland::BEACON_SOLID_R))); }
+    if name.starts_with("HomelandGatePylon") { return Some(Ok(Policy::Solid(crate::homeland::PYLON_SOLID_R))); }
+    if name.starts_with("Homeland") { return Some(Ok(Policy::NoCollide)); }
     if name == "ThresholdPeaceNode" { return Some(Ok(Policy::Trigger(THRESHOLD_SHELF_USE_RADIUS))); }
     if name == "DepthsVein" { return Some(Ok(Policy::Trigger(crate::depths_landing::VEIN_USE_RADIUS))); }
     if matches!(name, "DepthsLantern" | "DepthsLanternBulb") { return Some(Ok(Policy::NoCollide)); }
@@ -273,6 +278,20 @@ fn ck1_the_lance_strip_is_declared_no_collide() {
     assert_eq!(policy(app.world(), strips[0]).ok(), Some(Policy::NoCollide));
     assert_declared(&mut app);
 }
+/// HOMELAND-PILOT-1 — every homeland mesh is declared: the road is Walkable, the beacon, flags and gate are NoCollide.
+#[test]
+fn hp10_the_homeland_dress_is_declared() {
+    let mut app = boot_with(|app| { app.add_plugins(crate::homeland::HomelandPlugin); });
+    let ids = mesh_ids(&mut app);
+    let named: Vec<(String, Policy)> = ids.into_iter().filter_map(|id| { let n = app.world().get::<Name>(id)?.as_str().to_string(); n.starts_with("Homeland").then(|| (n, policy(app.world(), id).unwrap())) }).collect();
+    assert_eq!(named.len(), crate::homeland::dress_parts().len());
+    for (n, p) in &named {
+        let want = if n.starts_with("HomelandRoad") { Policy::Walkable } else if n == "HomelandBeaconBase" { Policy::Solid(crate::homeland::BEACON_SOLID_R) } else if n.starts_with("HomelandGatePylon") { Policy::Solid(crate::homeland::PYLON_SOLID_R) } else { Policy::NoCollide };
+        assert_eq!(*p, want, "{n}");
+    }
+    assert_eq!(named.iter().filter(|(_, p)| matches!(p, Policy::Solid(_))).count(), crate::homeland::solid_discs().len(), "one declared solid per collision disc");
+    assert_declared(&mut app);
+}
 /// `pre` runs before the first update, so Startup sees what it inserts.
 fn boot_with(pre: impl FnOnce(&mut App)) -> App {
     crate::loot_drops::tests::in_user_dir("entity-boot", |_| boot_in(pre)) // ENTITY-BOOT-DIR-1: boot never touches the real HOME user dir.
@@ -397,7 +416,7 @@ fn mesh3d_site_count_guard() {
         site!("light_gen.rs", 4), site!("living_ecology.rs", 7), site!("local_human_sim.rs", 0), site!("loot_glow.rs", 1), site!("waypoint.rs", 1),
         site!("mercy_harvest_nodes.rs", 1), site!("sky_backdrop.rs", 6), site!("stone_ground.rs", 1),
         site!("tend_flow_vfx.rs", 1), site!("vegetation.rs", 2), site!("water.rs", 3),
-        site!("wood_expedition.rs", 3), site!("yard_regrowth.rs", 2), site!("class_kits.rs", 1),
+        site!("wood_expedition.rs", 3), site!("yard_regrowth.rs", 2), site!("class_kits.rs", 1), site!("homeland.rs", 1),
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();
