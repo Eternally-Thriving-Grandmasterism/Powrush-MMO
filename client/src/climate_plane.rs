@@ -239,6 +239,9 @@ const HEARTWOOD_GLADE_FOG: Color = Color::srgba(0.28, 0.20, 0.56, 1.0);
 /// CARD HEARTWOOD-VIVID-1 — jade floor. Ground037 (mean sRGB 0.598, 0.576, 0.343, olive-khaki) lit by the 12,000 lux gold
 /// sun renders mustard; this linear tint (red cut, green held, blue lifted) turns the floor jade. Heartwood only.
 pub const HEARTWOOD_GROUND_TINT: Color = Color::linear_rgb(0.06, 1.0, 1.4);
+/// CARD DEPTHS-PURPOSE-1 — wet-slate floor. Rock050 (neutral grey, mean sRGB 0.351, 0.348, 0.338) lit by the warm sun rendered as
+/// cracked brown earth; this linear tint (red cut, green held, blue lifted) turns the Depths floor deep slate-teal. Depths only.
+pub const DEPTHS_GROUND_TINT: Color = Color::linear_rgb(0.06, 0.95, 2.0);
 /// Lamp disk stays clear. The haze closes sooner than the open yard.
 const HEARTWOOD_FOG_START: f32 = 12.0;
 const HEARTWOOD_FOG_END: f32 = 30.0;
@@ -315,6 +318,7 @@ pub(crate) fn ground_tint_for(look: &ClimateLook) -> Color {
     match look.name {
         "Sanctuary Prime" => SANCTUARY_STONE_TINT,
         "Verdant Heartwood" => HEARTWOOD_GROUND_TINT,
+        "Abyssal Depths" => DEPTHS_GROUND_TINT,
         _ => GROUND_TEX_TINT,
     }
 }
@@ -2310,9 +2314,10 @@ mod tests {
         }
         // HEARTWOOD-VIVID-1: Heartwood (realm 2) takes the jade tint; the rest keep the near-white tint.
         assert_eq!(ground_tint_for(&look_for(Some(2))), HEARTWOOD_GROUND_TINT);
-        for realm in [1u8, 3, 4] {
+        for realm in [1u8, 4] {
             assert_eq!(ground_tint_for(&look_for(Some(realm))), GROUND_TEX_TINT, "realm {realm}");
         }
+        assert_eq!(ground_tint_for(&look_for(Some(3))), DEPTHS_GROUND_TINT, "DEPTHS-PURPOSE-1: Depths takes the slate-teal tint");
     }
 
     #[test]
@@ -2384,6 +2389,29 @@ mod tests {
         assert!(!is_brown_beige_family(lit) && !is_warm_yard_earth(lit), "{:?}", (r, g, b));
         let t = HEARTWOOD_GROUND_TINT.to_linear();
         assert!(t.blue > t.green && t.green > t.red && t.red <= 0.1, "{t:?}");
+    }
+
+    /// CARD DEPTHS-PURPOSE-1 — the Depths floor was cracked brown earth (Rock050 under the warm sun with the near-white tint).
+    /// The slate-teal tint takes it out of the banned family: blue leads red, nothing warm, not leaf green, not muddy-dark.
+    #[test]
+    fn dp1_the_depths_floor_is_slate_teal_not_brown() {
+        let lit = |tint: Color| {
+            let tex = Color::srgb(0.351, 0.348, 0.338).to_linear();
+            let sun = SANCTUARY_SUN.color.to_linear();
+            let t = tint.to_linear();
+            Color::linear_rgb((tex.red * t.red * sun.red).min(1.0), (tex.green * t.green * sun.green).min(1.0), (tex.blue * t.blue * sun.blue).min(1.0))
+        };
+        let before = lit(GROUND_TEX_TINT);
+        assert!(srgb3(before).0 > srgb3(before).2 + 0.05, "the floor today is warm: {:?}", srgb3(before));
+        let now = lit(DEPTHS_GROUND_TINT);
+        let (r, g, b) = srgb3(now);
+        assert!(b > r + 0.15 && g > r + 0.15 && g - b < 0.08, "slate-teal, not leaf green: {:?}", (r, g, b));
+        assert!(!is_brown_beige_family(now) && !is_warm_yard_earth(now), "{:?}", (r, g, b));
+        let y = now.to_linear();
+        assert!(0.2126 * y.red + 0.7152 * y.green + 0.0722 * y.blue >= 0.04, "not muddy-dark");
+        assert_ne!(DEPTHS_GROUND_TINT, HEARTWOOD_GROUND_TINT);
+        let flat = look_for(Some(3)).ground;
+        assert!(srgb3(flat).2 >= srgb3(flat).0, "the flat Low floor is not warm: {:?}", srgb3(flat));
     }
 
     #[test]

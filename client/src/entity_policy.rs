@@ -37,7 +37,7 @@ const CELLS: usize = (2.0 * PLAY_HALF / STEP + 0.5) as usize + 1;
 /// (place, dress realm, shown solids, C5 uses). Sanctuary rows pick the realm; Heartwood and Depths assert the travel sync's.
 const PLACES: [(PlaceId, Option<u8>, usize, usize); 7] = [
     (PlaceId::Sanctuary, None, 11, 7), (PlaceId::Sanctuary, Some(0), 11, 7), (PlaceId::Sanctuary, Some(1), 7, 7),
-    (PlaceId::Sanctuary, Some(2), 5, 7), (PlaceId::Sanctuary, Some(4), 7, 7), (PlaceId::Heartwood, Some(2), 8, 8), (PlaceId::Depths, Some(3), 0, 4),
+    (PlaceId::Sanctuary, Some(2), 5, 7), (PlaceId::Sanctuary, Some(4), 7, 7), (PlaceId::Heartwood, Some(2), 8, 8), (PlaceId::Depths, Some(3), 0, 7),
 ];
 /// Owning card per walk-through. The row is that mesh's only declaration.
 const KNOWN_GAPS: &[(&str, &str)] = &[
@@ -81,6 +81,8 @@ fn by_name(name: &str) -> Option<Result<Policy, String>> {
     if nocollide { return Some(Ok(Policy::NoCollide)); }
     if matches!(name, "ClimateGround" | "DepthsLanding") { return Some(Ok(Policy::Walkable)); }
     if name == "ThresholdPeaceNode" { return Some(Ok(Policy::Trigger(THRESHOLD_SHELF_USE_RADIUS))); }
+    if name == "DepthsVein" { return Some(Ok(Policy::Trigger(crate::depths_landing::VEIN_USE_RADIUS))); }
+    if matches!(name, "DepthsLantern" | "DepthsLanternBulb") { return Some(Ok(Policy::NoCollide)); }
     if name == "DepthsPeaceNode" { return Some(Ok(Policy::Trigger(crate::depths_landing::DEPTHS_USE_RADIUS))); }
     None
 }
@@ -377,7 +379,7 @@ macro_rules! site {
 #[test]
 fn mesh3d_site_count_guard() {
     let rows = [
-        site!("gltf_integration.rs", 1), site!("climate_plane.rs", 10), site!("combat_core.rs", 4), site!("depths_landing.rs", 2),
+        site!("gltf_integration.rs", 1), site!("climate_plane.rs", 10), site!("combat_core.rs", 4), site!("depths_landing.rs", 5),
         site!("droid.rs", 3), site!("flow_weather.rs", 2), site!("grazer.rs", 1),
         site!("heartwood_lip.rs", 4), site!("heartwood_wards.rs", 1), site!("human_presence.rs", 9),
         site!("light_gen.rs", 4), site!("living_ecology.rs", 6), site!("local_human_sim.rs", 0), site!("loot_glow.rs", 1), site!("waypoint.rs", 1),
