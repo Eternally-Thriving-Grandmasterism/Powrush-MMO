@@ -1302,8 +1302,8 @@ pub fn cycle_class_choice(class: ClassChoice) -> ClassChoice {
     match class {
         ClassChoice::Unset => ClassChoice::Legionnaire,
         ClassChoice::Legionnaire => ClassChoice::Arcblade,
-        ClassChoice::Arcblade => ClassChoice::Skylance,
-        ClassChoice::Skylance => ClassChoice::Resonator,
+        ClassChoice::Arcblade => ClassChoice::Vaultlance,
+        ClassChoice::Vaultlance => ClassChoice::Resonator,
         ClassChoice::Resonator => ClassChoice::Harrier,
         ClassChoice::Harrier => ClassChoice::Hearthkeeper,
         ClassChoice::Hearthkeeper => ClassChoice::Legionnaire,
@@ -1317,7 +1317,7 @@ pub fn class_choice_btn_label(class: ClassChoice) -> String {
     }
 }
 
-/// CLASS-KIT-1 (Sherif Q4 c): the class decides the kit, so a class with a live kit (Legionnaire, Skylance) shows its kit name; equipped is that class kit
+/// CLASS-KIT-1 (Sherif Q4 c): the class decides the kit, so a class with a live kit (Legionnaire, Vaultlance) shows its kit name; equipped is that class kit
 /// (combat_core::equipped_kit(class)), never a find. Every other class still reads "no kit".
 pub fn class_kit_btn_label(class: ClassChoice, equipped: Option<ClassKit>) -> String {
     match class.kit() {
@@ -9757,7 +9757,7 @@ mod tests {
 
     #[test]
     fn class_kit_label_names_the_kit_only_when_its_own_kit_equips() {
-        let all = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Skylance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper];
+        let all = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Vaultlance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper];
         for c in all { assert_eq!(class_kit_btn_label(c, None), class_choice_btn_label(c)); }
         let label = class_kit_btn_label(ClassChoice::Legionnaire, Some(ClassKit::Bulwark));
         assert_eq!(label, "Class · Legionnaire · Bulwark · no matchmaking");
@@ -9779,13 +9779,13 @@ mod tests {
             [
                 "Class · Legionnaire · no kit · no matchmaking",
                 "Class · Arcblade · no kit · no matchmaking",
-                "Class · Skylance · no kit · no matchmaking",
+                "Class · Vaultlance · no kit · no matchmaking",
                 "Class · Resonator · no kit · no matchmaking",
                 "Class · Harrier · no kit · no matchmaking",
                 "Class · Hearthkeeper · no kit · no matchmaking",
             ]
         );
-        assert_eq!(class_kit_btn_label(ClassChoice::Skylance, Some(ClassKit::Striker)), "Class · Skylance · Striker · no matchmaking");
+        assert_eq!(class_kit_btn_label(ClassChoice::Vaultlance, Some(ClassKit::Striker)), "Class · Vaultlance · Striker · no matchmaking");
         assert_eq!(class_kit_btn_label(ClassChoice::Harrier, Some(ClassKit::Runner)), "Class · Harrier · Runner · no matchmaking");
         assert!(labels.iter().all(|l| !l.contains("Wayfarer") && !l.contains("Class · Striker")));
     }

@@ -702,7 +702,7 @@ pub fn combat_fire(
     );
     let plate_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(1); // COMBAT-CORE-2a: key 2, digit path only
     let wall_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(2); // BULWARK-WALL-1: key 3, digit path only
-    // CLASS-KIT-1: the class's kit decides keys 2 and 3; a kit without Plate or Wall (Skylance) leaves them to class_kits.
+    // CLASS-KIT-1: the class's kit decides keys 2 and 3; a kit without Plate or Wall (Vaultlance) leaves them to class_kits.
     let kit_keys = kitst.as_deref().map_or(crate::class_kits::key_actions(None), |k| k.keys());
     let (plate_key, wall_key) = (plate_key && kit_keys[1] == crate::class_kits::KeyAction::Plate, wall_key && kit_keys[2] == crate::class_kits::KeyAction::Wall);
     let pressed = strike_pressed(fire, input.and_then(|i| i.ability_slot), gate);
@@ -3338,8 +3338,8 @@ mod tests {
         })
     }
     #[test]
-    fn ck1_w1_skylance_key2_lances_after_its_tell_and_never_plates_or_pays_xp() {
-        ck1("ck1w1", shared::persona::ClassChoice::Skylance, Some(0), |app| {
+    fn ck1_w1_vaultlance_key2_lances_after_its_tell_and_never_plates_or_pays_xp() {
+        ck1("ck1w1", shared::persona::ClassChoice::Vaultlance, Some(0), |app| {
             let xp = app.world().resource::<SkillXp>().xp;
             cc2a_press_at(app, CC2A_TELL);
             let (c, k) = (app.world().resource::<CombatState>().clone(), *app.world().resource::<crate::class_kits::KitState>());
@@ -3366,8 +3366,8 @@ mod tests {
         });
     }
     #[test]
-    fn ck1_w3_skylance_key3_steps_6_m_and_never_raises_a_wall() {
-        ck1("ck1w3", shared::persona::ClassChoice::Skylance, None, |app| {
+    fn ck1_w3_vaultlance_key3_steps_6_m_and_never_raises_a_wall() {
+        ck1("ck1w3", shared::persona::ClassChoice::Vaultlance, None, |app| {
             app.world_mut().resource_mut::<CombatState>().droid_tell = true;
             let p0 = app.world().resource::<SoftPresence>().position;
             cc2a_keys(app, &[KeyCode::Digit3]);
@@ -3382,7 +3382,7 @@ mod tests {
     #[test]
     fn ck1_w5_an_open_panel_owns_the_digits_so_lance_and_step_do_not_fire() {
         for panel in 0..5 {
-            ck1("ck1w5", shared::persona::ClassChoice::Skylance, None, |app| {
+            ck1("ck1w5", shared::persona::ClassChoice::Vaultlance, None, |app| {
                 app.init_resource::<crate::human_inventory::HumanInventory>();
                 app.init_resource::<crate::rbe_allocate_choice::RbeAllocateChoice>();
                 app.init_resource::<crate::coop_voice::VoiceYard>();
@@ -3413,7 +3413,7 @@ mod tests {
     }
     #[test]
     fn ck1_w4_the_tip_shows_the_class_keys() {
-        ck1("ck1w4", shared::persona::ClassChoice::Skylance, None, |app| {
+        ck1("ck1w4", shared::persona::ClassChoice::Vaultlance, None, |app| {
             app.world_mut().resource_mut::<FirstSessionGuidance>().dismiss(); tick(app, 0.0);
             let tips = ats_tips(app);
             assert_eq!(tips[0].1, vec![format!("{SH_STRIKE}\nLine lance, hits the whole line, jumping or not, after 0.4 s, 20.\nStep, 6 m, no damage.")]);
@@ -3932,10 +3932,10 @@ mod tests {").next().unwrap();
         use shared::{persona::{ClassChoice, ClassKit}, temper::NAMED_FINDS};
         let all = FoundFinds { names: NAMED_FINDS.iter().map(|f| f.name).collect(), ..Default::default() };
         assert!(NAMED_FINDS.iter().any(|f| shell_equipped(Some(&FoundFinds { equipped: Some(f.name), ..all.clone() }))), "a Shell find still exists");
-        for c in [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Skylance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper] {
+        for c in [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Vaultlance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper] {
             assert_eq!(equipped_kit(c), crate::class_kits::live_kit(c), "{c:?}");
         }
-        assert_eq!((equipped_kit(ClassChoice::Legionnaire), equipped_kit(ClassChoice::Skylance), equipped_kit(ClassChoice::Unset)), (Some(ClassKit::Bulwark), Some(ClassKit::Striker), None));
+        assert_eq!((equipped_kit(ClassChoice::Legionnaire), equipped_kit(ClassChoice::Vaultlance), equipped_kit(ClassChoice::Unset)), (Some(ClassKit::Bulwark), Some(ClassKit::Striker), None));
     }
     #[test]
     fn bulwark_wall_1_raise_only_in_tell_once_and_blocks_within_half_width() {
