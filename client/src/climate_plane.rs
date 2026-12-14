@@ -6002,7 +6002,7 @@ mod tests {
         const FLOOR: f32 = 3.0;
         let tells = ["predator", "flash", "ring", "node"];
         let want: [(&str, u8, [[f32; 4]; 2]); 4] = [
-            ("Sanctuary", 0, [[10.22, 3.94, 4.13, 1.27], [8.32, 3.20, 3.36, 1.04]]),
+            ("Sanctuary", 0, [[9.08, 3.94, 4.13, 1.27], [7.39, 3.20, 3.36, 1.04]]), // FIRST-FIGHT-SIGNPOST-1: body was 10.22, 8.32
             ("Threshold", 1, [[6.18, 13.44, 10.27, 3.03], [4.56, 9.93, 7.58, 2.24]]),
             ("Heartwood", 2, [[4.16, 9.06, 6.92, 4.15], [3.58, 7.80, 5.96, 3.57]]),
             ("Depths", 3, [[7.83, 17.04, 13.01, 11.90], [7.64, 16.64, 12.71, 11.62]]),
@@ -6041,8 +6041,8 @@ mod tests {
         // READ-FIX-NODE-1: the live Heartwood amber-lamp node clears the floor on fog and sky.
         assert!(rr_ratio(hw.node, hw.fog, 2) >= FLOOR && rr_ratio(hw.node, hw.sky, 2) >= FLOOR);
         let sa = look_for(Some(0)); // READ-FIX-SANCTUARY-TELLS-1: live Sanctuary tells over the floor; flash vs body not below Heartwood's 2.179
-        assert!([SANCTUARY_PREDATOR_COLOR, SANCTUARY_FLASH_COLOR, SANCTUARY_LUNGE_TELL_COLOR].iter().all(|c| rr_ratio(*c, sa.fog, 0) >= FLOOR && rr_ratio(*c, sa.sky, 0) >= FLOOR) && (rr_ratio(SANCTUARY_FLASH_COLOR, SANCTUARY_PREDATOR_COLOR, 0) - 2.595).abs() <= 0.02 && rr_ratio(SANCTUARY_FLASH_COLOR, SANCTUARY_PREDATOR_COLOR, 0) >= 2.179);
-        let pillar = ("Sanctuary pillar", crate::combat_core::tell_colors(PlaceId::Sanctuary).0, [10.22, 8.32]); // SANCTUARY-PILLAR-TINT-1 (P2): the unlit pillar takes the body tint
+        assert!([SANCTUARY_PREDATOR_COLOR, SANCTUARY_FLASH_COLOR, SANCTUARY_LUNGE_TELL_COLOR].iter().all(|c| rr_ratio(*c, sa.fog, 0) >= FLOOR && rr_ratio(*c, sa.sky, 0) >= FLOOR) && (rr_ratio(SANCTUARY_FLASH_COLOR, SANCTUARY_PREDATOR_COLOR, 0) - 2.306).abs() <= 0.02 && rr_ratio(SANCTUARY_FLASH_COLOR, SANCTUARY_PREDATOR_COLOR, 0) >= 2.179);
+        let pillar = ("Sanctuary pillar", crate::combat_core::tell_colors(PlaceId::Sanctuary).0, [9.08, 7.39]); // SANCTUARY-PILLAR-TINT-1 (P2): the unlit pillar takes the body tint (FIRST-FIGHT-SIGNPOST-1: was 10.22, 8.32)
         assert!([sa.fog, sa.sky].into_iter().zip(pillar.2).all(|(bg, pin)| { let r = rr_ratio(pillar.1, bg, 0); (r - pin).abs() <= 0.02 && r >= FLOOR }), "{} drifted or under floor", pillar.0);
         let flash_body = rr_ratio(FLASH_COLOR, PREDATOR_COLOR, 2);
         assert!(

@@ -302,14 +302,20 @@ pub const fn part_authored(part: VegPart) -> [f32; 3] {
 
 /// CARD YARD-TREES-1 — one flat-shaded low-poly mesh made of triangles, so a tree, a bush and a clump of grass read as shapes with
 /// ledges, scalloped hems and lumps, not as cones. Every vertex is above y = 0. Same inputs, same mesh.
-struct Soup {
+pub(crate) struct Soup {
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
 }
 
 impl Soup {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { pos: Vec::new(), uv: Vec::new() }
+    }
+
+    /// FIRST-FIGHT-SIGNPOST-1 — adds another soup's triangles moved by at (a creature built from lumps and lathes).
+    pub(crate) fn place(&mut self, other: Soup, at: Vec3) {
+        self.pos.extend(other.pos.into_iter().map(|p| (Vec3::from_array(p) + at).to_array()));
+        self.uv.extend(other.uv);
     }
 
     /// One triangle, wound so its face points away from `centre` (radial only when `radial`).
@@ -329,7 +335,7 @@ impl Soup {
         }
     }
 
-    fn into_mesh(self) -> Mesh {
+    pub(crate) fn into_mesh(self) -> Mesh {
         let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
@@ -348,7 +354,7 @@ fn hash01(a: u32, b: u32, c: u32) -> f32 {
 
 /// A lathe: `profile` is (radius, height) rings from the bottom up; a ring of radius 0 is the apex. `n` points a ring, every other ring turned half a step.
 /// `wobble` is the radial jitter share; `ragged` scallops the first ring (tips on the ground, notches pulled in and lifted).
-fn lathe(profile: &[(f32, f32)], n: u32, wobble: f32, ragged: bool, seed: u32) -> Soup {
+pub(crate) fn lathe(profile: &[(f32, f32)], n: u32, wobble: f32, ragged: bool, seed: u32) -> Soup {
     let mut s = Soup::new();
     let top = profile.iter().fold(0.0_f32, |m, p| m.max(p.1)).max(1e-4);
     let at = |ring: usize, i: u32| -> Vec3 {
@@ -381,7 +387,7 @@ fn lathe(profile: &[(f32, f32)], n: u32, wobble: f32, ragged: bool, seed: u32) -
 }
 
 /// A lumpy ellipsoid (broadleaf crown, bush): `rings` bands of `n` points, radial jitter `wobble`, bottom clipped flat at y = 0.
-fn lump(s: &mut Soup, centre: Vec3, (rx, ry): (f32, f32), (rings, n): (u32, u32), (wobble, seed): (f32, u32)) {
+pub(crate) fn lump(s: &mut Soup, centre: Vec3, (rx, ry): (f32, f32), (rings, n): (u32, u32), (wobble, seed): (f32, u32)) {
     let pt = |ring: u32, i: u32| -> Vec3 {
         let phi = ring as f32 / rings as f32 * std::f32::consts::PI;
         let ang = (i as f32 + if ring % 2 == 1 { 0.5 } else { 0.0 }) / n as f32 * TAU;
@@ -1714,7 +1720,7 @@ mod tests {
         const NOT_TREES: [(&str, usize, &str); 23] = [
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
             ("climate_plane.rs", 5, "the plate ground plane, a stone disc, and the plate-edge fence posts and rails"),
-            ("combat_core.rs", 4, "the combat dummy capsule and the lunge and rise telegraph discs"),
+            ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
             ("depths_landing.rs", 5, "the Depths landing disc, node sphere, crystal vein cone, bulb and glow sphere"),
             ("droid.rs", 4, "the droid body block and its telegraph discs"),
             ("flow_weather.rs", 2, "the weather motes"),

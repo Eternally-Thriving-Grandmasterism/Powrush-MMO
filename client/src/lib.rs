@@ -75,6 +75,8 @@ pub mod water;
 pub mod living_body;
 pub mod skill_xp;
 pub mod combat_core;
+pub mod foe_body;
+pub mod foe_plate;
 pub mod class_kits;
 pub mod difficulty;
 pub mod grazer;
@@ -458,6 +460,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(grazer::GrazerPlugin);
         app.add_plugins(droid::DroidPlugin);
         app.add_plugins(combat_text::CombatTextPlugin);
+        app.add_plugins(foe_plate::FoePlatePlugin); // FIRST-FIGHT-SIGNPOST-1
         app.add_plugins(level_up::LevelUpPlugin);
         app.add_plugins(loot_glow::LootGlowPlugin);
         app.add_plugins(waypoint::WaypointPlugin);
