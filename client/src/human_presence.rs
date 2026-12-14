@@ -915,7 +915,7 @@ impl Plugin for HumanPresencePlugin {
     }
 }
 
-fn spawn_human_presence(
+pub(crate) fn spawn_human_presence(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,

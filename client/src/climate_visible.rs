@@ -346,7 +346,8 @@ fn in_range_use_line(name: &str, caption: &str, hint: &str, key: &str) -> String
 /// Words are the ones already on screen (tend, glow, breathe); the node's own name and its mood words are not here.
 /// They follow what a hold really does (mercy_harvest_nodes::hold_tend_once): a Glowing node takes, an Idle node gets a care tend,
 /// a Tended node only tires further, and a Resting or Stressed node refuses and costs standing (on_tired_refuse), so those say "let it breathe".
-/// `shapes` (Colorblind wells on) adds the B3 shape token after the state word, so the state never rests on hue alone.
+/// `shapes` (Colorblind wells on) adds the B3 shape token: after the state word for Tended, Resting and Stressed, and first for Glowing and Idle,
+/// which have no state word on this line. Either way the state never rests on hue alone.
 pub(crate) fn now_action(in_range: bool, glow_to_tend: bool, near: Option<NodeState>, key: &str, shapes: bool) -> String {
     let Some(state) = near.filter(|_| in_range) else {
         return if glow_to_tend { "Walk to a glow".to_string() } else { String::new() };
@@ -364,19 +365,37 @@ pub(crate) fn now_action(in_range: bool, glow_to_tend: bool, near: Option<NodeSt
 /// The slab's last few params, grouped to stay under Bevy's 16-param limit (GOALS-ALWAYS-1 added the goal line).
 type SlabExtras<'w, 's> = (Res<'w, Time>, Option<Res<'w, AreaDifficulty>>, Local<'s, DangerHold>, Query<'w, 's, (), With<Gamepad>>, Option<Res<'w, GoalLine>>);
 
+/// NITS-1 — where the player stands: the node in reach, the hour's nodes and the place.
+#[derive(bevy::ecs::system::SystemParam)]
+struct SlabWorld<'w, 's> {
+    nearby: Res<'w, NearbyMercyNode>,
+    bind: Res<'w, LivedHourBind>,
+    travel: Res<'w, HexTravelState>,
+    nodes: Query<'w, 's, &'static MercyHarvestNode>,
+}
+
+/// NITS-1 — the notices that can take the slab's first line, the guidance switch, and the glows that lift its rim.
+#[derive(bevy::ecs::system::SystemParam)]
+struct SlabNotices<'w> {
+    threshold: Option<Res<'w, ThresholdShelfSession>>,
+    wards: Option<Res<'w, WardSession>>,
+    depths: Option<Res<'w, DepthsPeaceTend>>,
+    guidance: Option<Res<'w, FirstSessionGuidance>>,
+    week_glow: Res<'w, WeekFeelGlow>,
+    wards_glow: Res<'w, WardsNoticeGlow>,
+}
+
+/// NITS-1 — the local settings the slab reads (text size, reduced motion, the use key) and Colorblind wells.
+#[derive(bevy::ecs::system::SystemParam)]
+struct SlabLook<'w> {
+    settings: Option<Res<'w, LocalSettingsState>>,
+    colorblind: Option<Res<'w, LocalColorblindWells>>,
+}
+
 fn update_climate_state_slab(
-    nearby: Res<NearbyMercyNode>,
-    bind: Res<LivedHourBind>,
-    travel: Res<HexTravelState>,
-    threshold: Option<Res<ThresholdShelfSession>>,
-    wards: Option<Res<WardSession>>,
-    depths: Option<Res<DepthsPeaceTend>>,
-    guidance: Option<Res<FirstSessionGuidance>>,
-    week_glow: Res<WeekFeelGlow>,
-    wards_glow: Res<WardsNoticeGlow>,
-    settings: Option<Res<LocalSettingsState>>,
-    colorblind: Option<Res<LocalColorblindWells>>,
-    nodes: Query<&MercyHarvestNode>,
+    world: SlabWorld,
+    notices: SlabNotices,
+    look: SlabLook,
     mut root: Query<
         (&mut Visibility, &mut BorderColor, &mut BackgroundColor),
         With<ClimateStateRoot>,
@@ -384,6 +403,9 @@ fn update_climate_state_slab(
     mut text_q: Query<(&mut Text, &mut TextFont), With<ClimateStateText>>,
     (time, diff, mut hold, pads, goal): SlabExtras,
 ) {
+    let SlabWorld { nearby, bind, travel, nodes } = world;
+    let SlabNotices { threshold, wards, depths, guidance, week_glow, wards_glow } = notices;
+    let SlabLook { settings, colorblind } = look;
     if danger_line_due(hold.last, travel.current) {
         hold.last = Some(travel.current);
         hold.until = time.elapsed_secs_f64() + crate::first_whisper::HOLD_SECS;
@@ -457,7 +479,8 @@ fn update_climate_state_slab(
         now_action(nearby.in_range, nearby.nodes_exist && any_to_tend, near_state, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())), colorblind.is_some_and(|c| c.show_shapes))
     };
     let line = danger.unwrap_or_else(|| {
-        // A line is 44 characters at most: when the place would push a notice past that, the notice speaks alone (it names its own place).
+        // A line is 44 characters at most: when the place would push a line past that, the line goes without it. A Wards or Depths notice names its own place;
+        // the Resting line with Colorblind wells on (Resting · rest-bar · let it breathe) does not, so it shows no place.
         let with_place = place_clarity_line(place, body.clone());
         if with_place.chars().count() > crate::abundance_journey_echo::CARD_LINE_MAX && !body.is_empty() { body } else { with_place }
     });
@@ -2037,7 +2060,8 @@ mod tests {
         assert_eq!(slab_text(&mut app), "Sanctuary\nTend three glows", "a tired node is not a glow to walk to");
     }
 
-    /// HN5 — Colorblind wells on puts the B3 shape token after the state word on line 1, within 44 characters; off leaves none.
+    /// HN5 — Colorblind wells on puts the B3 shape token on line 1 (after the state word for Tended, Resting and Stressed; Glowing and Idle have no state word,
+    /// so it comes first), within 44 characters; off leaves none. With it on, the Resting line drops the place to stay within 44.
     /// Without it the Comfort button would cycle and change nothing.
     #[test]
     fn hn5_colorblind_wells_put_the_shape_on_the_card() {

@@ -234,7 +234,7 @@ pub(crate) fn tree_wood_material(
     asset_server: Option<&AssetServer>,
     tex_cache: Option<&mut crate::climate_plane::AmbientcgTexCache>,
 ) -> StandardMaterial {
-    let mut wood_mat = crate::climate_plane::ambientcg_tiled_pbr(
+    let wood_mat = crate::climate_plane::ambientcg_tiled_pbr(
         Color::srgb(YARD_WOOD_SRGB[0], YARD_WOOD_SRGB[1], YARD_WOOD_SRGB[2]),
         0.9,
         "Bark012",
@@ -243,7 +243,11 @@ pub(crate) fn tree_wood_material(
         asset_server,
         tex_cache,
     );
-    // LEVEL-DRESS-1: the tan bark texture times this tint reads as wine wood on screen, not bark brown.
+    wine_tinted(wood_mat)
+}
+/// LEVEL-DRESS-1: the tan bark texture times this tint reads as wine wood on screen, not bark brown. A flat (untextured) wood keeps its colour.
+/// NITS-1: split out of tree_wood_material so a headless test can reach it (the bark maps are not found under the test asset root).
+fn wine_tinted(mut wood_mat: StandardMaterial) -> StandardMaterial {
     if wood_mat.base_color_texture.is_some() {
         wood_mat.base_color = Color::srgb(YARD_WOOD_TEX_TINT[0], YARD_WOOD_TEX_TINT[1], YARD_WOOD_TEX_TINT[2]);
     }
@@ -1631,6 +1635,38 @@ mod tests {
         web.thread_strength = 0.05;
         web.apply_decay_on_return();
         assert!(web.thread_strength >= 0.05);
+    }
+
+    /// NITS-1 — the yard trees as spawned: every crown part is drawn at 1.25 times its tier or lobe size, and each tree's lowest crown part sits 1.32 m
+    /// above its trunk's foot, under the 2.4 m trunk top, so no crown floats. The numbers are written out, not read back from the constants they check.
+    #[test]
+    fn nits_1_yard_crowns_spawn_at_scale_1_25_on_the_trunk() {
+        let mut app = ecology_build();
+        let w = app.world_mut();
+        let feet: Vec<Vec3> = w.query_filtered::<(&EcologyProp, &Transform), With<crate::vegetation::CamTrunk>>().iter(w).filter(|(p, _)| p.kind == PropKind::Tree).map(|(_, t)| t.translation).collect();
+        let crowns: Vec<Transform> = w.query_filtered::<(&EcologyProp, &Transform), With<crate::painterly_mat::PainterlyMat>>().iter(w).filter(|(p, _)| p.kind == PropKind::Tree).map(|(_, t)| *t).collect();
+        assert_eq!((feet.len(), crowns.len()), (YARD_TREE_SPOTS.len(), YARD_TREE_SPOTS.len() * 3), "one trunk and three crown parts a yard tree");
+        let sizes = [1.0_f32, 0.74, 0.50, 0.58];
+        for c in &crowns {
+            assert!(sizes.iter().any(|s| (c.scale - Vec3::splat(1.25 * s)).length() < 1e-5), "crown part at 1.25 x its size: {:?}", c.scale);
+        }
+        for foot in &feet {
+            let lowest = crowns.iter().filter(|c| Vec2::new(c.translation.x - foot.x, c.translation.z - foot.z).length() < 1.0).map(|c| c.translation.y - foot.y).fold(f32::INFINITY, f32::min);
+            assert!((lowest - 1.32).abs() < 1e-4, "crown base 1.32 m above the foot at {foot:?}: {lowest}");
+            assert!(lowest < 2.4, "the crown starts below the trunk top");
+        }
+    }
+
+    /// NITS-1 — a textured yard wood is the bark texture times the wine tint (0.80, 0.32, 0.80); a flat one keeps the wine wood (0.30, 0.13, 0.16).
+    /// The headless asset root has no bark maps, so the textured case hands wine_tinted a material that carries a texture handle.
+    #[test]
+    fn nits_1_tree_wood_takes_the_wine_tint_over_the_bark_texture() {
+        let textured = wine_tinted(StandardMaterial { base_color: Color::WHITE, base_color_texture: Some(Handle::default()), ..default() });
+        assert_eq!(textured.base_color, Color::srgb(0.80, 0.32, 0.80), "the texture wears the wine tint");
+        let flat = tree_wood_material(false, None, None);
+        assert!(flat.base_color_texture.is_none());
+        assert_eq!(flat.base_color, Color::srgb(0.30, 0.13, 0.16), "flat, it is the wine wood");
+        assert_eq!(wine_tinted(flat.clone()).base_color, flat.base_color, "no texture, no tint");
     }
 
     #[test]

@@ -784,6 +784,14 @@ fn show_backdrop_for_realm(
 mod tests {
     use super::*;
 
+    /// NITS-1 — the far belt's bark is the vegetation trunk's wine wood and its needle the spruce green, by value: the old brown bark
+    /// [0.30, 0.22, 0.15] and darker needle [0.10, 0.30, 0.16] fail here (the built-material test reads these constants back, so it cannot).
+    #[test]
+    fn nits_1_belt_bark_and_needle_are_pinned() {
+        assert_eq!((CONIFER_BARK, CONIFER_NEEDLE), ([0.30, 0.13, 0.16], [0.10, 0.36, 0.20]));
+        assert_eq!((CONIFER_BARK, CONIFER_NEEDLE), (crate::vegetation::TRUNK_SRGB, crate::vegetation::CANOPY_SRGB));
+    }
+
     fn is_brownish(c: [f32; 3]) -> bool {
         c[0] >= c[1] && c[1] >= c[2] && (c[0] - c[2]) >= 0.03
     }

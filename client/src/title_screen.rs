@@ -11782,6 +11782,25 @@ mod tests {
         }
         assert_ne!(crate::first_session_guidance::first_minutes_people_want_line_for_place(shared::hex_travel::PlaceId::Heartwood), crate::first_session_guidance::first_minutes_people_want_line());
     }
+    /// NITS-1 — the live TitleScreenPlugin runs refresh_guide_want_line in Update, once. hn4 adds the system itself, so it cannot see the plugin's registration; this does.
+    #[test]
+    fn nits_1_title_screen_plugin_registers_the_want_line() {
+        let _env = crate::test_env::lock();
+        use bevy::ecs::schedule::Schedules;
+        use bevy::ecs::system::{IntoSystem, System};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(crate::input::InputPlugin)
+            .add_plugins(crate::first_session_guidance::FirstSessionGuidancePlugin)
+            .add_plugins(TitleScreenPlugin)
+            .add_plugins(crate::first_harvest_epiphany::FirstHarvestEpiphanyPlugin);
+        let mut schedules = app.world_mut().remove_resource::<Schedules>().unwrap();
+        let schedule = schedules.get_mut(Update).unwrap();
+        schedule.initialize(app.world_mut()).unwrap();
+        let want = IntoSystem::system_type_id(&refresh_guide_want_line);
+        let found = schedule.systems().unwrap().map(|(_, system)| System::system_type(&**system)).filter(|id| *id == want).count();
+        assert_eq!(found, 1, "TitleScreenPlugin registers refresh_guide_want_line in Update once");
+    }
     #[test] fn button_frame_bf2_5_pause_tab_stays_unlit_under_cursor() {
         let mut app = bf2_pause(1280, 720, 1.); let hit = bf2_at(&mut app, "Controls"); app.world_mut().entity_mut(hit.0).insert(bevy::camera::visibility::InheritedVisibility::VISIBLE); bf2_aim(&mut app, hit.1); assert_eq!(app.world().get::<Interaction>(hit.0).copied(), Some(Interaction::Hovered), "cursor {:?}", hit.1);
         let w = app.world_mut(); assert!(bf2_btns(w).into_iter().all(|e| w.get::<ImageNode>(e).map(|n| n.image.id()) != Some(crate::ui_frame::FRAME_LIT_IMAGE.id())));
