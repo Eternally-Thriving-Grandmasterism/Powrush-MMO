@@ -81,8 +81,9 @@ pub const BAND_PEAK: [f32; 5] = [24.0, 42.0, 62.0, 78.0, 92.0];
 pub const VALLEY_EARTH: [f32; 3] = [0.33, 0.40, 0.20];
 pub const RIDGE_ROCK: [f32; 3] = [0.36, 0.36, 0.50];
 pub const RIDGE_SNOW: [f32; 3] = [0.95, 0.96, 1.0];
-pub const CONIFER_BARK: [f32; 3] = [0.30, 0.22, 0.15];
-pub const CONIFER_NEEDLE: [f32; 3] = [0.10, 0.30, 0.16];
+/// CARD YARD-TREES-2 — the far belt wears the field spruce's own wine wood and needle green (vegetation.rs), so a far tree reads as the near species.
+pub const CONIFER_BARK: [f32; 3] = crate::vegetation::TRUNK_SRGB;
+pub const CONIFER_NEEDLE: [f32; 3] = crate::vegetation::CANOPY_SRGB;
 
 /// Which backdrop layer an entity is.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -484,24 +485,19 @@ pub fn ridge_meshes() -> (Option<Mesh>, Option<Mesh>) {
 
 /// Conifer belt of `count` trees as (bark, needle) meshes: one trunk and
 /// three tiers per tree. Low takes the first 64 trees of the same belt.
+/// CARD YARD-TREES-2 — the cheap shaped spruce (vegetation::far_conifer_*): a ledged hexagonal tier and a five-sided trunk, set on the footprint
+/// and tier heights the old cone and cylinder used (tier k's base at 0.5 + 1.175 k, at 1 - 0.25 k of the size).
 pub fn belt_meshes(count: usize) -> (Option<Mesh>, Option<Mesh>) {
     let spots = conifer_spots(CONIFER_SEED, count);
-    let bark = merged(spots.iter().map(|(p, s)| {
-        Mesh::from(Cylinder::new(0.18, 1.2)).transformed_by(
-            Transform::from_translation(*p + Vec3::Y * 0.6 * *s).with_scale(Vec3::splat(*s)),
-        )
-    }));
+    let trunk = crate::vegetation::far_conifer_trunk_mesh();
+    let tier = crate::vegetation::far_conifer_tier_mesh();
+    let bark = merged(spots.iter().map(|(p, s)| trunk.clone().transformed_by(Transform::from_translation(*p).with_scale(Vec3::splat(*s)))));
     let needle = merged(spots.iter().flat_map(|(p, s)| {
+        let tier = &tier;
         (0..3).map(move |k| {
-            let y = (1.6 + k as f32 * 0.9) * *s;
+            let base = (0.5 + k as f32 * 1.175) * *s;
             let sc = *s * (1.0 - k as f32 * 0.25);
-            Mesh::from(Cone {
-                radius: 1.1,
-                height: 2.2,
-            })
-            .transformed_by(
-                Transform::from_translation(*p + Vec3::Y * y).with_scale(Vec3::splat(sc)),
-            )
+            tier.clone().transformed_by(Transform::from_translation(*p + Vec3::Y * base).with_scale(Vec3::splat(sc)))
         })
     }));
     (bark, needle)
@@ -1122,16 +1118,35 @@ mod tests {
         let snow = snow.expect("snow");
         let bark = bark.expect("bark");
         let needle = needle.expect("needle");
-        let one_tier = Mesh::from(Cone {
-            radius: 1.1,
-            height: 2.2,
-        })
-        .count_vertices();
+        let one_tier = crate::vegetation::far_conifer_tier_mesh().count_vertices();
         assert_eq!(needle.count_vertices(), one_tier * 3 * CONIFER_COUNT);
-        let one_trunk = Mesh::from(Cylinder::new(0.18, 1.2)).count_vertices();
+        let one_trunk = crate::vegetation::far_conifer_trunk_mesh().count_vertices();
         assert_eq!(bark.count_vertices(), one_trunk * CONIFER_COUNT);
+        // CARD YARD-TREES-2 — the shaped far tree costs no more vertices than the cone-and-cylinder tree it replaced.
+        let old_tree = Mesh::from(Cone { radius: 1.1, height: 2.2 }).count_vertices() * 3 + Mesh::from(Cylinder::new(0.18, 1.2)).count_vertices();
+        assert!(one_tier * 3 + one_trunk <= old_tree, "far tree {} vs old {old_tree}", one_tier * 3 + one_trunk);
         assert!(rock.count_vertices() >= PEAK_COUNT * 81);
         assert!(snow.count_vertices() > 0);
+    }
+
+    /// CARD YARD-TREES-2 — the shaped belt tree stands where the cone-and-cylinder tree stood: trunk from the ground to 1.2 s, tier k from 0.5 + 1.175 k (times s) up,
+    /// the top tier ending at 3.95 s, every point inside 1.1 s of the trunk axis. Read from the merged belt meshes of one tree.
+    #[test]
+    fn yard_trees_2_belt_tree_keeps_the_old_silhouette() {
+        let (p, s) = conifer_spots(CONIFER_SEED, 1)[0];
+        let (bark, needle) = belt_meshes(1);
+        let points = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
+            _ => panic!("positions"),
+        };
+        let (bark, needle) = (points(&bark.unwrap()), points(&needle.unwrap()));
+        let span = |v: &[[f32; 3]]| (v.iter().map(|q| q[1] - p.y).fold(f32::MAX, f32::min), v.iter().map(|q| q[1] - p.y).fold(f32::MIN, f32::max));
+        let (b0, b1) = span(&bark);
+        let (n0, n1) = span(&needle);
+        assert!(b0.abs() < 1e-4 && (b1 - 1.2 * s).abs() < 1e-3, "trunk {b0} {b1} for scale {s}");
+        assert!((n0 - 0.5 * s).abs() < 1e-3 && (n1 - 3.95 * s).abs() < 1e-3, "tiers {n0} {n1} for scale {s}");
+        let widest = needle.iter().map(|q| (q[0] - p.x).hypot(q[2] - p.z)).fold(0.0_f32, f32::max);
+        assert!((widest - 1.1 * s).abs() < 1e-3, "widest tier {widest} for scale {s}");
     }
 
     #[test]
@@ -1185,11 +1200,7 @@ mod tests {
         });
         app.add_plugins(SkyBackdropPlugin);
         app.update();
-        let one_tier = Mesh::from(Cone {
-            radius: 1.1,
-            height: 2.2,
-        })
-        .count_vertices();
+        let one_tier = crate::vegetation::far_conifer_tier_mesh().count_vertices();
         let world = app.world_mut();
         let mut plain = world.query::<(
             &SkyBackdropPart,

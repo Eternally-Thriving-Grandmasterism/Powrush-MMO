@@ -221,8 +221,34 @@ pub const YARD_TREE_SPOTS: [Vec3; 5] = [
 /// At this scale vegetation::TIER_RISE lands on YARD_TIER_RISE below, and the crown starts YARD_CROWN_BASE above the ground.
 pub const YARD_TREE_SCALE: f32 = 1.25;
 pub const YARD_CROWN_BASE: f32 = 1.32;
-/// CARD YARD-TREES-1 — how far from a yard trunk the widest crown reaches (a broadleaf cluster: lobe offset + lobe radius, with the mesh wobble). The wood expedition keeps its sites this far from a yard tree.
-pub const YARD_CROWN_REACH: f32 = 1.7;
+/// CARD YARD-TREES-2 — how far from a yard trunk the widest crown reaches, read from the same numbers the meshes are cut from
+/// (vegetation::crown_reach at the yard scale: the broadleaf cluster's farthest lobe plus its largest wobble, or the spruce hem, whichever is wider),
+/// and measured against the built meshes by a test. The wood expedition keeps its sites this far from a yard tree.
+pub fn yard_crown_reach() -> f32 {
+    crate::vegetation::crown_reach(YARD_TREE_SCALE, true).max(crate::vegetation::crown_reach(YARD_TREE_SCALE, false))
+}
+/// CARD YARD-TREES-2 — the wine wood of every tree trunk the player can touch (the yard trunks and the owned tree with its sapling): one colour, with the bark
+/// texture under a tint that lands near wine when the texture is on disk.
+pub(crate) fn tree_wood_material(
+    color_only: bool,
+    asset_server: Option<&AssetServer>,
+    tex_cache: Option<&mut crate::climate_plane::AmbientcgTexCache>,
+) -> StandardMaterial {
+    let mut wood_mat = crate::climate_plane::ambientcg_tiled_pbr(
+        Color::srgb(YARD_WOOD_SRGB[0], YARD_WOOD_SRGB[1], YARD_WOOD_SRGB[2]),
+        0.9,
+        "Bark012",
+        Vec2::new(1.0, 3.0),
+        color_only,
+        asset_server,
+        tex_cache,
+    );
+    // LEVEL-DRESS-1: the tan bark texture times this tint reads as wine wood on screen, not bark brown.
+    if wood_mat.base_color_texture.is_some() {
+        wood_mat.base_color = Color::srgb(YARD_WOOD_TEX_TINT[0], YARD_WOOD_TEX_TINT[1], YARD_WOOD_TEX_TINT[2]);
+    }
+    wood_mat
+}
 /// CARD PT-COLLIDE-1 — yard trunk radius, the yard trunk scale in the ecology spawn (YARD-TREES-1: the field trunk mesh widened to this).
 pub const YARD_TRUNK_R: f32 = 0.22;
 /// LEVEL-DRESS-1: the yard trees are layered conifers at every preset. Canopy tier k sits YARD_TIER_RISE[k] above the base tier
@@ -343,20 +369,7 @@ fn spawn_ecology(
         crate::vegetation::part_authored(crate::vegetation::VegPart::Round),
         preset,
     ));
-    let mut wood_mat = crate::climate_plane::ambientcg_tiled_pbr(
-        Color::srgb(YARD_WOOD_SRGB[0], YARD_WOOD_SRGB[1], YARD_WOOD_SRGB[2]),
-        0.9,
-        "Bark012",
-        Vec2::new(1.0, 3.0),
-        color_only,
-        asset_server.as_deref(),
-        tex_cache.as_deref_mut(),
-    );
-    // LEVEL-DRESS-1: the tan bark texture times this tint reads as wine wood on screen, not bark brown.
-    if wood_mat.base_color_texture.is_some() {
-        wood_mat.base_color = Color::srgb(YARD_WOOD_TEX_TINT[0], YARD_WOOD_TEX_TINT[1], YARD_WOOD_TEX_TINT[2]);
-    }
-    let wood = materials.add(wood_mat);
+    let wood = materials.add(tree_wood_material(color_only, asset_server.as_deref(), tex_cache.as_deref_mut()));
     for pos in YARD_TREE_SPOTS {
         let ground = Vec3::new(pos.x, pos.y - 1.2, pos.z);
         commands.spawn((
@@ -1064,14 +1077,18 @@ mod tests {
             *eco == Some(PropKind::Tree)
                 || matches!(sky, Some(SkyBackdropPart::BeltFull | SkyBackdropPart::BeltLow))
         };
-        // The tree code's own leaf, needle and bark tones.
+        // CARD YARD-TREES-2 — the tree code's own leaf, needle and wood tones, read from the constants the trees are built from (the old list of four
+        // hand-typed tones had gone stale when YARD-TREES-1 retuned them).
+        use crate::vegetation::{part_authored, VegPart, TRUNK_SRGB};
         let tree_tones = [
-            Color::srgb(0.10, 0.32, 0.16),
-            Color::srgb(0.28, 0.18, 0.10),
-            Color::srgb(0.10, 0.30, 0.16),
-            Color::srgb(0.30, 0.22, 0.15),
+            part_authored(VegPart::Canopy),
+            part_authored(VegPart::Round),
+            TRUNK_SRGB,
+            YARD_WOOD_SRGB,
+            crate::sky_backdrop::CONIFER_BARK,
+            crate::sky_backdrop::CONIFER_NEEDLE,
         ]
-        .map(|c| c.to_srgba());
+        .map(|c| Color::srgb(c[0], c[1], c[2]).to_srgba());
         // Tree meshes and materials: every handle used by a tree entity.
         let tree_meshes: std::collections::HashSet<_> = rows
             .iter()
@@ -1232,7 +1249,7 @@ mod tests {
     /// CARD YARD-REGROWTH-1 AMEND (Clerk) — the new sapling uses leaf green and trunk brown meshes, so Sherif's no-tree-people rule gets its
     /// own check. Same rig walk as ss1 (player, Mira, Ko, Ren, every child, plus the traveler glb materials). The sapling is drawn for real
     /// (regrowth active, yard live): it exists, it hangs from no rig, no rig child carries its marker, and no rig material sits in the hue of
-    /// the sapling's leaf (0.36, 0.84, 0.30) or trunk (0.46, 0.34, 0.22) at the ss1 hue tolerance (0.03 on the normalised linear colour).
+    /// the sapling's leaf (the spruce crown green) or trunk (the wine wood) at the ss1 hue tolerance (0.03 on the normalised linear colour).
     #[test]
     fn yr1_no_rig_wears_the_sapling_leaf_or_bark() {
         use crate::human_presence::{HumanPresence, HumanPresencePlugin};
@@ -1277,18 +1294,23 @@ mod tests {
             let m = c.red.max(c.green).max(c.blue).max(1e-6);
             [c.red / m, c.green / m, c.blue / m]
         };
-        let leaf = hue(Color::srgb(0.36, 0.84, 0.30).to_linear());
-        let trunk = hue(Color::srgb(0.46, 0.34, 0.22).to_linear());
+        // CARD YARD-TREES-2 — the sapling is the spruce: it wears the spruce crown green and the wine wood, both already rig-checked as colours.
+        let canopy = crate::vegetation::CANOPY_SRGB;
+        let wood = YARD_WOOD_SRGB;
+        let leaf = hue(Color::srgb(canopy[0], canopy[1], canopy[2]).to_linear());
+        let trunk = hue(Color::srgb(wood[0], wood[1], wood[2]).to_linear());
         let near = |c: Color| {
             let l = c.to_linear();
             let h = hue(l);
             l.red.max(l.green).max(l.blue) > 0.02 && [leaf, trunk].iter().any(|t| h.iter().zip(t).all(|(a, b)| (a - b).abs() < 0.03))
         };
-        assert!(near(Color::srgb(0.36, 0.84, 0.30)) && near(Color::srgb(0.46, 0.34, 0.22)), "the check flags the sapling's own colours");
-        assert!(near(Color::srgb(0.18, 0.42, 0.15)), "and a darker leaf of the same hue");
+        assert!(near(Color::srgb(canopy[0], canopy[1], canopy[2])) && near(Color::srgb(wood[0], wood[1], wood[2])), "the check flags the sapling's own colours");
+        let dim = Color::srgb(canopy[0], canopy[1], canopy[2]).to_linear();
+        assert!(near(Color::linear_rgb(dim.red * 0.5, dim.green * 0.5, dim.blue * 0.5)), "and a darker leaf of the same hue");
         assert!(!near(Color::srgb(0.2, 0.3, 0.9)), "and passes blue");
-        // The check is not empty: the sapling really wears those colours (its own and its canopy child's).
+        // The check is not empty: the sapling really wears those colours (the wine trunk, and three painterly crown tiers).
         let mut sapling_mats = 0;
+        let mut crown_tiers = 0;
         let mut kids = vec![sapling];
         while let Some(e) = kids.pop() {
             if let Some(children) = world.get::<Children>(e) {
@@ -1299,8 +1321,13 @@ mod tests {
                 assert!(near(c), "sapling colour {:?} is one the rig check watches for", c.to_srgba());
                 sapling_mats += 1;
             }
+            if let Some(tier) = world.get::<crate::painterly_mat::PainterlyMat>(e) {
+                assert_eq!(tier.authored, crate::vegetation::part_authored(crate::vegetation::VegPart::Canopy), "the sapling crown is the spruce crown colour");
+                assert!(near(Color::srgb(tier.authored[0], tier.authored[1], tier.authored[2])), "the crown colour is one the rig check watches for");
+                crown_tiers += 1;
+            }
         }
-        assert_eq!(sapling_mats, 2, "trunk and canopy");
+        assert_eq!((sapling_mats, crown_tiers), (1, 3), "one wine trunk, three crown tiers");
         // Walk every rig through all descendants.
         let mut checked = 0u32;
         let mut stack: Vec<(String, Entity)> = roots.clone();

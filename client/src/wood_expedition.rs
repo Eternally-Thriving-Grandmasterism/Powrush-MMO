@@ -5,7 +5,7 @@
 //! Final exit wait is a 250 ms design ceiling, not a measured guarantee.
 
 use bevy::audio::{AudioPlayer, AudioSource, PlaybackSettings, Volume};
-use bevy::mesh::{ConeAnchor, ConeMeshBuilder, CylinderAnchor, CylinderMeshBuilder};
+use bevy::mesh::{CylinderAnchor, CylinderMeshBuilder};
 use bevy::prelude::*;
 use shared::peace_audio::audio_output_safe;
 use serde::{Deserialize, Serialize};
@@ -624,11 +624,8 @@ pub(crate) const SITES: [Vec2; 4] = [
     Vec2::new(6.0, 18.0),
     Vec2::new(-6.0, 18.0),
 ];
-const TRUNK_R: f32 = 0.11;
-pub(crate) const TRUNK_H: f32 = 1.35;
-const CANOPY_R: f32 = 0.95;
-const CANOPY_H: f32 = 2.05;
-pub(crate) const CANOPY_SIT: f32 = 0.78;
+/// CARD YARD-TREES-2 — the owned tree is the vegetation.rs spruce at scale 1, so its trunk radius comes from there.
+const TRUNK_R: f32 = crate::vegetation::TRUNK_RADIUS;
 const BODY_R: f32 = 0.3;
 const CAM_MARGIN: f32 = 0.5;
 const IN_TOL: f32 = 1.0e-4;
@@ -753,12 +750,13 @@ fn regrow(doc: &Doc) -> Result<Doc, Reject> {
     };
     domain_ok(&next).then_some(next).ok_or(Reject::Preview)
 }
+/// CARD YARD-TREES-2 — read from the spruce mesh's own numbers: the hem tips (the widest ring) or the root swell, whichever is wider.
 fn enclosing_radius() -> f32 {
-    (CANOPY_R * (1.0 + 0.04 + 0.06)).max(TRUNK_R * (1.0 + 0.08))
+    crate::vegetation::crown_reach(1.0, false).max(crate::vegetation::TRUNK_FLARE_R)
 }
 fn tree_sphere(site: Vec2) -> (Vec3, f32) {
     let bottom = crate::vegetation::seated_ground(site.x, site.y);
-    let top = bottom + TRUNK_H * CANOPY_SIT + CANOPY_H * (1.0 + 0.04);
+    let top = bottom + crate::vegetation::crown_top(1.0, false);
     let half = (top - bottom) * 0.5;
     (
         Vec3::new(site.x, bottom + half, site.y),
@@ -767,7 +765,7 @@ fn tree_sphere(site: Vec2) -> (Vec3, f32) {
 }
 fn neighbor_feet() -> Vec<(Vec2, f32)> {
     let mut feet = Vec::new();
-    let yard = crate::living_ecology::YARD_CROWN_REACH.max(crate::living_ecology::YARD_TRUNK_R);
+    let yard = crate::living_ecology::yard_crown_reach().max(crate::living_ecology::YARD_TRUNK_R);
     for spot in crate::living_ecology::YARD_TREE_SPOTS {
         feet.push((spot.xz(), yard));
     }
@@ -1071,11 +1069,27 @@ fn door_blocks(src: DoorSrc<'_>) -> bool {
             .iter()
             .any(|c| Vec2::new(x, z).distance(Vec2::new(c[0], c[2])) <= WARD_USE_RADIUS)
 }
-pub(crate) fn trunk_mesh() -> Mesh {
-    Mesh::from(CylinderMeshBuilder::new(TRUNK_R, TRUNK_H, 8).anchor(CylinderAnchor::Bottom))
-}
-pub(crate) fn canopy_mesh() -> Mesh {
-    Mesh::from(ConeMeshBuilder::new(CANOPY_R, CANOPY_H, 8).anchor(ConeAnchor::Base))
+/// CARD YARD-TREES-2 — the owned tree and the regrowing sapling are one spruce: the vegetation.rs trunk and three crown tiers, the yard's wine wood, the painterly
+/// foliage. `scale` is 1 for the tree and the sapling's growth fraction for the sapling.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_owned_spruce(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    painted: &mut Assets<crate::painterly_shader::PainterlyMaterial>,
+    ramps: &mut Option<ResMut<crate::painterly_mat::PainterlyRampMeshes>>,
+    preset: shared::local_settings::GraphicsPreset,
+    asset_server: Option<&AssetServer>,
+    tex_cache: Option<&mut crate::climate_plane::AmbientcgTexCache>,
+    site: Vec2,
+    scale: f32,
+    marker: impl Bundle,
+) -> Entity {
+    let color_only = preset == shared::local_settings::GraphicsPreset::Mobile
+        || preset.mesh_lod() == shared::local_settings::MeshLod::Low;
+    let wood = materials.add(crate::living_ecology::tree_wood_material(color_only, asset_server, tex_cache));
+    let y = crate::vegetation::seated_ground(site.x, site.y);
+    crate::vegetation::spawn_spruce(commands, meshes, painted, ramps, preset, wood, Vec3::new(site.x, y, site.y), scale, marker)
 }
 fn bark_mesh() -> Mesh {
     Mesh::from(CylinderMeshBuilder::new(0.04, 0.18, 8).anchor(CylinderAnchor::Bottom))
@@ -1221,6 +1235,8 @@ pub(crate) fn project_wood(
     mut tex_cache: Option<ResMut<crate::climate_plane::AmbientcgTexCache>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut painted: Option<ResMut<Assets<crate::painterly_shader::PainterlyMaterial>>>,
+    mut ramps: Option<ResMut<crate::painterly_mat::PainterlyRampMeshes>>,
     people: Query<Entity, With<crate::human_presence::HumanPresence>>,
     trees: Query<Entity, With<OwnedTree>>,
     bark: Query<Entity, With<BarkBit>>,
@@ -1243,37 +1259,22 @@ pub(crate) fn project_wood(
     let show_tree = standing && wood_live(place, realm);
     if show_tree {
         if trees.is_empty() {
-            if let (Some(meshes), Some(materials), Some(site)) =
-                (meshes.as_mut(), materials.as_mut(), first_passing_site())
+            if let (Some(meshes), Some(materials), Some(painted), Some(site)) =
+                (meshes.as_mut(), materials.as_mut(), painted.as_mut(), first_passing_site())
             {
-                let y = crate::vegetation::seated_ground(site.x, site.y);
-                let bark_mat = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
-                    Color::srgb(0.29, 0.20, 0.13),
-                    0.5,
-                    "Bark012",
-                    Vec2::new(1.0, 3.0),
-                    color_only,
+                spawn_owned_spruce(
+                    &mut commands,
+                    meshes,
+                    materials,
+                    painted,
+                    &mut ramps,
+                    preset,
                     asset_server.as_deref(),
                     tex_cache.as_deref_mut(),
-                ));
-                let leaf = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.12, 0.34, 0.15),
-                    ..default()
-                });
-                commands
-                    .spawn((
-                        Mesh3d(meshes.add(trunk_mesh())),
-                        MeshMaterial3d(bark_mat),
-                        Transform::from_xyz(site.x, y, site.y),
-                        OwnedTree,
-                    ))
-                    .with_children(|parent| {
-                        parent.spawn((
-                            Mesh3d(meshes.add(canopy_mesh())),
-                            MeshMaterial3d(leaf),
-                            Transform::from_xyz(0.0, TRUNK_H * CANOPY_SIT, 0.0),
-                        ));
-                    });
+                    site,
+                    1.0,
+                    OwnedTree,
+                );
             }
         }
     } else {
@@ -2022,7 +2023,8 @@ pub(crate) mod tests {
         );
         assert!(
             ecology.contains("Sphere::new(0.42)")
-                && ecology.contains("YARD_CROWN_REACH: f32 = 1.7")
+                && ecology.contains("pub fn yard_crown_reach() -> f32")
+                && ecology.contains("crown_reach(YARD_TREE_SCALE, true)")
                 && ecology.contains("Cylinder::new(0.035, 1.0)")
         );
         assert!(
@@ -2143,18 +2145,17 @@ pub(crate) mod tests {
     }
     #[test]
     fn primitive_meshes_keep_the_authored_extents() {
-        let (base, top) = ring(trunk_mesh());
-        assert!(
-            (base - TRUNK_R).abs() < 1e-4 && (top - TRUNK_H).abs() < 1e-4,
-            "{base} {top}"
-        );
-        let (base, top) = ring(canopy_mesh());
-        assert!((base - CANOPY_R).abs() < 1e-4 && (top - CANOPY_H).abs() < 1e-4);
+        // CARD YARD-TREES-2 — the owned tree's trunk and crown are the vegetation.rs spruce: the same numbers the hand-set constants held.
+        let (base, top) = ring(crate::vegetation::veg_mesh(crate::vegetation::VegPart::Trunk, 6));
+        assert!((TRUNK_R - 0.11).abs() < 1e-6 && (crate::vegetation::TRUNK_HEIGHT - 1.35).abs() < 1e-6);
+        assert!((base - TRUNK_R).abs() < 1e-4 && (top - crate::vegetation::TRUNK_HEIGHT).abs() < 1e-4, "{base} {top}");
+        let (base, top) = ring(crate::vegetation::veg_mesh(crate::vegetation::VegPart::Canopy, 6));
+        assert!((base - 0.95).abs() < 1e-4 && (top - 2.05).abs() < 1e-4, "{base} {top}");
         let (base, top) = ring(bark_mesh());
         assert!((base - 0.04).abs() < 1e-4 && (top - 0.18).abs() < 1e-4);
         let site = first_passing_site().unwrap();
         let y = crate::vegetation::seated_ground(site.x, site.y);
-        assert!((y + TRUNK_H * CANOPY_SIT - (y + 1.35 * 0.78)).abs() < 1e-5);
+        assert!((y + crate::vegetation::TRUNK_HEIGHT * crate::vegetation::CANOPY_SIT - (y + 1.35 * 0.78)).abs() < 1e-5);
     }
     fn boot_pair(primary: Raw, backup: Raw) -> (WoodHub, Fake) {
         let fake = Fake::pair(primary, backup);
@@ -2977,6 +2978,7 @@ pub(crate) mod tests {
             .init_asset::<bevy::audio::AudioSource>()
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>()
             .insert_resource(open_hub())
             .init_resource::<WoodClaim>()
             .init_resource::<WoodFacts>()
@@ -2999,13 +3001,52 @@ pub(crate) mod tests {
         app.world_mut().spawn(crate::human_presence::HumanPresence);
         add_wood_systems(&mut app);
         app.update();
-        assert_eq!(projected(&mut app), (1, 1, 0));
+        // CARD YARD-TREES-2 — the owned tree is one trunk with three crown tiers (the spruce), no longer a trunk with one cone.
+        assert_eq!(projected(&mut app), (1, 3, 0));
+        {
+            use crate::vegetation::{prototype_mesh, tree_layout, VegPart};
+            let world = app.world_mut();
+            let mut q = world.query_filtered::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &Transform, &Children), With<OwnedTree>>();
+            let (tree, trunk_mesh, trunk_mat, at, kids) = q.single(world).map(|(e, m, mat, t, k)| (e, m.0.clone(), mat.0.clone(), *t, k.to_vec())).unwrap();
+            let meshes = world.resource::<Assets<Mesh>>();
+            let wine = crate::living_ecology::YARD_WOOD_SRGB;
+            assert_eq!(world.resource::<Assets<StandardMaterial>>().get(&trunk_mat).unwrap().base_color, Color::srgb(wine[0], wine[1], wine[2]), "the owned trunk is the wine wood");
+            let verts = |h: &Handle<Mesh>| meshes.get(h).unwrap().count_vertices();
+            let trunk_cut = crate::vegetation::veg_mesh(VegPart::Trunk, crate::vegetation::lod_segments(crate::vegetation::vegetation_plan(shared::local_settings::GraphicsPreset::Medium), crate::vegetation::VegLodTier::Fine)).count_vertices();
+            assert_eq!(verts(&trunk_mesh), trunk_cut, "the owned trunk is the vegetation.rs trunk, not a cylinder");
+            assert_eq!(at.scale, Vec3::ONE);
+            let layout = tree_layout(false);
+            let mut crowns = Vec::new();
+            for (kid, (dx, up, dz, part)) in kids.iter().zip(layout) {
+                let tf = *world.get::<Transform>(*kid).unwrap();
+                assert!((tf.translation - Vec3::new(dx, up, dz)).length() < 1e-5 && (tf.scale - Vec3::splat(part)).length() < 1e-5, "tier at its layout place");
+                let pm = world.get::<crate::painterly_mat::PainterlyMat>(*kid).expect("painterly foliage");
+                assert_eq!((pm.role, pm.authored), (crate::painterly_mat::PainterlyRole::Foliage, crate::vegetation::part_authored(VegPart::Canopy)));
+                let mesh = world.get::<Mesh3d>(*kid).unwrap().0.clone();
+                assert_eq!(verts(&mesh), prototype_mesh(VegPart::Canopy, crate::vegetation::lod_segments(crate::vegetation::vegetation_plan(shared::local_settings::GraphicsPreset::Medium), crate::vegetation::VegLodTier::Fine), shared::local_settings::GraphicsPreset::Medium).count_vertices());
+                crowns.push(mesh);
+            }
+            assert_eq!(crowns.len(), 3);
+            // Rig check for the new mesh: nothing under the player rig shares the tree's meshes.
+            let mut rig = world.query_filtered::<Entity, With<crate::human_presence::HumanPresence>>();
+            let mut stack: Vec<Entity> = rig.iter(world).collect();
+            assert!(!stack.contains(&tree));
+            while let Some(e) = stack.pop() {
+                if let Some(m) = world.get::<Mesh3d>(e) {
+                    assert!(m.0 != trunk_mesh && !crowns.contains(&m.0), "the player rig wears a tree mesh");
+                }
+                if let Some(k) = world.get::<Children>(e) {
+                    stack.extend(k.iter());
+                }
+            }
+        }
         app.insert_resource(RealmWrite(Some(4)));
         app.update();
         assert_eq!(projected(&mut app), (0, 0, 0));
         app.insert_resource(RealmWrite(Some(0)));
         app.update();
-        assert_eq!(projected(&mut app), (1, 1, 0));
+        // CARD YARD-TREES-2 — the owned tree is one trunk with three crown tiers (the spruce), no longer a trunk with one cone.
+        assert_eq!(projected(&mut app), (1, 3, 0));
         press(&mut app);
         app.update();
         assert_eq!(projected(&mut app), (0, 0, 1));

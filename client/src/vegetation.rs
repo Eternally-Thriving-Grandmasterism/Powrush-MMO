@@ -57,7 +57,7 @@ pub const FIELD_TREES: [(f32, f32, f32, f32); 11] = [
 const GROUND_LIFT: f32 = 0.03;
 /// Trunk prototype height, metres. The canopy base overlaps the top.
 pub const TRUNK_HEIGHT: f32 = 1.35;
-const CANOPY_SIT: f32 = 0.78;
+pub const CANOPY_SIT: f32 = 0.78;
 const VEG_SEED: u32 = 0x56E6_1D01;
 
 /// CARD LEVEL-DRESS-1 — a tree is a layered conifer: this many canopy tiers on one trunk, each a smaller copy of the one under it.
@@ -83,11 +83,11 @@ pub const DENSE_MIN_FACTOR: u32 = 4;
 /// these toward valley green. They are not ground hues.
 const TUFT_SRGB: [f32; 3] = [0.20, 0.42, 0.18];
 const SHRUB_SRGB: [f32; 3] = [0.14, 0.36, 0.16];
-const CANOPY_SRGB: [f32; 3] = [0.10, 0.36, 0.20];
+pub(crate) const CANOPY_SRGB: [f32; 3] = [0.10, 0.36, 0.20];
 /// CARD YARD-TREES-1 — the broadleaf crown: a brighter spring green, so a stand reads as two species.
 const ROUND_SRGB: [f32; 3] = [0.30, 0.54, 0.13];
 /// Bark. Earth pass-through, so the hue is the one that ships. LEVEL-DRESS-1: a deep wine-red wood (blue over green), never mud brown.
-const TRUNK_SRGB: [f32; 3] = [0.30, 0.13, 0.16];
+pub(crate) const TRUNK_SRGB: [f32; 3] = [0.30, 0.13, 0.16];
 
 /// What a plant is before it becomes instance parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +428,95 @@ pub fn tree_is_round(x: f32, z: f32) -> bool {
 /// CARD YARD-TREES-1 — where the three crown parts of a broadleaf tree sit, as (sideways x, rise, sideways z, scale) of the plant scale: a cluster, not a stack.
 pub const CROWN_LOBES: [(f32, f32, f32, f32); 3] = [(0.0, 0.0, 0.0, 1.0), (0.55, 0.50, 0.15, 0.74), (-0.45, 0.85, -0.25, 0.58)];
 
+/// CARD YARD-TREES-2 — the numbers the tree meshes are cut from. A reach or height bound is read from these (and measured against the
+/// built meshes by tests), never typed in by hand.
+pub const SPRUCE_R: f32 = 0.95;
+pub const SPRUCE_H: f32 = 2.05;
+pub const ROUND_RX: f32 = 0.95;
+pub const ROUND_RY: f32 = 0.80;
+/// Height of the broadleaf lobe's centre above its own base.
+pub const ROUND_CY: f32 = 0.50;
+pub const ROUND_WOBBLE: f32 = 0.14;
+/// The trunk's widest point (the root swell just above the ground ring of TRUNK_RADIUS).
+pub const TRUNK_FLARE_R: f32 = 0.17;
+
+/// How far from the trunk axis a whole tree's crown can reach at `scale`: the spruce's hem tips (its widest ring, never jittered), or the
+/// broadleaf lobe that stands farthest out (its offset plus its largest wobbled radius).
+pub fn crown_reach(scale: f32, round: bool) -> f32 {
+    if !round {
+        return SPRUCE_R * scale;
+    }
+    CROWN_LOBES.iter().map(|&(dx, _, dz, lobe)| (dx.hypot(dz) + ROUND_RX * (1.0 + ROUND_WOBBLE) * lobe) * scale).fold(0.0, f32::max)
+}
+
+/// The highest point of a whole tree's crown above its trunk's ground, at `scale`.
+pub fn crown_top(scale: f32, round: bool) -> f32 {
+    let first = TRUNK_HEIGHT * CANOPY_SIT;
+    if round {
+        CROWN_LOBES.iter().map(|&(_, rise, _, lobe)| (first + rise + (ROUND_CY + ROUND_RY * (1.0 + ROUND_WOBBLE)) * lobe) * scale).fold(0.0, f32::max)
+    } else {
+        (0..CANOPY_TIERS as usize).map(|k| (first + TIER_RISE[k] + SPRUCE_H * TIER_SCALE[k]) * scale).fold(0.0, f32::max)
+    }
+}
+
+/// The three crown parts of one tree at scale 1 as (sideways x, height above the trunk's ground, sideways z, part scale).
+pub fn tree_layout(round: bool) -> [(f32, f32, f32, f32); 3] {
+    let first = TRUNK_HEIGHT * CANOPY_SIT;
+    if round {
+        CROWN_LOBES.map(|(dx, rise, dz, lobe)| (dx, first + rise, dz, lobe))
+    } else {
+        [0, 1, 2].map(|k| (0.0, first + TIER_RISE[k], 0.0, TIER_SCALE[k]))
+    }
+}
+
+/// CARD YARD-TREES-2 — the far conifer belt's tier and trunk (sky_backdrop.rs): the same ledged spruce silhouette in a hexagonal, few-triangle form for
+/// trees 30 to 150 m out. Same footprint as the cone and cylinder they replace.
+pub const FAR_TIER_R: f32 = 1.1;
+pub const FAR_TIER_H: f32 = 2.2;
+pub const FAR_TRUNK_R: f32 = 0.18;
+pub const FAR_TRUNK_H: f32 = 1.2;
+pub fn far_conifer_tier_mesh() -> Mesh {
+    lathe(&[(FAR_TIER_R, 0.0), (0.62, 1.15), (0.80, 1.2), (0.0, FAR_TIER_H)], 6, 0.0, false, 41).into_mesh()
+}
+pub fn far_conifer_trunk_mesh() -> Mesh {
+    lathe(&[(FAR_TRUNK_R, 0.0), (0.12, FAR_TRUNK_H), (0.0, FAR_TRUNK_H)], 5, 0.0, false, 42).into_mesh()
+}
+
+/// CARD YARD-TREES-2 — one whole spruce for a player-owned tree or its regrowing sapling: a trunk entity with the three crown tiers as children,
+/// scaled by `scale` as one. Same meshes, same wine wood and same painterly foliage as the yard and field spruces.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_spruce(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    painted: &mut Assets<crate::painterly_shader::PainterlyMaterial>,
+    ramps: &mut Option<ResMut<crate::painterly_mat::PainterlyRampMeshes>>,
+    preset: GraphicsPreset,
+    trunk_material: Handle<StandardMaterial>,
+    at: Vec3,
+    scale: f32,
+    marker: impl Bundle,
+) -> Entity {
+    let segments = lod_segments(vegetation_plan(preset), VegLodTier::Fine);
+    let crown = meshes.add(prototype_mesh(VegPart::Canopy, segments, preset));
+    remember_ramp(ramps, &crown, PainterlyRole::Foliage);
+    let leaf = painted.add(painterly_material(PainterlyRole::Foliage, part_authored(VegPart::Canopy), preset));
+    let trunk = meshes.add(veg_mesh(VegPart::Trunk, segments));
+    let tiers = tree_layout(false);
+    commands
+        .spawn((Mesh3d(trunk), MeshMaterial3d(trunk_material), Transform::from_translation(at).with_scale(Vec3::splat(scale)), marker))
+        .with_children(|parent| {
+            for (dx, up, dz, tier) in tiers {
+                parent.spawn((
+                    Mesh3d(crown.clone()),
+                    MeshMaterial3d(leaf.clone()),
+                    Transform::from_xyz(dx, up, dz).with_scale(Vec3::splat(tier)),
+                    PainterlyMat { role: PainterlyRole::Foliage, authored: part_authored(VegPart::Canopy) },
+                ));
+            }
+        })
+        .id()
+}
+
 /// Prototype mesh. `segments` is the radial resolution (at least 3).
 pub fn veg_mesh(part: VegPart, segments: u32) -> Mesh {
     let segments = segments.max(3);
@@ -444,11 +533,11 @@ pub fn veg_mesh(part: VegPart, segments: u32) -> Mesh {
             lump(&mut s, Vec3::new(0.30, 0.30, 0.18), (0.40, 0.34), (3, segments + 2), (0.12, 32));
             s.into_mesh()
         }
-        VegPart::Trunk => lathe(&[(TRUNK_RADIUS, 0.0), (0.17, 0.05), (0.12, 0.30), (0.095, 0.80), (0.075, TRUNK_HEIGHT), (0.0, TRUNK_HEIGHT)], segments, 0.0, false, 11).into_mesh(),
-        VegPart::Canopy => lathe(&[(0.95, 0.0), (0.52, 0.70), (0.66, 0.74), (0.34, 1.30), (0.44, 1.34), (0.0, 2.05)], segments * 2, 0.05, true, 13).into_mesh(),
+        VegPart::Trunk => lathe(&[(TRUNK_RADIUS, 0.0), (TRUNK_FLARE_R, 0.05), (0.12, 0.30), (0.095, 0.80), (0.075, TRUNK_HEIGHT), (0.0, TRUNK_HEIGHT)], segments, 0.0, false, 11).into_mesh(),
+        VegPart::Canopy => lathe(&[(SPRUCE_R, 0.0), (0.52, 0.70), (0.66, 0.74), (0.34, 1.30), (0.44, 1.34), (0.0, SPRUCE_H)], segments * 2, 0.05, true, 13).into_mesh(),
         VegPart::Round => {
             let mut s = Soup::new();
-            lump(&mut s, Vec3::new(0.0, 0.50, 0.0), (0.95, 0.80), (3 + segments / 3, segments * 2), (0.14, 21));
+            lump(&mut s, Vec3::new(0.0, ROUND_CY, 0.0), (ROUND_RX, ROUND_RY), (3 + segments / 3, segments * 2), (ROUND_WOBBLE, 21));
             s.into_mesh()
         }
     }
@@ -1600,31 +1689,202 @@ mod tests {
         }
     }
 
-    /// YARD-TREES-1: no bare Bevy primitive is a yard or field tree. Counts the primitive names in the production text of the two files
-    /// that dress the yard; every one left is listed here with its reason, and a new one fails this test until it is justified.
+    /// YARD-TREES-2: no bare Bevy primitive is a tree anywhere in the client. Scans the production text of every client source file for
+    /// primitive mesh constructors and compares the per-file count with this list, where each file carries the reason its primitives are not trees.
+    /// A new primitive anywhere fails this test until it is listed with a reason. The one place that still shapes a tree from primitives
+    /// (light_gen.rs, the POWRUSH_GEN=light scatter, off by default) is listed apart and flagged.
     #[test]
-    fn yard_trees_1_primitive_mesh_allowlist() {
-        fn prod(text: &str) -> &str {
-            &text[..text.find("mod tests {").expect("a tests module")]
-        }
-        let veg = prod(include_str!("vegetation.rs"));
-        let eco = prod(include_str!("living_ecology.rs"));
-        let count = |text: &str, token: &str| text.matches(token).count();
-        // (constructor, vegetation.rs count, living_ecology.rs count, reason)
-        let allowed: [(&str, usize, usize, &str); 9] = [
-            ("Cone {", 0, 0, "no cone mesh anywhere"),
-            ("Cone::", 0, 0, "no cone mesh anywhere"),
-            ("ConeMeshBuilder", 0, 0, "no cone mesh anywhere"),
-            ("CylinderMeshBuilder", 0, 0, "no cylinder builder anywhere"),
-            ("Cylinder::new", 0, 2, "living_ecology.rs: the crystal spire and the mycelium thread, neither a tree"),
-            ("Capsule3d::new", 0, 2, "the resonant deer and the comment that sizes its stand height: left for PROP-PLACEHOLDER-SWEEP-1"),
-            ("Sphere::new", 0, 1, "the yard rock mesh, shared by the grove-edge rocks, jittered; not a tree"),
-            ("Cuboid::new", 0, 0, "none"),
-            ("Torus", 0, 0, "none"),
+    fn yard_trees_2_primitive_mesh_allowlist_covers_the_whole_client() {
+        const TOKENS: [&str; 18] = [
+            "Cone {", "Cone::", "ConeMeshBuilder", "CylinderMeshBuilder", "Cylinder::new", "Cylinder {", "Capsule3d", "Capsule::", "Sphere::new", "Sphere {",
+            "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
-        for (token, v, e, why) in allowed {
-            assert_eq!((count(veg, token), count(eco, token)), (v, e), "{token}: {why}");
+        // (file, lines of production code that build a primitive, reason it is not a tree)
+        const NOT_TREES: [(&str, usize, &str); 23] = [
+            ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
+            ("climate_plane.rs", 5, "the plate ground plane, a stone disc, and the plate-edge fence posts and rails"),
+            ("combat_core.rs", 4, "the combat dummy capsule and the lunge and rise telegraph discs"),
+            ("depths_landing.rs", 5, "the Depths landing disc, node sphere, crystal vein cone, bulb and glow sphere"),
+            ("droid.rs", 4, "the droid body block and its telegraph discs"),
+            ("flow_weather.rs", 2, "the weather motes"),
+            ("grazer.rs", 1, "the grazer body sphere"),
+            ("heartwood_lip.rs", 5, "the Heartwood walkway, rib, threshold node and pond"),
+            ("heartwood_wards.rs", 1, "the ward posts"),
+            ("homeland.rs", 19, "the Coalition Reach beacon, banner, road, gate, lift pad, flag and lamp: one built structure"),
+            ("human_presence.rs", 7, "the player person's capsule-and-sphere rig"),
+            ("level_up.rs", 2, "the level-up light column and its sparks"),
+            ("living_ecology.rs", 5, "the resonant deer capsule (left for PROP-PLACEHOLDER-SWEEP-1), the yard rock sphere, the crystal spire and the mycelium thread"),
+            ("local_human_sim.rs", 1, "the practice traveler capsule"),
+            ("loot_glow.rs", 2, "the loot disc and pillar"),
+            ("mercy_harvest_nodes.rs", 1, "the mercy harvest node sphere"),
+            ("sky_backdrop.rs", 2, "the sky dome sphere and the snow cap cone on a mountain peak, not a conifer"),
+            ("stone_ground.rs", 1, "the stone ground tile plane"),
+            ("tend_flow_vfx.rs", 1, "the tend mote"),
+            ("waypoint.rs", 1, "the waypoint pillar"),
+            ("wood_expedition.rs", 2, "the carried bark chip (an item in hand) and the import for it, not a tree"),
+            ("vegetation.rs", 0, "none: the field trees, tufts and shrubs are shaped meshes"),
+            ("yard_regrowth.rs", 0, "none: the sapling is the shaped spruce"),
+        ];
+        // Tree-shaped primitives that are still primitives, flagged for the lead: the experimental light-gen scatter.
+        const TREE_SHAPED_LEFT: [(&str, usize, &str); 1] = [("light_gen.rs", 4, "POWRUSH_GEN=light scatter (off by default): trunk cylinder, canopy and bush spheres and a rock sphere; not in the normal game")];
+        fn prod(text: &str) -> &str {
+            text.find("mod tests {").map_or(text, |at| &text[..at])
         }
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("client src dir").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    rs_files(&path, out);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rs_files(&root, &mut files);
+        assert!(files.len() > 100, "the whole client is scanned: {} files", files.len());
+        let words = ["tree", "trunk", "canopy", "conifer", "sapling", "spruce", "foliage", "leaf"];
+        let mut found: Vec<(String, usize)> = Vec::new();
+        let mut tree_context: Vec<String> = Vec::new();
+        for path in files {
+            let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = prod(&text).lines().collect();
+            let mut hits = 0;
+            for (n, line) in lines.iter().enumerate() {
+                if line.trim_start().starts_with("//") || !TOKENS.iter().any(|t| line.contains(t)) {
+                    continue;
+                }
+                hits += 1;
+                let from = n.saturating_sub(2);
+                let near = lines[from..=n].join(" ").to_lowercase();
+                if words.iter().any(|w| near.contains(w)) {
+                    tree_context.push(format!("{rel}:{}", n + 1));
+                }
+            }
+            if hits > 0 {
+                found.push((rel, hits));
+            }
+        }
+        found.sort();
+        let mut expected: Vec<(String, usize)> = NOT_TREES.iter().filter(|e| e.1 > 0).map(|e| (e.0.to_string(), e.1)).collect();
+        expected.extend(TREE_SHAPED_LEFT.iter().map(|e| (e.0.to_string(), e.1)));
+        expected.sort();
+        assert_eq!(found, expected, "primitive mesh lines per file differ from the list: justify a new one or delete the stale entry");
+        // The tree-context rule: outside the flagged light-gen file, no primitive sits on or just under a line that names a tree part.
+        tree_context.retain(|at| !at.starts_with("light_gen.rs"));
+        assert!(tree_context.is_empty(), "a primitive mesh next to tree wording: {tree_context:?}");
+        assert!(NOT_TREES.iter().all(|e| !e.2.is_empty()) && TREE_SHAPED_LEFT.iter().all(|e| !e.2.is_empty()));
+    }
+
+    fn raw_points(mesh: &Mesh) -> Vec<[f32; 3]> {
+        match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
+            _ => panic!("positions"),
+        }
+    }
+
+    /// The reach and the top of a whole built crown (every part at its layout place, scaled by the tree's scale), from the real meshes.
+    fn built_crown(round: bool, segments: u32, scale: f32) -> (f32, f32) {
+        let mesh = veg_mesh(if round { VegPart::Round } else { VegPart::Canopy }, segments);
+        let points = raw_points(&mesh);
+        let (mut reach, mut top) = (0.0_f32, 0.0_f32);
+        for (dx, up, dz, part) in tree_layout(round) {
+            for p in &points {
+                let (x, y, z) = (dx + p[0] * part, up + p[1] * part, dz + p[2] * part);
+                reach = reach.max(x.hypot(z) * scale);
+                top = top.max(y * scale);
+            }
+        }
+        (reach, top)
+    }
+
+    /// YARD-TREES-2: the crown reach and top the expedition and the yard rely on are read from the code and hold against the built meshes at every
+    /// preset's resolution (both detail tiers), at scale 1 (the owned tree), the yard scale and the sapling's smallest scale. The yard's worst case is
+    /// the broadleaf cluster at about 1.714 m, which the old hand-typed 1.7 did not cover.
+    #[test]
+    fn yard_trees_2_crown_reach_and_top_are_measured_from_the_meshes() {
+        let mut seen = std::collections::BTreeSet::new();
+        for preset in GraphicsPreset::ALL {
+            let plan = vegetation_plan(preset);
+            for lod in [VegLodTier::Coarse, VegLodTier::Fine] {
+                seen.insert(lod_segments(plan, lod));
+            }
+        }
+        assert!(seen.len() >= 3, "several resolutions: {seen:?}");
+        let mut widest_yard = 0.0_f32;
+        for &segments in &seen {
+            for scale in [crate::yard_regrowth::SAPLING_MIN, 1.0, crate::living_ecology::YARD_TREE_SCALE] {
+                for round in [false, true] {
+                    let (reach, top) = built_crown(round, segments, scale);
+                    assert!(reach <= crown_reach(scale, round) + 1e-4, "round {round} seg {segments} scale {scale}: built reach {reach} over bound {}", crown_reach(scale, round));
+                    assert!(top <= crown_top(scale, round) + 1e-4, "round {round} seg {segments} scale {scale}: built top {top} over bound {}", crown_top(scale, round));
+                    assert!(reach >= crown_reach(scale, round) * 0.80, "the reach bound is not loose: built {reach} vs {}", crown_reach(scale, round));
+                    assert!(top >= crown_top(scale, round) * 0.97, "the top bound is not loose: built {top} vs {}", crown_top(scale, round));
+                    if scale == crate::living_ecology::YARD_TREE_SCALE {
+                        widest_yard = widest_yard.max(reach);
+                    }
+                }
+            }
+        }
+        let yard = crate::living_ecology::yard_crown_reach();
+        assert!(widest_yard <= yard + 1e-4, "built yard crowns ({widest_yard}) fit the yard reach {yard}");
+        assert!(yard > 1.7, "the old hand-typed 1.7 m was too small: {yard}");
+        assert!((yard - 1.714).abs() < 0.002, "the yard reach is the broadleaf cluster at yard scale: {yard}");
+        // The spruce hem is its widest ring, exactly.
+        let (hem, _) = built_crown(false, 6, 1.0);
+        assert!((hem - SPRUCE_R).abs() < 1e-4, "spruce hem {hem}");
+        // The yard's own numbers still describe the layout: crown base, scale.
+        assert_eq!(crate::living_ecology::YARD_TREE_SCALE, 1.25);
+        assert!((crate::living_ecology::YARD_CROWN_BASE - TRUNK_HEIGHT * CANOPY_SIT * crate::living_ecology::YARD_TREE_SCALE).abs() < 0.01);
+        // The trunk's widest point and ends.
+        let trunk = raw_points(&veg_mesh(VegPart::Trunk, 6));
+        let widest = trunk.iter().map(|p| p[0].hypot(p[2])).fold(0.0_f32, f32::max);
+        let ground = trunk.iter().filter(|p| p[1].abs() < 1e-5).map(|p| p[0].hypot(p[2])).fold(0.0_f32, f32::max);
+        let high = trunk.iter().map(|p| p[1]).fold(0.0_f32, f32::max);
+        assert!((widest - TRUNK_FLARE_R).abs() < 1e-4 && (ground - TRUNK_RADIUS).abs() < 1e-4 && (high - TRUNK_HEIGHT).abs() < 1e-4, "{widest} {ground} {high}");
+    }
+
+    /// YARD-TREES-2: the shared layout is where the field trees' crown instances really stand, for a spruce and a broadleaf tree.
+    #[test]
+    fn yard_trees_2_layout_matches_the_field_instances() {
+        let (mut spruce, mut round) = (None, None);
+        for i in 0..200 {
+            let (x, z) = (3.0 + i as f32 * 0.7, -4.0 + i as f32 * 0.3);
+            if tree_is_round(x, z) { round.get_or_insert((x, z)); } else { spruce.get_or_insert((x, z)); }
+        }
+        for (kind, (x, z)) in [(false, spruce.unwrap()), (true, round.unwrap())] {
+            let scale = 1.3;
+            let plant = VegPlant { kind: VegKind::Tree, lod: VegLodTier::Fine, x, z, scale, yaw: 0.0 };
+            let crowns: Vec<_> = vegetation_instances(&[plant]).into_iter().filter(|i| i.part != VegPart::Trunk).collect();
+            let ground = seated_y(x, z);
+            let layout = tree_layout(kind);
+            assert_eq!(crowns.len(), layout.len());
+            for (inst, (dx, up, dz, part)) in crowns.iter().zip(layout) {
+                let want = Vec3::new(x + dx * scale, ground + up * scale, z + dz * scale);
+                assert!(inst.translation.distance(want) < 1e-4, "{kind}: {:?} vs {want:?}", inst.translation);
+                assert!((inst.scale - scale * part).abs() < 1e-5);
+            }
+        }
+    }
+
+    /// YARD-TREES-2: the far belt's shaped tier and trunk hold the footprint of the cone and cylinder they replace (so the belt does not move or thin out),
+    /// are ledged like the near spruce, and are flat-shaded triangles.
+    #[test]
+    fn yard_trees_2_far_conifer_meshes_hold_the_old_footprint() {
+        let tier = far_conifer_tier_mesh();
+        let pts = raw_points(&tier);
+        let reach = pts.iter().map(|p| p[0].hypot(p[2])).fold(0.0_f32, f32::max);
+        let top = pts.iter().map(|p| p[1]).fold(0.0_f32, f32::max);
+        let base = pts.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        assert!((reach - FAR_TIER_R).abs() < 1e-4 && (top - FAR_TIER_H).abs() < 1e-4 && base.abs() < 1e-5, "{reach} {top} {base}");
+        assert!(tier.indices().is_none(), "flat-shaded triangles");
+        let ledge = pts.iter().filter(|p| (p[1] - 1.15).abs() < 1e-4).map(|p| p[0].hypot(p[2])).fold(0.0_f32, f32::max);
+        assert!(ledge > 0.55 && ledge < 0.7, "a waist ring under the ledge: {ledge}");
+        let trunk = raw_points(&far_conifer_trunk_mesh());
+        let (r, h) = (trunk.iter().map(|p| p[0].hypot(p[2])).fold(0.0_f32, f32::max), trunk.iter().map(|p| p[1]).fold(0.0_f32, f32::max));
+        assert!((r - FAR_TRUNK_R).abs() < 1e-4 && (h - FAR_TRUNK_H).abs() < 1e-4, "{r} {h}");
     }
 
     fn bits_eq(left: &[VegPlant], right: &[VegPlant]) -> bool {
@@ -1783,7 +2043,7 @@ mod tests {
             }
         }
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [16720477993922168474_u64, 15538675927554614574, 16720477993922168474, 7871678660933423143, 16720477993922168474, 15538675927554614574, 16720477993922168474, 15538675927554614574], "fnv per site x {{High, Ultra}}"); // YARD-TREES-1: re-pinned, fence-line scales
+        assert_eq!(snaps, [16720477993922168474_u64, 15538675927554614574, 16720477993922168474, 4652315614223877501, 16720477993922168474, 15538675927554614574, 16720477993922168474, 15538675927554614574], "fnv per site x {{High, Ultra}}"); // YARD-TREES-2: SITES[1] Ultra re-pinned, the wood clearance disk now reads the spruce's true reach (0.95 m, was 1.045 m)
         #[cfg(target_os = "linux")]
         assert_eq!(snaps[2], 16720477993922168474, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // YARD-TREES-1: re-pinned
     }
