@@ -44,6 +44,12 @@ pub const SWING_ASSET: &str = "audio/combat_swing.ogg";
 pub const SWING_GAIN: f32 = 0.8; // file peak −28.5 dBFS; x0.8 stays under −27.7
 
 pub const PREDATOR_NAME: &str = "Heartwood Prowler";
+/// FIRST-FIGHT-SIGNPOST-1 [VETO] — the yard (Sanctuary) foe's short name: the canon creature (WORLD_BIBLE.md:91) without "Heartwood".
+pub const YARD_FOE_NAME: &str = "Prowler";
+/// The foe's player-facing name at a place: the short name in the yard, the full canon name elsewhere.
+pub fn foe_name(place: PlaceId) -> &'static str {
+    if place == PlaceId::Sanctuary { YARD_FOE_NAME } else { PREDATOR_NAME }
+}
 pub const HEALTH: u32 = 200; // player and predator pools, per CUT A1
 /// COMBAT_AND_PVP.md:435/:676 — the basic player strike lands 8 (predator and droid alike). Gear adds on top; no tier scaling.
 pub const HIT: u32 = 8;
@@ -221,7 +227,9 @@ pub const PREDATOR_COLOR: Color = Color::srgb(0.81, 0.62, 0.55);
 /// HIT-JUICE-1 — neutral warm white the Predator tints toward on a landed hit.
 pub const FLASH_COLOR: Color = Color::srgb(1.0, 0.96, 0.9);
 /// READ-FIX-SANCTUARY-TELLS-1 — Sanctuary-only body, flash and ring: same hue, lower value, to clear the 3.0 floor on the light Sanctuary fog and sky (council default; a veto reverts to the globals above).
-pub const SANCTUARY_PREDATOR_COLOR: Color = Color::srgb(0.13, 0.10, 0.09);
+/// FIRST-FIGHT-SIGNPOST-1 — the body is a deep royal purple, not the old near-black brown (ART_BIBLE: no brown in the yard). On the
+/// Sanctuary fog and sky it reads 9.08 and 7.39 (floor 3.0); the hit flash reads 2.31 against it (floor 2.179).
+pub const SANCTUARY_PREDATOR_COLOR: Color = Color::srgb(0.22, 0.06, 0.34);
 pub const SANCTUARY_FLASH_COLOR: Color = Color::srgb(0.38, 0.36, 0.33);
 pub const SANCTUARY_LUNGE_TELL_COLOR: Color = Color::srgb(0.36, 0.35, 0.32);
 /// The flash is over by this many seconds after the hit.
@@ -289,6 +297,13 @@ pub fn fire_grab_terms(in_yard: bool, settings_open: bool, hud_edit: bool, focus
 /// `prompts` = CareStrip or CarePrompt showing (COMBAT_AND_PVP.md:534).
 pub fn fire_allowed(grab: bool, plate_open: bool, ui_busy: bool, prompts: bool) -> bool {
     grab && !plate_open && !ui_busy && !prompts
+}
+/// FIRST-FIGHT-SIGNPOST-1 — councils' default (a), pending Sherif: with the foe in reach, the strike works even while a tend prompt shows.
+/// This flips COMBAT_AND_PVP.md:534 ("While they show, the fire key does nothing") for that case only. Set false to restore the old rule.
+pub const STRIKE_OVER_PROMPT: bool = true;
+/// The prompts term the strike gates read: a showing tend prompt stops the strike unless the foe is in reach and STRIKE_OVER_PROMPT is on.
+pub fn prompts_block(prompts: bool, foe_in_reach: bool) -> bool {
+    prompts && !(STRIKE_OVER_PROMPT && foe_in_reach)
 }
 /// COMBAT-FAIR-1 — one formula for the six gates. The lunge and the shot read the same sample.
 pub fn strike_gates(grab: bool, plate_open: bool, ui_busy: bool, prompts: bool) -> bool {
@@ -498,22 +513,22 @@ pub fn reseat_at(place: PlaceId, combat: &mut CombatState, presence: &mut SoftPr
 
 /// FEEL-PASS-1 — the line for one FIRE that passed `fire_allowed`. `gained` is the real XP change.
 pub fn fire_cue(place: PlaceId, combat: &CombatState, hit: bool, gained: u32) -> Option<String> {
-    let ((remaining, total), kill) = (combat.shown_pool(), combat.predator_taken >= HEALTH);
+    let ((remaining, total), kill, name) = (combat.shown_pool(), combat.predator_taken >= HEALTH, foe_name(place));
     if hit && kill {
-        return Some(format!("{PREDATOR_NAME} is down"));
+        return Some(format!("{name} is down"));
     }
     if hit {
         let xp = if gained > 0 { format!(" · +{gained} combat XP") } else { String::new() };
-        return Some(format!("{PREDATOR_NAME} {remaining} / {total}{xp}"));
+        return Some(format!("{name} {remaining} / {total}{xp}"));
     }
-    (predator_present(place) && !kill).then(|| format!("Missed {PREDATOR_NAME}"))
+    (predator_present(place) && !kill).then(|| format!("Missed {name}"))
 }
 
 /// TOTAL-LEVEL-2 — a crossing hit shows the level line; a crossing kill joins it to "is down".
 pub fn fire_line(place: PlaceId, combat: &CombatState, hit: bool, gained: u32, level: Option<u32>) -> Option<String> {
     match (hit, level) {
         (true, Some(lvl)) if combat.predator_taken >= HEALTH => {
-            Some(format!("{PREDATOR_NAME} is down · {}", level_up_line(COMBAT, lvl)))
+            Some(format!("{} is down · {}", foe_name(place), level_up_line(COMBAT, lvl)))
         }
         (true, Some(lvl)) => Some(level_up_line(COMBAT, lvl)),
         _ => fire_cue(place, combat, hit, gained),
@@ -631,7 +646,7 @@ fn spawn_predator(
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
 ) {
     commands.spawn((
-        Mesh3d(meshes.add(Capsule3d::new(0.35, 0.9))),
+        Mesh3d(meshes.add(crate::foe_body::prowler_mesh())), // FIRST-FIGHT-SIGNPOST-1: a low-poly prowler, not a capsule
         MeshMaterial3d(materials.add(PREDATOR_COLOR)),
         Transform::from_xyz(PREDATOR_HOME[0], 0.8, PREDATOR_HOME[1]),
         Visibility::Hidden,
@@ -746,6 +761,8 @@ pub fn combat_fire(
         let grab = fire_grab_terms(door.as_deref().copied() == Some(LaunchDoor::InYard), house.as_deref().is_some_and(|l| l.settings_open), edit.as_deref().is_some_and(|m| m.active), windows.iter().any(|w| w.focused));
         let hidden = bind.as_ref().is_some_and(|b| b.guidance_hidden);
         let prompts = guidance.as_deref().is_some_and(|g| { let (strip, prompt) = action_bar_prompts_showing(care.as_deref(), epi.as_deref(), nearby.as_deref(), g, time.elapsed_secs_f64(), hidden); strip || prompt });
+        let foe_near = travel.as_deref().zip(presence.as_deref()).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z));
+        let prompts = prompts_block(prompts, foe_near); // FIRST-FIGHT-SIGNPOST-1
         let plate_open = plate.as_deref().is_some_and(places_plate_open);
         #[allow(deprecated)]
         let ui_busy = ui.iter().any(|i| *i != Interaction::None);
@@ -767,9 +784,10 @@ pub fn combat_fire(
         let (strip, prompt) = action_bar_prompts_showing(care, epi, nearby, g, now, hidden);
         strip || prompt
     });
+    let reach = in_reach(travel.current, &combat, presence.position.x, presence.position.z);
+    let prompts = prompts_block(prompts, reach); // FIRST-FIGHT-SIGNPOST-1
     let plate_open = plate.as_deref().is_some_and(places_plate_open);
     let allowed = fire_allowed(grab, plate_open, ui.iter().any(|i| *i != Interaction::None), prompts);
-    let reach = in_reach(travel.current, &combat, presence.position.x, presence.position.z);
     let plate_before = combat.plate_secs;
     if plate_key && allowed { plate_arm(&mut combat, reach, true); }
     if combat.plate_secs > plate_before { // CLASS-KIT-1: a Shell adds inside the Bulwark kit only
@@ -918,7 +936,7 @@ pub(crate) fn predator_lunge(
         feel.last_reach = reach;
     }
     combat.plate_secs = (combat.plate_secs - time.delta_secs()).max(0.0);
-    crate::combat_text::hook_after_lunge(&mut cmd, t0, before, time.delta_secs(), reach, grounded, combat.player_taken, presence.position);
+    crate::combat_text::hook_after_lunge(&mut cmd, t0, time.delta_secs(), reach, grounded, (before, combat.player_taken), (presence.position, foe_name(travel.current)));
     if hurt_edge(before, combat.player_taken) {
         combat.hurt = combat.hurt.wrapping_add(1);
         if !tell_visible(combat.lunge_timer, reach) { play_hurt(&mut cmd, assets.as_deref(), mute.as_deref()); } // P4: never on a tell frame
@@ -934,9 +952,12 @@ pub(crate) fn predator_lunge(
         (held, f.dir * knock_offset(since, f.stop, f.knock))
     });
     let to = Vec2::new(p.x - hx, p.z - hz).normalize_or_zero() * lean + Vec2::new(hx, hz) + shove;
+    let to = crate::foe_body::standoff(to, Vec2::new(p.x, p.z), Vec2::new(hx, hz)); // FIRST-FIGHT-SIGNPOST-1: never on top of the player
+    let face = crate::foe_body::face_player(to, Vec2::new(p.x, p.z));
     let pose = windup_scale(combat.lunge_timer, reach);
     for (mut t, _) in homed.iter_mut().filter(|(_, predator)| *predator) {
         if (t.translation.x, t.translation.z) != (to.x, to.y) { (t.translation.x, t.translation.z) = (to.x, to.y); } // CL-C3: x/z only, absolute
+        if let Some(q) = face.filter(|q| *q != t.rotation) { t.rotation = q; } // FIRST-FIGHT-SIGNPOST-1: the prowler looks at the player
         if t.scale != pose { t.scale = pose; } // COMBAT-FEEL-1: the wind-up crouch; hit_flash runs after and wins during a flash
     }
     if defeated {
@@ -1114,7 +1135,7 @@ fn lunge_tell(
             set_pulse(epi, LUNGE_TELL_TEXT.to_string(), time.elapsed_secs_f64() + f64::from(LUNGE_TELL_SECS));
         }
     }
-    if tip_edge { crate::combat_text::hook_tip_edge(&mut cmd, settings.as_deref_mut(), presence.position, PREDATOR_NAME); }
+    if tip_edge { crate::combat_text::hook_tip_edge(&mut cmd, settings.as_deref_mut(), presence.position, foe_name(travel.current)); }
     for mut vis in &mut dots {
         vis.set_if_neq(if *armed && !hides_cues(tier) {
             Visibility::Visible
@@ -2806,7 +2827,7 @@ mod tests {
             let w = fight_frame(PlaceId::Sanctuary, HEALTH - HIT, FoundFinds::default());
             assert_eq!(w.resource::<CombatState>().predator_taken, HEALTH);
             assert_eq!(w.resource::<SkillXp>().xp[COMBAT], XP_PER_LANDED_HIT);
-            assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, "Heartwood Prowler is down");
+            assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, "Prowler is down"); // FIRST-FIGHT-SIGNPOST-1: the yard name
             let f = w.resource::<FoundFinds>().clone();
             assert_eq!(f.names.len(), 1);
             let named = NAMED_FINDS.iter().find(|n| n.name == f.names[0]).expect("named");
@@ -3111,6 +3132,9 @@ mod tests {
     /// COMBAT-FEEL-1 (Core's dead-copy law) — the real systems, end to end: a jumped lunge opens the counter window
     /// (predator_lunge), the next strike lands through combat_fire, and the real combat_text_post spawns the float.
     /// Returns the visible-float facts: (Counter floats, other floats, Counter float visible and on the UI camera, counters).
+    /// FIRST-FIGHT-SIGNPOST-1 — floats spawn Hidden and show once a world camera places them; this test app has no Camera3d,
+    /// so "shown" here means spawned for the UI camera (foe_plate_and_float_tests covers the placed path).
+    const NO_WORLD_CAMERA: bool = true;
     fn counter_float_run(tag: &str, preset: HudPresetId, dodge: bool) -> (usize, usize, bool, u32) {
         use crate::ui_above_world::LivedUiCamera;
         flv(tag, preset, PlaceId::Heartwood, FoundFinds::default(), |app, _| {
@@ -3139,7 +3163,7 @@ mod tests {
             assert_eq!(app.world().resource::<CombatState>().strikes, 1, "{tag}: one strike");
             let counters = app.world().resource::<HitFeel>().counters;
             let mut floats = app.world_mut().query::<(&Text, &Visibility, &bevy::ui::UiTargetCamera)>();
-            let rows: Vec<(String, bool)> = floats.iter(app.world()).map(|(t, v, cam)| (t.as_str().to_string(), *v != Visibility::Hidden && cam.0 == ui_cam)).filter(|(t, _)| !t.ends_with(" XP")).collect(); // HIT-XP-1: the +XP float has its own test (hx6)
+            let rows: Vec<(String, bool)> = floats.iter(app.world()).map(|(t, v, cam)| (t.as_str().to_string(), cam.0 == ui_cam && (*v != Visibility::Hidden || NO_WORLD_CAMERA))).filter(|(t, _)| !t.ends_with(" XP")).collect(); // HIT-XP-1: the +XP float has its own test (hx6)
             let word: Vec<&(String, bool)> = rows.iter().filter(|(t, _)| t == COUNTER_WORD).collect();
             (word.len(), rows.len() - word.len(), !word.is_empty() && word.iter().all(|(_, shown)| *shown), counters)
         })
@@ -3178,7 +3202,7 @@ mod tests {
             assert_eq!((counter.len(), hit.len()), (1, 1), "{tag}: one Counter and one Hit float from the strike: {rows:?}");
             let others: Vec<f32> = rows.iter().filter(|r| r.0 != COUNTER_WORD && !r.0.ends_with(" XP")).map(|r| r.1).collect(); // HIT-XP-1: the +XP float sits one font up (hx6)
             let (c, h) = (counter[0], hit[0]);
-            let gap = float_screen_y(800.0, 300.0, 0.5, h.1) - float_screen_y(800.0, 300.0, 0.5, c.1);
+            let gap = float_screen_y(300.0, h.1) - float_screen_y(300.0, c.1);
             (c.1, h.1, others, c.2 == h.2, gap, font)
         })
     }
@@ -3202,8 +3226,8 @@ mod tests {
         for line in ["Hit Heartwood Prowler 8", "Took 15", "Missed Heartwood Prowler", "Jump to dodge Heartwood Prowler", "Counter ", "counter", "Counter 8", ""] {
             assert_eq!(float_lift_px(line, 12.0), 0.0, "{line:?}");
         }
-        for (h, vy, rise) in [(800.0f32, 300.0f32, 0.0f32), (720.0, 10.0, 0.5), (1080.0, 900.0, 1.0)] {
-            assert_eq!(float_screen_y(h, vy, rise, 0.0), h - vy - rise * 24., "an unlifted float keeps the old place");
+        for (h, vy) in [(800.0f32, 300.0f32), (720.0, 10.0), (1080.0, 900.0)] {
+            assert_eq!(float_screen_y(vy, 0.0), vy, "an unlifted float sits at its viewport y (FIRST-FIGHT-SIGNPOST-1: top-left, no mirror, no age drift); h {h}");
         }
     }
     #[test]
@@ -4180,13 +4204,58 @@ mod tests {").next().unwrap();
             });
         }
     }
+    /// FFS1-S1 — councils' default (a): with the foe in reach a showing tend prompt does not gate the strike; out of reach it still does.
+    #[test]
+    fn ffs1_s1_prompts_block_table() {
+        assert!(!prompts_block(true, true), "prompt + reach: open");
+        assert!(prompts_block(true, false), "prompt, no reach: gated as before");
+        assert!(!prompts_block(false, true) && !prompts_block(false, false));
+        let fire = include_str!("combat_core.rs").split("#[cfg(test)]").next().unwrap();
+        let fire = &fire[fire.find("pub fn combat_fire(").unwrap()..];
+        let fire = &fire[..fire.find("\n}\n").unwrap()];
+        assert_eq!(fire.matches("prompts_block(").count(), 2, "the sampled strike terms and the strike itself read the same rule");
+    }
+    #[test]
+    fn ffs1_s2_a_tend_prompt_does_not_stop_a_strike_in_reach() {
+        sf1("ffs1s2", [0.0, -2.0], 0.0, |app| {
+            cf1_gate(app, "care");
+            tick(app, 0.0);
+            assert_eq!(app.world().resource::<CombatState>().strike_terms.map(|t| t.3), Some(false), "in reach the prompt term is clear");
+            assert_eq!(sf1_hit(app, &[KeyCode::Digit1]).0, 1, "the strike runs while the care prompt shows");
+        });
+    }
+    /// FFS1-N1 — the yard name: "Prowler" in Sanctuary, the full canon name elsewhere; the yard pulse says it.
+    #[test]
+    fn ffs1_n1_the_yard_foe_is_called_prowler() {
+        assert_eq!((foe_name(PlaceId::Sanctuary), foe_name(PlaceId::Heartwood)), (YARD_FOE_NAME, PREDATOR_NAME));
+        assert_eq!(YARD_FOE_NAME, "Prowler");
+        let c = CombatState::default();
+        assert!(fire_cue(PlaceId::Sanctuary, &c, true, 0).is_some_and(|l| l.starts_with("Prowler ")));
+        assert!(fire_cue(PlaceId::Heartwood, &c, true, 0).is_some_and(|l| l.starts_with("Heartwood Prowler ")));
+    }
+    /// FFS1-B4 — the live predator stands off: with the player on its home spot it sits STANDOFF away, facing the player.
+    #[test]
+    fn ffs1_b4_the_live_prowler_never_overlaps_the_player() {
+        yard("ffs1b4", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, PREDATOR_HOME, |app| {
+            cf1_thread(app);
+            for _ in 0..90 {
+                tick(app, 1.0 / 60.0);
+                let p = app.world().resource::<SoftPresence>().position;
+                for t in app.world_mut().query_filtered::<&Transform, With<Predator>>().iter(app.world()) {
+                    let d = Vec2::new(t.translation.x - p.x, t.translation.z - p.z).length();
+                    assert!(d >= crate::foe_body::STANDOFF - 1e-3, "body {d} m from the player");
+                }
+            }
+        });
+    }
     #[test]
     fn cf1_f2_no_lunge_or_shot_while_the_strike_is_gated() {
         let gates = ["settings", "hud", "places", "hover", "focus", "care"];
+        // FIRST-FIGHT-SIGNPOST-1: with STRIKE_OVER_PROMPT on, a tend prompt no longer gates the predator while the player is in reach.
         yard("cf1f2ctl", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, PREDATOR_HOME, |app| { cf1_thread(app); tick(app, LUNGE_SECS); assert!(app.world().resource::<CombatState>().player_taken >= LUNGE_HIT, "predator control"); });
         yard("cf1f2dctl", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, crate::droid::DROID_HOME, |app| { cf1_thread(app); app.add_plugins(crate::droid::DroidPlugin); cf1_thread(app); tick(app, crate::droid::DROID_SHOT_SECS); assert!(app.world().resource::<CombatState>().player_taken >= crate::droid::DROID_HIT, "droid control"); });
         for gate in gates {
-            yard(&format!("cf1f2p{gate}"), HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, PREDATOR_HOME, |app| { cf1_thread(app); cf1_gate(app, gate); tick(app, 3.0); let c = app.world().resource::<CombatState>(); assert_eq!((c.player_taken, c.lunge_timer), (0, 0.0), "predator {gate}"); });
+            yard(&format!("cf1f2p{gate}"), HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, PREDATOR_HOME, |app| { cf1_thread(app); cf1_gate(app, gate); tick(app, 3.0); let c = app.world().resource::<CombatState>(); if gate == "care" && STRIKE_OVER_PROMPT { assert!(c.player_taken >= LUNGE_HIT, "predator care: the fight goes on (default a)"); } else { assert_eq!((c.player_taken, c.lunge_timer), (0, 0.0), "predator {gate}"); } });
             yard(&format!("cf1f2d{gate}"), HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, crate::droid::DROID_HOME, |app| { cf1_thread(app); app.add_plugins(crate::droid::DroidPlugin); cf1_thread(app); cf1_gate(app, gate); tick(app, 3.0); let (c, d) = (app.world().resource::<CombatState>().player_taken, app.world().resource::<crate::droid::DroidState>().shot_timer); assert_eq!((c, d), (0, 0.0), "droid {gate}"); });
         }
         yard("cf1f2exact", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, PREDATOR_HOME, |app| {
@@ -4209,7 +4278,9 @@ mod tests {").next().unwrap();
                 for _ in 0..(3.0 * period * 60.0).round() as usize + 2 {
                     tick(app, 1.0 / 60.0);
                     let telling = tell_visible(app.world().resource::<CombatState>().lunge_timer, true);
-                    let lean = app.world_mut().query_filtered::<&Transform, With<Predator>>().iter(app.world()).any(|t| Vec2::new(t.translation.x - home[0], t.translation.z - home[1]).length() > 1e-3);
+                    let p = app.world().resource::<SoftPresence>().position;
+                    let rest = crate::foe_body::standoff(Vec2::from(home), Vec2::new(p.x, p.z), Vec2::from(home)); // FIRST-FIGHT-SIGNPOST-1: the seat with no lean
+                    let lean = app.world_mut().query_filtered::<&Transform, With<Predator>>().iter(app.world()).any(|t| Vec2::new(t.translation.x - rest.x, t.translation.z - rest.y).length() > 1e-3);
                     let ring = app.world_mut().query_filtered::<&Visibility, With<crate::droid::DroidTell>>().iter(app.world()).any(|v| *v == Visibility::Visible);
                     frames.push((app.world().resource::<CombatState>().player_taken, if droid { ring } else { telling || lean }));
                 }

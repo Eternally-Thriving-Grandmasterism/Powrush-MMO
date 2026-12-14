@@ -136,7 +136,7 @@ impl Plugin for CreatureBodyPlugin {
 }
 fn attach_body_colliders(mut c: Commands, q: Query<(Entity, &Name, Option<&crate::grazer::Grazer>, Option<&crate::combat_core::Predator>, Option<&crate::droid::Droid>), Without<BodyCollider>>) {
     for (e, name, g, p, d) in &q {
-        let r = if name.as_str() == "ResonantDeer" { 0.16 } else if matches!(name.as_str(), "Mira" | "Ko" | "Ren") { 0.22 } else if g.is_some() { 0.5 } else if p.is_some() || d.is_some() { 0.35 } else { continue };
+        let r = if name.as_str() == "ResonantDeer" { 0.16 } else if matches!(name.as_str(), "Mira" | "Ko" | "Ren") { 0.22 } else if g.is_some() { 0.5 } else if p.is_some() { crate::foe_body::FOE_COLLIDER_R } else if d.is_some() { 0.35 } else { continue }; // FIRST-FIGHT-SIGNPOST-1: predator 0.35 -> 1.1
         c.entity(e).insert(BodyCollider { r });
     }
 }
@@ -258,6 +258,18 @@ mod tests {
         for _ in 0..n { let (prev, nxt) = (p.position, p.position + Vec3::new(0., 0., step)); (p.position, p.velocity, p.prev_tick, p.curr_tick) = (nxt, Vec3::new(0., 0., vz), Some(prev), Some(nxt)); drop(p); app.world_mut().run_schedule(FixedPostUpdate); p = app.world_mut().resource_mut::<crate::human_presence::SoftPresence>(); }
     }
 
+    /// FFS1-C1 — the predator's collider is FOE_COLLIDER_R (1.1 m, was 0.35 m), so a walk-in stops at the stand-off; the droid stays 0.35 m.
+    #[test]
+    fn ffs1_c1_the_predator_collider_is_the_standoff() {
+        let mut app = App::new();
+        app.add_systems(Update, attach_body_colliders);
+        let pred = app.world_mut().spawn((Name::new("Heartwood Prowler"), crate::combat_core::Predator)).id();
+        let droid = app.world_mut().spawn((Name::new("Sentry"), crate::droid::Droid)).id();
+        app.update();
+        assert_eq!(app.world().get::<BodyCollider>(pred).map(|b| b.r), Some(crate::foe_body::FOE_COLLIDER_R));
+        assert_eq!(app.world().get::<BodyCollider>(droid).map(|b| b.r), Some(0.35));
+        assert!((crate::foe_body::FOE_COLLIDER_R + PLAYER_TRUNK_RADIUS - crate::foe_body::STANDOFF).abs() < 1e-6 && (crate::foe_body::FOE_COLLIDER_R - 1.1).abs() < 1e-6);
+    }
     #[test]
     fn creature_body_fixture_1_walk_visible_bodies_contact() {
         let _g = TEST_CREATURE_LOCK.lock().unwrap(); TEST_CREATURE_SKIP.store(0, Ordering::Relaxed);
