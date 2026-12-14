@@ -43,19 +43,22 @@ use bevy::prelude::*;
 use shared::climate_node::{ClimateNode, NodeState};
 use shared::heartwood_wards::WARDS_NOTICE;
 
-use crate::climate_script::TeachingClaim;
 use crate::hud_anchor_registry::{HudSlab, CLIMATE_STATE};
 use crate::skirmish_well::{tick_well_glow_breath, well_glow_pulse};
+use crate::first_session_guidance::{FirstSessionGuidance, GoalLine};
+// HUD-NOW-1: the old long-form card words stay as pure helpers under test only (their tests keep pinning them); the live card does not call them.
+#[cfg(test)]
 use crate::first_session_guidance::{
-    first_minutes_people_want_line, first_minutes_people_want_line_for_place, want_for_place,
-    FirstSessionGuidance, GoalLine, DEPTHS_WANT, HEARTWOOD_WANT, SANCTUARY_PEOPLE, SANCTUARY_WANT,
+    first_minutes_people_want_line, first_minutes_people_want_line_for_place, want_for_place, DEPTHS_WANT, HEARTWOOD_WANT,
+    SANCTUARY_PEOPLE, SANCTUARY_WANT,
 };
 use crate::heartwood_lip::ThresholdShelfSession;
 use crate::hex_travel::HexTravelState;
 use shared::hex_travel::PlaceId;
 use crate::heartwood_wards::WardSession;
 use crate::lived_hour_bind::LivedHourBind;
-use crate::local_settings::{LocalColorblindWells, LocalSettingsState};
+use crate::local_settings::LocalColorblindWells;
+use crate::local_settings::LocalSettingsState;
 use crate::mercy_harvest_nodes::{MercyHarvestNode, NearbyMercyNode};
 use crate::depths_landing::DepthsPeaceTend;
 use crate::difficulty::AreaDifficulty;
@@ -330,20 +333,32 @@ fn use_key_label(settings: Option<&LocalSettingsState>) -> &'static str {
         .display_label()
 }
 
-/// CARD KEY-HINTS-SYNC-1 — the live Allocate key, twin of [`use_key_label`].
-fn alloc_key_label(settings: Option<&LocalSettingsState>) -> &'static str {
-    settings
-        .map(|s| s.inner.key_allocate)
-        .unwrap_or_else(|| shared::local_settings::LocalSettings::default().key_allocate)
-        .display_label()
-}
-
 /// CARD INTERACT-PROMPT-1 — in-range line `[<key>] Use · name · caption · hint`.
 /// One Use-key token per line: a hint that opens on the fixed "E " (the shared
 /// Glowing hand hint "E tend") hands its key over to the live label.
+#[cfg(test)]
 fn in_range_use_line(name: &str, caption: &str, hint: &str, key: &str) -> String {
     let hint = hint.strip_prefix("E ").unwrap_or(hint);
     format!("[{key}] Use · {name} · {caption} · {hint}")
+}
+
+/// HUD-NOW-1 — the one thing to do, in plain words, for the Now card's first line. Empty when there is nothing to say.
+/// Words are the ones already on screen (tend, glow, breathe); the node's own name and its mood words are not here.
+/// They follow what a hold really does (mercy_harvest_nodes::hold_tend_once): a Glowing node takes, an Idle node gets a care tend,
+/// a Tended node only tires further, and a Resting or Stressed node refuses and costs standing (on_tired_refuse), so those say "let it breathe".
+/// `shapes` (Colorblind wells on) adds the B3 shape token after the state word, so the state never rests on hue alone.
+pub(crate) fn now_action(in_range: bool, glow_to_tend: bool, near: Option<NodeState>, key: &str, shapes: bool) -> String {
+    let Some(state) = near.filter(|_| in_range) else {
+        return if glow_to_tend { "Walk to a glow".to_string() } else { String::new() };
+    };
+    let (word, todo) = match state {
+        NodeState::Glowing | NodeState::Idle => (None, format!("Hold {key} · Tend")),
+        NodeState::Tended => (Some("Tended"), "let it breathe".to_string()),
+        NodeState::Resting => (Some("Resting"), "let it breathe".to_string()),
+        NodeState::Stressed => (Some("Tired"), "let it breathe".to_string()),
+    };
+    let shape = shapes.then(|| well_state_token(state));
+    word.into_iter().chain(shape).chain(std::iter::once(todo.as_str())).collect::<Vec<_>>().join(" · ")
 }
 
 /// The slab's last few params, grouped to stay under Bevy's 16-param limit (GOALS-ALWAYS-1 added the goal line).
@@ -356,12 +371,11 @@ fn update_climate_state_slab(
     threshold: Option<Res<ThresholdShelfSession>>,
     wards: Option<Res<WardSession>>,
     depths: Option<Res<DepthsPeaceTend>>,
-    claim: Option<Res<TeachingClaim>>,
     guidance: Option<Res<FirstSessionGuidance>>,
     week_glow: Res<WeekFeelGlow>,
     wards_glow: Res<WardsNoticeGlow>,
-    colorblind: Res<LocalColorblindWells>,
     settings: Option<Res<LocalSettingsState>>,
+    colorblind: Option<Res<LocalColorblindWells>>,
     nodes: Query<&MercyHarvestNode>,
     mut root: Query<
         (&mut Visibility, &mut BorderColor, &mut BackgroundColor),
@@ -382,10 +396,6 @@ fn update_climate_state_slab(
         bind.guidance_hidden,
         guidance.as_ref().map(|g| g.dismissed).unwrap_or(false),
     );
-    let first_minutes = guidance
-        .as_ref()
-        .map(|g| g.objective.is_first_minutes())
-        .unwrap_or(true);
     let place = place_clarity_label(travel.current, threshold_line.is_some());
     // H-2026-09-10-1: place + well mood stay on this one slab even when H hid the card.
     let show = climate_slab_should_show(
@@ -432,71 +442,25 @@ fn update_climate_state_slab(
         return;
     }
     let nearest = nearby.entity.and_then(|e| nodes.get(e).ok());
-    let shapes = colorblind.show_shapes;
     let pad_settings = shared::local_settings::LocalSettings::default();
     let live = settings.as_ref().map(|s| &s.inner).unwrap_or(&pad_settings);
-    let pad = !pads.is_empty();
-    let use_pad = pad.then(|| crate::input::pad_hint(crate::input::PadVerb::Use, live)).flatten();
-    let (alloc_pad, flow_pad) = (pad.then(|| crate::input::pad_hint(crate::input::PadVerb::Allocate, live)).flatten(), pad.then(|| crate::input::pad_hint(crate::input::PadVerb::Flow, live)).flatten());
-    let well_line = nearby
-        .in_range
-        .then(|| {
-            nearest.map(|n| {
-                let state = well_state_in_hour(&bind.hour.nodes, n.climate_id);
-                if guidance_hidden {
-                    return well_state_sentence_in_place(n.name, state, shapes, place);
-                }
-                let hint = claim
-                    .as_ref()
-                    .and_then(|c| c.sentence_for(n.climate_id))
-                    .unwrap_or(state.hand_hint());
-                let flow = match (alloc_pad, flow_pad) { (Some(a), Some(f)) => format!("{a} {f} flow"), _ => format!("{} 1 flow", alloc_key_label(settings.as_deref())) };
-                let hint = hint.replace("R 1 flow", &flow);
-                let mut line = in_range_use_line(
-                    n.name,
-                    &place_color_well_caption(state, shapes, place),
-                    &hint,
-                    use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())),
-                );
-                if let Some(slab) = bind.climate_slab.as_deref() {
-                    line = format!("{line} · {slab}");
-                }
-                line
-            })
-        })
-        .flatten();
-    // H-2026-09-10-2: the nearest well's mood rides the slab even out of arm's reach,
-    // so the room never reads as a bare teaching hint. Reach only buys the hand hint.
-    let mood = nearest.map(|n| {
-        well_state_sentence_in_place(
-            n.name,
-            well_state_in_hour(&bind.hour.nodes, n.climate_id),
-            shapes,
-            place,
-        )
+    let use_pad = (!pads.is_empty()).then(|| crate::input::pad_hint(crate::input::PadVerb::Use, live)).flatten();
+    // HUD-NOW-1: "Place · one thing to do". The mood, want, race and standing words are not on the card; the H toggle leaves the place alone.
+    let near_state = nearest.map(|n| well_state_in_hour(&bind.hour.nodes, n.climate_id));
+    let any_to_tend = bind.hour.nodes.iter().any(|c| c.state == NodeState::Glowing);
+    let special = compose_climate_slab_line(None, wards_line, depths_line, threshold_line, String::new());
+    let body = if !special.is_empty() {
+        special
+    } else if guidance_hidden {
+        String::new()
+    } else {
+        now_action(nearby.in_range, nearby.nodes_exist && any_to_tend, near_state, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())), colorblind.is_some_and(|c| c.show_shapes))
+    };
+    let line = danger.unwrap_or_else(|| {
+        // A line is 44 characters at most: when the place would push a notice past that, the notice speaks alone (it names its own place).
+        let with_place = place_clarity_line(place, body.clone());
+        if with_place.chars().count() > crate::abundance_journey_echo::CARD_LINE_MAX && !body.is_empty() { body } else { with_place }
     });
-    let fallback = climate_slab_fallback(
-        mood,
-        bind.climate_slab.as_deref(),
-        &bind.last_line,
-        guidance_hidden,
-    );
-    // P2: when a well and Wards posts overlap, keep both on one slab — well first.
-    // P3: after a Depths Peace restore, show that line on this same slab.
-    let body = compose_climate_slab_line(
-        well_line,
-        wards_line,
-        depths_line,
-        threshold_line,
-        fallback,
-    );
-    let line = danger.unwrap_or_else(|| speak_first_minutes_people_want(
-        place,
-        travel.current,
-        body,
-        first_minutes,
-        guidance_hidden,
-    ));
     // GOALS-ALWAYS-1: the Now card always keeps the current goal as its last line, with H on or off.
     let line = match goal.as_deref().map(|g| g.0.as_str()).filter(|g| !g.is_empty()) {
         Some(goal) if line.is_empty() => goal.to_string(),
@@ -584,6 +548,7 @@ fn danger_hold_line(now: f64, until: f64, place: PlaceId, diff: Option<&AreaDiff
 /// People + Want for the Place the body is in. Garden boot (no land) is
 /// title `garden_boot_want_line`, not this slab. H hushes the clause;
 /// Place · mood stay. Comfort Low is mesh LOD, not a text gate.
+#[cfg(test)]
 fn speak_first_minutes_people_want(
     place: &str,
     place_id: PlaceId,
@@ -617,6 +582,7 @@ fn place_already_named(place: &str, body: &str) -> bool {
 
 /// Slab news when nothing is within arm's reach: the nearest well's mood leads,
 /// and the teaching/standing clause hushes with H like the rest of the guidance.
+#[cfg(test)]
 fn climate_slab_fallback(
     mood: Option<String>,
     slab: Option<&str>,
@@ -643,6 +609,7 @@ fn well_state_in_hour(nodes: &[ClimateNode], climate_id: u32) -> NodeState {
         .unwrap_or(NodeState::Idle)
 }
 
+#[cfg(test)]
 fn well_state_caption(state: NodeState, shapes: bool) -> String {
     if shapes {
         format!("{} · {}", state.label(), well_state_token(state))
@@ -662,6 +629,7 @@ fn well_state_token(state: NodeState) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn well_state_sentence(name: &str, state: NodeState, shapes: bool) -> String {
     format!("{name} is {}", well_state_caption(state, shapes))
 }
@@ -669,6 +637,7 @@ fn well_state_sentence(name: &str, state: NodeState, shapes: bool) -> String {
 /// CARD FLESH-WELL-SPEECH — dress already named on the FLESH climate looks.
 /// Phrases the existing well words. Not a new state. Not a second slab row.
 /// Threshold stays the Heartwood shelf label (`place_clarity_label`), not a PlaceId.
+#[cfg(test)]
 fn well_place_dress(place_label: &str) -> &'static str {
     match place_label {
         "Heartwood" => "lamp hush",
@@ -679,6 +648,7 @@ fn well_place_dress(place_label: &str) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn place_color_well_caption(state: NodeState, shapes: bool, place_label: &str) -> String {
     format!(
         "{} · {}",
@@ -687,6 +657,7 @@ fn place_color_well_caption(state: NodeState, shapes: bool, place_label: &str) -
     )
 }
 
+#[cfg(test)]
 fn well_state_sentence_in_place(
     name: &str,
     state: NodeState,
@@ -1908,20 +1879,20 @@ mod tests {
         app.world_mut().resource_mut::<NearbyMercyNode>().entity = Some(e); app.update();
         app.world_mut().query_filtered::<&Text, With<ClimateStateText>>().single(app.world()).unwrap().as_str().to_string()
     }
-    /// KEY-HINTS-SYNC-1 KH-R. key_allocate=N shows "N 1 flow"; default R and Glowing Use stay put.
+    /// KEY-HINTS-SYNC-1 KH-R, HUD-NOW-1: the hand hints still carry the allocate key, but the card says only the one thing to do, so no allocate key shows on it.
     #[test]
     fn kh_r_allocate_key_in_flow_hint() {
         use shared::local_settings::{LocalSettings, PeaceKey};
         assert_eq!((NodeState::Tended.hand_hint(), NodeState::Resting.hand_hint(), NodeState::Stressed.hand_hint()), ("let it breathe · R 1 flow", "R 1 flow restores", "only take faded it · R 1 flow"));
         let d = LocalSettings::peace_defaults();
         let (tended, resting, stressed) = (flow_slab(d.key_allocate, d.key_use, NodeState::Tended), flow_slab(d.key_allocate, d.key_use, NodeState::Resting), flow_slab(d.key_allocate, d.key_use, NodeState::Stressed));
-        assert!(tended.contains("let it breathe · R 1 flow") && resting.contains("R 1 flow restores") && stressed.contains("only take faded it · R 1 flow"), "R4");
+        assert_eq!((tended.as_str(), resting.as_str(), stressed.as_str()), ("Sanctuary · Tended · let it breathe", "Sanctuary · Resting · let it breathe", "Sanctuary · Tired · let it breathe"), "R4");
         let glowing = flow_slab(PeaceKey::N, PeaceKey::F, NodeState::Glowing);
-        assert!(glowing.contains("[F] Use · North Well") && glowing.matches("[F]").count() == 1 && !glowing.contains("N "), "R5 {glowing}");
-        let (tended, resting, stressed) = (flow_slab(PeaceKey::N, PeaceKey::E, NodeState::Tended), flow_slab(PeaceKey::N, PeaceKey::E, NodeState::Resting), flow_slab(PeaceKey::N, PeaceKey::E, NodeState::Stressed));
-        assert!(tended.contains("let it breathe · N 1 flow") && !tended.contains("R 1 flow"), "KH-R {tended}");
-        assert!(resting.contains("N 1 flow restores") && !resting.contains("R 1 flow"), "KH-R {resting}");
-        assert!(stressed.contains("only take faded it · N 1 flow") && !stressed.contains("R 1 flow"), "KH-R {stressed}");
+        assert!(glowing == "Sanctuary · Hold F · Tend" && !glowing.contains("N "), "R5 {glowing}");
+        for state in [NodeState::Tended, NodeState::Resting, NodeState::Stressed] {
+            let line = flow_slab(PeaceKey::N, PeaceKey::E, state);
+            assert!(!line.contains("N ") && !line.contains("R 1") && !line.contains("flow"), "KH-R {line}");
+        }
     }
 
     /// CLIMATE-CROWN-VIS-NEQ-1 CV1–CV3. Real HudLayoutPlugin (Management, yard) with a Last (Visibility, is_changed) tape on the climate slab root.
@@ -2014,6 +1985,96 @@ mod tests {
     }
     fn slab_text(app: &mut App) -> String { app.world_mut().query_filtered::<&Text, With<ClimateStateText>>().single(app.world()).unwrap().as_str().to_string() }
     fn slab_state(app: &mut App, state: NodeState) -> String { app.world_mut().resource_mut::<LivedHourBind>().hour.nodes[0].state = state; app.update(); slab_text(app) }
+    /// HN1 — HUD-NOW-1: the real Now card is "Place · one thing to do" and the goal. At most 2 lines, 44 characters a line, plain words, whatever the node state,
+    /// key or pad, goal or H. It fails on the old card, which ran 2 to 3 wrapped lines of mood, want, race and standing words.
+    #[test]
+    fn hn1_the_now_card_is_two_short_plain_lines() {
+        for goal in ["Tend three glows · J Goals", "Tend a glow", "Answer the muster beacon", "Take a contract at the Ledger"] {
+            for (pad, hidden) in [(false, false), (false, true), (true, false), (true, true)] {
+                for state in ALL_MOODS {
+                    let mut app = slab_app(state, Default::default());
+                    if pad { pad_on(&mut app); }
+                    app.insert_resource(GoalLine(goal.into()));
+                    app.world_mut().resource_mut::<LivedHourBind>().guidance_hidden = hidden;
+                    app.update();
+                    let text = slab_text(&mut app);
+                    let lines: Vec<&str> = text.lines().collect();
+                    let ctx = format!("{state:?} pad={pad} hidden={hidden}: {text}");
+                    assert!(lines.len() == 2 && lines.iter().all(|l| l.chars().count() <= 44), "{ctx}");
+                    assert_eq!(lines[1], goal, "{ctx}");
+                    assert!(lines[0] == "Sanctuary" || lines[0].starts_with("Sanctuary · "), "{ctx}");
+                    assert!(crate::player_words::is_player_text(&text) && crate::player_words::retired_in(&text).is_none(), "{ctx}");
+                    for old in ["Idle", "Glowing", "ring", "pip", "E tend", "no glow yet", "warm-gold", "the yard", "Human", "Use ·", "[", "North Well", "flow"] {
+                        assert!(!lines[0].contains(old), "{old}: {ctx}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// HN2 — the first line says the one thing to do: walk to a glow while one waits, hold the key when in reach, nothing to add when none is left; H leaves the place alone.
+    #[test]
+    fn hn2_the_first_line_is_the_one_thing_to_do() {
+        let mut app = slab_app(NodeState::Glowing, Default::default());
+        app.insert_resource(GoalLine("Tend three glows".into()));
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false; app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary · Walk to a glow\nTend three glows");
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true; app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary · Hold E · Tend\nTend three glows");
+        // An Idle node in reach takes a care tend on hold (hold_tend_once), so it says the same as the bar's "hold E tend".
+        app.world_mut().resource_mut::<LivedHourBind>().hour.nodes[0].state = NodeState::Idle; app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary · Hold E · Tend\nTend three glows", "Idle in reach");
+        app.world_mut().resource_mut::<LivedHourBind>().hour.nodes[0].state = NodeState::Glowing;
+        app.world_mut().resource_mut::<LivedHourBind>().guidance_hidden = true; app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary\nTend three glows", "H leaves the place and the goal");
+        app.world_mut().resource_mut::<LivedHourBind>().guidance_hidden = false;
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+        for n in app.world_mut().resource_mut::<LivedHourBind>().hour.nodes.iter_mut() { n.state = NodeState::Tended; }
+        app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary\nTend three glows", "nothing left to walk to");
+        for n in app.world_mut().resource_mut::<LivedHourBind>().hour.nodes.iter_mut() { n.state = NodeState::Stressed; }
+        app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary\nTend three glows", "a tired node is not a glow to walk to");
+    }
+
+    /// HN5 — Colorblind wells on puts the B3 shape token after the state word on line 1, within 44 characters; off leaves none.
+    /// Without it the Comfort button would cycle and change nothing.
+    #[test]
+    fn hn5_colorblind_wells_put_the_shape_on_the_card() {
+        let mut app = slab_app(NodeState::Glowing, Default::default());
+        let off: Vec<String> = ALL_MOODS.iter().map(|s| slab_state(&mut app, *s)).collect();
+        assert!(off.iter().all(|l| ["pip", "ring", "notch", "rest-bar", "crack"].iter().all(|t| !l.contains(t))), "{off:?}");
+        app.insert_resource(LocalColorblindWells { show_shapes: true });
+        let on: Vec<(NodeState, String)> = ALL_MOODS.iter().map(|s| (*s, slab_state(&mut app, *s))).collect();
+        for (state, line) in &on {
+            let want = match state {
+                NodeState::Glowing => "Sanctuary · pip · Hold E · Tend",
+                NodeState::Idle => "Sanctuary · ring · Hold E · Tend",
+                NodeState::Tended => "Sanctuary · Tended · notch · let it breathe",
+                NodeState::Resting => "Resting · rest-bar · let it breathe",
+                NodeState::Stressed => "Sanctuary · Tired · crack · let it breathe",
+            };
+            assert_eq!(line, want, "{state:?}");
+            assert!(line.lines().all(|l| l.chars().count() <= 44), "{line}");
+        }
+    }
+
+    /// HN3 — the notices that can take the card's first line (Wards, Depths Peace, the Threshold node) are measured as they really compose; the ones past 44 are pinned,
+    /// so none can grow and none can hide. Those three are lore lines left as they are by this card.
+    #[test]
+    fn hn3_the_notice_lines_are_measured() {
+        let line = |place: PlaceId, setup: &dyn Fn(&mut App)| -> String {
+            let mut app = slab_app(NodeState::Glowing, Default::default());
+            app.world_mut().resource_mut::<HexTravelState>().current = place; setup(&mut app); app.update(); slab_text(&mut app)
+        };
+        let wards = line(PlaceId::Heartwood, &|a| { a.insert_resource(crate::heartwood_wards::WardSession { near: true, ..Default::default() }); });
+        let depths = line(PlaceId::Depths, &|a| { a.insert_resource(DepthsPeaceTend { near: true, tends: 1, last_line: "Depths Peace · teal · wet-stone · restored".into() }); });
+        let shelf = line(PlaceId::Heartwood, &|a| { a.insert_resource(ThresholdShelfSession { near: true, ..Default::default() }); });
+        let over: Vec<(&str, usize)> = [("wards", &wards), ("depths", &depths), ("shelf", &shelf)].into_iter().filter(|(_, l)| l.chars().count() > 44).map(|(n, l)| (n, l.chars().count())).collect();
+        assert_eq!((wards.as_str(), depths.as_str()), ("Wards · E tend · Well · Grove · Ember", "Depths Peace · teal · wet-stone · restored"), "the place leaves when it would push the notice past 44");
+        assert_eq!((over, shelf.as_str()), (vec![("shelf", 52)], "Threshold node · Idle · Tend / Flow / Reserve / Mend"), "GAP: only the Threshold node line is over 44");
+    }
+
     /// GA1b — GOALS-ALWAYS-1: the real Now card carries the current goal as its last line, with H up or down, and no goal line when there is no goal.
     #[test]
     fn ga1b_the_now_card_keeps_the_goal_line_under_h() {
@@ -2028,17 +2089,16 @@ mod tests {
         app.world_mut().resource_mut::<GoalLine>().0.clear(); app.update();
         assert!(!slab_text(&mut app).contains("J Goals"), "no goal, no line");
     }
+    /// HUD-NOW-1 — the card's Use key follows the pad; the other states carry no key at all.
     #[test]
     fn pad_prompts_2a_f2_slab_under_pad() {
-        use shared::local_settings::{LocalSettings, PeaceKey};
+        use shared::local_settings::LocalSettings;
         let s = LocalSettings::default();
         assert_eq!((crate::input::pad_hint(crate::input::PadVerb::Use, &s), crate::input::pad_hint(crate::input::PadVerb::Allocate, &s), crate::input::pad_hint(crate::input::PadVerb::Flow, &s)), (Some("A"), Some("D-pad Up"), Some("D-pad Left")));
         let mut app = slab_app(NodeState::Glowing, s); pad_on(&mut app); let glow = slab_text(&mut app);
-        assert_eq!(glow, flow_slab(PeaceKey::R, PeaceKey::E, NodeState::Glowing).replacen("[E]", "[A]", 1), "F2 {glow}");
-        assert!(glow.contains("[A] Use · North Well"), "F2 {glow}");
-        for state in [NodeState::Tended, NodeState::Resting, NodeState::Stressed] {
-            let got = slab_state(&mut app, state);
-            assert_eq!(got, flow_slab(PeaceKey::R, PeaceKey::E, state).replace("R 1 flow", "D-pad Up D-pad Left flow").replacen("[E]", "[A]", 1), "F2 {state:?} {got}");
+        assert_eq!(glow, "Sanctuary · Hold A · Tend", "F2 {glow}");
+        for (state, want) in [(NodeState::Tended, "Sanctuary · Tended · let it breathe"), (NodeState::Resting, "Sanctuary · Resting · let it breathe"), (NodeState::Stressed, "Sanctuary · Tired · let it breathe")] {
+            assert_eq!(slab_state(&mut app, state), want, "F2 {state:?}");
         }
     }
     #[test]
@@ -2046,7 +2106,7 @@ mod tests {
         let mut app = slab_app(NodeState::Glowing, shared::local_settings::LocalSettings::default()); app.update();
         let kb_glow = slab_text(&mut app); let kb_tend = slab_state(&mut app, NodeState::Tended);
         let id = pad_on(&mut app); let pad_tend = slab_text(&mut app); let pad_glow = slab_state(&mut app, NodeState::Glowing);
-        assert_eq!((pad_glow.as_str(), pad_tend.as_str()), (kb_glow.replacen("[E]", "[A]", 1).as_str(), kb_tend.replace("R 1 flow", "D-pad Up D-pad Left flow").replacen("[E]", "[A]", 1).as_str()), "F3 {pad_glow} {pad_tend}");
+        assert_eq!((pad_glow.as_str(), pad_tend.as_str()), (kb_glow.replacen("Hold E", "Hold A", 1).as_str(), kb_tend.as_str()), "F3 {pad_glow} {pad_tend}");
         pad_off(&mut app, id);
         assert_eq!((slab_text(&mut app), slab_state(&mut app, NodeState::Tended)), (kb_glow, kb_tend), "F3 keyboard");
     }
@@ -2055,8 +2115,8 @@ mod tests {
         let mut inner = shared::local_settings::LocalSettings::default(); inner.gamepad_south_use = false;
         let mut app = slab_app(NodeState::Glowing, inner); app.update();
         let kb_glow = slab_text(&mut app); let kb_tend = slab_state(&mut app, NodeState::Tended); pad_on(&mut app);
-        assert!(kb_glow.contains("[E] Use · North Well") && slab_state(&mut app, NodeState::Glowing) == kb_glow, "F4 Use stays E");
-        assert_eq!(slab_state(&mut app, NodeState::Tended), kb_tend.replace("R 1 flow", "D-pad Up D-pad Left flow"), "F4 flow");
+        assert!(kb_glow == "Sanctuary · Hold E · Tend" && slab_state(&mut app, NodeState::Glowing) == kb_glow, "F4 Use stays E");
+        assert_eq!(slab_state(&mut app, NodeState::Tended), kb_tend, "F4 the resting words carry no key");
     }
     #[test]
     fn pad_prompts_2a_f5_remap_interplay() {
@@ -2064,10 +2124,10 @@ mod tests {
         let mut inner = LocalSettings::default(); inner.key_use = PeaceKey::F; inner.key_allocate = PeaceKey::N;
         let mut app = slab_app(NodeState::Glowing, inner); app.update();
         let kb_glow = slab_text(&mut app); let kb_tend = slab_state(&mut app, NodeState::Tended);
-        assert!(kb_glow.contains("[F] Use · North Well") && kb_tend.contains("N 1 flow") && !kb_tend.contains("R 1 flow"), "F5 kb {kb_glow} {kb_tend}");
-        pad_on(&mut app); let pad_tend = slab_text(&mut app);
-        assert_eq!(slab_state(&mut app, NodeState::Glowing), kb_glow.replacen("[F]", "[A]", 1), "F5 glow");
-        assert_eq!(pad_tend, kb_tend.replace("N 1 flow", "D-pad Up D-pad Left flow").replacen("[F]", "[A]", 1), "F5 {pad_tend}");
+        assert!(kb_glow == "Sanctuary · Hold F · Tend" && !kb_tend.contains("N ") && !kb_tend.contains("flow"), "F5 kb {kb_glow} {kb_tend}");
+        pad_on(&mut app);
+        assert_eq!(slab_state(&mut app, NodeState::Glowing), kb_glow.replacen("Hold F", "Hold A", 1), "F5 glow");
+        assert_eq!(slab_state(&mut app, NodeState::Stressed), "Sanctuary · Tired · let it breathe", "F5 a tired node is refused, so it carries no key");
     }
 
     // WARDS-NOTICE-GLOW-EDGE-TESTS-1

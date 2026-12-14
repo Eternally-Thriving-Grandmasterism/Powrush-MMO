@@ -1552,7 +1552,7 @@ mod tests {
     }
 
     /// GA5 (⟲HX) — GOALS-ALWAYS-1: the HIT-XP-1 level-up moment never lands on the Now card. Its words ride the Pulse (top, centred) and its toast stands at 22% of
-    /// the height, centred; the Now card is the bottom-left ClimateState slab. At both window sizes none of the three rectangles shares any area.
+    /// the height, centred; the Now card is the ClimateState slab (top-left on the Classic HUD, at top 153; the model below uses its coded place, which is a different corner). At both window sizes none of the three rectangles shares any area.
     #[test]
     fn ga5_the_level_up_moment_never_shares_the_now_card() {
         for (view_w, view_h) in [(1024.0_f32, 640.0_f32), (1280.0, 800.0)] {

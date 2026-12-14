@@ -61,7 +61,7 @@ fn step_goal(s: &GoalsSnapshot) -> Option<Goal> {
     use GuidanceObjective::*;
     Some(match s.objective {
         MoveAround | ApproachGlowingNode | HarvestWithInteract | FeelFirstEpiphany | MeetCouncilWhisper => {
-            let title = if s.nodes_required > 1 { format!("Tend {} glowing nodes", count_word(s.nodes_required)) } else { "Tend a glowing node".to_string() };
+            let title = if s.nodes_required > 1 { format!("Tend {} glows", count_word(s.nodes_required)) } else { "Tend a glow".to_string() };
             Goal { title, how: "Walk to a glow, then hold E to tend it.".into(), reward: "What you tend goes into your satchel (press I). The yard answers you.".into(), done: false }
         }
         OpenInventory => goal("Open your satchel", "Press I.", "You see what you tended. It opens the next step; there is nothing to carry yet."),
@@ -149,7 +149,7 @@ mod tests {
     fn gb1_fresh_save_lists_the_tend_step_and_the_oath() {
         let goals = derive_goals(&snap(O::MoveAround));
         let titles: Vec<&str> = open(&goals).iter().map(|g| g.title.as_str()).collect();
-        assert_eq!(titles, ["Tend three glowing nodes", "Draw from the Verdant well"]);
+        assert_eq!(titles, ["Tend three glows", "Draw from the Verdant well"]);
         assert!(finished(&goals).is_empty());
     }
 
@@ -210,7 +210,7 @@ mod tests {
         use crate::homeland::ReachStep as R;
         let titles = |s: &GoalsSnapshot| open(&derive_goals(s)).iter().map(|g| g.title.clone()).collect::<Vec<_>>();
         let fresh = GoalsSnapshot { reach: Some(R::Muster), ..snap(O::MoveAround) };
-        assert_eq!(titles(&fresh), ["Tend three glowing nodes", "Answer the muster beacon", "Draw from the Verdant well"]);
+        assert_eq!(titles(&fresh), ["Tend three glows", "Answer the muster beacon", "Draw from the Verdant well"]);
         let road = GoalsSnapshot { reach: Some(R::Road), ..book_held() };
         assert_eq!(titles(&road), ["Walk the Coalition road to the gate", "Defeat the Heartwood Prowler", "Draw from the Verdant well"]);
         let prowler = GoalsSnapshot { reach: Some(R::Prowler), ..book_held() };

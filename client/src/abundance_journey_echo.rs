@@ -446,7 +446,12 @@ impl GoalState<'_> {
 
 /// GOALS-ALWAYS-1 — the cue beside the goal line once the first tend is done, and the line it frames. Proposed words, for Sherif's veto.
 pub const GOALS_CUE: &str = "J Goals";
-pub fn goal_line(title: &str, cue: bool) -> String { if cue { format!("{title} · {GOALS_CUE}") } else { title.to_string() } }
+/// HUD-NOW-1: a card line is 44 characters at most, so the cue is left off a title it would push past that.
+pub const CARD_LINE_MAX: usize = 44;
+pub fn goal_line(title: &str, cue: bool) -> String {
+    let with = format!("{title} · {GOALS_CUE}");
+    if cue && with.chars().count() <= CARD_LINE_MAX { with } else { title.to_string() }
+}
 
 /// GOALS-BOOK-1 — rebuild the goals text from live state while the plate is open.
 fn update_goals_body(
@@ -1004,7 +1009,7 @@ mod goals_tests {
     fn gb13_the_plate_reads_live_state() {
         let mut app = body_app();
         let text = goals_now(&mut app);
-        assert!(text.contains("• Tend a glowing node") && text.contains("Gives: What you tend goes into your satchel"), "{text}");
+        assert!(text.contains("• Tend a glow") && text.contains("Gives: What you tend goes into your satchel"), "{text}");
         assert!(text.contains("• Draw from the Verdant well") && !text.contains("Prowler"), "{text}");
         app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::PlantHouse;
         assert!(goals_now(&mut app).contains("• Plant a House stake"));

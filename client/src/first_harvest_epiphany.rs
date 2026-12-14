@@ -314,7 +314,7 @@ pub fn world_care_prompt_line(
     if nodes_exist && in_range {
         tap_vs_hold_prompt()
     } else if nodes_exist {
-        "Walk toward the glowing node"
+        "Walk to a glow"
     } else if first_harvest_lived {
         "The node remembers your care"
     } else {
@@ -425,7 +425,7 @@ fn spawn_lived_surfaces(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((
                 (
-Text::new("Walk toward a glowing node"),
+Text::new("Walk to a glow"),
 TextFont { font_size: FontSize::Px(16.0 / 1.2), ..default() },
 TextColor(TITLE_TEXT_PRIMARY),
 ),
@@ -698,7 +698,7 @@ pub(crate) fn handle_interact_harvest(
         hold.tended = false;
         if nearby.nodes_exist && !nearby.in_range {
             state.pulse_until = now + 2.0;
-            let name = nearby.name.unwrap_or("the glowing node");
+            let name = nearby.name.unwrap_or("the glow");
             state.pulse_line = format!("Step closer to {name} · tap {use_label} take · hold {use_label} tend");
         }
     }
@@ -747,7 +747,7 @@ fn resolve_take(
     }
     if nearby.nodes_exist && !nearby.in_range {
         state.pulse_until = now + 2.2;
-        let name = nearby.name.unwrap_or("the glowing node");
+        let name = nearby.name.unwrap_or("the glow");
         state.pulse_line = format!("Step closer to {name} · then {use_label}");
         return;
     }

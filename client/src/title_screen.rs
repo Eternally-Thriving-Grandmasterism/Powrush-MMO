@@ -443,6 +443,19 @@ pub fn garden_cross_landing(
 pub const PAUSE_GUIDE_LINE: &str =
     "I walked to a well, tended it, the week was the bill, I quit, and the yard remembered.";
 
+/// HUD-NOW-1 — the Guide tab's second line: who you are here and what this zone wants (first_minutes_people_want_line_for_place).
+#[derive(Component)]
+pub struct GuideWantLine;
+
+/// HUD-NOW-1 — the Guide tab's want line follows the zone you stand in (Sanctuary, Heartwood, Depths), as the Now card's want words used to.
+pub fn refresh_guide_want_line(travel: Option<Res<HexTravelState>>, mut q: Query<&mut Text, With<GuideWantLine>>) {
+    let place = travel.map_or(shared::hex_travel::PlaceId::Sanctuary, |t| t.current);
+    let want = crate::first_session_guidance::first_minutes_people_want_line_for_place(place);
+    for mut t in &mut q {
+        if t.0 != want { t.0.clone_from(&want); }
+    }
+}
+
 /// CARD MUSIC-CREDITS-1 (MC1, MC5) — one licensed music track credit. `line` is
 /// byte-exact to the owner's MUSIC-1 credit text for its artist.
 pub struct MusicCredit {
@@ -1626,6 +1639,7 @@ impl Plugin for TitleScreenPlugin {
             .add_systems(Update, combat_text_settings_clicks.before(crate::hud_presets::apply_hud_layout_commands))
             .add_message::<HudLayoutCommand>()
             .add_systems(Update, refresh_hud_layout_label)
+            .add_systems(Update, refresh_guide_want_line)
             // Same-frame as Places row Pressed: hide Comfort before soft-GPU composites.
             .add_systems(
                 Update,
@@ -2408,6 +2422,15 @@ Node {
                     },
 ),
                 );
+                // HUD-NOW-1: the people-and-want line that used to crowd the Now card lives here, in the same words.
+                guide.spawn((
+                    GuideWantLine,
+                    Text::new(crate::first_session_guidance::first_minutes_people_want_line()),
+                    ui_kit::font(ui_kit::TYPE_LABEL),
+                    TextColor(TITLE_TEXT_SECONDARY),
+                    TextLayout::justify(Justify::Center),
+                    Node { width: Val::Percent(100.0), ..default() },
+                ));
                 crate::licences_screen::spawn_licences_entry(guide);
             });
             // CARD MUSIC-CREDITS-1 (MC5) — Credits panel only once a track ships.
@@ -11740,6 +11763,24 @@ mod tests {
             let mut app = bf2_pause(w, h, s); let world = app.world_mut(); let rows: Vec<(Entity, ComputedNode)> = world.query_filtered::<(Entity, &ComputedNode), With<ComfortGraphicsBannerDismissBtn>>().iter(world).map(|(e, n)| (e, *n)).collect();
             assert_eq!(rows.into_iter().filter(|(_, n)| n.size().y > 0.).map(|(e, n)| ((n.padding_box().size() * n.inverse_scale_factor).y, bf2_corner(&n), world.get::<ImageNode>(e).is_none())).collect::<Vec<_>>(), vec![(20., 20. / 24., true)], "{w}x{h}");
         }
+    }
+    /// HN4 — HUD-NOW-1: the people-and-want line lives on the Guide tab, in the words it had on the card, and the tab keeps its one-sentence line too.
+    #[test] fn hn4_the_guide_tab_holds_the_want_line() {
+        let mut app = bf2_pause(1280, 720, 1.); app.update();
+        let w = app.world_mut();
+        let want: Vec<(String, Option<PauseTab>)> = w.query_filtered::<(Entity, &Text), With<GuideWantLine>>().iter(w).map(|(e, t)| (t.0.clone(), w.get::<ChildOf>(e).and_then(|p| w.get::<PauseTabPanel>(p.parent())).map(|p| p.0))).collect();
+        assert_eq!(want, vec![(crate::first_session_guidance::first_minutes_people_want_line(), Some(PauseTab::Guide))]);
+        assert_eq!(want[0].0, "Human · the yard needs tending or the well goes quiet");
+        assert!(w.query::<&Text>().iter(w).any(|t| t.0 == PAUSE_GUIDE_LINE));
+        // The line follows the zone: Heartwood and Depths show their own want line, and back in Sanctuary the yard's.
+        app.add_systems(Update, refresh_guide_want_line);
+        for place in [shared::hex_travel::PlaceId::Heartwood, shared::hex_travel::PlaceId::Depths, shared::hex_travel::PlaceId::Sanctuary] {
+            app.insert_resource(HexTravelState { current: place }); app.update();
+            let w = app.world_mut();
+            let got: Vec<String> = w.query_filtered::<&Text, With<GuideWantLine>>().iter(w).map(|t| t.0.clone()).collect();
+            assert_eq!(got, vec![crate::first_session_guidance::first_minutes_people_want_line_for_place(place)], "{place:?}");
+        }
+        assert_ne!(crate::first_session_guidance::first_minutes_people_want_line_for_place(shared::hex_travel::PlaceId::Heartwood), crate::first_session_guidance::first_minutes_people_want_line());
     }
     #[test] fn button_frame_bf2_5_pause_tab_stays_unlit_under_cursor() {
         let mut app = bf2_pause(1280, 720, 1.); let hit = bf2_at(&mut app, "Controls"); app.world_mut().entity_mut(hit.0).insert(bevy::camera::visibility::InheritedVisibility::VISIBLE); bf2_aim(&mut app, hit.1); assert_eq!(app.world().get::<Interaction>(hit.0).copied(), Some(Interaction::Hovered), "cursor {:?}", hit.1);
