@@ -767,7 +767,7 @@ fn tree_sphere(site: Vec2) -> (Vec3, f32) {
 }
 fn neighbor_feet() -> Vec<(Vec2, f32)> {
     let mut feet = Vec::new();
-    let yard = (1.05_f32 * 1.04).max(crate::living_ecology::YARD_TRUNK_R);
+    let yard = crate::living_ecology::YARD_CROWN_REACH.max(crate::living_ecology::YARD_TRUNK_R);
     for spot in crate::living_ecology::YARD_TREE_SPOTS {
         feet.push((spot.xz(), yard));
     }
@@ -2022,7 +2022,7 @@ pub(crate) mod tests {
         );
         assert!(
             ecology.contains("Sphere::new(0.42)")
-                && ecology.contains("radius: 1.05")
+                && ecology.contains("YARD_CROWN_REACH: f32 = 1.7")
                 && ecology.contains("Cylinder::new(0.035, 1.0)")
         );
         assert!(

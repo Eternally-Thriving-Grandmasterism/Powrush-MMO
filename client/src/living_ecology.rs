@@ -217,7 +217,13 @@ pub const YARD_TREE_SPOTS: [Vec3; 5] = [
     Vec3::new(6.6, 1.2, 3.2),
     Vec3::new(-3.8, 1.2, 6.0),
 ];
-/// CARD PT-COLLIDE-1 — yard trunk radius, same as the trunk `Cylinder` in `spawn_ecology`.
+/// CARD YARD-TREES-1 — yard trees are the field trees (vegetation.rs) at this scale: the same layered spruce and the same broadleaf cluster, only larger.
+/// At this scale vegetation::TIER_RISE lands on YARD_TIER_RISE below, and the crown starts YARD_CROWN_BASE above the ground.
+pub const YARD_TREE_SCALE: f32 = 1.25;
+pub const YARD_CROWN_BASE: f32 = 1.32;
+/// CARD YARD-TREES-1 — how far from a yard trunk the widest crown reaches (a broadleaf cluster: lobe offset + lobe radius, with the mesh wobble). The wood expedition keeps its sites this far from a yard tree.
+pub const YARD_CROWN_REACH: f32 = 1.7;
+/// CARD PT-COLLIDE-1 — yard trunk radius, the yard trunk scale in the ecology spawn (YARD-TREES-1: the field trunk mesh widened to this).
 pub const YARD_TRUNK_R: f32 = 0.22;
 /// LEVEL-DRESS-1: the yard trees are layered conifers at every preset. Canopy tier k sits YARD_TIER_RISE[k] above the base tier
 /// at vegetation::TIER_SCALE[k] size, so no yard tree is a lone cone.
@@ -229,7 +235,7 @@ pub const YARD_WOOD_TEX_TINT: [f32; 3] = [0.80, 0.32, 0.80];
 /// LEVEL-DRESS-1: a cool slate for the grove-edge rocks, not mud or beige.
 pub const DECOR_STONE_SRGB: [f32; 3] = [0.36, 0.40, 0.52];
 /// LEVEL-DRESS-1: fallen logs take a lighter wine wood of their own, so no tree material sits off a tree.
-pub const LOG_WOOD_SRGB: [f32; 3] = [0.40, 0.17, 0.24];
+pub const LOG_WOOD_SRGB: [f32; 3] = [0.36, 0.12, 0.25]; // YARD-TREES-1: was [0.40, 0.17, 0.24], which read orange in sunlight; a deeper plum-wine
 /// LEVEL-DRESS-1: rocks then logs at the grove edges (x, z, yaw), all out of the four lanes and the open centre.
 pub const GROVE_EDGE_ROCKS: usize = 4;
 pub const GROVE_EDGE_DECOR: [(f32, f32, f32); 7] = [
@@ -290,7 +296,6 @@ fn spawn_ecology(
         || preset.mesh_lod() == shared::local_settings::MeshLod::Low;
     // CARD VP-MAT-1 — trunk wood stays the earth hue. Canopy walks toward
     // lively valley green with the cheap height ramp.
-    const YARD_LEAF: [f32; 3] = [0.10, 0.32, 0.16];
     // CARD PROC-KIT-2 — in-place organic jitter on a shared mesh. Fixed-seeded
     // per kind (`tag`) and keyed on each vertex's position rounded to 1e-4, so
     // seam and pole twins move together and the mesh stays closed. Only
@@ -318,25 +323,26 @@ fn spawn_ecology(
         }
         mesh.compute_smooth_normals();
     };
-    let trunk = meshes.add(Cylinder::new(0.22, 2.4));
-    let mut canopy_mesh = Mesh::from(Cone {
-        radius: 1.05,
-        height: 2.6,
-    });
-    jitter(&mut canopy_mesh, 1, 0.04);
-    crate::painterly_mat::paint_height_ramp(
-        &mut canopy_mesh,
-        &crate::painterly_mat::painterly_shade(
-            crate::painterly_mat::PainterlyRole::Foliage,
-            preset,
-        ),
-    );
-    let canopy = meshes.add(canopy_mesh);
-    crate::painterly_mat::remember_ramp(
-        &mut ramps,
-        &canopy,
+    // CARD YARD-TREES-1 — the yard trunk, spruce tier and broadleaf lobe are the vegetation meshes, one look for yard and field.
+    // The trunk is the field trunk widened to YARD_TRUNK_R and stretched to 2.4 m; the canopy parts carry the painterly height ramp.
+    let tree_segments = crate::vegetation::lod_segments(crate::vegetation::vegetation_plan(preset), crate::vegetation::VegLodTier::Fine);
+    let trunk = meshes.add(crate::vegetation::veg_mesh(crate::vegetation::VegPart::Trunk, tree_segments));
+    let mut crown_meshes = Vec::new();
+    for part in [crate::vegetation::VegPart::Canopy, crate::vegetation::VegPart::Round] {
+        let handle = meshes.add(crate::vegetation::prototype_mesh(part, tree_segments, preset));
+        crate::painterly_mat::remember_ramp(&mut ramps, &handle, crate::painterly_mat::PainterlyRole::Foliage);
+        crown_meshes.push(handle);
+    }
+    let spruce_leaf = painted.add(crate::painterly_mat::painterly_material(
         crate::painterly_mat::PainterlyRole::Foliage,
-    );
+        crate::vegetation::part_authored(crate::vegetation::VegPart::Canopy),
+        preset,
+    ));
+    let round_leaf = painted.add(crate::painterly_mat::painterly_material(
+        crate::painterly_mat::PainterlyRole::Foliage,
+        crate::vegetation::part_authored(crate::vegetation::VegPart::Round),
+        preset,
+    ));
     let mut wood_mat = crate::climate_plane::ambientcg_tiled_pbr(
         Color::srgb(YARD_WOOD_SRGB[0], YARD_WOOD_SRGB[1], YARD_WOOD_SRGB[2]),
         0.9,
@@ -351,35 +357,43 @@ fn spawn_ecology(
         wood_mat.base_color = Color::srgb(YARD_WOOD_TEX_TINT[0], YARD_WOOD_TEX_TINT[1], YARD_WOOD_TEX_TINT[2]);
     }
     let wood = materials.add(wood_mat);
-    let leaf = painted.add(crate::painterly_mat::painterly_material(
-        crate::painterly_mat::PainterlyRole::Foliage,
-        YARD_LEAF,
-        preset,
-    ));
     for pos in YARD_TREE_SPOTS {
+        let ground = Vec3::new(pos.x, pos.y - 1.2, pos.z);
         commands.spawn((
             (
                 Mesh3d(trunk.clone()),
                 MeshMaterial3d(wood.clone()),
-                Transform::from_translation(pos),
+                Transform::from_translation(ground).with_scale(Vec3::new(YARD_TRUNK_R / crate::vegetation::TRUNK_RADIUS, 2.4 / crate::vegetation::TRUNK_HEIGHT, YARD_TRUNK_R / crate::vegetation::TRUNK_RADIUS)),
             ),
             EcologyProp { kind: PropKind::Tree },
+            // YARD-TREES-1: no glb trunk swap. The Kenney trunk is a square red post; the lathe trunk flares at the root and tapers like the field trunks.
             crate::vegetation::CamTrunk,
-            PropMesh { rel: "models/kenney-nature-kit/tree_default.glb", primitive: 0, fit: PropMeshFit::Trunk },
         ));
-        for (rise, scale) in YARD_TIER_RISE.into_iter().zip(crate::vegetation::TIER_SCALE).take(crate::vegetation::CANOPY_TIERS as usize) {
+        let yaw = Quat::from_rotation_y(yard_prop_yaw(pos.x, pos.z));
+        // Each crown part is (mesh, leaf, sideways x, rise, sideways z, scale): three stacked spruce tiers, or three broadleaf lobes in a cluster.
+        let crown: Vec<(usize, f32, f32, f32, f32)> = if crate::vegetation::tree_is_round(pos.x, pos.z) {
+            crate::vegetation::CROWN_LOBES.iter().map(|l| (1, l.0 * YARD_TREE_SCALE, l.1 * YARD_TREE_SCALE, l.2 * YARD_TREE_SCALE, l.3)).collect()
+        } else {
+            YARD_TIER_RISE.into_iter().zip(crate::vegetation::TIER_SCALE).take(crate::vegetation::CANOPY_TIERS as usize).map(|(rise, scale)| (0, 0.0, rise, 0.0, scale)).collect()
+        };
+        for (which, dx, rise, dz, scale) in crown {
+            let (leaf, authored) = if which == 0 {
+                (spruce_leaf.clone(), crate::vegetation::part_authored(crate::vegetation::VegPart::Canopy))
+            } else {
+                (round_leaf.clone(), crate::vegetation::part_authored(crate::vegetation::VegPart::Round))
+            };
             commands.spawn((
                 (
-                    Mesh3d(canopy.clone()),
-                    MeshMaterial3d(leaf.clone()),
-                    Transform::from_translation(pos + Vec3::Y * (1.35 + rise))
-                        .with_rotation(Quat::from_rotation_y(yard_prop_yaw(pos.x, pos.z)))
-                        .with_scale(Vec3::splat(scale)),
+                    Mesh3d(crown_meshes[which].clone()),
+                    MeshMaterial3d(leaf),
+                    Transform::from_translation(ground + Vec3::new(dx, YARD_CROWN_BASE + rise, dz))
+                        .with_rotation(yaw)
+                        .with_scale(Vec3::splat(YARD_TREE_SCALE * scale)),
                 ),
                 EcologyProp { kind: PropKind::Tree },
                 crate::painterly_mat::PainterlyMat {
                     role: crate::painterly_mat::PainterlyRole::Foliage,
-                    authored: YARD_LEAF,
+                    authored,
                 },
             ));
         }
@@ -418,7 +432,10 @@ fn spawn_ecology(
         perceptual_roughness: 0.9,
         ..default()
     });
-    let log_mesh = meshes.add(Cylinder::new(0.26, 2.2));
+    // CARD YARD-TREES-1 — a tapered, swelling fallen log with a cut end, centred so it lies where the old cylinder lay.
+    let mut log_shape = crate::vegetation::log_mesh(tree_segments);
+    log_shape.translate_by(Vec3::new(0.0, -1.1, 0.0));
+    let log_mesh = meshes.add(log_shape);
     let log_wood = materials.add(StandardMaterial {
         base_color: Color::srgb(LOG_WOOD_SRGB[0], LOG_WOOD_SRGB[1], LOG_WOOD_SRGB[2]),
         perceptual_roughness: 0.85,
@@ -699,9 +716,10 @@ mod tests {
         assert_eq!(tiers.len(), YARD_TREE_SPOTS.len() * crate::vegetation::TIER_SCALE.len());
         tiers.sort_by(|a, b| a.translation.y.total_cmp(&b.translation.y));
         for spot in YARD_TREE_SPOTS {
-            let mine: Vec<&Transform> = tiers.iter().filter(|t| (t.translation.x - spot.x).abs() < 1e-4 && (t.translation.z - spot.z).abs() < 1e-4).collect();
+            // YARD-TREES-1: a broadleaf tree's lobes stand up to 0.7 m to the side, and the next tree is much farther than that.
+            let mine: Vec<&Transform> = tiers.iter().filter(|t| (t.translation.x - spot.x).abs() < 1.0 && (t.translation.z - spot.z).abs() < 1.0).collect();
             assert_eq!(mine.len(), 3, "{spot:?} has three canopy tiers");
-            assert!(mine.windows(2).all(|w| w[1].translation.y > w[0].translation.y + 0.5 && w[1].scale.x < w[0].scale.x), "{spot:?} tiers climb and shrink");
+            assert!(mine.windows(2).all(|w| w[1].translation.y > w[0].translation.y + 0.3 && w[1].scale.x < w[0].scale.x), "{spot:?} tiers climb and shrink");
         }
         let mut d = app.world_mut().query::<(&Transform, &EcologyProp, &GroveDecor)>();
         let decor: Vec<Transform> = d.iter(app.world()).map(|(t, p, _)| { assert!(p.kind == PropKind::Decor); *t }).collect();
@@ -745,7 +763,7 @@ mod tests {
         )>();
         for (mesh, tf, prop, painted) in q.iter(app.world()) {
             match prop.kind {
-                PropKind::Tree if painted.is_some() && tf.scale == Vec3::ONE => canopy.push((mesh.0.clone(), *tf)),
+                PropKind::Tree if painted.is_some() && (tf.scale.x - YARD_TREE_SCALE).abs() < 1e-5 => canopy.push((mesh.0.clone(), *tf)),
                 PropKind::Stone => rocks.push((mesh.0.clone(), *tf)),
                 _ => {}
             }
@@ -774,20 +792,17 @@ mod tests {
         let rock_a = mesh_positions(&first, &r1);
         assert_eq!(canopy_a, mesh_positions(&second, &c2));
         assert_eq!(rock_a, mesh_positions(&second, &r2));
-        let fresh_canopy = primitive_positions(Mesh::from(Cone {
-            radius: 1.05,
-            height: 2.6,
-        }));
-        assert_jittered(&fresh_canopy, &canopy_a, 0.04);
+        // YARD-TREES-1: the yard crown is the shared vegetation mesh (no per-yard jitter), so it must not be an indexed primitive.
+        assert!(first.world().resource::<Assets<Mesh>>().get(&c1).unwrap().indices().is_none(), "the yard crown is not a bare primitive");
         assert_jittered(&primitive_positions(Mesh::from(Sphere::new(0.42))), &rock_a, 0.06);
 
         assert_eq!(ct1, ct2);
         assert_eq!(rt1, rt2);
-        let mut spots: Vec<Vec3> = YARD_TREE_SPOTS.iter().map(|p| *p + Vec3::Y * 1.35).collect();
+        let mut spots: Vec<Vec3> = YARD_TREE_SPOTS.iter().map(|p| *p + Vec3::Y * (YARD_CROWN_BASE - 1.2)).collect();
         spots.sort_by(|a, b| a.x.total_cmp(&b.x));
         for (tf, want) in ct1.iter().zip(&spots) {
             assert_eq!(tf.translation, *want);
-            assert_eq!(tf.scale, Vec3::ONE);
+            assert_eq!(tf.scale, Vec3::splat(YARD_TREE_SCALE));
         }
         for tf in &rt1 {
             assert_eq!(tf.translation.y, 0.22);
@@ -1618,10 +1633,10 @@ mod tests {
         let mut app = App::new();
         app.set_error_handler(bevy::ecs::error::ignore).add_plugins((MinimalPlugins, AssetPlugin { file_path: root.join("assets").into_os_string().into_string().unwrap(), watch_for_changes_override: Some(false), use_asset_processor_override: Some(false), ..AssetPlugin::default() }, bevy::image::ImagePlugin::default(), bevy::mesh::MeshPlugin, bevy::gltf::GltfPlugin::default(), bevy::world_serialization::WorldSerializationPlugin)).init_resource::<crate::climate_plane::AmbientcgTexCache>().init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<crate::painterly_shader::PainterlyMaterial>().insert_resource(crate::local_settings::LocalMeshLodFeel { preset: shared::local_settings::GraphicsPreset::Medium }).insert_resource(crate::living_practice_loop::SoftPlayerRealm { current: Some(0) }).add_plugins((LivingEcologyPlugin, crate::climate_plane::ClimatePlanePlugin));
         app.finish(); app.cleanup(); crate::test_env::single_thread(&mut app); app.world_mut().run_schedule(Startup);
-        assert_eq!(app.world_mut().query::<&PropMesh>().iter(app.world()).count(), 21);
+        assert_eq!(app.world_mut().query::<&PropMesh>().iter(app.world()).count(), 16); // YARD-TREES-1: was 21, the five yard trunks no longer swap to the glb post
         let snap = |w: &mut World| { let mut v: Vec<_> = w.query::<(Entity, &PropMesh, &Mesh3d)>().iter(w).filter(|(_, p, _)| matches!(p.fit, PropMeshFit::Trunk | PropMeshFit::Stone)).map(|(e, p, m)| (e, p.fit, m.0.id())).collect(); v.sort_by_key(|a| a.0); v };
         let before = snap(app.world_mut());
-        assert_eq!((before.iter().filter(|(_, f, _)| *f == PropMeshFit::Stone).count(), before.iter().filter(|(_, f, _)| *f == PropMeshFit::Trunk).count()), (16, 5));
+        assert_eq!((before.iter().filter(|(_, f, _)| *f == PropMeshFit::Stone).count(), before.iter().filter(|(_, f, _)| *f == PropMeshFit::Trunk).count()), (16, 0)); // YARD-TREES-1: was (16, 5)
         let swapped = |w: &World| before.iter().all(|(e, _, h0)| w.get::<Mesh3d>(*e).is_some_and(|m| m.0.id() != *h0) && !matches!(w.get::<Visibility>(*e), Some(Visibility::Hidden)));
         for _ in 0..2400 { crate::test_env::with_bevy_asset_root(&root, || { app.update(); tick_global_task_pools_on_main_thread(); }); if swapped(app.world()) { break; } }
         assert!(swapped(app.world()));
@@ -1633,12 +1648,46 @@ mod tests {
             match m.indices() { Some(Indices::U16(ix)) => ix.iter().for_each(|&u| dot(u as usize)), Some(Indices::U32(ix)) => ix.iter().for_each(|&u| dot(u as usize)), None => (0..p.len()).for_each(dot) };
             (y0, y1, r)
         };
-        let (th, sh, tt, se) = { let w = app.world_mut(); let mut q = w.query::<(Entity, &PropMesh, &Mesh3d, &Transform, Option<&GroveDecor>)>(); assert!(q.iter(w).all(|(_, p, _, _, _)| p.fit != PropMeshFit::Canopy), "LEVEL-DRESS-1: yard canopies stay layered tiers, no glb cone swap"); let t = q.iter(w).find(|(_, p, _, _, _)| p.fit == PropMeshFit::Trunk).unwrap(); let s = q.iter(w).find(|(_, p, _, _, g)| p.fit == PropMeshFit::Stone && g.is_none()).unwrap(); (t.2.0.clone(), s.2.0.clone(), t.3.translation, s.0) };
+        let (sh, se) = { let w = app.world_mut(); let mut q = w.query::<(Entity, &PropMesh, &Mesh3d, &Transform, Option<&GroveDecor>)>(); assert!(q.iter(w).all(|(_, p, _, _, _)| p.fit != PropMeshFit::Canopy), "LEVEL-DRESS-1: yard canopies stay layered tiers, no glb cone swap"); let s = q.iter(w).find(|(_, p, _, _, g)| p.fit == PropMeshFit::Stone && g.is_none()).unwrap(); (s.2.0.clone(), s.0) };
         let ma = app.world().resource::<Assets<Mesh>>();
-        let (ty0, ty1, txz) = drawn(ma.get(&th).unwrap()); let (_, _, sxz) = drawn(ma.get(&sh).unwrap());
-        assert!((txz - YARD_TRUNK_R).abs() <= 0.01 && (tt.y + ty0).abs() <= 0.02 && (tt.y + ty1 - 2.4).abs() <= 0.05);
+        let (_, _, sxz) = drawn(ma.get(&sh).unwrap());
+        // YARD-TREES-1: the trunk extent check (was: the glb trunk's radius and height) moved to yard_trees_1_trunk_is_the_lathe_trunk_at_the_collider_radius.
         app.world_mut().insert_resource(crate::local_settings::LocalMeshLodFeel { preset: shared::local_settings::GraphicsPreset::Low }); app.update();
         assert!((app.world().get::<Transform>(se).unwrap().scale.x - place_dress_lod_scale(shared::local_settings::GraphicsPreset::Low)).abs() < f32::EPSILON && sxz > 0.1 && sxz < 0.5);
+    }
+
+    /// YARD-TREES-1: the five yard trees are not all one species.
+    #[test]
+    fn yard_trees_1_the_yard_mixes_spruce_and_broadleaf() {
+        let round = YARD_TREE_SPOTS.iter().filter(|s| crate::vegetation::tree_is_round(s.x, s.z)).count();
+        assert!((1..=3).contains(&round), "{round} of 5 yard trees are broadleaf");
+        let mut app = ecology_build();
+        let mut q = app.world_mut().query::<(&Mesh3d, &EcologyProp, &crate::painterly_mat::PainterlyMat)>();
+        let meshes: std::collections::HashSet<_> = q.iter(app.world()).filter(|(_, p, _)| p.kind == PropKind::Tree).map(|(m, _, _)| m.0.id()).collect();
+        assert_eq!(meshes.len(), 2, "one spruce tier mesh and one broadleaf lobe mesh are shared by every yard tree");
+    }
+
+    /// YARD-TREES-1: the yard trunk is the field's lathe trunk (flared, tapered), scaled so its ground ring is the collider radius and it stands 2.4 m on the ground.
+    #[test]
+    fn yard_trees_1_trunk_is_the_lathe_trunk_at_the_collider_radius() {
+        let mut app = ecology_build();
+        let mut q = app.world_mut().query::<(&Mesh3d, &Transform, &crate::vegetation::CamTrunk)>();
+        let mut trunks: Vec<(Handle<Mesh>, Transform)> = q.iter(app.world()).map(|(m, t, _)| (m.0.clone(), *t)).collect();
+        assert_eq!(trunks.len(), YARD_TREE_SPOTS.len());
+        trunks.sort_by(|a, b| a.1.translation.x.total_cmp(&b.1.translation.x));
+        let mut spots = YARD_TREE_SPOTS.to_vec();
+        spots.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert!(app.world_mut().query::<&PropMesh>().iter(app.world()).all(|p| p.fit != crate::climate_plane::PropMeshFit::Trunk), "no yard trunk swaps to the glb post");
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        for (spot, (handle, tf)) in spots.iter().zip(&trunks) {
+            assert_eq!((tf.translation.x, tf.translation.z), (spot.x, spot.z));
+            assert!(tf.translation.y.abs() < 1e-4, "the trunk stands on the ground");
+            let p = meshes.get(handle).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap().to_vec();
+            let ground_r = p.iter().filter(|v| v[1] <= 1e-6).map(|v| (v[0] * v[0] + v[2] * v[2]).sqrt()).fold(0.0_f32, f32::max);
+            let top = p.iter().map(|v| v[1]).fold(0.0_f32, f32::max);
+            assert!((ground_r * tf.scale.x - YARD_TRUNK_R).abs() < 1e-4, "the collider radius is the trunk's ground ring");
+            assert!((top * tf.scale.y - 2.4).abs() < 1e-4, "the trunk is 2.4 m tall");
+        }
     }
 
     // ECO-NEQ-1 E1 — CUT 7067367028: a steady realm leaves every ecology prop's Visibility unmarked; a realm switch marks it.
