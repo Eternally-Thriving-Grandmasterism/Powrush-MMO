@@ -2027,13 +2027,13 @@ pub(crate) mod tests {
                 && ecology.contains("Vec3::new(4.2, 0.22, -5.5)")
         );
         assert!(
-            ecology.contains("Sphere::new(0.42)")
+            ecology.contains("crate::prop_shapes::rock_mesh(YARD_ROCK_MESH_R)")
                 && ecology.contains("pub fn yard_crown_reach() -> f32")
                 && ecology.contains("crown_reach(YARD_TREE_SCALE, true)")
                 && ecology.contains("Cylinder::new(0.035, 1.0)")
         );
         assert!(
-            ecology.contains("Capsule3d::new(0.16, 0.55)")
+            ecology.contains("crate::prop_shapes::deer_mesh(DEER_STAND_Y)")
                 && ecology.contains("YARD_CRYSTAL_R: f32 = 0.16") && ecology.contains("Cylinder::new(YARD_CRYSTAL_R, 3.6)")
                 && mercy.contains("Sphere::new(0.48)")
         );

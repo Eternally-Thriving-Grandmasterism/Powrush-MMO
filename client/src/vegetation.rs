@@ -1717,9 +1717,9 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 23] = [
+        const NOT_TREES: [(&str, usize, &str); 24] = [
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
-            ("climate_plane.rs", 5, "the plate ground plane, a stone disc, and the plate-edge fence posts and rails"),
+            ("climate_plane.rs", 4, "the plate ground plane and the plate-edge fence posts and rails"),
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
             ("depths_landing.rs", 5, "the Depths landing disc, node sphere, crystal vein cone, bulb and glow sphere"),
             ("droid.rs", 4, "the droid body block and its telegraph discs"),
@@ -1730,7 +1730,7 @@ mod tests {
             ("homeland.rs", 19, "the Coalition Reach beacon, banner, road, gate, lift pad, flag and lamp: one built structure"),
             ("human_presence.rs", 7, "the player person's capsule-and-sphere rig"),
             ("level_up.rs", 2, "the level-up light column and its sparks"),
-            ("living_ecology.rs", 5, "the resonant deer capsule (left for PROP-PLACEHOLDER-SWEEP-1), the yard rock sphere, the crystal spire and the mycelium thread"),
+            ("living_ecology.rs", 2, "the crystal spire and the mycelium thread (Threshold, Horizon and Depths only, not the yard; listed as the next card)"),
             ("local_human_sim.rs", 1, "the practice traveler capsule"),
             ("loot_glow.rs", 2, "the loot disc and pillar"),
             ("mercy_harvest_nodes.rs", 1, "the mercy harvest node sphere"),
@@ -1740,6 +1740,7 @@ mod tests {
             ("waypoint.rs", 1, "the waypoint pillar"),
             ("wood_expedition.rs", 2, "the carried bark chip (an item in hand) and the import for it, not a tree"),
             ("vegetation.rs", 0, "none: the field trees, tufts and shrubs are shaped meshes"),
+            ("prop_shapes.rs", 0, "none: the deer, the rock and the stepping stone are shaped meshes"),
             ("yard_regrowth.rs", 0, "none: the sapling is the shaped spruce"),
         ];
         // Tree-shaped primitives that are still primitives, flagged for the lead: the experimental light-gen scatter.

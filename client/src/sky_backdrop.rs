@@ -78,7 +78,7 @@ pub const BAND_RADIUS: [f32; 5] = [180.0, 230.0, 275.0, 310.0, 335.0];
 /// paler band clears the skyline of the one in front.
 pub const BAND_PEAK: [f32; 5] = [24.0, 42.0, 62.0, 78.0, 92.0];
 /// Same valley earth as the Sanctuary plate (climate_plane SANCTUARY_VALLEY_EARTH).
-pub const VALLEY_EARTH: [f32; 3] = [0.33, 0.40, 0.20];
+pub const VALLEY_EARTH: [f32; 3] = [0.30, 0.58, 0.16];
 pub const RIDGE_ROCK: [f32; 3] = [0.36, 0.36, 0.50];
 pub const RIDGE_SNOW: [f32; 3] = [0.95, 0.96, 1.0];
 /// CARD YARD-TREES-2 — the far belt wears the field spruce's own wine wood and needle green (vegetation.rs), so a far tree reads as the near species.
