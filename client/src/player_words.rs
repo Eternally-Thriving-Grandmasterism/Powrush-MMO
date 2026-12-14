@@ -28,9 +28,59 @@ pub fn is_player_text(s: &str) -> bool {
     true
 }
 
+/// HUD-NOW-1 (guard G5) — one player name per object. `retired` words must not come back in player text.
+pub struct Name {
+    pub object: &'static str,
+    pub name: &'static str,
+    pub retired: &'static [&'static str],
+}
+
+/// The names table. Proposed words, for Sherif's veto: "glow" (the tendable orbs in the yard). "sprint" is already the plates' word.
+pub const NAMES: &[Name] = &[
+    Name { object: "the tendable orbs in the yard", name: "glow", retired: &["glowing node", "Sanctuary ember", "Horizon seed"] },
+    Name { object: "the run key", name: "sprint", retired: &["Shift run", "LT run"] },
+];
+
+/// The first retired word found in `s`, ignoring case.
+pub fn retired_in(s: &str) -> Option<&'static str> {
+    let low = s.to_lowercase();
+    NAMES.iter().flat_map(|n| n.retired.iter().copied()).find(|r| low.contains(&r.to_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PW3 — the table has one name per object and no object twice, and no retired word is also a current name.
+    #[test]
+    fn pw3_names_table_has_one_name_per_object() {
+        for (i, a) in NAMES.iter().enumerate() {
+            for b in &NAMES[i + 1..] {
+                assert!(a.object != b.object && !a.name.eq_ignore_ascii_case(b.name), "{} / {}", a.object, b.object);
+            }
+            assert!(a.retired.iter().all(|r| !NAMES.iter().any(|n| n.name.eq_ignore_ascii_case(r))), "{}", a.object);
+            assert!(!a.retired.is_empty() && a.retired.iter().all(|r| !a.name.eq_ignore_ascii_case(r)), "{}", a.object);
+        }
+        assert_eq!(retired_in("Walk to a glowing node"), Some("glowing node"));
+        assert_eq!(retired_in("Walk to a glow · Shift sprint"), None);
+    }
+
+    /// PW4 — no retired word in the source text of the files that put words on the Now card, its goal and its prompts (comments and tests left out).
+    #[test]
+    fn pw4_no_retired_alias_in_ui_source_text() {
+        for (file, src) in [
+            ("climate_visible.rs", include_str!("climate_visible.rs")),
+            ("first_session_guidance.rs", include_str!("first_session_guidance.rs")),
+            ("goals_book.rs", include_str!("goals_book.rs")),
+            ("first_harvest_epiphany.rs", include_str!("first_harvest_epiphany.rs")),
+        ] {
+            let prod = src.split("#[cfg(test)]\nmod ").next().unwrap();
+            for (n, line) in prod.lines().enumerate() {
+                if line.trim_start().starts_with("//") { continue; }
+                assert_eq!(retired_in(line), None, "{file}:{} {line}", n + 1);
+            }
+        }
+    }
 
     #[test]
     fn pw0_sync_notes_and_code_tokens_are_not_player_text() {

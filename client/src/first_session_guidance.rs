@@ -1241,11 +1241,11 @@ pub(crate) fn update_goal_line(
     if line.0 != next { line.0 = next; }
 }
 
-/// GOALS-ALWAYS-1 — H is a reversible toggle. It flips `guidance_hidden` (the prompts, the want clause and the care prompts go quiet), never the goal line,
-/// the goal or the waypoint, and a second press brings everything back. The first H on a save says how to undo it, once.
 /// The plates that capture keys (the same four toggle_transporters reads).
 type KeyCapture<'w> = (Option<Res<'w, LaunchDoor>>, Option<Res<'w, crate::title_screen::HouseLabel>>, Option<Res<'w, crate::licences_screen::LicencesScreen>>, Option<Res<'w, crate::hex_travel::PlacesPlate>>);
 
+/// GOALS-ALWAYS-1 — H is a reversible toggle. It flips `guidance_hidden` (the prompts, the want clause and the care prompts go quiet), never the goal line,
+/// the goal or the waypoint, and a second press brings everything back. The first H on a save says how to undo it, once.
 pub(crate) fn handle_guidance_dismiss_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     bind: Option<ResMut<LivedHourBind>>,
@@ -4691,19 +4691,19 @@ mod tests {
     fn ga1_h_toggles_and_never_hides_the_goal_line() {
         let mut app = ga_app();
         assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible);
-        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glowing nodes", "the goal is on screen before any key");
+        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glows", "the goal is on screen before any key");
         tap_h(&mut app);
         let g = app.world().resource::<FirstSessionGuidance>();
         assert!(app.world().resource::<LivedHourBind>().guidance_hidden && g.active && !g.dismissed, "H hides, it does not dismiss");
         assert_eq!(guidance_strip_visibility(&mut app), Visibility::Hidden);
-        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glowing nodes", "H keeps the goal line");
+        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glows", "H keeps the goal line");
         app.world_mut().resource_mut::<FirstSessionGuidance>().harvests_completed = 1;
         app.update();
-        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glowing nodes · J Goals", "the goal line is live while H holds the rest down");
+        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glows · J Goals", "the goal line is live while H holds the rest down");
         tap_h(&mut app);
         assert!(!app.world().resource::<LivedHourBind>().guidance_hidden);
         assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible, "a second H restores everything");
-        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glowing nodes · J Goals");
+        assert_eq!(app.world().resource::<GoalLine>().0, "Tend three glows · J Goals");
         app.world_mut().insert_resource(LaunchDoor::Title);
         app.update();
         assert_eq!(app.world().resource::<GoalLine>().0, "", "no goal line outside the yard");
@@ -4728,7 +4728,7 @@ mod tests {
     }
 
     /// GA4 — every goal line is the list's own first title for its step, on one line. The 44-character doctrine cap holds for the whole first-hours chain;
-    /// the two homeland titles that are longer with the cue are pinned here as a known gap, so no other title can grow past the cap unseen.
+    /// HUD-NOW-1: the line itself never passes 44; the two homeland titles that would with the cue lose the cue (not the title), and no other title may.
     #[test]
     fn ga4_every_goal_line_is_one_short_line() {
         use crate::homeland::ReachStep;
@@ -4736,7 +4736,8 @@ mod tests {
         let mut check = |what: String, title: String| {
             let line = crate::abundance_journey_echo::goal_line(&title, true);
             assert!(!line.contains('\n') && !title.is_empty(), "{what}: {line}");
-            if line.chars().count() > 44 { over.push(line); }
+            assert!(line.chars().count() <= 44, "{what}: {line}");
+            if !line.ends_with(crate::abundance_journey_echo::GOALS_CUE) { over.push(line); }
         };
         let mut o = GuidanceObjective::MoveAround;
         for _ in 0..16 {
@@ -4747,7 +4748,7 @@ mod tests {
         for (step, book) in [(ReachStep::Muster, false), (ReachStep::Road, false), (ReachStep::Prowler, false), (ReachStep::Prowler, true), (ReachStep::Report, true)] {
             check(format!("{step:?}"), step.goal(book).unwrap().0.to_string());
         }
-        assert_eq!(over, ["Walk the Coalition road to the gate · J Goals", "Finish the first hours to open the way out · J Goals"], "GAP: homeland titles over 44 with the cue");
-        assert_eq!(crate::abundance_journey_echo::goal_line("Tend a glowing node", false), "Tend a glowing node");
+        assert_eq!(over, ["Walk the Coalition road to the gate", "Finish the first hours to open the way out"], "only these two titles drop the cue");
+        assert_eq!(crate::abundance_journey_echo::goal_line("Tend a glow", false), "Tend a glow");
     }
 }
