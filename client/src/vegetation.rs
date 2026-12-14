@@ -482,33 +482,44 @@ pub fn far_conifer_trunk_mesh() -> Mesh {
     lathe(&[(FAR_TRUNK_R, 0.0), (0.12, FAR_TRUNK_H), (0.0, FAR_TRUNK_H)], 5, 0.0, false, 42).into_mesh()
 }
 
-/// CARD YARD-TREES-2 — one whole spruce for a player-owned tree or its regrowing sapling: a trunk entity with the three crown tiers as children,
-/// scaled by `scale` as one. Same meshes, same wine wood and same painterly foliage as the yard and field spruces.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_spruce(
-    commands: &mut Commands,
+/// NITS-1 — the four handles one spruce is drawn with. Built once per preset (spruce_handles) and reused on every respawn,
+/// so a sapling that comes and goes adds no new mesh or material assets.
+#[derive(Clone)]
+pub(crate) struct SpruceHandles {
+    pub trunk: Handle<Mesh>,
+    pub crown: Handle<Mesh>,
+    pub leaf: Handle<crate::painterly_shader::PainterlyMaterial>,
+    pub wood: Handle<StandardMaterial>,
+}
+
+/// NITS-1 — builds the spruce's trunk and crown meshes and its painterly foliage once; wood is the trunk material.
+pub(crate) fn spruce_handles(
     meshes: &mut Assets<Mesh>,
     painted: &mut Assets<crate::painterly_shader::PainterlyMaterial>,
     ramps: &mut Option<ResMut<crate::painterly_mat::PainterlyRampMeshes>>,
     preset: GraphicsPreset,
-    trunk_material: Handle<StandardMaterial>,
-    at: Vec3,
-    scale: f32,
-    marker: impl Bundle,
-) -> Entity {
+    wood: Handle<StandardMaterial>,
+) -> SpruceHandles {
     let segments = lod_segments(vegetation_plan(preset), VegLodTier::Fine);
     let crown = meshes.add(prototype_mesh(VegPart::Canopy, segments, preset));
     remember_ramp(ramps, &crown, PainterlyRole::Foliage);
     let leaf = painted.add(painterly_material(PainterlyRole::Foliage, part_authored(VegPart::Canopy), preset));
     let trunk = meshes.add(veg_mesh(VegPart::Trunk, segments));
+    SpruceHandles { trunk, crown, leaf, wood }
+}
+
+/// CARD YARD-TREES-2 — one whole spruce for a player-owned tree or its regrowing sapling: a trunk entity with the three crown tiers as children,
+/// scaled by scale as one. Same meshes, same wine wood and same painterly foliage as the yard and field spruces.
+/// NITS-1: the handles come in already built, so a respawn only clones them.
+pub(crate) fn spawn_spruce(commands: &mut Commands, handles: &SpruceHandles, at: Vec3, scale: f32, marker: impl Bundle) -> Entity {
     let tiers = tree_layout(false);
     commands
-        .spawn((Mesh3d(trunk), MeshMaterial3d(trunk_material), Transform::from_translation(at).with_scale(Vec3::splat(scale)), marker))
+        .spawn((Mesh3d(handles.trunk.clone()), MeshMaterial3d(handles.wood.clone()), Transform::from_translation(at).with_scale(Vec3::splat(scale)), marker))
         .with_children(|parent| {
             for (dx, up, dz, tier) in tiers {
                 parent.spawn((
-                    Mesh3d(crown.clone()),
-                    MeshMaterial3d(leaf.clone()),
+                    Mesh3d(handles.crown.clone()),
+                    MeshMaterial3d(handles.leaf.clone()),
                     Transform::from_xyz(dx, up, dz).with_scale(Vec3::splat(tier)),
                     PainterlyMat { role: PainterlyRole::Foliage, authored: part_authored(VegPart::Canopy) },
                 ));

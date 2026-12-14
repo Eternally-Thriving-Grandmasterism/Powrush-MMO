@@ -1069,27 +1069,53 @@ fn door_blocks(src: DoorSrc<'_>) -> bool {
             .iter()
             .any(|c| Vec2::new(x, z).distance(Vec2::new(c[0], c[2])) <= WARD_USE_RADIUS)
 }
-/// CARD YARD-TREES-2 — the owned tree and the regrowing sapling are one spruce: the vegetation.rs trunk and three crown tiers, the yard's wine wood, the painterly
-/// foliage. `scale` is 1 for the tree and the sapling's growth fraction for the sapling.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_owned_spruce(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    painted: &mut Assets<crate::painterly_shader::PainterlyMaterial>,
-    ramps: &mut Option<ResMut<crate::painterly_mat::PainterlyRampMeshes>>,
-    preset: shared::local_settings::GraphicsPreset,
-    asset_server: Option<&AssetServer>,
-    tex_cache: Option<&mut crate::climate_plane::AmbientcgTexCache>,
-    site: Vec2,
-    scale: f32,
-    marker: impl Bundle,
-) -> Entity {
-    let color_only = preset == shared::local_settings::GraphicsPreset::Mobile
-        || preset.mesh_lod() == shared::local_settings::MeshLod::Low;
-    let wood = materials.add(crate::living_ecology::tree_wood_material(color_only, asset_server, tex_cache));
-    let y = crate::vegetation::seated_ground(site.x, site.y);
-    crate::vegetation::spawn_spruce(commands, meshes, painted, ramps, preset, wood, Vec3::new(site.x, y, site.y), scale, marker)
+/// NITS-1 — the spruce handles one system has built, with the preset they were built for. Kept in a Local, so a respawn reuses them
+/// and only a preset change builds new ones.
+#[derive(Default)]
+pub(crate) struct SpruceCache(Option<(shared::local_settings::GraphicsPreset, crate::vegetation::SpruceHandles)>);
+
+impl SpruceCache {
+    pub(crate) fn handles(&self) -> Option<&crate::vegetation::SpruceHandles> {
+        self.0.as_ref().map(|(_, h)| h)
+    }
+}
+
+/// NITS-1 — the assets and settings an owned spruce (the wood-expedition tree or its sapling) is drawn from, as one system param.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct OwnedSpruceAssets<'w> {
+    pub meshes: Option<ResMut<'w, Assets<Mesh>>>,
+    pub materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
+    pub painted: Option<ResMut<'w, Assets<crate::painterly_shader::PainterlyMaterial>>>,
+    pub ramps: Option<ResMut<'w, crate::painterly_mat::PainterlyRampMeshes>>,
+    pub settings: Option<Res<'w, crate::local_settings::LocalSettingsState>>,
+    pub asset_server: Option<Res<'w, AssetServer>>,
+    pub tex_cache: Option<ResMut<'w, crate::climate_plane::AmbientcgTexCache>>,
+}
+
+impl OwnedSpruceAssets<'_> {
+    pub(crate) fn preset(&self) -> shared::local_settings::GraphicsPreset {
+        self.settings.as_ref().map(|s| s.inner.graphics_preset).unwrap_or(shared::local_settings::GraphicsPreset::Medium)
+    }
+
+    /// CARD YARD-TREES-2 — the owned tree and the sapling are the field spruce in the yard's wine wood at site, scaled by scale.
+    /// NITS-1: the meshes and materials are built on the first spawn for a preset and reused from the cache after that.
+    /// None when the asset stores are missing (headless apps without them).
+    pub(crate) fn spawn(&mut self, commands: &mut Commands, cache: &mut SpruceCache, site: Vec2, scale: f32, marker: impl Bundle) -> Option<Entity> {
+        let preset = self.preset();
+        if cache.0.as_ref().map(|(p, _)| *p) != Some(preset) {
+            let Self { meshes, materials, painted, ramps, asset_server, tex_cache, .. } = self;
+            let (Some(meshes), Some(materials), Some(painted)) = (meshes.as_deref_mut(), materials.as_deref_mut(), painted.as_deref_mut()) else {
+                return None;
+            };
+            let color_only = preset == shared::local_settings::GraphicsPreset::Mobile
+                || preset.mesh_lod() == shared::local_settings::MeshLod::Low;
+            let wood = materials.add(crate::living_ecology::tree_wood_material(color_only, asset_server.as_deref(), tex_cache.as_deref_mut()));
+            cache.0 = Some((preset, crate::vegetation::spruce_handles(meshes, painted, ramps, preset, wood)));
+        }
+        let handles = cache.handles()?;
+        let y = crate::vegetation::seated_ground(site.x, site.y);
+        Some(crate::vegetation::spawn_spruce(commands, handles, Vec3::new(site.x, y, site.y), scale, marker))
+    }
 }
 fn bark_mesh() -> Mesh {
     Mesh::from(CylinderMeshBuilder::new(0.04, 0.18, 8).anchor(CylinderAnchor::Bottom))
@@ -1230,21 +1256,13 @@ pub(crate) fn project_wood(
     mut view: ResMut<WoodView>,
     travel: Option<Res<crate::hex_travel::HexTravelState>>,
     realm: Option<Res<crate::living_practice_loop::SoftPlayerRealm>>,
-    settings: Option<Res<crate::local_settings::LocalSettingsState>>,
-    asset_server: Option<Res<AssetServer>>,
-    mut tex_cache: Option<ResMut<crate::climate_plane::AmbientcgTexCache>>,
-    mut meshes: Option<ResMut<Assets<Mesh>>>,
-    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
-    mut painted: Option<ResMut<Assets<crate::painterly_shader::PainterlyMaterial>>>,
-    mut ramps: Option<ResMut<crate::painterly_mat::PainterlyRampMeshes>>,
+    mut spruce: OwnedSpruceAssets,
+    mut spruce_cache: Local<SpruceCache>,
     people: Query<Entity, With<crate::human_presence::HumanPresence>>,
     trees: Query<Entity, With<OwnedTree>>,
     bark: Query<Entity, With<BarkBit>>,
 ) {
-    let preset = settings
-        .as_ref()
-        .map(|s| s.inner.graphics_preset)
-        .unwrap_or(shared::local_settings::GraphicsPreset::Medium);
+    let preset = spruce.preset();
     let color_only = preset == shared::local_settings::GraphicsPreset::Mobile
         || preset.mesh_lod() == shared::local_settings::MeshLod::Low;
     let doc = hub.view_doc();
@@ -1259,22 +1277,8 @@ pub(crate) fn project_wood(
     let show_tree = standing && wood_live(place, realm);
     if show_tree {
         if trees.is_empty() {
-            if let (Some(meshes), Some(materials), Some(painted), Some(site)) =
-                (meshes.as_mut(), materials.as_mut(), painted.as_mut(), first_passing_site())
-            {
-                spawn_owned_spruce(
-                    &mut commands,
-                    meshes,
-                    materials,
-                    painted,
-                    &mut ramps,
-                    preset,
-                    asset_server.as_deref(),
-                    tex_cache.as_deref_mut(),
-                    site,
-                    1.0,
-                    OwnedTree,
-                );
+            if let Some(site) = first_passing_site() {
+                spruce.spawn(&mut commands, &mut spruce_cache, site, 1.0, OwnedTree);
             }
         }
     } else {
@@ -1284,6 +1288,7 @@ pub(crate) fn project_wood(
     }
     if unit == 1 {
         if bark.is_empty() {
+            let OwnedSpruceAssets { meshes, materials, asset_server, tex_cache, .. } = &mut spruce;
             if let (Some(meshes), Some(materials), Some(parent)) =
                 (meshes.as_mut(), materials.as_mut(), people.iter().next())
             {
@@ -2998,7 +3003,9 @@ pub(crate) mod tests {
             .insert_resource(RealmWrite(Some(0)))
             .add_systems(PreUpdate, apply_realm)
             .add_systems(Update, crate::feel_move::raise_buffered_use);
-        app.world_mut().spawn(crate::human_presence::HumanPresence);
+        // NITS-1 — the real player rig (spawn_human_presence on its Low capsule lane), not a bare marker, so the rig walk below has parts to walk.
+        app.insert_resource(crate::local_settings::LocalMeshLodFeel { preset: shared::local_settings::GraphicsPreset::Low });
+        bevy::ecs::system::RunSystemOnce::run_system_once(app.world_mut(), crate::human_presence::spawn_human_presence).unwrap();
         add_wood_systems(&mut app);
         app.update();
         // CARD YARD-TREES-2 — the owned tree is one trunk with three crown tiers (the spruce), no longer a trunk with one cone.
@@ -3028,18 +3035,38 @@ pub(crate) mod tests {
             }
             assert_eq!(crowns.len(), 3);
             // Rig check for the new mesh: nothing under the player rig shares the tree's meshes.
-            let mut rig = world.query_filtered::<Entity, With<crate::human_presence::HumanPresence>>();
-            let mut stack: Vec<Entity> = rig.iter(world).collect();
-            assert!(!stack.contains(&tree));
-            while let Some(e) = stack.pop() {
-                if let Some(m) = world.get::<Mesh3d>(e) {
-                    assert!(m.0 != trunk_mesh && !crowns.contains(&m.0), "the player rig wears a tree mesh");
+            // NITS-1 — the walk runs over the real rig's parts and is shown to bite: the tree's own trunk mesh hung on the rig is found.
+            let tree_meshes: Vec<Handle<Mesh>> = std::iter::once(trunk_mesh.clone()).chain(crowns.iter().cloned()).collect();
+            let rig_walk = |world: &mut World| -> (Vec<Entity>, usize, Vec<Entity>) {
+                let roots: Vec<Entity> = world.query_filtered::<Entity, With<crate::human_presence::HumanPresence>>().iter(world).collect();
+                let (mut stack, mut worn, mut bad) = (roots.clone(), 0, Vec::new());
+                while let Some(e) = stack.pop() {
+                    if let Some(m) = world.get::<Mesh3d>(e) {
+                        worn += 1;
+                        if tree_meshes.contains(&m.0) {
+                            bad.push(e);
+                        }
+                    }
+                    if let Some(k) = world.get::<Children>(e) {
+                        stack.extend(k.iter());
+                    }
                 }
-                if let Some(k) = world.get::<Children>(e) {
-                    stack.extend(k.iter());
-                }
-            }
+                (roots, worn, bad)
+            };
+            let (roots, worn, bad) = rig_walk(world);
+            assert_eq!(roots.len(), 1, "one player rig");
+            assert!(!roots.contains(&tree), "the tree is not the rig");
+            assert!(worn >= 8, "the walk reaches the rig's body parts, not just a bare root: {worn}");
+            assert!(bad.is_empty(), "the player rig wears a tree mesh: {bad:?}");
+            let tree_mesh = world.get::<Mesh3d>(tree).unwrap().clone();
+            let planted = world.spawn((tree_mesh, ChildOf(roots[0]))).id();
+            assert_eq!(rig_walk(world).2, vec![planted], "a tree mesh on the rig is caught");
+            world.entity_mut(planted).despawn();
         }
+        // NITS-1 — the owned tree's assets are built once: leaving the realm and coming back respawns the tree with no new mesh or material.
+        let assets = |app: &App| (app.world().resource::<Assets<Mesh>>().len(), app.world().resource::<Assets<StandardMaterial>>().len(), app.world().resource::<Assets<crate::painterly_shader::PainterlyMaterial>>().len());
+        let trunk_of = |app: &mut App| app.world_mut().query_filtered::<&Mesh3d, With<OwnedTree>>().single(app.world()).unwrap().0.clone();
+        let before = (assets(&app), trunk_of(&mut app));
         app.insert_resource(RealmWrite(Some(4)));
         app.update();
         assert_eq!(projected(&mut app), (0, 0, 0));
@@ -3047,6 +3074,7 @@ pub(crate) mod tests {
         app.update();
         // CARD YARD-TREES-2 — the owned tree is one trunk with three crown tiers (the spruce), no longer a trunk with one cone.
         assert_eq!(projected(&mut app), (1, 3, 0));
+        assert_eq!((assets(&app), trunk_of(&mut app)), before, "the respawned tree reuses its meshes and materials");
         press(&mut app);
         app.update();
         assert_eq!(projected(&mut app), (0, 0, 1));

@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 
-use crate::wood_expedition::{first_passing_site, spawn_owned_spruce, yard_open, WoodFacts, WoodHub};
+use crate::wood_expedition::{first_passing_site, yard_open, OwnedSpruceAssets, SpruceCache, WoodFacts, WoodHub};
 
 /// Seconds a take leaves the tree gone when nobody tends it.
 pub const REGROW_SECS: f32 = 240.0;
@@ -139,13 +139,8 @@ pub(crate) fn draw_sapling(
     mut commands: Commands,
     state: Res<YardRegrowth>,
     facts: Option<Res<WoodFacts>>,
-    mut meshes: Option<ResMut<Assets<Mesh>>>,
-    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
-    mut painted: Option<ResMut<Assets<crate::painterly_shader::PainterlyMaterial>>>,
-    mut ramps: Option<ResMut<crate::painterly_mat::PainterlyRampMeshes>>,
-    settings: Option<Res<crate::local_settings::LocalSettingsState>>,
-    asset_server: Option<Res<AssetServer>>,
-    mut tex_cache: Option<ResMut<crate::climate_plane::AmbientcgTexCache>>,
+    mut spruce: OwnedSpruceAssets,
+    mut cache: Local<SpruceCache>,
     mut saplings: Query<(Entity, &mut Transform), With<Sapling>>,
 ) {
     // The sapling stands only where the tree stood: the Sanctuary yard.
@@ -160,14 +155,12 @@ pub(crate) fn draw_sapling(
         tf.scale = scale;
         return;
     }
-    let (Some(meshes), Some(materials), Some(painted), Some(site)) =
-        (meshes.as_mut(), materials.as_mut(), painted.as_mut(), first_passing_site())
-    else {
+    let Some(site) = first_passing_site() else {
         return;
     };
     // CARD YARD-TREES-2 — the sapling is the owned tree's spruce (same meshes, wine wood and foliage) at the growth fraction: a young tree of the same species.
-    let preset = settings.as_ref().map(|s| s.inner.graphics_preset).unwrap_or(shared::local_settings::GraphicsPreset::Medium);
-    spawn_owned_spruce(&mut commands, meshes, materials, painted, &mut ramps, preset, asset_server.as_deref(), tex_cache.as_deref_mut(), site, scale.x, Sapling);
+    // NITS-1: the handles live in this system's cache, so a sapling that comes and goes adds no assets.
+    spruce.spawn(&mut commands, &mut cache, site, scale.x, Sapling);
 }
 
 pub(crate) fn add_regrowth_state(app: &mut App) {
@@ -369,5 +362,31 @@ mod tests {
         let mut off = draw_app(true, false);
         off.update();
         assert!(saplings(&mut off).is_empty(), "no sapling outside the yard");
+    }
+
+    /// NITS-1 — a sapling that goes and comes back five times reuses the meshes and materials of the first one: the asset counts stay flat
+    /// (2 meshes, the trunk and the crown; 1 wine-wood material; 1 painterly foliage material) and every respawn wears the same handles.
+    #[test]
+    fn nits_1_sapling_respawns_add_no_assets() {
+        let mut app = draw_app(true, true);
+        app.update();
+        let count = |app: &App| {
+            let w = app.world();
+            (w.resource::<Assets<Mesh>>().len(), w.resource::<Assets<StandardMaterial>>().len(), w.resource::<Assets<crate::painterly_shader::PainterlyMaterial>>().len())
+        };
+        let trunk = |app: &mut App| app.world_mut().query_filtered::<&Mesh3d, With<Sapling>>().single(app.world()).unwrap().0.clone();
+        let first = count(&app);
+        assert_eq!(first, (2, 1, 1), "trunk and crown meshes, the wine wood, the foliage");
+        let first_trunk = trunk(&mut app);
+        for round in 0..5 {
+            app.world_mut().resource_mut::<YardRegrowth>().active = false;
+            app.update();
+            assert!(saplings(&mut app).is_empty(), "round {round}: the sapling goes");
+            app.world_mut().resource_mut::<YardRegrowth>().active = true;
+            app.update();
+            assert_eq!(saplings(&mut app).len(), 1, "round {round}: the sapling is back");
+            assert_eq!(count(&app), first, "round {round}: no new assets");
+            assert_eq!(trunk(&mut app), first_trunk, "round {round}: the same trunk mesh");
+        }
     }
 }
