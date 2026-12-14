@@ -89,6 +89,7 @@ pub mod loot_glow;
 pub mod waypoint;
 pub mod hit_xp; // HIT-XP-1: damage-scaled hit XP with anti-farm caps
 pub mod level_up; // HIT-XP-1: the level-up chime, golden column and toast
+pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft rising note
 pub mod player_words; // JOURNEY-CLEAN-1: is_player_text, the seed of the plain-words guard
 pub mod reveal; // GOALS-ALWAYS-1: the reveal-ladder table (G11) and its saved rung
 pub mod homeland; // HOMELAND-PILOT-1 (co-direction card 3, Q12 c): the Human homeland dressed into the yard, with a four-step first chain
@@ -463,6 +464,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(combat_text::CombatTextPlugin);
         app.add_plugins(foe_plate::FoePlatePlugin); // FIRST-FIGHT-SIGNPOST-1
         app.add_plugins(level_up::LevelUpPlugin);
+        app.add_plugins(tend_feel::TendFeelPlugin);
         app.add_plugins(loot_glow::LootGlowPlugin);
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
@@ -1021,7 +1023,7 @@ mod tests {
             tend_node.vitality
         ));
 
-        let take_speech = "still glows · hold E to tend";
+        let take_speech = "Taken · +1.2 vitality · hold E to tend";
         let tend_speech = tend_harmony_pulse_line("Sanctuary ember", 0.4);
         assert!(tend_breathe_answer().contains("breathes"));
         assert!(tend_speech.contains("Tended") || tend_speech.contains("harmony"));

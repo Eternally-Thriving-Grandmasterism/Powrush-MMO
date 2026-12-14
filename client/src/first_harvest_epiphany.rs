@@ -221,7 +221,24 @@ pub fn tend_breathe_answer() -> &'static str {
 }
 
 pub fn tend_harmony_pulse_line(node_name: &str, credited: f32) -> String {
-    format!("Tended {node_name} · +{credited:.1} harmony · vitality returns")
+    format!("Tended {node_name} · +{credited:.1} harmony")
+}
+
+/// TEND-FEEL-1 — UI-DOCTRINE-1's per-line budget, in characters.
+pub const LINE_BUDGET: usize = 44;
+
+/// TEND-FEEL-1 — how a pulse line names the node in reach: the player's one name with its article
+/// ("the glow" for "Sanctuary ember"), or the node's own name when that is already the player's word.
+pub fn spoken_node(name: &str) -> String {
+    let word = crate::player_words::player_name(name);
+    if word == name { name.to_string() } else { format!("the {word}") }
+}
+
+/// The same name at the start of a sentence.
+fn spoken_node_cap(name: &str) -> String {
+    let s = spoken_node(name);
+    let mut c = s.chars();
+    c.next().map_or(s.clone(), |f| f.to_uppercase().chain(c).collect())
 }
 
 /// CARD FLESH-EPIPHANY-PLACE — spoken room while standing.
@@ -257,12 +274,13 @@ fn epiphany_stood_place_label(
 }
 
 /// CARD FLESH-EPIPHANY-PLACE — the existing tend-success pulse may prefix Place.
-/// Harmony and vitality words stay. No place → the same sentence as before.
+/// No place → the same sentence as before. TEND-FEEL-1: the Place prefix shows only when the line
+/// still fits LINE_BUDGET; otherwise the bare tend line shows.
 pub fn tend_pulse_at_place(node_name: &str, credited: f32, place: Option<&str>) -> String {
     let line = tend_harmony_pulse_line(node_name, credited);
-    match place {
-        Some(place) => format!("{place} · {line}"),
-        None => line,
+    match place.map(|place| format!("{place} · {line}")) {
+        Some(placed) if placed.chars().count() <= LINE_BUDGET => placed,
+        _ => line,
     }
 }
 
@@ -270,7 +288,7 @@ pub fn tend_pulse_at_place(node_name: &str, credited: f32, place: Option<&str>) 
 /// First take of the session names the tend hold; later takes name the pool.
 pub fn take_pulse_line(first: bool, node_name: &str, credited: f32, use_label: &str, pool_line: &str) -> String {
     if first {
-        format!("{node_name} still glows · +{credited:.1} vitality · hold {use_label} to tend")
+        format!("Taken · +{credited:.1} vitality · hold {use_label} to tend")
     } else {
         format!("Take at {node_name} · +{credited:.1} · {pool_line}")
     }
@@ -279,7 +297,7 @@ pub fn take_pulse_line(first: bool, node_name: &str, credited: f32, use_label: &
 /// CARD TAKE-TEND-SENSE-1 — the line a later take writes when this take crosses into tired.
 /// Council words, flagged for Sherif's veto. He has not approved them.
 pub fn take_tired_line(node_name: &str) -> String {
-    format!("{node_name} is tired · tend it and it gives more")
+    format!("{} is tired · tend it for more", spoken_node_cap(node_name))
 }
 
 /// True on the take that crosses below `STRESSED_VITALITY`. Depends on state, not on a count.
@@ -300,9 +318,9 @@ pub fn tend_restores(before: f32) -> bool {
 /// the tired line, and the tend line with or without its Place prefix. Shape only; no count, no state.
 /// The clean-yard hide lets exactly these through (#1061 and #1062 did the same for finds and tells).
 pub fn pulse_line_is_take_or_tend(line: &str) -> bool {
-    let first_take = line.contains(" still glows · +") && line.contains(" vitality · hold ") && line.ends_with(" to tend");
-    let tired = line.split_once(" is tired · tend it and it gives more").is_some_and(|(name, rest)| !name.is_empty() && rest.is_empty());
-    let tend = line.ends_with(" harmony · vitality returns") && (line.starts_with("Tended ") || line.contains(" · Tended "));
+    let first_take = line.starts_with("Taken · +") && line.contains(" vitality · hold ") && line.ends_with(" to tend");
+    let tired = line.split_once(" is tired · tend it for more").is_some_and(|(name, rest)| !name.is_empty() && rest.is_empty());
+    let tend = line.ends_with(" harmony") && line.contains(" · +") && (line.starts_with("Tended ") || line.contains(" · Tended "));
     first_take || tired || tend
 }
 
@@ -698,8 +716,8 @@ pub(crate) fn handle_interact_harvest(
         hold.tended = false;
         if nearby.nodes_exist && !nearby.in_range {
             state.pulse_until = now + 2.0;
-            let name = nearby.name.unwrap_or("the glow");
-            state.pulse_line = format!("Step closer to {name} · tap {use_label} take · hold {use_label} tend");
+            let name = spoken_node(nearby.name.unwrap_or("the glow"));
+            state.pulse_line = format!("Step closer to {name} · then {use_label}");
         }
     }
 
@@ -747,7 +765,7 @@ fn resolve_take(
     }
     if nearby.nodes_exist && !nearby.in_range {
         state.pulse_until = now + 2.2;
-        let name = nearby.name.unwrap_or("the glow");
+        let name = spoken_node(nearby.name.unwrap_or("the glow"));
         state.pulse_line = format!("Step closer to {name} · then {use_label}");
         return;
     }
@@ -782,7 +800,7 @@ fn resolve_take(
     state.first_harvest_lived = true;
     state.prompt_until = now + PROMPT_LINGER;
     state.pulse_until = now + PULSE_SECS;
-    let node_name = nearby.name.unwrap_or("the node");
+    let node_name = &spoken_node(nearby.name.unwrap_or("the node"));
     state.pulse_line = if !first && tired {
         take_tired_line(node_name)
     } else {
@@ -792,7 +810,7 @@ fn resolve_take(
     if first {
         echo.push(
             JourneyKind::Note,
-            format!("First mercy harvest at {node_name} — left glowing (+{credited:.1})"),
+            format!("First mercy harvest at {node_name} (+{credited:.1})"),
         );
     }
     if let Some(ui) = rbe_ui {
@@ -839,7 +857,7 @@ fn resolve_tend(
     rumble_mercy_harvest(rumble, gamepads);
     fire_world_answer(answer, AnswerKind::Tend, now, tend_breathe_answer());
 
-    let node_name = nearby.name.unwrap_or("the node");
+    let node_name = &spoken_node(nearby.name.unwrap_or("the node"));
     if restored {
         state.pulse_until = now + PULSE_SECS;
         state.pulse_line = tend_pulse_at_place(node_name, credited, place);
@@ -1381,8 +1399,8 @@ mod tests {
             assert!(epi.first_harvest_lived, "first E takes");
             assert_eq!(epi.harvests_this_session, 1);
             assert!(!epi.well_near, "take frame does not yield the well");
-            assert!(epi.pulse_line.contains("Sanctuary ember"));
-            assert!(epi.pulse_line.contains("still glows"));
+            assert_eq!(epi.pulse_line, "Taken · +1.2 vitality · hold E to tend", "TEND-FEEL-1: one name, under 44");
+            assert!(crate::player_words::retired_in(&epi.pulse_line).is_none());
         }
         {
             let yard = app.world().resource::<WellYard>();
@@ -1693,14 +1711,10 @@ mod tests {
         use shared::persona::STEWARD_ONLINE_YES;
 
         let bare = tend_harmony_pulse_line("Sanctuary ember", 0.4);
-        assert_eq!(
-            bare,
-            "Tended Sanctuary ember · +0.4 harmony · vitality returns"
-        );
+        assert_eq!(bare, "Tended Sanctuary ember · +0.4 harmony");
         assert_eq!(tend_pulse_at_place("Sanctuary ember", 0.4, None), bare);
         assert!(bare.contains("Tended"));
         assert!(bare.contains("harmony"));
-        assert!(bare.contains("vitality returns"));
         assert!(!bare.contains("Care cycle"));
 
         assert_eq!(epiphany_stood_place_name(PlaceId::Sanctuary, false), "Sanctuary");
@@ -1719,9 +1733,10 @@ mod tests {
         let node_bare = tend_harmony_pulse_line("the node", 0.4);
         for place in ["Sanctuary", "Heartwood", "Threshold-near", "Depths"] {
             let line = tend_pulse_at_place("the node", 0.4, Some(place));
-            assert_eq!(line, format!("{place} · {node_bare}"));
-            assert!(line.contains("harmony"));
-            assert!(line.contains("vitality returns"));
+            let placed = format!("{place} · {node_bare}");
+            let want = if placed.chars().count() <= LINE_BUDGET { placed } else { node_bare.clone() }; // TEND-FEEL-1: the prefix only when it fits
+            assert_eq!(line, want);
+            assert!(line.contains("harmony") && line.chars().count() <= LINE_BUDGET);
             assert!(line.contains("Tended"));
         }
 
@@ -1730,8 +1745,9 @@ mod tests {
             0.4,
             Some(epiphany_stood_place_name(PlaceId::Heartwood, true)),
         );
-        assert!(near.contains("Threshold-near"));
+        assert_eq!(near, node_bare, "TEND-FEEL-1: 'Threshold-near · ' would pass 44, so the bare line shows");
         assert!(near.contains("harmony"));
+        assert_eq!(tend_pulse_at_place("the glow", 0.4, Some(epiphany_stood_place_name(PlaceId::Heartwood, true))), "Tended the glow · +0.4 harmony");
 
         assert_eq!(tend_breathe_answer(), "tended — the node breathes");
         assert_eq!(tap_vs_hold_prompt(), "tap E take  ·  hold E tend");
@@ -2366,14 +2382,25 @@ mod tests {
         let mut app = pulse_app(); let id = pad_connect(&mut app);
         south(&mut app, id, 1.0); let then_line = pulse_of(&app); app.update(); let hold_line = pulse_of(&app);
         assert_eq!(then_line, "Step closer to North Well · then A");
-        assert_eq!(hold_line, "Step closer to North Well · tap A take · hold A tend");
+        assert_eq!(hold_line, "Step closer to North Well · then A");
         south(&mut app, id, 0.0);
         { let mut n = app.world_mut().resource_mut::<NearbyMercyNode>(); n.in_range = true; n.nodes_exist = true; n.name = Some("North Well"); }
         let node = app.world_mut().spawn(MercyHarvestNode { name: "North Well", climate_id: 1, vitality: 1.0, harvests: 0, pulse: 0.0 }).id();
         app.world_mut().resource_mut::<NearbyMercyNode>().entity = Some(node);
         south(&mut app, id, 1.0); let take = pulse_of(&app); south(&mut app, id, 0.0);
-        assert!(take.contains("still glows") && take.ends_with("hold A to tend"), "F7 {take}");
-        assert!(take.starts_with("North Well still glows"), "F7 {take}");
+        assert_eq!(take, "Taken · +1.2 vitality · hold A to tend", "F7 {take}");
+    }
+    /// TEND-FEEL-1 — out of reach, both "step closer" lines (held and tapped) say "the glow" for a yard glow and stay under 44.
+    #[test]
+    fn tf9_step_closer_says_the_glow_for_a_yard_glow() {
+        let mut app = player_input_tend_app(); crate::test_env::single_thread(&mut app);
+        { let mut n = app.world_mut().resource_mut::<NearbyMercyNode>(); n.in_range = false; n.nodes_exist = true; n.name = Some("Sanctuary ember"); }
+        set_use_level(&mut app, false, true); advance_secs(&mut app, 0.0);
+        let held = app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone();
+        set_use_level(&mut app, true, true); advance_secs(&mut app, 0.0);
+        let tapped = app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone();
+        assert_eq!((held.as_str(), tapped.as_str()), ("Step closer to the glow · then E", "Step closer to the glow · then E"));
+        assert!(held.chars().count() <= LINE_BUDGET && crate::player_words::retired_in(&held).is_none());
     }
     #[test]
     fn pad_prompts_2a_f1_keyboard_floor() {
@@ -2383,13 +2410,13 @@ mod tests {
         let mut app = player_input_tend_app(); crate::test_env::single_thread(&mut app);
         { let mut n = app.world_mut().resource_mut::<NearbyMercyNode>(); n.in_range = false; n.nodes_exist = true; n.name = Some("North Well"); }
         set_use_level(&mut app, false, true); advance_secs(&mut app, 0.0);
-        assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "Step closer to North Well · tap E take · hold E tend");
+        assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "Step closer to North Well · then E");
         set_use_level(&mut app, true, true); advance_secs(&mut app, 0.0);
         assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "Step closer to North Well · then E");
         { let mut n = app.world_mut().resource_mut::<NearbyMercyNode>(); n.in_range = true; }
         set_use_level(&mut app, true, true); advance_secs(&mut app, 0.0);
         let take = app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone();
-        assert!(take.contains("still glows") && take.ends_with("hold E to tend"), "F1 {take}");
+        assert!(take.starts_with("Taken · +") && take.ends_with("hold E to tend"), "F1 {take}");
     }
     fn pulse_vis(app: &mut App) -> Visibility { *app.world_mut().query_filtered::<&Visibility, With<HarvestPulseRoot>>().single(app.world()).unwrap() }
     fn pulse_text(app: &mut App) -> String { app.world_mut().query_filtered::<&Text, With<HarvestPulseText>>().single(app.world()).unwrap().as_str().to_string() }
@@ -2404,10 +2431,10 @@ mod tests {
     fn pad_prompts_2a_f8_pulse_clean_hide() {
         let mut app = f8_app(); let id = pad_connect(&mut app); south(&mut app, id, 1.0);
         let classic = pulse_text(&mut app);
-        assert_eq!((pulse_vis(&mut app), classic.contains("still glows"), classic.ends_with("hold A to tend")), (Visibility::Visible, true, true), "F8 classic {classic}"); // TAKE-TEND-VISIBLE-1: the take line shows in the clean yard
+        assert_eq!((pulse_vis(&mut app), classic.starts_with("Taken · +"), classic.ends_with("hold A to tend")), (Visibility::Visible, true, true), "F8 classic {classic}"); // TAKE-TEND-VISIBLE-1: the take line shows in the clean yard
         app.world_mut().resource_mut::<crate::hud_presets::ActiveHudPreset>().id = Some(crate::hud_presets::HudPresetId::Management);
         app.update(); let text = pulse_text(&mut app);
-        assert_eq!((pulse_vis(&mut app), text.contains("still glows"), text.ends_with("hold A to tend")), (Visibility::Visible, true, true), "F8 {text}");
+        assert_eq!((pulse_vis(&mut app), text.starts_with("Taken · +"), text.ends_with("hold A to tend")), (Visibility::Visible, true, true), "F8 {text}");
     }
     /// PAD-PROMPTS-2a F9. A connected pad with south_use off keeps the keyboard E on the care prompt and the pulses.
     #[test]
@@ -2424,7 +2451,7 @@ mod tests {
         app.update();
         assert_eq!(pulse_of(&app), "Step closer to North Well · then E");
         app.update();
-        assert_eq!(pulse_of(&app), "Step closer to North Well · tap E take · hold E tend");
+        assert_eq!(pulse_of(&app), "Step closer to North Well · then E", "TEND-FEEL-1: the held line is the same short line");
     }
     /// PAD-PROMPTS-2a F10. Care prompt goes keyboard, then A, then disconnects back to that same keyboard text.
     #[test]
@@ -2469,33 +2496,33 @@ mod tests {
     #[test]
     fn tts2_tired_line_on_the_crossing_take_and_tend_line_only_when_it_restores() {
         let mut app = tts_app(); tts_tap(&mut app);
-        assert!(tts_line(&app).contains("still glows") && tts_line(&app).ends_with("hold E to tend"), "{}", tts_line(&app));
+        assert!(tts_line(&app).starts_with("Taken · +") && tts_line(&app).ends_with("hold E to tend"), "{}", tts_line(&app));
         tts_set(&mut app, crate::mercy_harvest_nodes::STRESSED_VITALITY); tts_tap(&mut app);
-        assert_eq!(tts_line(&app), "North Well is tired · tend it and it gives more");
+        assert_eq!(tts_line(&app), "North Well is tired · tend it for more");
         tts_tap(&mut app);
         assert!(tts_line(&app).starts_with("Take at "), "{}", tts_line(&app));
         let before = tts_v(&app); tts_tend(&mut app);
         assert_eq!(tts_v(&app), (before + 0.14).min(1.0));
-        assert!(tts_line(&app).contains("harmony · vitality returns"));
+        assert!(tts_line(&app).ends_with(" harmony") && tts_line(&app).starts_with("Tended North Well · +"), "{}", tts_line(&app));
         let (kept, until, tends) = { let s = app.world().resource::<FirstHarvestEpiphany>(); (s.pulse_line.clone(), s.pulse_until, s.tends_this_session) };
         tts_set(&mut app, 1.0); tts_tend(&mut app);
         { let s = app.world().resource::<FirstHarvestEpiphany>(); assert_eq!((s.pulse_line.as_str(), s.pulse_until, s.tends_this_session), (kept.as_str(), until, tends + 1)); }
         assert_eq!(app.world().resource::<WorldAnswer>().kind, AnswerKind::Tend);
         tts_set(&mut app, crate::mercy_harvest_nodes::STRESSED_VITALITY); tts_tap(&mut app);
-        assert_eq!(tts_line(&app), "North Well is tired · tend it and it gives more");
+        assert_eq!(tts_line(&app), "North Well is tired · tend it for more");
     }
     /// CARD TAKE-TEND-SENSE-1 — plain tired words, short, and the first take keeps its line.
     #[test]
     fn tts3_tired_words_are_plain_and_pass_the_clean_yard() {
         let line = take_tired_line("North Well");
-        assert_eq!(line, "North Well is tired · tend it and it gives more");
+        assert_eq!(line, "North Well is tired · tend it for more");
         assert!(line.chars().count() <= 56 && !line.chars().any(|c| c.is_ascii_digit()), "{}", line.chars().count());
         assert!(["blame", "money", "real"].iter().all(|w| !line.to_lowercase().contains(w)));
         assert!(crate::hud_presets::pulse_passes_clean_hide(&line));
         let src = include_str!("first_harvest_epiphany.rs");
         assert_eq!(src[..src.find("#[cfg(test)]").unwrap()].matches("!first && tired").count(), 1);
         let mut app = tts_app(); tts_tap(&mut app);
-        assert!(tts_line(&app).contains("still glows") && !tts_line(&app).contains("is tired"), "{}", tts_line(&app));
+        assert!(tts_line(&app).starts_with("Taken · +") && !tts_line(&app).contains("is tired"), "{}", tts_line(&app));
         tts_set(&mut app, crate::mercy_harvest_nodes::STRESSED_VITALITY); tts_tap(&mut app);
         assert_eq!(tts_line(&app), line);
     }

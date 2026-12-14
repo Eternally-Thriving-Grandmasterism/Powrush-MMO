@@ -3040,10 +3040,13 @@ mod tests {
     fn ttv5_the_shape_matches_the_real_builders_and_nothing_else() {
         assert!(take_and_tend_lines().iter().all(|l| pulse_line_is_take_or_tend(l)));
         for line in lines_that_are_not_take_or_tend() { assert!(!pulse_line_is_take_or_tend(&line), "{line}"); }
-        for part in ["Take at ", " still glows · +", "Tended ", " vitality · hold ", " harmony · vitality returns", " is tired · tend it and it gives more", "is tired · tend it"] { assert!(!pulse_line_is_take_or_tend(part), "{part}"); }
+        for part in ["Take at ", "Taken · +", "Tended ", " vitality · hold ", " · +0.4 harmony", " is tired · tend it for more", "is tired · tend it"] { assert!(!pulse_line_is_take_or_tend(part), "{part}"); }
         let pool = SoftRbePool::default().line();
         assert!(!pulse_line_is_take_or_tend(&format!("Take at North Well · +0.4 · {}", &pool[..4])));
-        assert!(!pulse_line_is_take_or_tend("Tended North Well · +0.4 harmony"));
+        assert!(pulse_line_is_take_or_tend("Tended North Well · +0.4 harmony"), "TEND-FEEL-1: this is now the whole tend line");
+        assert!(!pulse_line_is_take_or_tend("Tended North Well · +0.4"));
+        assert!(!pulse_line_is_take_or_tend("Taken · +0.4 vitality · hold E"));
+        assert!(!pulse_line_is_take_or_tend("Tended North Well harmony"), "TEND-FEEL-1: the credit is part of the shape");
         assert!(!pulse_line_is_take_or_tend("North Well still glows · +0.4 vitality · hold E"));
         assert!(!pulse_line_is_take_or_tend(&format!("Bait at North Well · +0.4 · {pool}")));
         assert!(!pulse_line_is_take_or_tend("North Well · +0.4 vitality · hold E to tend"));
@@ -3298,7 +3301,7 @@ mod tests {
         let prod = &src[..src.find("#[cfg(test)]").expect("test mod")];
         assert_eq!(prod.matches("take_pulse_line(first, node_name, credited, use_label, &pool.line())").count(), 1);
         assert_eq!(prod.matches("state.pulse_line = tend_pulse_at_place(node_name, credited, place);").count(), 1);
-        assert_eq!((prod.matches("format!(\"Take at ").count(), prod.matches("{node_name} still glows · +").count()), (1, 1), "the take words live in one builder");
+        assert_eq!((prod.matches("format!(\"Take at ").count(), prod.matches("format!(\"Taken · +").count()), (1, 1), "the take words live in one builder");
         let hud = include_str!("hud_presets.rs");
         let hud_prod = &hud[..hud.find("#[cfg(test)]").expect("test mod")];
         assert_eq!(hud_prod.matches("crate::first_harvest_epiphany::pulse_line_is_take_or_tend(pulse_line)").count(), 1);
@@ -3307,7 +3310,7 @@ mod tests {
         assert_eq!(prod.matches("!first && tired").count(), 1, "tired branch");
         assert_eq!(prod.matches("tend_restores(node_vitality)").count(), 1, "restore");
         assert_eq!(prod.matches("if restored {").count(), 1, "guarded write");
-        assert_eq!(prod.matches("format!(\"{node_name} is tired · tend it and it gives more\")").count(), 1, "one tired builder");
+        assert_eq!(prod.matches("format!(\"{} is tired · tend it for more\", spoken_node_cap(node_name))").count(), 1, "one tired builder");
     }
 
     fn thread(app: &mut App) { fn set(app: &mut App, label: impl bevy::ecs::schedule::ScheduleLabel) { app.edit_schedule(label, |s| { s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new()); }); } set(app, Startup); set(app, First); set(app, PreUpdate); set(app, Update); set(app, PostUpdate); set(app, Last); crate::test_env::single_thread(app); }

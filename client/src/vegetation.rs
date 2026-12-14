@@ -1717,7 +1717,7 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 24] = [
+        const NOT_TREES: [(&str, usize, &str); 25] = [
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
             ("climate_plane.rs", 4, "the plate ground plane and the plate-edge fence posts and rails"),
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
@@ -1730,6 +1730,7 @@ mod tests {
             ("homeland.rs", 19, "the Coalition Reach beacon, banner, road, gate, lift pad, flag and lamp: one built structure"),
             ("human_presence.rs", 7, "the player person's capsule-and-sphere rig"),
             ("level_up.rs", 2, "the level-up light column and its sparks"),
+            ("tend_feel.rs", 2, "the tend halo and its rising motes"),
             ("living_ecology.rs", 2, "the crystal spire and the mycelium thread (Threshold, Horizon and Depths only, not the yard; listed as the next card)"),
             ("local_human_sim.rs", 1, "the practice traveler capsule"),
             ("loot_glow.rs", 2, "the loot disc and pillar"),

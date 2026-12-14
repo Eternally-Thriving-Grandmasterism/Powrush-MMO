@@ -130,7 +130,6 @@ pub struct RbeAllocateChoice {
     pub choices_made: u32,
     pub flow_total: f32,
     pub reserve_total: f32,
-    pub auto_offered: bool,
     /// Soft threshold to become eligible after harvest feedback / practice.
     pub eligibility_threshold: f32,
 }
@@ -145,7 +144,6 @@ impl Default for RbeAllocateChoice {
             choices_made: 0,
             flow_total: 0.0,
             reserve_total: 0.0,
-            auto_offered: false,
             eligibility_threshold: 1.0,
         }
     }
@@ -378,12 +376,9 @@ fn soft_surplus_from_rbe_feedback(
         || fb.contains("Epiphany")
         || fb.contains("abundance")
         || fb.contains("Council");
+    // TEND-FEEL-1: the credit plate no longer opens itself on a harvest. It waits for R (or D-pad Up) until a goal needs it.
     if positive && !fb.contains("failed") && !fb.contains("Failed") {
         allocate.note_surplus(1.0);
-        if allocate.eligible && !allocate.auto_offered && !allocate.panel_open {
-            allocate.panel_open = true;
-            allocate.auto_offered = true;
-        }
     }
 }
 
@@ -742,6 +737,30 @@ mod tests {
             guidance_hidden: false,
             focus_id: None,
             climate_slab: None,
+        }
+    }
+
+    /// TF7 (TEND-FEEL-1) — a harvest's positive feedback still counts toward the credit plate, but the plate no longer opens
+    /// itself; R opens it, and R closes it again.
+    #[test]
+    fn tf7_the_credit_plate_waits_for_r_and_never_opens_itself_on_a_harvest() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<RbeAllocateChoice>().init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(crate::lived_hour_support::RbeUiSync { last_harvest_feedback: None, harvest_cooldown: Timer::from_seconds(1.0, TimerMode::Once) })
+            .add_systems(Update, (soft_surplus_from_rbe_feedback, toggle_allocate_panel).chain());
+        for n in 1..=4 {
+            app.world_mut().resource_mut::<crate::lived_hour_support::RbeUiSync>().last_harvest_feedback = Some(format!("Sustainable +1.{n} at the glow"));
+            app.update();
+            let a = app.world().resource::<RbeAllocateChoice>();
+            assert!(a.eligible && a.surplus_signal >= n as f32 && !a.panel_open, "harvest {n}: counted, not opened");
+        }
+        for open in [true, false] {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(soft_play_bindings::ALLOCATE);
+            app.update();
+            assert_eq!(app.world().resource::<RbeAllocateChoice>().panel_open, open, "R toggles it");
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(soft_play_bindings::ALLOCATE);
+            keys.clear();
         }
     }
 
