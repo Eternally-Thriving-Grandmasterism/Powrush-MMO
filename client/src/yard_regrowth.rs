@@ -6,9 +6,7 @@
 
 use bevy::prelude::*;
 
-use crate::wood_expedition::{
-    canopy_mesh, first_passing_site, trunk_mesh, yard_open, WoodFacts, WoodHub, CANOPY_SIT,
-};
+use crate::wood_expedition::{first_passing_site, spawn_owned_spruce, yard_open, WoodFacts, WoodHub};
 
 /// Seconds a take leaves the tree gone when nobody tends it.
 pub const REGROW_SECS: f32 = 240.0;
@@ -143,6 +141,11 @@ pub(crate) fn draw_sapling(
     facts: Option<Res<WoodFacts>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut painted: Option<ResMut<Assets<crate::painterly_shader::PainterlyMaterial>>>,
+    mut ramps: Option<ResMut<crate::painterly_mat::PainterlyRampMeshes>>,
+    settings: Option<Res<crate::local_settings::LocalSettingsState>>,
+    asset_server: Option<Res<AssetServer>>,
+    mut tex_cache: Option<ResMut<crate::climate_plane::AmbientcgTexCache>>,
     mut saplings: Query<(Entity, &mut Transform), With<Sapling>>,
 ) {
     // The sapling stands only where the tree stood: the Sanctuary yard.
@@ -157,35 +160,14 @@ pub(crate) fn draw_sapling(
         tf.scale = scale;
         return;
     }
-    let (Some(meshes), Some(materials), Some(site)) =
-        (meshes.as_mut(), materials.as_mut(), first_passing_site())
+    let (Some(meshes), Some(materials), Some(painted), Some(site)) =
+        (meshes.as_mut(), materials.as_mut(), painted.as_mut(), first_passing_site())
     else {
         return;
     };
-    let y = crate::vegetation::seated_ground(site.x, site.y);
-    let bark = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.46, 0.34, 0.22),
-        ..default()
-    });
-    let leaf = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.36, 0.84, 0.30),
-        emissive: LinearRgba::new(0.05, 0.22, 0.04, 1.0),
-        ..default()
-    });
-    commands
-        .spawn((
-            Mesh3d(meshes.add(trunk_mesh())),
-            MeshMaterial3d(bark),
-            Transform::from_xyz(site.x, y, site.y).with_scale(scale),
-            Sapling,
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                Mesh3d(meshes.add(canopy_mesh())),
-                MeshMaterial3d(leaf),
-                Transform::from_xyz(0.0, crate::wood_expedition::TRUNK_H * CANOPY_SIT, 0.0),
-            ));
-        });
+    // CARD YARD-TREES-2 — the sapling is the owned tree's spruce (same meshes, wine wood and foliage) at the growth fraction: a young tree of the same species.
+    let preset = settings.as_ref().map(|s| s.inner.graphics_preset).unwrap_or(shared::local_settings::GraphicsPreset::Medium);
+    spawn_owned_spruce(&mut commands, meshes, materials, painted, &mut ramps, preset, asset_server.as_deref(), tex_cache.as_deref_mut(), site, scale.x, Sapling);
 }
 
 pub(crate) fn add_regrowth_state(app: &mut App) {
@@ -355,6 +337,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<crate::painterly_shader::PainterlyMaterial>>()
             .insert_resource(YardRegrowth { active, ..default() })
             .insert_resource(if live { WoodFacts::live_for_test() } else { WoodFacts::default() })
             .add_systems(Update, draw_sapling);
