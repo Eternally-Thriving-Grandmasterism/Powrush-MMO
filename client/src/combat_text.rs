@@ -3,7 +3,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::window::PrimaryWindow;
 use shared::hex_travel::PlaceId;
 use shared::local_settings::LocalSettings;
-use crate::combat_core::{fight_present, ground_shot_connects, HIT, LUNGE_SECS, PREDATOR_NAME};
+use crate::combat_core::{fight_present, foe_name, ground_shot_connects, LUNGE_SECS, PREDATOR_NAME};
 use crate::droid::{DROID_NAME, DROID_SHOT_SECS};
 use crate::human_presence::SoftPresence;
 use crate::local_settings::LocalSettingsState;
@@ -34,7 +34,16 @@ static PENDING: std::sync::Mutex<Vec<CombatTextEvent>> = std::sync::Mutex::new(V
 #[derive(Resource, Default, Debug)] pub struct CombatTextLog { pub rows: Vec<String> }
 #[derive(Resource, Default, Debug)] pub struct CombatTextFloaters { pub active: Vec<(String, Vec3)> }
 #[derive(Resource, Default, Debug)] struct CombatLogRendered { rows: Vec<String>, visible: bool }
-#[derive(Component)] pub(crate) struct CombatFloater { pub(crate) anchor: Vec3, pub(crate) until: f64, pub(crate) lift_px: f32 }
+#[derive(Component)] pub(crate) struct CombatFloater { pub(crate) anchor: Vec3, pub(crate) until: f64, #[cfg_attr(not(test), allow(dead_code))] pub(crate) lift_px: f32, pub(crate) lane: u8 } // lift_px: the kind lift, now the float's lowest lane; tests read it
+/// FIRST-FIGHT-SIGNPOST-1 — live floats take separate lanes (screen rows), so a Hit, a Took and a +XP from the same moment never print
+/// on one line. A float's kind lift (Counter 2 fonts, +XP 1) becomes its lowest allowed lane, so the Counter still reads above the Hit.
+pub(crate) const FLOAT_LANES: u8 = 6;
+/// One lane is this many font heights.
+pub(crate) const LANE_FONTS: f32 = 1.25;
+/// The lowest lane at or above min that no live float holds; with all of them held, the top lane.
+pub(crate) fn free_lane(used: &[u8], min: u8) -> u8 {
+    (min.min(FLOAT_LANES - 1)..FLOAT_LANES).find(|l| !used.contains(l)).unwrap_or(FLOAT_LANES - 1)
+}
 /// COMBAT-FEEL-1 — the Counter float sits this many font heights above the Hit float it lands with, so the two never overprint.
 pub(crate) const COUNTER_LIFT_FONTS: f32 = 2.0;
 /// HIT-XP-1 — the +XP float sits one font height above the Hit float, under the Counter (2), so none of the three overprint.
@@ -45,8 +54,18 @@ pub fn xp_float(amount: u32) -> String { format!("+{amount} XP") }
 pub(crate) fn float_lift_px(line: &str, font_px: f32) -> f32 {
     if line == crate::combat_core::COUNTER_WORD { font_px * COUNTER_LIFT_FONTS } else if line.starts_with('+') && line.ends_with(" XP") { font_px * XP_LIFT_FONTS } else { 0.0 }
 }
+/// FIRST-FIGHT-SIGNPOST-1 — a float whose line would cross the foe plate (name, bar, prompt) moves to just above the plate, keeping
+/// its own lift, so floats and the plate never print over each other. The width is the line's estimated screen width.
+pub(crate) fn clear_of_plate(at: Vec2, width: f32, font_px: f32, lift_px: f32, plate: Option<Rect>) -> Vec2 {
+    let Some(p) = plate else { return at };
+    let line = Rect::from_corners(at, at + Vec2::new(width, font_px * LANE_FONTS));
+    if line.intersect(p).is_empty() { return at; }
+    Vec2::new(at.x, p.min.y - font_px * LANE_FONTS - lift_px)
+}
 /// Screen y of a float before the hive clamp. The lift is subtracted in screen pixels, so it moves the float up on screen.
-pub(crate) fn float_screen_y(window_h: f32, viewport_y: f32, rise: f32, lift_px: f32) -> f32 { window_h - viewport_y - rise * 24. - lift_px }
+/// FIRST-FIGHT-SIGNPOST-1: world_to_viewport is already top-left (y down), so the float sits at the viewport y and drifts up 24 px
+/// over its life (rise 1 to 0). The old "window_h - viewport_y" mirrored floats away from the body they belong to.
+pub(crate) fn float_screen_y(viewport_y: f32, rise: f32, lift_px: f32) -> f32 { viewport_y - (1.0 - rise) * 24. - lift_px }
 #[derive(Component)] struct CombatLogRoot;
 
 #[cfg(test)]
@@ -72,8 +91,9 @@ fn ev(kind: CombatTextKind, amount: u32, at: Vec3, name: &'static str) -> Combat
 }
 fn events_player_strike(place: PlaceId, b: u32, a: u32, hit: bool, at: Vec3) -> Vec<CombatTextEvent> {
     if !fight_present(place) { return Vec::new(); }
-    if hit { let d = a.saturating_sub(b); return (d > 0).then(|| vec![ev(CombatTextKind::Dealt, d, at, PREDATOR_NAME)]).unwrap_or_default(); }
-    vec![ev(CombatTextKind::Missed, 0, at, PREDATOR_NAME)]
+    let name = foe_name(place); // FIRST-FIGHT-SIGNPOST-1: "Prowler" in the yard
+    if hit { let d = a.saturating_sub(b); return if d > 0 { vec![ev(CombatTextKind::Dealt, d, at, name)] } else { Vec::new() }; }
+    vec![ev(CombatTextKind::Missed, 0, at, name)]
 }
 fn events_lunge_after(b: u32, a: u32, wraps: u32, grounded: bool, at: Vec3, name: &'static str) -> Vec<CombatTextEvent> {
     if wraps == 0 { return Vec::new(); }
@@ -111,8 +131,9 @@ pub fn hook_counter(cmd: &mut Commands, at: Vec3) {
 pub fn hook_xp(cmd: &mut Commands, gained: u32, at: Vec3) {
     if gained > 0 { cmd_push(cmd, vec![ev(CombatTextKind::Xp, gained, at, PREDATOR_NAME)]); }
 }
-pub fn hook_after_lunge(cmd: &mut Commands, t0: f32, p0: u32, dt: f32, reach: bool, grounded: bool, p1: u32, at: Vec3) {
-    cmd_push(cmd, events_lunge_after(p0, p1, wrap_count(t0, dt, reach, LUNGE_SECS), grounded, at, PREDATOR_NAME));
+/// FIRST-FIGHT-SIGNPOST-1 — pools is (player pool before, after) and at_name is (float anchor, foe name), so the hook stays under clippy's argument cap.
+pub fn hook_after_lunge(cmd: &mut Commands, t0: f32, dt: f32, reach: bool, grounded: bool, (p0, p1): (u32, u32), (at, name): (Vec3, &'static str)) {
+    cmd_push(cmd, events_lunge_after(p0, p1, wrap_count(t0, dt, reach, LUNGE_SECS), grounded, at, name));
 }
 pub fn hook_tip_edge(cmd: &mut Commands, s: Option<&mut LocalSettingsState>, at: Vec3, name: &'static str) {
     if let Some(s) = s {
@@ -179,8 +200,9 @@ fn combat_text_post(
     mut cmd: Commands, time: Res<Time>, mut queue: ResMut<CombatTextQueue>, mut log: ResMut<CombatTextLog>, mut float: ResMut<CombatTextFloaters>,
     mut rendered: ResMut<CombatLogRendered>,
     settings: Option<Res<LocalSettingsState>>, presence: Option<Res<SoftPresence>>, ui: Query<Entity, With<LivedUiCamera>>, world: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<LivedUiCamera>)>,
-    win: Query<&Window, With<PrimaryWindow>>, mut floaters: Query<(Entity, &CombatFloater, &mut Node)>,
+    win: Query<&Window, With<PrimaryWindow>>, mut floaters: Query<(Entity, &CombatFloater, &mut Node, &mut Visibility, &Text), Without<CombatLogRoot>>,
     mut roots: Query<(Entity, &mut Visibility, &Children), With<CombatLogRoot>>, mut log_root: Local<Option<Entity>>,
+    plate: Option<Res<crate::foe_plate::FoePlateRect>>,
 ) {
     let Some(settings) = settings else { queue.events.clear(); return; };
     let (s, now) = (settings.inner.clone(), time.elapsed_secs_f64());
@@ -188,22 +210,29 @@ fn combat_text_post(
     float.active.clear();
     for ev in queue.events.drain(..) { apply_event(ev, &s, &mut log, &mut float); }
     let Ok(ui_cam) = ui.single() else { return };
+    let mut used: Vec<u8> = floaters.iter().filter(|f| now < f.1.until).map(|f| f.1.lane).collect();
     for (line, at) in float.active.drain(..) {
         let lift_px = float_lift_px(&line, font_px); // COMBAT-FEEL-1: the Counter float reads above the Hit line
-        cmd.spawn((CombatFloater { anchor: at, until: now + f64::from(FLOAT_SECS), lift_px }, Node { position_type: PositionType::Absolute, ..default() }, UiTargetCamera(ui_cam), Text::new(line), TextFont { font_size: FontSize::Px(font_px), ..default() }, TextColor(color)));
+        let lane = free_lane(&used, (lift_px / font_px).round() as u8); // FIRST-FIGHT-SIGNPOST-1: its own lane; hidden until placed (no top-left flash)
+        used.push(lane);
+        cmd.spawn((CombatFloater { anchor: at, until: now + f64::from(FLOAT_SECS), lift_px, lane }, Visibility::Hidden, Node { position_type: PositionType::Absolute, ..default() }, UiTargetCamera(ui_cam), Text::new(line), TextFont { font_size: FontSize::Px(font_px), ..default() }, TextColor(color)));
     }
     if let (Ok((cam, gt)), Ok(window)) = (world.single(), win.single()) {
         let h = window.resolution.height();
         let hive = s.combat_layout == "hive";
         let hive_r = if hive { hive_radius_px(h) } else { 0.0 };
-        let hive_center = hive.then(|| presence.as_ref().and_then(|p| cam.world_to_viewport(gt, p.render_position(0.0)).ok().map(|vp| Vec2::new(vp.x, h - vp.y)))).flatten();
-        for (e, f, mut node) in &mut floaters {
+        let hive_center = hive.then(|| presence.as_ref().and_then(|p| cam.world_to_viewport(gt, p.render_position(0.0)).ok())).flatten();
+        let plate = plate.and_then(|p| p.0);
+        for (e, f, mut node, mut vis, text) in &mut floaters {
             if now >= f.until { cmd.entity(e).despawn(); continue; }
             let rise = ((f.until - now) / f64::from(FLOAT_SECS)) as f32;
             if let Ok(vp) = cam.world_to_viewport(gt, f.anchor + Vec3::Y * (1.2 - rise)) {
-                let mut screen = Vec2::new(vp.x, float_screen_y(h, vp.y, rise, f.lift_px));
+                let lift = f32::from(f.lane) * font_px * LANE_FONTS; // the lane holds the kind lift (lowest lane) and the separation
+                let mut screen = Vec2::new(vp.x, float_screen_y(vp.y, rise, lift));
+                screen = clear_of_plate(screen, text.0.chars().count() as f32 * font_px * 0.6, font_px, lift, plate);
                 if let Some(center) = hive_center { screen = hive_clamp_screen(center, screen, hive_r); }
                 node.left = Val::Px(screen.x); node.top = Val::Px(screen.y);
+                vis.set_if_neq(Visibility::Inherited);
             }
         }
     }
@@ -254,6 +283,7 @@ impl Plugin for CombatTextPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::combat_core::HIT;
     use crate::combat_core::{self, CombatState, fire_cue};
     use crate::droid::{DroidState, DROID_HIT, DROID_SHOT_SECS};
     use crate::difficulty::{enemy_hit, DifficultyTier};
@@ -333,6 +363,95 @@ mod tests {
         app.add_systems(PostUpdate, |mut q: ResMut<CombatTextQueue>| take_pending(&mut q));
         app.update();
         assert_eq!(app.world().resource::<CombatTextQueue>().events.len(), 1);
+    }
+    /// FFS1-F1 — floats take the lowest free lane at or above their kind's lane; a full set stacks on the top lane.
+    #[test]
+    fn ffs1_f1_free_lane() {
+        assert_eq!(free_lane(&[], 0), 0);
+        assert_eq!(free_lane(&[0], 0), 1);
+        assert_eq!(free_lane(&[1], 0), 0);
+        assert_eq!(free_lane(&[0, 2], 0), 1);
+        assert_eq!(free_lane(&[0, 1, 2], 0), 3);
+        assert_eq!(free_lane(&[], 2), 2, "a Counter starts two lanes up");
+        assert_eq!(free_lane(&[1], 1), 2, "a +XP over a held lane 1 goes up");
+        assert_eq!(free_lane(&[0], 1), 1);
+        assert_eq!(free_lane(&[0, 1, 2, 3, 4, 5], 0), FLOAT_LANES - 1);
+        assert_eq!(free_lane(&[], 9), FLOAT_LANES - 1, "a lift past the top clamps");
+    }
+
+    /// FFS1-F2 — a Hit and a Took from the same frame spawn on different lanes, hidden until a world camera places them
+    /// (no top-left flash), and the lane lift puts them at least one font apart on screen.
+    #[test]
+    fn ffs1_f2_same_frame_floats_take_separate_lanes_and_spawn_hidden() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CombatTextQueue>().init_resource::<CombatTextLog>().init_resource::<CombatTextFloaters>().init_resource::<CombatLogRendered>()
+            .add_systems(Update, combat_text_post);
+        crate::test_env::single_thread(&mut app);
+        let inner = LocalSettings { combat_floating_on: true, combat_show_dealt: true, combat_show_taken: true, combat_log_on: false, ..LocalSettings::peace_defaults() };
+        app.insert_resource(LocalSettingsState { inner: inner.clone(), dirty: false });
+        app.world_mut().spawn(LivedUiCamera);
+        app.world_mut().resource_mut::<CombatTextQueue>().events.extend([
+            ev(CombatTextKind::Dealt, HIT, Vec3::ZERO, "Prowler"),
+            ev(CombatTextKind::Taken, 15, Vec3::ZERO, "Prowler"),
+        ]);
+        app.update();
+        let mut q = app.world_mut().query::<(&CombatFloater, &Visibility, &Text)>();
+        let mut rows: Vec<(u8, Visibility, String)> = q.iter(app.world()).map(|(f, v, t)| (f.lane, *v, t.0.clone())).collect();
+        rows.sort_by_key(|r| r.0);
+        assert_eq!(rows, [(0, Visibility::Hidden, "Hit Prowler 8".to_string()), (1, Visibility::Hidden, "Took 15".to_string())]);
+        let font = combat_text_font_px(&inner);
+        let gap = float_screen_y(300.0, 0.5, 0.0) - float_screen_y(300.0, 0.5, f32::from(rows[1].0) * font * LANE_FONTS);
+        assert!(gap >= font, "one font apart on screen: {gap}");
+        // Next frame, with both still alive: a +XP (kind lane 1, held) takes lane 2 and a Miss takes lane 3.
+        app.world_mut().resource_mut::<CombatTextQueue>().events.extend([ev(CombatTextKind::Xp, 10, Vec3::ZERO, "Prowler"), ev(CombatTextKind::Missed, 0, Vec3::ZERO, "Prowler")]);
+        app.update();
+        let mut lanes: Vec<(u8, String)> = app.world_mut().query::<(&CombatFloater, &Text)>().iter(app.world()).map(|(f, t)| (f.lane, t.0.clone())).collect();
+        lanes.sort();
+        assert_eq!(lanes.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 1, 2, 3], "{lanes:?}");
+        assert_eq!(lanes[2].1, "+10 XP");
+    }
+
+    /// FFS1-F4 — a float that would cross the foe plate moves above it, keeping its lift; one clear of it, or with no plate, stays put.
+    #[test]
+    fn ffs1_f4_floats_stay_clear_of_the_foe_plate() {
+        let plate = Some(Rect::from_corners(Vec2::new(500.0, 300.0), Vec2::new(644.0, 350.0)));
+        let at = Vec2::new(560.0, 320.0);
+        assert_eq!(clear_of_plate(at, 80.0, 12.0, 0.0, None), at, "no plate");
+        assert_eq!(clear_of_plate(at, 80.0, 12.0, 0.0, plate), Vec2::new(560.0, 300.0 - 15.0), "lane 0 sits right above the plate");
+        assert_eq!(clear_of_plate(at, 80.0, 12.0, 15.0, plate), Vec2::new(560.0, 270.0), "lane 1 keeps one lane more");
+        assert_eq!(clear_of_plate(Vec2::new(700.0, 320.0), 80.0, 12.0, 0.0, plate), Vec2::new(700.0, 320.0), "beside the plate: no move");
+        assert_eq!(clear_of_plate(Vec2::new(560.0, 200.0), 80.0, 12.0, 0.0, plate), Vec2::new(560.0, 200.0), "above the plate: no move");
+        assert_eq!(clear_of_plate(Vec2::new(420.0, 320.0), 79.0, 12.0, 0.0, plate), Vec2::new(420.0, 320.0), "ends just left of it");
+        assert_eq!(clear_of_plate(Vec2::new(420.0, 320.0), 81.0, 12.0, 0.0, plate).y, 285.0, "crosses its left edge");
+    }
+
+    /// FFS1-F5 — a float's kind lift is its lowest lane on the real spawn path: a lone +XP starts on lane 1, a lone Counter on lane 2.
+    #[test]
+    fn ffs1_f5_a_lone_xp_or_counter_float_keeps_its_kind_lane() {
+        for (kind, want) in [(CombatTextKind::Xp, 1u8), (CombatTextKind::Counter, 2), (CombatTextKind::Dealt, 0)] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .init_resource::<CombatTextQueue>().init_resource::<CombatTextLog>().init_resource::<CombatTextFloaters>().init_resource::<CombatLogRendered>()
+                .add_systems(Update, combat_text_post);
+            crate::test_env::single_thread(&mut app);
+            let inner = LocalSettings { combat_floating_on: true, combat_show_dealt: true, combat_log_on: false, ..LocalSettings::peace_defaults() };
+            app.insert_resource(LocalSettingsState { inner, dirty: false });
+            app.world_mut().spawn(LivedUiCamera);
+            app.world_mut().resource_mut::<CombatTextQueue>().events.push(ev(kind, 10, Vec3::ZERO, "Prowler"));
+            app.update();
+            let lanes: Vec<u8> = app.world_mut().query::<&CombatFloater>().iter(app.world()).map(|f| f.lane).collect();
+            assert_eq!(lanes, [want], "{kind:?}");
+        }
+    }
+
+    /// FFS1-F3 — the float sits at the viewport y (top-left space), not mirrored: a body low on screen gets its float low on screen.
+    #[test]
+    fn ffs1_f3_floats_are_not_mirrored() {
+        let (low, high) = (float_screen_y(600.0, 1.0, 0.0), float_screen_y(150.0, 1.0, 0.0));
+        assert_eq!((low, high), (600.0, 150.0), "a fresh float sits on its anchor");
+        assert_eq!(float_screen_y(600.0, 0.0, 0.0), 576.0, "it drifts 24 px up over its life");
+        assert_eq!(float_screen_y(600.0, 1.0, 10.0), 590.0, "a lift moves it up");
     }
     #[test] fn combat_text_acceptance_t9_hive_radius_resolutions() {
         for (height, expect_r) in [(720.0, 158.4), (1080.0, 237.6)] {
