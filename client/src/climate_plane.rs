@@ -196,7 +196,8 @@ const SANCTUARY_WELL_GOLD: Color = Color::srgb(0.86, 0.66, 0.29);
 /// brown, beige or graphite-warm earth. Green valley earth, pale cool path
 /// stone, blue sky, blue haze, sky-blue ambient. The warm-gold well stays the
 /// one accent. Replaces FLESH-SANCTUARY-DRESS graphite-warm.
-const SANCTUARY_VALLEY_EARTH: Color = Color::srgb(0.33, 0.40, 0.20);
+/// PLACEHOLDER-SWEEP-1 — a vivid spring meadow [VETO] (was olive 0.33, 0.40, 0.20), apart from the spruce green and the Heartwood floor.
+const SANCTUARY_VALLEY_EARTH: Color = Color::srgb(0.30, 0.58, 0.16);
 const SANCTUARY_VALLEY_STONE: Color = Color::srgb(0.70, 0.72, 0.76);
 const SANCTUARY_VALLEY_SKY: Color = Color::srgb(0.55, 0.72, 0.92);
 const SANCTUARY_VALLEY_FOG: Color = Color::srgba(0.70, 0.79, 0.90, 1.0);
@@ -1422,6 +1423,9 @@ impl Default for ClimatePlane {
 struct ClimateGround;
 #[derive(Component)]
 pub(crate) struct ClimateStone;
+/// PLACEHOLDER-SWEEP-1 — a stepping stone on a path to a well (its own colour; the plate edge keeps the valley stone).
+#[derive(Component)]
+pub(crate) struct StepStone;
 /// Path-stone mesh whose local scale follows Comfort [`mesh_lod::procedural_detail_scale`].
 /// Ground plane stays unscaled so the yard still reads; Place identity holds on Low.
 #[derive(Component)]
@@ -1560,8 +1564,15 @@ fn spawn_climate_place(
         commands.entity(yard).insert(Visibility::Hidden);
     }
 
-    let stone_mesh = meshes.add(Cylinder::new(0.18, 0.08));
-    // Same roughness family as ground — greybox yard stones, not a second biome.
+    // PLACEHOLDER-SWEEP-1 — a flat uneven slab (not a disc) in royal-purple slate, so the path does not read beige under the gold sun.
+    let stone_mesh = meshes.add(crate::prop_shapes::step_stone_mesh(0.18, 0.08));
+    let step_mat = materials.add(StandardMaterial {
+        base_color: step_stone_colour(look.stone),
+        perceptual_roughness: SANCTUARY_YARD_ROUGHNESS,
+        metallic: 0.0,
+        ..default()
+    });
+    // Same roughness family as ground: the plate-edge posts and rails keep the pale valley stone.
     let stone_mat = materials.add(StandardMaterial {
         base_color: look.stone,
         perceptual_roughness: SANCTUARY_YARD_ROUGHNESS,
@@ -1577,10 +1588,11 @@ fn spawn_climate_place(
             commands.spawn((
                 (
                     Mesh3d(stone_mesh.clone()),
-                    MeshMaterial3d(stone_mat.clone()),
+                    MeshMaterial3d(step_mat.clone()),
                     lod_stone_tf(p.x, 0.04, p.z, scale),
                 ),
                 ClimateStone,
+                StepStone,
                 PlaceLodMesh,
                 PropMesh { rel: "models/kenney-nature-kit/stone_smallFlatA.glb", primitive: 0, fit: PropMeshFit::Stone },
             ));
@@ -1888,7 +1900,7 @@ fn apply_climate_look(
     grounds: Query<&MeshMaterial3d<StandardMaterial>, (With<ClimateGround>, Without<StoneGroundTile>)>,
     mut stone_vis: Query<&mut Visibility, With<StoneGroundTile>>,
     mut yard_vis: Query<&mut Visibility, (With<ClimateGround>, Without<StoneGroundTile>)>,
-    stones: Query<&MeshMaterial3d<StandardMaterial>, With<ClimateStone>>,
+    stones: Query<(&MeshMaterial3d<StandardMaterial>, Has<StepStone>), With<ClimateStone>>,
     nodes: Query<&MeshMaterial3d<StandardMaterial>, With<MercyHarvestNode>>,
     mut fogs: Query<&mut DistanceFog>,
     mut grades: Query<
@@ -1966,9 +1978,9 @@ fn apply_climate_look(
             *vis = yard_v;
         }
     }
-    for handle in &stones {
+    for (handle, step) in &stones {
         if let Some(mut mat) = materials.get_mut(handle) {
-            mat.base_color = look.stone;
+            mat.base_color = if step { step_stone_colour(look.stone) } else { look.stone };
             mat.perceptual_roughness = look.roughness;
             mat.metallic = 0.0;
         }
@@ -2051,6 +2063,16 @@ fn apply_place_dress_mesh_lod(
     let _no_dump = mesh_lod::place_dress_uses_authored_glb(&plan);
     for mut tf in &mut meshes {
         tf.scale = Vec3::splat(scale);
+    }
+}
+
+/// PLACEHOLDER-SWEEP-1 — the yard's stepping-stone colour: the Sanctuary's pale stone becomes the royal-purple slate; other places keep theirs.
+fn step_stone_colour(stone: Color) -> Color {
+    if stone == SANCTUARY_VALLEY_STONE {
+        let c = crate::prop_shapes::STEP_STONE_SRGB;
+        Color::srgb(c[0], c[1], c[2])
+    } else {
+        stone
     }
 }
 
@@ -2182,7 +2204,7 @@ fn is_valley_haze(c: Color) -> bool {
 
 /// The banned family for Sanctuary (Sherif: no brown, beige, "poop" colours):
 /// warm yard earth, or any warm low-chroma R >= G >= B tone.
-fn is_brown_beige_family(c: Color) -> bool {
+pub(crate) fn is_brown_beige_family(c: Color) -> bool {
     let (r, g, b) = srgb3(c);
     is_warm_yard_earth(c) || (r >= g && g >= b && (r - b) >= 0.03 && (r - b) < 0.45 && r < 0.95)
 }
@@ -6067,8 +6089,57 @@ mod tests {
         }
     }
 
+    /// PLACEHOLDER-SWEEP-1 rig test — the Sanctuary meadow is vivid spring green (no olive, no brown), apart from the spruce and
+    /// the Heartwood floor, shared by the backdrop ring; the twelve path stones wear the shaped slab in the royal-purple slate.
+    #[test]
+    fn ps1_meadow_is_vivid_and_path_stones_are_shaped_slate() {
+        let m = srgb3(SANCTUARY_VALLEY_EARTH);
+        assert!(!is_brown_beige_family(SANCTUARY_VALLEY_EARTH) && is_valley_earth(SANCTUARY_VALLEY_EARTH), "{m:?}");
+        assert_eq!([m.0, m.1, m.2], crate::sky_backdrop::VALLEY_EARTH);
+        let d = |a: (f32, f32, f32), b: [f32; 3]| ((a.0 - b[0]).powi(2) + (a.1 - b[1]).powi(2) + (a.2 - b[2]).powi(2)).sqrt();
+        for (name, other) in [("spruce", crate::vegetation::CANOPY_SRGB), ("Heartwood floor", [0.10, 0.36, 0.26]), ("old olive", [0.33, 0.40, 0.20])] {
+            assert!(d(m, other) > 0.18, "{name}: {}", d(m, other));
+        }
+        assert!(m.1 - m.0 > 0.2 && m.1 - m.2 > 0.35, "vivid green, not olive: {m:?}");
+        let c = crate::prop_shapes::STEP_STONE_SRGB;
+        assert_eq!(step_stone_colour(SANCTUARY_VALLEY_STONE), Color::srgb(c[0], c[1], c[2]));
+        assert_eq!(step_stone_colour(look_for(Some(2)).stone), look_for(Some(2)).stone, "other places keep their stone");
+        let mut app = climate_startup_app();
+        app.insert_resource(LocalMeshLodFeel { preset: GraphicsPreset::Low });
+        app.update();
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<&Mesh3d, With<StepStone>>();
+        let handles: Vec<Handle<Mesh>> = q.iter(world).map(|m| m.0.clone()).collect();
+        assert_eq!(handles.len(), 12);
+        let want = crate::prop_shapes::step_stone_mesh(0.18, 0.08);
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        for h in &handles {
+            let got = meshes.get(h).unwrap();
+            assert!(got.indices().is_none());
+            assert_eq!(got.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|v| v.as_float3()), want.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|v| v.as_float3()));
+        }
+    }
+
+    /// PLACEHOLDER-SWEEP-1 — the path stones are born in slate on the Startup frame itself (before any look pass), the fence in valley stone.
+    #[test]
+    fn ps1_path_stones_spawn_slate_before_the_first_look_pass() {
+        let mut app = climate_startup_app();
+        app.world_mut().run_schedule(Startup);
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<(&MeshMaterial3d<StandardMaterial>, Has<StepStone>), With<ClimateStone>>();
+        let rows: Vec<_> = q.iter(world).map(|(m, step)| (m.0.clone(), step)).collect();
+        let mats = app.world().resource::<Assets<StandardMaterial>>();
+        let c = crate::prop_shapes::STEP_STONE_SRGB;
+        assert_eq!(rows.iter().filter(|r| r.1).count(), 12);
+        for (h, step) in rows {
+            let want = if step { Color::srgb(c[0], c[1], c[2]) } else { SANCTUARY_VALLEY_STONE };
+            assert_eq!(mats.get(&h).unwrap().base_color, want, "step {step}");
+        }
+    }
+
     /// CARD PLATE-EDGE-CUE-1 P1 — 36 rim pieces at every preset on the PLAY_HALF strip, posts seated on
-    /// the court mesh tread, the path-stone material in each realm's stone colour, never hidden.
+    /// the court mesh tread, in each realm's stone colour, never hidden. PLACEHOLDER-SWEEP-1: the path stones have their own
+    /// material in step_stone_colour (the rim keeps the stone).
     #[test]
     fn plate_edge_p1_rim_strip_heights_material_and_realm_colour() {
         use crate::terrain::{terrain_plan, tread_y_mesh, CHEAP_VERTEX_CAP, PLAY_HALF};
@@ -6086,7 +6157,7 @@ mod tests {
             let (meshes, plan) = (app.world().resource::<Assets<Mesh>>(), terrain_plan(preset));
             let (mut posts, mut rails, mut verts, mut post_xz) = (0, 0, 0, Vec::new());
             for (_, mesh, mat, tf) in &rim {
-                assert!(*mat == path[0].2 && tf.scale == Vec3::ONE && tf.rotation == Quat::IDENTITY, "{preset:?} {tf:?}");
+                assert!(*mat != path[0].2 && tf.scale == Vec3::ONE && tf.rotation == Quat::IDENTITY, "{preset:?} {tf:?}");
                 let mesh = meshes.get(mesh).unwrap();
                 verts += mesh.count_vertices();
                 let aabb = bevy::camera::primitives::MeshAabb::get_aabb(mesh).unwrap();
@@ -6120,6 +6191,8 @@ mod tests {
                 app.update();
                 let color = app.world().resource::<Assets<StandardMaterial>>().get(&rim[0].2).unwrap().base_color;
                 assert_eq!(color, look_for(Some(realm)).stone, "{preset:?} realm {realm}");
+                let step = app.world().resource::<Assets<StandardMaterial>>().get(&path[0].2).unwrap().base_color;
+                assert_eq!(step, step_stone_colour(look_for(Some(realm)).stone), "{preset:?} realm {realm} path stones");
                 let mut vis = app.world_mut().query::<(&Name, &Visibility)>();
                 let shown = vis.iter(app.world()).filter(|(n, v)| n.as_str() == "PlateEdge" && **v == Visibility::Visible).count();
                 assert_eq!(shown, 36, "{preset:?} realm {realm} never hidden");

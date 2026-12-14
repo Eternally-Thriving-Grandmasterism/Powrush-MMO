@@ -25,7 +25,8 @@ use crate::living_day::{
 use crate::living_practice_loop::SoftPlayerRealm;
 use crate::world_answer::{AnswerKind, WorldAnswer};
 
-pub(crate) const DEER_STAND_Y: f32 = 0.16 + 0.55 * 0.5; // Capsule3d::new(0.16, 0.55) half-extent
+/// Hoof-to-centre height of the deer (the old capsule's half-extent, 0.16 + 0.55 / 2), so its feet stay where they stood.
+pub(crate) const DEER_STAND_Y: f32 = 0.16 + 0.55 * 0.5;
 const DEER_NEAR: Vec3 = Vec3::new(1.8, DEER_STAND_Y, 1.4);
 const DEER_FAR: Vec3 = Vec3::new(8.5, DEER_STAND_Y, 6.2);
 
@@ -351,7 +352,7 @@ fn spawn_ecology(
                 p[2] *= s;
             }
         }
-        mesh.compute_smooth_normals();
+        mesh.compute_normals(); // smooth on an indexed mesh, flat on the shaped rock soup
     };
     // CARD YARD-TREES-1 — the yard trunk, spruce tier and broadleaf lobe are the vegetation meshes, one look for yard and field.
     // The trunk is the field trunk widened to YARD_TRUNK_R and stretched to 2.4 m; the canopy parts carry the painterly height ramp.
@@ -416,7 +417,8 @@ fn spawn_ecology(
         }
     }
 
-    let mut rock_mesh = Mesh::from(Sphere::new(YARD_ROCK_MESH_R));
+    // PLACEHOLDER-SWEEP-1 — a lumpy boulder that fills the old sphere's collider box, still with the PROC-KIT-2 jitter.
+    let mut rock_mesh = crate::prop_shapes::rock_mesh(YARD_ROCK_MESH_R);
     jitter(&mut rock_mesh, 2, YARD_ROCK_JITTER);
     let _ = rock_mesh.generate_tangents();
     let rock = meshes.add(rock_mesh);
@@ -472,9 +474,10 @@ fn spawn_ecology(
         }
     }
 
-    let deer_mesh = meshes.add(Capsule3d::new(0.16, 0.55));
+    // PLACEHOLDER-SWEEP-1 — a low-poly deer in logo orange, not an ochre capsule.
+    let deer_mesh = meshes.add(crate::prop_shapes::deer_mesh(DEER_STAND_Y));
     let deer_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.42, 0.30, 0.18),
+        base_color: Color::srgb(crate::prop_shapes::DEER_SRGB[0], crate::prop_shapes::DEER_SRGB[1], crate::prop_shapes::DEER_SRGB[2]),
         perceptual_roughness: 0.65,
         ..default()
     });
@@ -626,7 +629,9 @@ fn move_deer(
     };
     let dt = time.delta_secs();
     for mut tf in &mut q {
+        let before = tf.translation;
         tf.translation = tf.translation.lerp(target, (1.6 * dt).min(1.0));
+        if let Some(turn) = crate::prop_shapes::face_motion(before, tf.translation) { tf.rotation = turn; }
         tf.translation.y = DEER_STAND_Y + crate::terrain::ground_offset(tf.translation.x, tf.translation.z, crate::terrain::live_plan(settings.as_deref()), realm.as_ref().and_then(|r| r.current));
     }
 }
@@ -811,7 +816,7 @@ mod tests {
         assert_eq!(rock_a, mesh_positions(&second, &r2));
         // YARD-TREES-1: the yard crown is the shared vegetation mesh (no per-yard jitter), so it must not be an indexed primitive.
         assert!(first.world().resource::<Assets<Mesh>>().get(&c1).unwrap().indices().is_none(), "the yard crown is not a bare primitive");
-        assert_jittered(&primitive_positions(Mesh::from(Sphere::new(0.42))), &rock_a, 0.06);
+        assert_jittered(&primitive_positions(crate::prop_shapes::rock_mesh(0.42)), &rock_a, 0.06); // PLACEHOLDER-SWEEP-1: the shaped boulder, jittered
 
         assert_eq!(ct1, ct2);
         assert_eq!(rt1, rt2);
@@ -1782,6 +1787,40 @@ mod tests {
         }
         assert_eq!(app.world().resource::<BfTape>().0, [false, false, true, false, true, false, true, false], "steady, steady, ->2, steady, ->1, ->4, ->None, ->0");
     }
+    /// PLACEHOLDER-SWEEP-1 rig test — the deer spawns as the shaped deer in logo orange, the yard and grove-edge rocks share the
+    /// shaped boulder, and the deer turns to face the way it walks.
+    #[test]
+    fn ps1_deer_and_rocks_spawn_shaped_and_the_deer_faces_its_walk() {
+        let mut app = ecology_build();
+        let (mesh, mat) = {
+            let mut q = app.world_mut().query_filtered::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>), With<ResonantDeer>>();
+            let (m, c) = q.single(app.world()).unwrap();
+            (m.0.clone(), c.0.clone())
+        };
+        assert_eq!(mesh_positions(&app, &mesh), primitive_positions(crate::prop_shapes::deer_mesh(DEER_STAND_Y)));
+        let c = app.world().resource::<Assets<StandardMaterial>>().get(&mat).unwrap().base_color.to_srgba();
+        assert_eq!([c.red, c.green, c.blue], crate::prop_shapes::DEER_SRGB);
+        let (_, _, rock, _) = yard_canopy_and_rocks(&mut app);
+        assert!(app.world().resource::<Assets<Mesh>>().get(&rock).unwrap().indices().is_none(), "the rock is not an indexed sphere");
+        let decor: Vec<Handle<Mesh>> = {
+            let mut q = app.world_mut().query_filtered::<&Mesh3d, (With<GroveDecor>, With<PropMesh>)>();
+            q.iter(app.world()).map(|m| m.0.clone()).collect()
+        };
+        assert!(!decor.is_empty() && decor.iter().all(|m| *m == rock), "the grove-edge rocks wear the shaped boulder");
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<crate::painterly_shader::PainterlyMaterial>().init_resource::<WorldAnswer>().init_resource::<SoftPlayerRealm>().init_resource::<crate::human_presence::SoftPresence>().insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(16))).add_plugins(LivingEcologyPlugin);
+        app.update();
+        let deer = { let mut q = app.world_mut().query_filtered::<Entity, With<ResonantDeer>>(); q.single(app.world()).unwrap() };
+        let start = Vec3::new(4.0, DEER_STAND_Y, 3.0);
+        app.world_mut().get_mut::<Transform>(deer).unwrap().translation = start;
+        app.world_mut().resource_mut::<EcologyState>().last_kind = AnswerKind::Tend;
+        app.update();
+        let tf = *app.world().get::<Transform>(deer).unwrap();
+        let want = Vec3::new(DEER_NEAR.x - start.x, 0.0, DEER_NEAR.z - start.z).normalize();
+        assert!((tf.rotation * Vec3::Z).abs_diff_eq(want, 1e-4), "faces {:?}, walks {want:?}", tf.rotation * Vec3::Z);
+    }
+
     // DEER-ONE-WRITER-1 — mounted ends where follow_or_wait put the deer; free and no-bond still care-lerp.
     #[test]
     fn deer_one_writer_1_mounted_seat_holds_care_lerp_when_free() {

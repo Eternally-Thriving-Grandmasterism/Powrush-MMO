@@ -65,6 +65,7 @@ pub mod first_whisper;
 pub mod local_human_sim;
 pub mod player_lineage;
 pub mod living_ecology;
+pub mod prop_shapes;
 pub mod painterly_mat;
 pub mod painterly_shader;
 pub mod sky_backdrop;

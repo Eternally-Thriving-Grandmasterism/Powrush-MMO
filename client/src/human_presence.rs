@@ -266,11 +266,37 @@ const PLAYER_RATE_MAX: f32 = 2.2;
 /// Whole-figure lean per radian of the capsule waist pitch (reach and bow tells keep reading on the rig).
 const PLAYER_LEAN_PER_WAIST: f32 = 0.7;
 
-/// PLAYER-BODY-1 — which lane the player spawns in. The rig wears only on a preset that prefers an optional glb (Medium and
-/// High), when the file is really on disk, the glTF plugin is loaded and the private UAL1 body is not already the lane.
-/// Low never takes it: Low stays capsule-readable.
-pub fn traveler_body_lane(plan: &mesh_lod::MeshLodPlan, glb_on_disk: bool, gltf_loaded: bool, ual1_lane: bool) -> bool {
-    !ual1_lane && gltf_loaded && mesh_lod::use_optional_glb(plan, glb_on_disk)
+/// PLAYER-BODY-1 — which lane the player spawns in. The rig wears when the file is really on disk, the glTF plugin is loaded and
+/// the private UAL1 body is not already the lane. PLACEHOLDER-SWEEP-1: at every preset, Low and Mobile too (Sherif: no capsule
+/// people); the capsule stack is only the no-file fallback.
+pub fn traveler_body_lane(glb_on_disk: bool, gltf_loaded: bool, ual1_lane: bool) -> bool {
+    !ual1_lane && gltf_loaded && glb_on_disk
+}
+
+/// PLACEHOLDER-SWEEP-1 — Low's cheaper body: on a primitives-only plan (Low and Mobile) the rig casts no shadow.
+pub fn rig_casts_shadow(plan: &mesh_lod::MeshLodPlan) -> bool {
+    !plan.primitives_only
+}
+
+/// PLACEHOLDER-SWEEP-1 — keeps the rig's meshes in step with [rig_casts_shadow] for the live preset (the scene's meshes arrive late).
+fn rig_shadow_for_preset(
+    mut commands: Commands,
+    feel: Option<Res<LocalMeshLodFeel>>,
+    roots: Query<Entity, With<TravelerBodyRoot>>,
+    children: Query<&Children>,
+    meshes: Query<Has<bevy::light::NotShadowCaster>, With<Mesh3d>>,
+) {
+    let preset = feel.map_or(GraphicsPreset::Medium, |f| f.preset);
+    let cast = rig_casts_shadow(&mesh_lod::plan_for_preset(preset));
+    for root in &roots {
+        for e in children.iter_descendants(root) {
+            match meshes.get(e) {
+                Ok(false) if !cast => { commands.entity(e).insert(bevy::light::NotShadowCaster); }
+                Ok(true) if cast => { commands.entity(e).remove::<bevy::light::NotShadowCaster>(); }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// PLAYER-BODY-1 — Walk clip rate for a ground speed: 0 (stand) under [`PLAYER_IDLE_SPEED`], else speed over the clip's own pace.
@@ -477,7 +503,7 @@ pub fn presence_dress_active(preset: GraphicsPreset, asset_present: bool) -> boo
     mesh_lod::persona_commit_dress_active(&mesh_lod::plan_for_preset(preset), asset_present)
 }
 
-/// Comfort Low stays primitives / capsule-readable (joints unscaled).
+/// Comfort Low's no-file fallback stack stays primitives / capsule-readable (joints unscaled); with the rig on disk Low wears the rig.
 pub fn presence_low_stays_capsule_readable() -> bool {
     let plan = mesh_lod::plan_for_preset(GraphicsPreset::Low);
     let scale = mesh_lod::lived_presence_detail_scale(&plan);
@@ -908,7 +934,7 @@ impl Plugin for HumanPresencePlugin {
                         attach_ual1_animation_player,
                         pick_ual1_clip,
                     ),
-                    (attach_traveler_body_walk, pace_traveler_body, pose_traveler_body.after(pose_person)),
+                    (attach_traveler_body_walk, pace_traveler_body, pose_traveler_body.after(pose_person), rig_shadow_for_preset),
                 ),
             )
             .add_systems(FixedUpdate, apply_locomotion);
@@ -940,9 +966,8 @@ pub(crate) fn spawn_human_presence(
         spawn_authored_ual1_presence(&mut commands, &asset_server);
         return;
     }
-    // PLAYER-BODY-1: Medium/High with the licensed rig on disk wear it; Low keeps the capsules below.
+    // PLAYER-BODY-1 / PLACEHOLDER-SWEEP-1: with the licensed rig on disk every preset wears it; the capsules below are the no-file fallback.
     if traveler_body_lane(
-        &plan,
         crate::title_screen::gltf_integration::asset_file_present(PLAYER_BODY_GLB),
         gltfs.is_some(),
         false,
@@ -8325,19 +8350,20 @@ mod tests {
         ll1_check(&mut app, presence_lod_scale(High), "posed High");
     }
 
-    /// PLAYER-BODY-1. The rig lane is Medium and High only, and only when the file is really on disk, the glTF assets exist and
-    /// the private UAL1 body is not already the lane. Low never wears it (Low stays capsule-readable).
+    /// PLAYER-BODY-1, widened by PLACEHOLDER-SWEEP-1. The rig lane needs the file on disk, the glTF assets and no UAL1 body, and
+    /// no preset gate (Sherif's newer no-capsule-people word beats VISUAL_TARGET "Low = capsule"). Low and Mobile are the cheaper
+    /// body: no shadow; Medium and up cast one.
     #[test]
-    fn pb1_the_rig_lane_is_medium_and_high_with_the_file() {
-        let plan = |p| mesh_lod::plan_for_preset(p);
-        for p in [GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra] {
-            assert!(traveler_body_lane(&plan(p), true, true, false), "{p:?}");
-            assert!(!traveler_body_lane(&plan(p), false, true, false), "{p:?}: no file");
-            assert!(!traveler_body_lane(&plan(p), true, false, false), "{p:?}: no glTF assets");
-            assert!(!traveler_body_lane(&plan(p), true, true, true), "{p:?}: UAL1 already the lane");
-        }
+    fn pb1_the_rig_lane_needs_the_file_at_every_preset() {
+        assert!(traveler_body_lane(true, true, false));
+        assert!(!traveler_body_lane(false, true, false), "no file");
+        assert!(!traveler_body_lane(true, false, false), "no glTF assets");
+        assert!(!traveler_body_lane(true, true, true), "UAL1 already the lane");
         for p in [GraphicsPreset::Mobile, GraphicsPreset::Low] {
-            assert!(!traveler_body_lane(&plan(p), true, true, false), "{p:?} stays capsule");
+            assert!(!rig_casts_shadow(&mesh_lod::plan_for_preset(p)), "{p:?} is the cheaper body");
+        }
+        for p in [GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra] {
+            assert!(rig_casts_shadow(&mesh_lod::plan_for_preset(p)), "{p:?} casts");
         }
     }
 
@@ -8364,13 +8390,39 @@ mod tests {
         assert!(body_lean(0.5, BodyTell::default(), 0.0) < reach, "half a reach leans less");
     }
 
-    /// PLAYER-BODY-1. The real startup system picks the lane: Medium with the licensed file on disk spawns the rig root
-    /// (no Mesh3d, no PersonPart children, the scene child), Low spawns the capsule stack as before.
+    /// PLACEHOLDER-SWEEP-1. The cheaper Low body: the rig's late-arriving meshes cast no shadow on Low, and cast again after a
+    /// switch to Medium; a mesh outside the rig is never touched.
+    #[test]
+    fn ps1_low_rig_meshes_skip_the_shadow_and_medium_restores_it() {
+        use bevy::light::NotShadowCaster;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).insert_resource(LocalMeshLodFeel { preset: GraphicsPreset::Low }).add_systems(Update, rig_shadow_for_preset);
+        let mesh = Mesh3d::default();
+        let root = app.world_mut().spawn(TravelerBodyRoot).id();
+        let scene = app.world_mut().spawn(ChildOf(root)).id();
+        let part = app.world_mut().spawn((mesh.clone(), ChildOf(scene))).id();
+        let other = app.world_mut().spawn(mesh).id();
+        app.update();
+        let has = |app: &App, e: Entity| app.world().entity(e).contains::<NotShadowCaster>();
+        assert!(has(&app, part) && !has(&app, scene) && !has(&app, other), "Low: only the rig's mesh skips the shadow");
+        app.world_mut().resource_mut::<LocalMeshLodFeel>().preset = GraphicsPreset::Medium;
+        app.update();
+        assert!(!has(&app, part), "Medium casts again");
+    }
+
+    /// PLAYER-BODY-1, widened by PLACEHOLDER-SWEEP-1. The real startup system picks the lane: with the licensed file on disk
+    /// every preset (Low and Mobile too) spawns the rig root (no Mesh3d, no PersonPart children, the scene child); an asset root
+    /// without the file spawns the capsule stack (the no-file fallback).
     #[test]
     fn pb1_startup_picks_the_lane() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize().unwrap();
-        for (preset, rig) in [(GraphicsPreset::Medium, true), (GraphicsPreset::High, true), (GraphicsPreset::Low, false)] {
-            crate::test_env::with_bevy_asset_root(&root, || {
+        let bare = std::env::temp_dir().join(format!("ps1-no-rig-{}", std::process::id()));
+        std::fs::create_dir_all(bare.join("assets")).unwrap();
+        for (preset, at, rig) in [
+            (GraphicsPreset::Medium, &root, true), (GraphicsPreset::High, &root, true), (GraphicsPreset::Low, &root, true),
+            (GraphicsPreset::Mobile, &root, true), (GraphicsPreset::Low, &bare, false),
+        ] {
+            crate::test_env::with_bevy_asset_root(at, || {
                 let mut app = App::new();
                 app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
                     .init_asset::<Mesh>()
