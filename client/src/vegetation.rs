@@ -17,7 +17,6 @@
 use std::f32::consts::TAU;
 
 use bevy::ecs::system::SystemParam;
-use bevy::mesh::{ConeAnchor, ConeMeshBuilder, CylinderAnchor, CylinderMeshBuilder};
 use bevy::prelude::*;
 
 use shared::local_settings::GraphicsPreset;
@@ -46,11 +45,12 @@ pub const FIELD_TREES: [(f32, f32, f32, f32); 11] = [
     (-4.0, 20.0, 1.6484184, 2.8240364),
     (19.47901, -2.0900872, 1.2478663, 2.8375225),
     // LEVEL-DRESS-1: the fence tree line along the far edge, out of the lanes. Five keep Medium at the cheap instance cap.
-    (-21.0, -25.4, 1.05, 0.4),
-    (-12.5, -25.6, 0.95, 1.9),
-    (7.5, -25.5, 1.0, 4.4),
-    (14.5, -25.3, 1.08, 5.6),
-    (21.5, -25.6, 0.97, 0.9),
+    // YARD-TREES-1: the line alternates tall, short, mid, short, tall (was 0.95..1.08, near-uniform), so it reads as a planted edge, not a fence of copies.
+    (-21.0, -25.4, 1.30, 0.4),
+    (-12.5, -25.6, 0.82, 1.9),
+    (7.5, -25.5, 1.18, 4.4),
+    (14.5, -25.3, 0.88, 5.6),
+    (21.5, -25.6, 1.35, 0.9),
 ];
 /// Sit just above the yard plate (`y = 0`) and the valley floor (`y = -0.02`).
 /// On a lower VP-TERRAIN-1 shelf, [`seated_y`] adds the shelf drop.
@@ -83,7 +83,9 @@ pub const DENSE_MIN_FACTOR: u32 = 4;
 /// these toward valley green. They are not ground hues.
 const TUFT_SRGB: [f32; 3] = [0.20, 0.42, 0.18];
 const SHRUB_SRGB: [f32; 3] = [0.14, 0.36, 0.16];
-const CANOPY_SRGB: [f32; 3] = [0.12, 0.34, 0.15];
+const CANOPY_SRGB: [f32; 3] = [0.10, 0.36, 0.20];
+/// CARD YARD-TREES-1 — the broadleaf crown: a brighter spring green, so a stand reads as two species.
+const ROUND_SRGB: [f32; 3] = [0.30, 0.54, 0.13];
 /// Bark. Earth pass-through, so the hue is the one that ships. LEVEL-DRESS-1: a deep wine-red wood (blue over green), never mud brown.
 const TRUNK_SRGB: [f32; 3] = [0.30, 0.13, 0.16];
 
@@ -103,6 +105,8 @@ pub enum VegPart {
     Shrub = 1,
     Trunk = 2,
     Canopy = 3,
+    /// CARD YARD-TREES-1 — a broadleaf crown lobe (a second species beside the layered spruce).
+    Round = 4,
 }
 
 /// Coarse is the only tier on cheap presets. Fine is the inner ring on
@@ -281,7 +285,7 @@ pub const fn lod_segments(plan: VegPlan, lod: VegLodTier) -> u32 {
 pub const fn part_role(part: VegPart) -> PainterlyRole {
     match part {
         VegPart::Trunk => PainterlyRole::Earth,
-        VegPart::Tuft | VegPart::Shrub | VegPart::Canopy => PainterlyRole::Foliage,
+        VegPart::Tuft | VegPart::Shrub | VegPart::Canopy | VegPart::Round => PainterlyRole::Foliage,
     }
 }
 
@@ -291,85 +295,163 @@ pub const fn part_authored(part: VegPart) -> [f32; 3] {
         VegPart::Shrub => SHRUB_SRGB,
         VegPart::Trunk => TRUNK_SRGB,
         VegPart::Canopy => CANOPY_SRGB,
+        VegPart::Round => ROUND_SRGB,
     }
 }
+
+
+/// CARD YARD-TREES-1 — one flat-shaded low-poly mesh made of triangles, so a tree, a bush and a clump of grass read as shapes with
+/// ledges, scalloped hems and lumps, not as cones. Every vertex is above y = 0. Same inputs, same mesh.
+struct Soup {
+    pos: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+}
+
+impl Soup {
+    fn new() -> Self {
+        Self { pos: Vec::new(), uv: Vec::new() }
+    }
+
+    /// One triangle, wound so its face points away from `centre` (radial only when `radial`).
+    fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, centre: Vec3, radial: bool, uvs: [[f32; 2]; 3]) {
+        let n = (b - a).cross(c - a);
+        if n.length_squared() < 1.0e-12 {
+            return; // a pinched pole makes a zero-area triangle; drop it
+        }
+        let mid = (a + b + c) / 3.0 - centre;
+        let mid = if radial { Vec3::new(mid.x, 0.0, mid.z) } else { mid };
+        let flip = n.dot(mid) < 0.0;
+        let order = if flip { [0, 2, 1] } else { [0, 1, 2] };
+        let pts = [a, b, c];
+        for i in order {
+            self.pos.push(pts[i].max(Vec3::new(f32::MIN, 0.0, f32::MIN)).to_array());
+            self.uv.push(uvs[i]);
+        }
+    }
+
+    fn into_mesh(self) -> Mesh {
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
+        mesh.compute_flat_normals();
+        mesh
+    }
+}
+
+fn hash01(a: u32, b: u32, c: u32) -> f32 {
+    let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B) ^ c.wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    (h & 0xFFFF) as f32 / 65535.0
+}
+
+/// A lathe: `profile` is (radius, height) rings from the bottom up; a ring of radius 0 is the apex. `n` points a ring, every other ring turned half a step.
+/// `wobble` is the radial jitter share; `ragged` scallops the first ring (tips on the ground, notches pulled in and lifted).
+fn lathe(profile: &[(f32, f32)], n: u32, wobble: f32, ragged: bool, seed: u32) -> Soup {
+    let mut s = Soup::new();
+    let top = profile.iter().fold(0.0_f32, |m, p| m.max(p.1)).max(1e-4);
+    let at = |ring: usize, i: u32| -> Vec3 {
+        let (r, y) = profile[ring];
+        if r <= 0.0 {
+            return Vec3::new(0.0, y, 0.0);
+        }
+        let ang = (i as f32 + if ring % 2 == 1 { 0.5 } else { 0.0 }) / n as f32 * TAU;
+        let (mut rr, mut yy) = (r, y);
+        if ragged && ring == 0 {
+            if i % 2 == 1 { rr *= 0.78; yy += 0.16; }
+        } else if wobble > 0.0 {
+            rr *= 1.0 + wobble * (hash01(seed, ring as u32, i % n) * 2.0 - 1.0);
+        }
+        Vec3::new(rr * ang.cos(), yy, rr * ang.sin())
+    };
+    for ring in 0..profile.len() - 1 {
+        for i in 0..n {
+            let (a, b, c, d) = (at(ring, i), at(ring, (i + 1) % n), at(ring + 1, i), at(ring + 1, (i + 1) % n));
+            let (u0, u1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+            let (v0, v1) = (profile[ring].1 / top, profile[ring + 1].1 / top);
+            let ctr = Vec3::ZERO;
+            s.tri(a, b, c, ctr, true, [[u0, v0], [u1, v0], [u0, v1]]);
+            if profile[ring + 1].0 > 0.0 {
+                s.tri(b, d, c, ctr, true, [[u1, v0], [u1, v1], [u0, v1]]);
+            }
+        }
+    }
+    s
+}
+
+/// A lumpy ellipsoid (broadleaf crown, bush): `rings` bands of `n` points, radial jitter `wobble`, bottom clipped flat at y = 0.
+fn lump(s: &mut Soup, centre: Vec3, (rx, ry): (f32, f32), (rings, n): (u32, u32), (wobble, seed): (f32, u32)) {
+    let pt = |ring: u32, i: u32| -> Vec3 {
+        let phi = ring as f32 / rings as f32 * std::f32::consts::PI;
+        let ang = (i as f32 + if ring % 2 == 1 { 0.5 } else { 0.0 }) / n as f32 * TAU;
+        let j = if ring == 0 || ring == rings { 1.0 } else { 1.0 + wobble * (hash01(seed, ring, i % n) * 2.0 - 1.0) };
+        centre + Vec3::new(rx * phi.sin() * ang.cos(), ry * phi.cos(), rx * phi.sin() * ang.sin()) * j
+    };
+    for ring in 0..rings {
+        for i in 0..n {
+            let (a, b, c, d) = (pt(ring, i), pt(ring, (i + 1) % n), pt(ring + 1, i), pt(ring + 1, (i + 1) % n));
+            let uv = |r: u32| (centre.y + ry * (r as f32 / rings as f32 * std::f32::consts::PI).cos()) / (ry * 2.0).max(1e-3);
+            if ring > 0 { s.tri(a, b, c, centre, false, [[0.0, uv(ring)], [1.0, uv(ring)], [0.0, uv(ring + 1)]]); }
+            if ring + 1 < rings { s.tri(b, d, c, centre, false, [[1.0, uv(ring)], [1.0, uv(ring + 1)], [0.0, uv(ring + 1)]]); }
+        }
+    }
+}
+
+/// A clump of grass: `blades` thin three-sided blades that lean out, shorter and taller by turns.
+fn blades(count: u32, s: &mut Soup) {
+    for k in 0..count {
+        let ang = k as f32 * 2.399_963;
+        let r0 = 0.05 + 0.07 * hash01(7, k, 1);
+        let h = 0.34 + 0.30 * hash01(7, k, 2);
+        let base = Vec3::new(r0 * ang.cos(), 0.0, r0 * ang.sin());
+        let tip = base + Vec3::new(ang.cos(), 0.0, ang.sin()) * (0.10 + 0.14 * hash01(7, k, 3)) + Vec3::Y * h;
+        let w = 0.045;
+        let corners = [0.0_f32, 2.094, 4.189].map(|a| base + Vec3::new((ang + a).cos(), 0.0, (ang + a).sin()) * w);
+        let mid = (base + tip) * 0.5;
+        for j in 0..3 {
+            s.tri(corners[j], corners[(j + 1) % 3], tip, mid, false, [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]]);
+        }
+    }
+}
+
+/// CARD YARD-TREES-1 — a fallen log: a tapered, slightly swelling trunk lying on its side along +Y (the caller turns it), with a ringed cut end.
+pub fn log_mesh(segments: u32) -> Mesh {
+    lathe(&[(0.0, 0.0), (0.20, 0.0), (0.26, 0.10), (0.27, 1.0), (0.24, 2.0), (0.22, 2.2), (0.15, 2.2), (0.0, 2.2)], segments.max(3) * 2, 0.04, false, 17).into_mesh()
+}
+
+/// CARD YARD-TREES-1 — broadleaf trees are about two in five, chosen from where the tree stands, so a stand mixes both crowns.
+pub fn tree_is_round(x: f32, z: f32) -> bool {
+    hash01(x.to_bits(), z.to_bits(), 5) < 0.4
+}
+
+/// CARD YARD-TREES-1 — where the three crown parts of a broadleaf tree sit, as (sideways x, rise, sideways z, scale) of the plant scale: a cluster, not a stack.
+pub const CROWN_LOBES: [(f32, f32, f32, f32); 3] = [(0.0, 0.0, 0.0, 1.0), (0.55, 0.50, 0.15, 0.74), (-0.45, 0.85, -0.25, 0.58)];
 
 /// Prototype mesh. `segments` is the radial resolution (at least 3).
 pub fn veg_mesh(part: VegPart, segments: u32) -> Mesh {
     let segments = segments.max(3);
-    let mut mesh = match part {
+    // CARD YARD-TREES-1 — shapes with ledges, scalloped hems and lumps (see `Soup`). Bounds stay: tuft 0.38 x 0.62, shrub 0.72 x 1.05, trunk radius TRUNK_RADIUS x TRUNK_HEIGHT, spruce tier 0.95 x 2.05.
+    match part {
         VegPart::Tuft => {
-            Mesh::from(ConeMeshBuilder::new(0.38, 0.62, segments).anchor(ConeAnchor::Base))
+            let mut s = Soup::new();
+            blades(segments + 3, &mut s);
+            s.into_mesh()
         }
         VegPart::Shrub => {
-            Mesh::from(ConeMeshBuilder::new(0.72, 1.05, segments).anchor(ConeAnchor::Base))
+            let mut s = Soup::new();
+            lump(&mut s, Vec3::new(0.0, 0.42, 0.0), (0.72, 0.62), (3 + segments / 3, segments * 2), (0.12, 31));
+            lump(&mut s, Vec3::new(0.30, 0.30, 0.18), (0.40, 0.34), (3, segments + 2), (0.12, 32));
+            s.into_mesh()
         }
-        VegPart::Trunk => Mesh::from(
-            CylinderMeshBuilder::new(0.11, TRUNK_HEIGHT, segments).anchor(CylinderAnchor::Bottom),
-        ),
-        VegPart::Canopy => {
-            Mesh::from(ConeMeshBuilder::new(0.95, 2.05, segments).anchor(ConeAnchor::Base))
-        }
-    };
-    // CARD PROC-KIT-1 — seeded low-poly organic shape. Positions move in place
-    // (same vertices, same indices), seeded only from (part, segments) and each
-    // vertex's ring height and angle, so co-located rim and seam vertices move
-    // together and the same inputs give the same mesh. Base sits at y = 0.
-    // Foliage: height and radii within ±4%. Trunk: base ring stays exactly
-    // `TRUNK_RADIUS` and height stays `TRUNK_HEIGHT`; only the top ring tapers.
-    let foliage = part != VegPart::Trunk;
-    let seed = (part as u32 + 1).wrapping_mul(0x9E37_79B9) ^ segments.wrapping_mul(0x85EB_CA6B);
-    let mut mix = seed ^ (seed >> 16);
-    mix = mix.wrapping_mul(0x7FEB_352D);
-    mix ^= mix >> 15;
-    let lean_angle = (mix & 0xFFFF) as f32 / 65535.0 * TAU;
-    let height_scale = if foliage {
-        1.0 + 0.04 * (((mix >> 16) & 0xFFFF) as f32 / 65535.0 * 2.0 - 1.0)
-    } else {
-        1.0
-    };
-    let lean = if foliage { 0.06 } else { 0.08 };
-    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
-        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-    {
-        let mut top = 0.0_f32;
-        let mut base_r = 0.0_f32;
-        for p in positions.iter() {
-            top = top.max(p[1]);
-            if p[1].abs() <= 1e-6 {
-                base_r = base_r.max((p[0] * p[0] + p[2] * p[2]).sqrt());
-            }
-        }
-        for p in positions.iter_mut() {
-            let angle_key = (p[2].atan2(p[0]) * 1024.0).round() as i32 as u32;
-            let ring_key = (p[1] * 1024.0).round() as i32 as u32;
-            let mut h = seed
-                ^ angle_key.wrapping_mul(0x27D4_EB2F)
-                ^ ring_key.wrapping_mul(0x1656_67B1);
-            h ^= h >> 15;
-            h = h.wrapping_mul(0x2C1B_3C6D);
-            h ^= h >> 12;
-            let unit = (h & 0xFFFF) as f32 / 65535.0 * 2.0 - 1.0;
-            if p[1].abs() <= 1e-6 {
-                if foliage {
-                    p[0] *= 1.0 + 0.04 * unit;
-                    p[2] *= 1.0 + 0.04 * unit;
-                }
-                continue;
-            }
-            let t = if top > 0.0 { p[1] / top } else { 0.0 };
-            let radial = if foliage {
-                1.0 + 0.04 * unit
-            } else {
-                1.0 - 0.04 * (unit * 0.5 + 0.5) * t
-            };
-            p[0] = p[0] * radial + lean_angle.cos() * lean * base_r * t;
-            p[2] = p[2] * radial + lean_angle.sin() * lean * base_r * t;
-            p[1] *= height_scale;
+        VegPart::Trunk => lathe(&[(TRUNK_RADIUS, 0.0), (0.17, 0.05), (0.12, 0.30), (0.095, 0.80), (0.075, TRUNK_HEIGHT), (0.0, TRUNK_HEIGHT)], segments, 0.0, false, 11).into_mesh(),
+        VegPart::Canopy => lathe(&[(0.95, 0.0), (0.52, 0.70), (0.66, 0.74), (0.34, 1.30), (0.44, 1.34), (0.0, 2.05)], segments * 2, 0.05, true, 13).into_mesh(),
+        VegPart::Round => {
+            let mut s = Soup::new();
+            lump(&mut s, Vec3::new(0.0, 0.50, 0.0), (0.95, 0.80), (3 + segments / 3, segments * 2), (0.14, 21));
+            s.into_mesh()
         }
     }
-    mesh.compute_smooth_normals();
-    mesh
 }
 
 /// Spawn mesh. Foliage bakes the painterly height ramp. Trunks stay flat
@@ -446,9 +528,17 @@ pub fn vegetation_instances(plants: &[VegPlant]) -> Vec<VegInstance> {
                 let ground = seated_y(plant.x, plant.z);
                 push_instance(plant, VegPart::Trunk, ground, &mut out);
                 let first = ground + TRUNK_HEIGHT * plant.scale * CANOPY_SIT;
-                for k in 0..CANOPY_TIERS as usize {
-                    let tier = VegPlant { scale: plant.scale * TIER_SCALE[k], ..*plant };
-                    push_instance(&tier, VegPart::Canopy, first + TIER_RISE[k] * plant.scale, &mut out);
+                if tree_is_round(plant.x, plant.z) {
+                    // YARD-TREES-1: a broadleaf tree is a cluster of three crown lobes, not a stack.
+                    for (dx, rise, dz, lobe) in CROWN_LOBES {
+                        let at = Vec3::new(plant.x + dx * plant.scale, first + rise * plant.scale, plant.z + dz * plant.scale);
+                        out.push(VegInstance { part: VegPart::Round, lod: plant.lod, translation: at, yaw: plant.yaw, scale: plant.scale * lobe });
+                    }
+                } else {
+                    for k in 0..CANOPY_TIERS as usize {
+                        let tier = VegPlant { scale: plant.scale * TIER_SCALE[k], ..*plant };
+                        push_instance(&tier, VegPart::Canopy, first + TIER_RISE[k] * plant.scale, &mut out);
+                    }
                 }
             }
         }
@@ -946,6 +1036,15 @@ fn material_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every ground height that would explain this crown instance: one per spruce tier, or one per broadleaf lobe.
+    fn crown_bases(inst: &VegInstance) -> Vec<f32> {
+        if inst.part == VegPart::Round {
+            CROWN_LOBES.iter().map(|l| { let s = inst.scale / l.3; inst.translation.y - TRUNK_HEIGHT * s * CANOPY_SIT - l.1 * s }).collect()
+        } else {
+            (0..CANOPY_TIERS as usize).map(|k| { let s = inst.scale / TIER_SCALE[k]; inst.translation.y - TRUNK_HEIGHT * s * CANOPY_SIT - TIER_RISE[k] * s }).collect()
+        }
+    }
     use crate::painterly_mat::painterly_srgb;
     use std::collections::{HashMap, HashSet};
 
@@ -976,7 +1075,7 @@ mod tests {
             let instances = field(preset);
             assert!(instances.len() as u32 <= CHEAP_INSTANCE_CAP && instances.len() as u32 == plan.instances() - (1 + CANOPY_TIERS) * rim_drop(preset) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32, "{preset:?}");
             assert!(instances.iter().all(|inst| inst.lod == VegLodTier::Coarse));
-            assert_eq!(draws(preset), 4, "{preset:?}");
+            assert_eq!(draws(preset), 5, "{preset:?}"); // YARD-TREES-1: was 4; the broadleaf crown is a fifth batch
         }
         assert!(
             vegetation_plan(GraphicsPreset::Mobile).instances()
@@ -1016,8 +1115,8 @@ mod tests {
         assert!(ultra.reach > high.reach);
         assert_eq!(field(GraphicsPreset::High).len() as u32, high.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::High) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32);
         assert_eq!(field(GraphicsPreset::Ultra).len() as u32, ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32);
-        assert_eq!(draws(GraphicsPreset::High), 8);
-        assert_eq!(draws(GraphicsPreset::Ultra), 8);
+        assert_eq!(draws(GraphicsPreset::High), 9); // YARD-TREES-1: was 8; the broadleaf crown is one more batch
+        assert_eq!(draws(GraphicsPreset::Ultra), 10); // YARD-TREES-1: was 8; five parts at two detail levels
         let high_field = field(GraphicsPreset::High);
         assert!(high_field.iter().any(|inst| inst.lod == VegLodTier::Fine));
         assert!(high_field.iter().any(|inst| inst.lod == VegLodTier::Coarse));
@@ -1050,6 +1149,7 @@ mod tests {
             VegPart::Shrub,
             VegPart::Trunk,
             VegPart::Canopy,
+            VegPart::Round,
         ] {
             let coarse = veg_mesh(part, 4).count_vertices();
             let fine = veg_mesh(part, 12).count_vertices();
@@ -1156,14 +1256,16 @@ mod tests {
             for inst in field(preset) {
                 let xz = Vec2::new(inst.translation.x, inst.translation.z);
                 assert!(xz.length() + 1.0e-3 >= YARD_CLEAR, "{preset:?} {xz:?}");
-                assert!(xz.length() <= plan.reach + 1.0e-3 || (matches!(inst.part, VegPart::Trunk | VegPart::Canopy) && FIELD_TREES.iter().any(|&(x, z, s, _)| inst.translation.x.to_bits() == x.to_bits() && inst.translation.z.to_bits() == z.to_bits() && TIER_SCALE.iter().any(|k| inst.scale.to_bits() == (s * k).to_bits())) && matches!(preset, GraphicsPreset::Mobile | GraphicsPreset::Low | GraphicsPreset::Medium)), "{preset:?} {xz:?}");
+                assert!(xz.length() <= plan.reach + 1.0e-3 || (matches!(inst.part, VegPart::Trunk | VegPart::Canopy | VegPart::Round) && FIELD_TREES.iter().any(|&(x, z, s, _)| (inst.translation.x.to_bits() == x.to_bits() && inst.translation.z.to_bits() == z.to_bits() && TIER_SCALE.iter().any(|k| inst.scale.to_bits() == (s * k).to_bits())) || (inst.part == VegPart::Round && CROWN_LOBES.iter().any(|l| inst.scale.to_bits() == (s * l.3).to_bits()))) && matches!(preset, GraphicsPreset::Mobile | GraphicsPreset::Low | GraphicsPreset::Medium)), "{preset:?} {xz:?}");
                 assert!(
                     xz.distance(CAMERA_XZ) + 1.0e-3 >= CAMERA_CLEAR,
                     "{preset:?} {xz:?}"
                 );
                 assert!(inst.scale > 0.0);
+                // YARD-TREES-1: a broadleaf lobe stands up to 0.6 of the tree's scale to the side of its trunk.
+                let lobe_slack = if inst.part == VegPart::Round { 1.1 * inst.scale } else { 0.0 };
                 if inst.lod == VegLodTier::Fine {
-                    assert!(xz.length() <= plan.near_radius + 1.0e-3);
+                    assert!(xz.length() <= plan.near_radius + 1.0e-3 + lobe_slack);
                 } else if plan.dense {
                     assert!(xz.length() + 1.0e-3 >= plan.near_radius);
                 }
@@ -1190,12 +1292,10 @@ mod tests {
                             inst.translation.y
                         );
                     }
-                    VegPart::Canopy => {
+                    VegPart::Canopy | VegPart::Round => {
                         // LEVEL-DRESS-1: tier k of a tree of scale s has scale s * TIER_SCALE[k] and sits TIER_RISE[k] * s above the first tier.
-                        let on_tier = (0..CANOPY_TIERS as usize).any(|k| {
-                            let s = inst.scale / TIER_SCALE[k];
-                            (inst.translation.y - (ground + TRUNK_HEIGHT * s * CANOPY_SIT + TIER_RISE[k] * s)).abs() < 1.0e-4
-                        });
+                        // YARD-TREES-1: lobe k of a broadleaf tree has scale s * CROWN_LOBES[k].3 and sits CROWN_LOBES[k].1 * s above it.
+                        let on_tier = crown_bases(inst).iter().any(|b| (b - ground).abs() < 1.0e-4);
                         assert!(
                             on_tier,
                             "{preset:?} canopy {}",
@@ -1205,9 +1305,9 @@ mod tests {
                 }
                 if play_footprint(inst.translation.x, inst.translation.z) {
                     let base = match inst.part {
-                        VegPart::Canopy => {
-                            // LEVEL-DRESS-1: the lowest tier that explains this instance (see the check above).
-                            (0..CANOPY_TIERS as usize).map(|k| { let s = inst.scale / TIER_SCALE[k]; inst.translation.y - TRUNK_HEIGHT * s * CANOPY_SIT - TIER_RISE[k] * s })
+                        VegPart::Canopy | VegPart::Round => {
+                            // LEVEL-DRESS-1: the lowest tier (YARD-TREES-1: or lobe) that explains this instance (see the check above).
+                            crown_bases(inst).into_iter()
                                 .min_by(|a, b| (a - GROUND_LIFT).abs().total_cmp(&(b - GROUND_LIFT).abs())).unwrap()
                         }
                         _ => inst.translation.y,
@@ -1226,9 +1326,9 @@ mod tests {
                 assert!(vegetation_plan(preset).reach < COURT_RADIUS);
                 assert!(instances.iter().all(|inst| {
                     let base = match inst.part {
-                        VegPart::Canopy => {
-                            // LEVEL-DRESS-1: the lowest tier that explains this instance (see the check above).
-                            (0..CANOPY_TIERS as usize).map(|k| { let s = inst.scale / TIER_SCALE[k]; inst.translation.y - TRUNK_HEIGHT * s * CANOPY_SIT - TIER_RISE[k] * s })
+                        VegPart::Canopy | VegPart::Round => {
+                            // LEVEL-DRESS-1: the lowest tier (YARD-TREES-1: or lobe) that explains this instance (see the check above).
+                            crown_bases(inst).into_iter()
                                 .min_by(|a, b| (a - GROUND_LIFT).abs().total_cmp(&(b - GROUND_LIFT).abs())).unwrap()
                         }
                         _ => inst.translation.y,
@@ -1320,7 +1420,7 @@ mod tests {
         let mut app = boot(GraphicsPreset::Low);
         app.update();
         let low_plan = vegetation_plan(GraphicsPreset::Low);
-        assert_eq!(tally(&mut app), ((low_plan.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Low) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize, 4, 4));
+        assert_eq!(tally(&mut app), ((low_plan.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Low) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize, 5, 5)); // YARD-TREES-1: was (_, 4, 4); the broadleaf crown adds one mesh and one material
         app.update();
         assert_eq!(tally(&mut app).0, (low_plan.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Low) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize);
 
@@ -1330,7 +1430,7 @@ mod tests {
             .set_graphics_preset(GraphicsPreset::Ultra);
         app.update();
         let ultra = vegetation_plan(GraphicsPreset::Ultra);
-        assert_eq!(tally(&mut app), ((ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize, 8, 4));
+        assert_eq!(tally(&mut app), ((ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize, 10, 5)); // YARD-TREES-1: was (_, 8, 4)
 
         let world = app.world_mut();
         let rows = veg_rows(world);
@@ -1352,8 +1452,8 @@ mod tests {
                 material_by_part.insert(mark.part, *material);
             }
         }
-        assert_eq!(mesh_by_key.len(), 8);
-        assert_eq!(material_by_part.len(), 4);
+        assert_eq!(mesh_by_key.len(), 10); // YARD-TREES-1: was 8
+        assert_eq!(material_by_part.len(), 5); // YARD-TREES-1: was 4
         assert_ne!(
             mesh_by_key[&VegBatchKey {
                 part: VegPart::Canopy,
@@ -1395,7 +1495,7 @@ mod tests {
 
     #[test]
     fn proc_kit_veg_mesh_is_byte_identical_per_part_and_segments() {
-        for part in [VegPart::Tuft, VegPart::Shrub, VegPart::Trunk, VegPart::Canopy] {
+        for part in [VegPart::Tuft, VegPart::Shrub, VegPart::Trunk, VegPart::Canopy, VegPart::Round] {
             for segments in [3, 4, 8, 12] {
                 let a = veg_mesh(part, segments);
                 let b = veg_mesh(part, segments);
@@ -1413,54 +1513,117 @@ mod tests {
         }
     }
 
+    /// YARD-TREES-1: was a count match against Bevy's cone and cylinder builders. The meshes are no longer cones or cylinders, so this
+    /// pins what the field relies on instead: height and reach windows, a flat base, non-indexed flat-shaded triangles, unit normals.
     #[test]
-    fn proc_kit_veg_mesh_keeps_counts_trunk_radius_and_bounds() {
-        let today = [
-            (VegPart::Tuft, 0.38_f32, 0.62_f32),
-            (VegPart::Shrub, 0.72, 1.05),
-            (VegPart::Trunk, TRUNK_RADIUS, TRUNK_HEIGHT),
-            (VegPart::Canopy, 0.95, 2.05),
+    fn proc_kit_veg_mesh_keeps_trunk_radius_and_bounds() {
+        // (part, lowest allowed top, highest allowed top, widest allowed reach)
+        let windows = [
+            (VegPart::Tuft, 0.40_f32, 0.66_f32, 0.45_f32),
+            (VegPart::Shrub, 0.95, 1.10, 0.90),
+            (VegPart::Trunk, TRUNK_HEIGHT - 1e-5, TRUNK_HEIGHT + 1e-5, 0.17 + 1e-5),
+            (VegPart::Canopy, 2.04, 2.06, 0.95 * 1.05),
+            (VegPart::Round, 1.25, 1.45, 0.95 * 1.15),
         ];
-        for (part, radius, height) in today {
+        for (part, lo, hi, reach) in windows {
+            let mut last = 0;
             for segments in [3, 4, 8, 12] {
-                let reference = match part {
-                    VegPart::Trunk => Mesh::from(
-                        CylinderMeshBuilder::new(radius, height, segments)
-                            .anchor(CylinderAnchor::Bottom),
-                    ),
-                    _ => Mesh::from(
-                        ConeMeshBuilder::new(radius, height, segments).anchor(ConeAnchor::Base),
-                    ),
-                };
                 let mesh = veg_mesh(part, segments);
-                assert_eq!(mesh.count_vertices(), reference.count_vertices(), "{part:?}");
-                assert_eq!(
-                    mesh.indices().map(|i| i.len()),
-                    reference.indices().map(|i| i.len()),
-                    "{part:?}"
-                );
-                let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
-                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                else {
-                    panic!("{part:?} positions");
-                };
-                let mut top = 0.0_f32;
-                let mut base_r = 0.0_f32;
+                assert!(mesh.indices().is_none(), "{part:?} is flat-shaded triangles, not an indexed primitive");
+                let n = mesh.count_vertices();
+                assert!(n > 0 && n.is_multiple_of(3) && n >= last, "{part:?} {segments} {n}");
+                last = n;
+                let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("{part:?} positions") };
+                let Some(bevy::mesh::VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!("{part:?} normals") };
+                assert!(normals.iter().all(|v| (Vec3::from(*v).length() - 1.0).abs() < 1e-3), "{part:?} unit normals");
+                let (mut top, mut wide) = (0.0_f32, 0.0_f32);
                 for p in positions {
-                    assert!(p[1] >= -1e-6, "{part:?} below base");
+                    assert!(p.iter().all(|c| c.is_finite()) && p[1] >= 0.0, "{part:?} below base");
                     top = top.max(p[1]);
-                    if p[1].abs() <= 1e-6 {
-                        base_r = base_r.max((p[0] * p[0] + p[2] * p[2]).sqrt());
-                    }
+                    wide = wide.max((p[0] * p[0] + p[2] * p[2]).sqrt());
                 }
-                if part == VegPart::Trunk {
-                    assert!((base_r - TRUNK_RADIUS).abs() < 1e-5, "trunk base {base_r}");
-                    assert!((top - TRUNK_HEIGHT).abs() < 1e-5, "trunk top {top}");
-                } else {
-                    assert!((top / height - 1.0).abs() <= 0.05, "{part:?} height {top}");
-                    assert!((base_r / radius - 1.0).abs() <= 0.05, "{part:?} base {base_r}");
-                }
+                assert!(top >= lo && top <= hi, "{part:?} {segments} height {top}");
+                assert!(wide <= reach, "{part:?} {segments} reach {wide}");
             }
+        }
+        // The trunk keeps its ground radius at the field's scale-1 contract (collision reads TRUNK_RADIUS).
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) = veg_mesh(VegPart::Trunk, 8).attribute(Mesh::ATTRIBUTE_POSITION).cloned() else { panic!() };
+        let base_r = p.iter().filter(|v| v[1] <= 1e-6).map(|v| (v[0] * v[0] + v[2] * v[2]).sqrt()).fold(0.0_f32, f32::max);
+        assert!((base_r - TRUNK_RADIUS).abs() < 1e-5, "trunk base {base_r}");
+    }
+
+    fn mesh_points(mesh: &Mesh) -> Vec<Vec3> {
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("positions") };
+        p.iter().map(|v| Vec3::from(*v)).collect()
+    }
+
+    /// YARD-TREES-1 RIG TEST (new meshes): the crowns and the trunk are shaped, not a cone or a stick. The spruce tier has at least two
+    /// ledges where the silhouette widens again going up, its hem is scalloped, the broadleaf lobe is lumpy, the trunk flares at the root and tapers.
+    #[test]
+    fn yard_trees_1_crowns_have_ledges_scallops_lumps_and_the_trunk_tapers() {
+        let spruce = mesh_points(&veg_mesh(VegPart::Canopy, 8));
+        // Widest radius at each distinct ring height, bottom to top; a ledge is a ring that is clearly wider than the ring below it.
+        let mut levels: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
+        for p in &spruce {
+            let w = levels.entry((p.y * 100.0).round() as i32).or_insert(0.0);
+            *w = w.max((p.x * p.x + p.z * p.z).sqrt());
+        }
+        let widest: Vec<f32> = levels.values().copied().collect();
+        let ledges = widest.windows(2).filter(|w| w[1] > w[0] + 0.04).count();
+        assert!(ledges >= 2, "a spruce tier is stepped, found {ledges} ledges in {widest:?}");
+        let mut hem: Vec<f32> = spruce.iter().filter(|p| p.y < 0.3).map(|p| (p.y * 100.0).round() / 100.0).collect();
+        hem.sort_by(f32::total_cmp);
+        hem.dedup();
+        assert!(hem.len() >= 2 && hem.last().unwrap() - hem[0] > 0.1, "the spruce hem is scalloped, not one flat ring: {hem:?}");
+        let lobe = mesh_points(&veg_mesh(VegPart::Round, 8));
+        // Against the smooth ellipsoid the lobe was cut from (centre 0.5 up, radii 0.95 and 0.80; the clipped floor is skipped), the lumps push vertices off it.
+        let off = lobe.iter().filter(|p| p.y > 1e-4).map(|p| ((p.x / 0.95).powi(2) + ((p.y - 0.5) / 0.80).powi(2) + (p.z / 0.95).powi(2) - 1.0).abs()).fold(0.0_f32, f32::max);
+        assert!(off > 0.15, "the broadleaf lobe is lumpy, not a smooth ball: {off}");
+        let trunk = mesh_points(&veg_mesh(VegPart::Trunk, 8));
+        let r_at = |y0: f32, y1: f32| trunk.iter().filter(|p| p.y >= y0 && p.y <= y1).map(|p| (p.x * p.x + p.z * p.z).sqrt()).fold(0.0_f32, f32::max);
+        assert!(r_at(0.0, 0.06) > r_at(0.3, 0.9) * 1.3, "the trunk flares at the root");
+        assert!(r_at(1.0, TRUNK_HEIGHT) < r_at(0.2, 0.4) * 0.8, "the trunk tapers upward");
+    }
+
+    /// YARD-TREES-1: the field mixes two species, a stand is never all one shape, and every kind of tree is a lathe mesh.
+    #[test]
+    fn yard_trees_1_a_stand_mixes_spruce_and_broadleaf() {
+        let round = FIELD_TREES.iter().filter(|t| tree_is_round(t.0, t.1)).count();
+        assert!((3..=8).contains(&round), "{round} of {} field trees are broadleaf", FIELD_TREES.len());
+        let sizes: std::collections::BTreeSet<u32> = FIELD_TREES.iter().map(|t| (t.2 * 100.0) as u32).collect();
+        assert!(sizes.len() >= 5, "field trees come in several sizes: {sizes:?}");
+        assert_eq!(CROWN_LOBES.len() as u32, CANOPY_TIERS, "a broadleaf tree has as many crown parts as a spruce has tiers, so the counts hold");
+        assert!(CROWN_LOBES.windows(2).all(|w| w[1].1 > w[0].1 && w[1].3 < w[0].3), "lobes climb and shrink");
+        for preset in GraphicsPreset::ALL {
+            let parts = vegetation_instances(&vegetation_plants(preset));
+            assert!(parts.iter().any(|i| i.part == VegPart::Canopy) && parts.iter().any(|i| i.part == VegPart::Round), "{preset:?} shows both species");
+        }
+    }
+
+    /// YARD-TREES-1: no bare Bevy primitive is a yard or field tree. Counts the primitive names in the production text of the two files
+    /// that dress the yard; every one left is listed here with its reason, and a new one fails this test until it is justified.
+    #[test]
+    fn yard_trees_1_primitive_mesh_allowlist() {
+        fn prod(text: &str) -> &str {
+            &text[..text.find("mod tests {").expect("a tests module")]
+        }
+        let veg = prod(include_str!("vegetation.rs"));
+        let eco = prod(include_str!("living_ecology.rs"));
+        let count = |text: &str, token: &str| text.matches(token).count();
+        // (constructor, vegetation.rs count, living_ecology.rs count, reason)
+        let allowed: [(&str, usize, usize, &str); 9] = [
+            ("Cone {", 0, 0, "no cone mesh anywhere"),
+            ("Cone::", 0, 0, "no cone mesh anywhere"),
+            ("ConeMeshBuilder", 0, 0, "no cone mesh anywhere"),
+            ("CylinderMeshBuilder", 0, 0, "no cylinder builder anywhere"),
+            ("Cylinder::new", 0, 2, "living_ecology.rs: the crystal spire and the mycelium thread, neither a tree"),
+            ("Capsule3d::new", 0, 2, "the resonant deer and the comment that sizes its stand height: left for PROP-PLACEHOLDER-SWEEP-1"),
+            ("Sphere::new", 0, 1, "the yard rock mesh, shared by the grove-edge rocks, jittered; not a tree"),
+            ("Cuboid::new", 0, 0, "none"),
+            ("Torus", 0, 0, "none"),
+        ];
+        for (token, v, e, why) in allowed {
+            assert_eq!((count(veg, token), count(eco, token)), (v, e), "{token}: {why}");
         }
     }
 
@@ -1592,7 +1755,7 @@ mod tests {
         use GraphicsPreset::*;
         assert_eq!(got, [(Mobile, (0, 0)), (Low, (0, 0)), (Medium, (0, 0)), (High, (0, 0)), (Ultra, (0, 0))], "R-A moat, R-B riser bands (preset, (plants, trees))");
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [639472162219111068_u64, 6633748806896719391, 9754296339916638860, 7426702583090449011, 9359494030051332767], "fnv per preset"); // LEVEL-DRESS-1 grove placement
+        assert_eq!(snaps, [10210624359816594037_u64, 9978881319968039598, 15203188948051188741, 16720477993922168474, 15538675927554614574], "fnv per preset"); // YARD-TREES-1: re-pinned, the fence-line tree scales changed (the grove placement did not)
         #[cfg(target_os = "linux")]
         assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [10359823672225572871_u64, 5111191329916450464, 14626186700791806775, 1277932165180990404, 17106775098008066592], "AF3 decor fnv"); // LEVEL-DRESS-1
     }
@@ -1620,9 +1783,9 @@ mod tests {
             }
         }
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [7426702583090449011_u64, 9359494030051332767, 7426702583090449011, 6278256450974860734, 7426702583090449011, 9359494030051332767, 7426702583090449011, 9359494030051332767], "fnv per site x {{High, Ultra}}"); // LEVEL-DRESS-1 grove placement
+        assert_eq!(snaps, [16720477993922168474_u64, 15538675927554614574, 16720477993922168474, 7871678660933423143, 16720477993922168474, 15538675927554614574, 16720477993922168474, 15538675927554614574], "fnv per site x {{High, Ultra}}"); // YARD-TREES-1: re-pinned, fence-line scales
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps[2], 7426702583090449011, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // LEVEL-DRESS-1
+        assert_eq!(snaps[2], 16720477993922168474, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // YARD-TREES-1: re-pinned
     }
 
     /// CARD AREA-FIXED-1 — scattered trees dropped because they are not fully outside the outer square.
@@ -1806,7 +1969,7 @@ mod tests {
                     assert!(grove_centres(inner, outer).iter().any(|c| c.distance(xz) <= GROVE_SPREAD.1 + 1e-3), "{preset:?} plant {xz:?} stands in no grove");
                 }
             }
-            let tree = plants.iter().find(|p| p.kind == VegKind::Tree).copied().expect("a tree");
+            let tree = plants.iter().find(|p| p.kind == VegKind::Tree && !tree_is_round(p.x, p.z)).copied().expect("a spruce");
             let parts = vegetation_instances(&[tree]);
             assert_eq!(parts.iter().filter(|i| i.part == VegPart::Trunk).count(), 1);
             let tiers: Vec<&VegInstance> = parts.iter().filter(|i| i.part == VegPart::Canopy).collect();
@@ -1852,5 +2015,40 @@ mod tests {
             }
         }
         assert!(checked >= 50, "rig materials checked: {checked}");
+    }
+
+    /// YARD-TREES-1 RIG TEST (new colour): the broadleaf green and the retuned spruce teal are vivid greens, not mud, olive or beige, and no
+    /// character rig material (the three traveler glbs on disk and every lineage tint) sits within the 0.03 hue tolerance of either.
+    #[test]
+    fn yard_trees_1_crown_greens_are_vivid_and_no_rig_wears_them() {
+        let lin = |c: Color| { let l = c.to_linear(); [l.red, l.green, l.blue] };
+        let hue = |l: [f32; 3]| { let m = l[0].max(l[1]).max(l[2]).max(1e-6); [l[0] / m, l[1] / m, l[2] / m] };
+        let mut checked = 0;
+        for (name, c) in [("broadleaf crown", ROUND_SRGB), ("spruce crown", CANOPY_SRGB)] {
+            let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            assert!(c[1] == hi && (hi - lo) / hi >= 0.55, "{name} is a saturated green, not olive, mud or beige: {c:?}");
+            assert!(c[0] < c[1] * 0.65, "{name} is not yellow-brown: red stays well under green");
+            let own = hue(lin(Color::srgb(c[0], c[1], c[2])));
+            let near = |l: [f32; 3]| l[0].max(l[1]).max(l[2]) > 0.02 && hue(l).iter().zip(own).all(|(a, b)| (a - b).abs() < 0.03);
+            assert!(near(lin(Color::srgb(c[0], c[1], c[2]))) && !near(lin(Color::srgb(0.9, 0.1, 0.1))), "the check flags {name}, passes red");
+            let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/models/quaternius-modular-men");
+            for f in std::fs::read_dir(&dir).expect("rig dir").flatten() {
+                if f.path().extension().and_then(|e| e.to_str()) != Some("glb") { continue; }
+                let bytes = std::fs::read(f.path()).unwrap();
+                let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+                let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + len]).unwrap();
+                for m in json["materials"].as_array().into_iter().flatten() {
+                    let f = &m["pbrMetallicRoughness"]["baseColorFactor"];
+                    let l = if f.is_array() { [f[0].as_f64().unwrap() as f32, f[1].as_f64().unwrap() as f32, f[2].as_f64().unwrap() as f32] } else { [1.0; 3] };
+                    assert!(!near(l), "rig material {} sits in the {name} hue", m["name"]);
+                    checked += 1;
+                }
+            }
+            for l in [crate::player_lineage::Lineage::Human, crate::player_lineage::Lineage::Cydruid, crate::player_lineage::Lineage::Quellorian, crate::player_lineage::Lineage::Draek, crate::player_lineage::Lineage::Ambrosian] {
+                assert!(!near(lin(l.tint())), "{l:?} tint sits in the {name} hue");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 30, "rig materials checked: {checked}");
     }
 }
