@@ -12,6 +12,11 @@ use shared::heartwood_wards::{
 };
 use shared::hex_travel::PlaceId;
 use crate::climate_plane::{PropMesh, PropMeshFit};
+/// HEARTWOOD-LOOK-2 — the ward posts are plum-violet (was pale sage 0.55, 0.62, 0.48, which the gold sun turned khaki, banned by
+/// ART_BIBLE.md:81). Red stays under half of blue so the gold sun cannot pull it pink or beige. Props only.
+pub(crate) const WARD_POST: Color = Color::srgb(0.40, 0.14, 0.80);
+/// HEARTWOOD-LOOK-2 — a faint violet glow so the shaded side of a post keeps its colour (was a green glow 0.02, 0.03, 0.012).
+pub(crate) const WARD_POST_GLOW: LinearRgba = LinearRgba::new(0.03, 0.01, 0.10, 1.0);
 
 #[derive(Component)]
 struct WardPost;
@@ -58,8 +63,8 @@ fn sync_heartwood_wards(
         WARD_POST_SIZE[2],
     ));
     let material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.55, 0.62, 0.48),
-        emissive: LinearRgba::new(0.02, 0.03, 0.012, 1.0),
+        base_color: WARD_POST,
+        emissive: WARD_POST_GLOW,
         perceptual_roughness: 0.8,
         ..default()
     });
@@ -288,6 +293,21 @@ mod tests {
         use bevy::prelude::AssetPlugin; let mut app = App::new();
         app.set_error_handler(bevy::ecs::error::ignore).add_plugins((MinimalPlugins, AssetPlugin { file_path: root.join("assets").into_os_string().into_string().unwrap(), watch_for_changes_override: Some(false), use_asset_processor_override: Some(false), ..AssetPlugin::default() }, bevy::image::ImagePlugin::default(), bevy::mesh::MeshPlugin, bevy::gltf::GltfPlugin::default(), bevy::world_serialization::WorldSerializationPlugin)).init_asset::<Image>().init_asset::<Mesh>().init_asset::<StandardMaterial>().insert_resource(crate::local_settings::LocalMeshLodFeel { preset }).insert_resource(crate::living_practice_loop::SoftPlayerRealm { current: Some(0) }).insert_resource(HexTravelState { current: PlaceId::Heartwood }).insert_resource(SoftPresence { position: Vec3::from_array(WARD_POST_CENTERS[0]), velocity: Vec3::ZERO, grounded: true, ..Default::default() }).insert_resource(PlayerInput::default()).add_plugins((crate::climate_plane::ClimatePlanePlugin, crate::heartwood_lip::HeartwoodLipPlugin, HeartwoodWardsPlugin));
         app.finish(); app.cleanup(); crate::test_env::single_thread(&mut app); app.world_mut().run_schedule(Startup); app
+    }
+    /// HEARTWOOD-LOOK-2 T2 (rig colour pinned) — the ward posts are plum-violet (red under half of blue, never the old khaki or any
+    /// brown or beige), glow a faint violet, and the three posts spawn wearing exactly that material (rig test: hwl1_r2 in living_ecology.rs).
+    #[test]
+    fn hwl2_t2_ward_posts_wear_plum_violet() {
+        let _g = crate::test_env::lock(); let root = ww_root(); let mut app = ww_boot(&root, shared::local_settings::GraphicsPreset::Medium); ww_tick(&mut app, &root, 1);
+        let s = WARD_POST.to_srgba();
+        assert_eq!((s.red, s.green, s.blue), (0.40, 0.14, 0.80));
+        assert!(s.red <= 0.5 * s.blue && !crate::climate_plane::is_brown_beige_family(WARD_POST), "{s:?}");
+        assert_eq!((WARD_POST_GLOW.red, WARD_POST_GLOW.green, WARD_POST_GLOW.blue), (0.03, 0.01, 0.10));
+        let mut q = app.world_mut().query::<(&Name, &MeshMaterial3d<StandardMaterial>)>();
+        let hs: Vec<_> = q.iter(app.world()).filter(|(n, _)| n.as_str().starts_with("WardPost")).map(|(_, m)| m.0.clone()).collect();
+        assert_eq!(hs.len(), 3);
+        let mats = app.world().resource::<Assets<StandardMaterial>>();
+        for h in hs { let m = mats.get(&h).unwrap(); assert_eq!((m.base_color, m.emissive), (WARD_POST, WARD_POST_GLOW)); }
     }
     #[test]
     fn props_wire_1b_ward_posts_swap_world_fit() {

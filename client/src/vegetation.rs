@@ -84,8 +84,9 @@ pub const DENSE_MIN_FACTOR: u32 = 4;
 const TUFT_SRGB: [f32; 3] = [0.20, 0.42, 0.18];
 const SHRUB_SRGB: [f32; 3] = [0.14, 0.36, 0.16];
 pub(crate) const CANOPY_SRGB: [f32; 3] = [0.10, 0.36, 0.20];
-/// CARD YARD-TREES-1 — the broadleaf crown: a brighter spring green, so a stand reads as two species.
-const ROUND_SRGB: [f32; 3] = [0.30, 0.54, 0.13];
+/// CARD YARD-TREES-1 — the broadleaf crown: a brighter green, so a stand reads as two species. HEARTWOOD-LOOK-2: a jewel emerald
+/// (was lime 0.30, 0.54, 0.13, which read yellow-green against the purple room and the lime meadow); still brighter than the spruce.
+const ROUND_SRGB: [f32; 3] = [0.08, 0.56, 0.34];
 /// Bark. Earth pass-through, so the hue is the one that ships. LEVEL-DRESS-1: a deep wine-red wood (blue over green), never mud brown.
 pub(crate) const TRUNK_SRGB: [f32; 3] = [0.30, 0.13, 0.16];
 
@@ -2293,6 +2294,19 @@ mod tests {
             }
         }
         assert!(checked >= 50, "rig materials checked: {checked}");
+    }
+
+    /// HEARTWOOD-LOOK-2 T5 (rig colour pinned; the rig walk is yard_trees_1 below) — the broadleaf crown is a jewel emerald, no longer
+    /// lime: red nearly absent, blue lifted, far from the meadow's yellow-green, and still brighter than the spruce.
+    #[test]
+    fn hwl2_t5_broadleaf_crown_is_jewel_emerald_not_lime() {
+        assert_eq!(ROUND_SRGB, [0.08, 0.56, 0.34]);
+        let c = ROUND_SRGB;
+        assert!(c[0] <= 0.12 && c[2] >= 0.3 && c[1] > c[2], "emerald, not lime: {c:?}");
+        let d = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        assert!(d(c, [0.30, 0.54, 0.13]) > 0.3, "not the old lime");
+        assert!(d(c, [0.30, 0.58, 0.16]) > 0.25, "not the meadow");
+        assert!(d(c, CANOPY_SRGB) > 0.15 && c[1] > CANOPY_SRGB[1], "a second species: brighter than the spruce");
     }
 
     /// YARD-TREES-1 RIG TEST (new colour): the broadleaf green and the retuned spruce teal are vivid greens, not mud, olive or beige, and no

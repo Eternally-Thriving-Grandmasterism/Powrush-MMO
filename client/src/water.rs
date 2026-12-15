@@ -396,6 +396,10 @@ impl Plugin for WaterPlugin {
     }
 }
 
+/// HEARTWOOD-LOOK-2 — a pond's material and whether it is the Heartwood pond (which keeps its own colour).
+type PondRow = (&'static MeshMaterial3d<StandardMaterial>, Has<crate::heartwood_lip::HeartwoodWater>);
+type PondFilter = (With<BathMark>, Without<WaterPart>);
+
 fn sync_sanctuary_water(
     mut commands: Commands,
     meshes: Option<ResMut<Assets<Mesh>>>,
@@ -403,7 +407,7 @@ fn sync_sanctuary_water(
     settings: Option<Res<LocalSettingsState>>,
     realm: Option<Res<SoftPlayerRealm>>,
     mut stamp: ResMut<WaterStamp>,
-    ponds: Query<&MeshMaterial3d<StandardMaterial>, (With<BathMark>, Without<WaterPart>)>,
+    ponds: Query<PondRow, PondFilter>,
     existing: Query<Entity, With<WaterPart>>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
@@ -420,9 +424,9 @@ fn sync_sanctuary_water(
     }
 
     let mat = bath_material(preset);
-    for handle in &ponds {
+    for (handle, heartwood) in &ponds {
         if let Some(mut existing) = materials.get_mut(&handle.0) {
-            *existing = mat.clone();
+            *existing = if heartwood { crate::heartwood_lip::heartwood_pond_material(preset) } else { mat.clone() };
         }
     }
 
@@ -669,6 +673,31 @@ mod tests {
                 assert!((rgb.alpha - BATH_ALPHA).abs() < 1.0e-5);
                 assert_eq!(mat.opaque_render_method, OpaqueRendererMethod::Forward);
             }
+        }
+    }
+
+    /// HEARTWOOD-LOOK-2 T4 — the water sync keeps the Heartwood pond in its sapphire at every preset (it retints the pond with the
+    /// preset), while a pond without that mark still gets the bath material.
+    #[test]
+    fn hwl2_t4_water_sync_keeps_the_heartwood_pond_sapphire() {
+        use crate::heartwood_lip::{heartwood_pond_material, HeartwoodWater, HEARTWOOD_POND};
+        for preset in GraphicsPreset::ALL {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<StandardMaterial>().init_resource::<WaterStamp>();
+            app.insert_resource(LocalSettingsState { inner: shared::local_settings::LocalSettings { graphics_preset: preset, ..Default::default() }, dirty: false });
+            let (a, b) = {
+                let mut mats = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+                (mats.add(StandardMaterial::default()), mats.add(StandardMaterial::default()))
+            };
+            app.world_mut().spawn((BathMark, HeartwoodWater, MeshMaterial3d(a.clone())));
+            app.world_mut().spawn((BathMark, MeshMaterial3d(b.clone())));
+            app.add_systems(Update, sync_sanctuary_water);
+            app.update();
+            let mats = app.world().resource::<Assets<StandardMaterial>>();
+            let (pond, other) = (mats.get(&a).unwrap(), mats.get(&b).unwrap());
+            assert_eq!((pond.base_color, pond.alpha_mode), (HEARTWOOD_POND, AlphaMode::Opaque), "{preset:?}");
+            assert_eq!(pond.emissive, heartwood_pond_material(preset).emissive, "{preset:?}");
+            assert_eq!(other.base_color, bath_material(preset).base_color, "{preset:?} other ponds keep the bath");
         }
     }
 
