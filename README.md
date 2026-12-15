@@ -20,3 +20,5 @@ Findings:
 - Crownstone slab: not shown on head in any frame (f-book always has a goal waiting). "E · See the Crownstone" not reached.
 - key_use f: card follows ("Heartwood · F · Tend the glow").
 - Sanctuary head vs main: same layout and words; only walker positions differ.
+
+- faces-minimal-main (main 060a6d24, Medium, Minimal, f-book Heartwood, same path): 01 arrive at the orb. The old "Threshold node" card is hidden too; the slab "Crownstone · integrity 1 · path Unset · E Witness" shows top right. Added after Core ruling 7728844436 (b is Classic only).
