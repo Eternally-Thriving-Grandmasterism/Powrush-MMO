@@ -1,5 +1,7 @@
 # FIRST10-AUDIT-1 · first ten minutes, frame and source walk
 
+> **Superseded (DOCS-LINE-1):** a dated audit record. Its plates and names are old; current behaviour is on main (see [LOOP_MAP.md](LOOP_MAP.md)).
+
 Card FIRST10-AUDIT-1 (ONBOARD), Core CUT on #738 comment 7089813267, at main `f02006acd0a8212417fcb06616ab2cdd5686feb1`.
 
 ## Evidence

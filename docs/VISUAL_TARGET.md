@@ -53,7 +53,7 @@ The five-tier ladder exists in [`GraphicsPreset`](../shared/local_settings.rs) (
 | Doc tier | In code today | Mesh | Weather |
 |---|---|---|---|
 | Mobile | Present · `GraphicsPreset::Mobile` (L163) | Uses Low's `MeshLod` (`shared/local_settings.rs` L250) | Uses Low's `WeatherFidelity` (L260) |
-| Low | `GraphicsPreset::Low` | `MeshLod::Low` — primitives / capsule (`shared/local_settings.rs` L205–L243) | `WeatherFidelity::Low` — gentler fog / soft breath (L269–L313) |
+| Low | `GraphicsPreset::Low` | `MeshLod::Low` — primitives for props; people wear the licensed rig with no shadow when its file is on disk and the glTF plugin is loaded, else the capsule stack, and never the private body (`client/src/human_presence.rs:276-285`, `:971-983`) (`shared/local_settings.rs` L205–L243) | `WeatherFidelity::Low` — gentler fog / soft breath (L269–L313) |
 | Medium (default) | `GraphicsPreset::Medium`, device-safe default | `MeshLod::Medium` — balanced Place props; optional glb if already on disk (`shared/local_settings.rs` L205–L243) | `WeatherFidelity::Medium` — Place weather, Peace default (L269–L313) |
 | High | `GraphicsPreset::High` | `MeshLod::High` — fuller PersonaCommit dress | `WeatherFidelity::High` — richer beds, fuller band |
 | Ultra | Present · `GraphicsPreset::Ultra` (L168) | Uses High's `MeshLod` (`shared/local_settings.rs` L252) | Uses High's `WeatherFidelity` (L262) |
@@ -246,7 +246,7 @@ L15: do not fuse lanes. A mothership bay in a HANDS still is a defect. `07_earth
 | Tier | What this tier shows |
 |---|---|
 | Mobile | Base look. A ground plane, water as a flat bath, and large stone masses. Trees, roots, moss, and a ground fern are terrain or props. No plant body. |
-| Low | Adds `MeshLod::Low` primitives. People read as capsules. Stone and one inset panel are a flat color split. |
+| Low | Adds `MeshLod::Low` primitives. People wear the licensed rig when its file is on disk and the glTF plugin is loaded (PLACEHOLDER-SWEEP-1, `client/src/human_presence.rs:276-280`, `:975-983`), else capsules. Stone and one inset panel are a flat color split. |
 | Medium (default) | Adds Place props: stairs, channels, a dome shell, stall canopies. Optional on-disk glb only if it is already present (`MeshLod::Medium`). |
 | High | Adds ribbed roofs, trim lines, conifers, flower beds, and the lighthouse mass for that Place. Underwater domes and tubes may appear for that Place. Fuller dress stays `MeshLod::High`. |
 | Ultra | **Ultra-only:** trailer valley dressing (broken rings, snow peaks) and kelp thickets. The crystalline city mesh is not added at any tier (L57). |
@@ -270,7 +270,7 @@ L19 plus L26: one readable mass, one glow. Mobile must carry the dome and the tw
 | Tier | What this tier shows |
 |---|---|
 | Mobile | Base look. A dome cluster and a pointed arch, plus two character masses: wide plate and tall caster. The gem crest is a notch in the dome so it still reads small. |
-| Low | Adds capsule proportions that keep wide versus tall (`MeshLod::Low`). |
+| Low | Adds the character masses (`MeshLod::Low`). People wear the licensed rig when its file is on disk and the glTF plugin is loaded, else capsules (PLACEHOLDER-SWEEP-1, `client/src/human_presence.rs:276-280`, `:975-983`); the wide versus tall pair is a test/capture-only check (`BodyMass`, `client/src/human_presence.rs:426-430`). |
 | Medium (default) | Adds the pavilion arch, the lighthouse bulb, and the rock arch when that Place is loaded. |
 | High | Adds horn-pylons, the cape, and the staff so the caster separates from the brute (`MeshLod::High`). |
 | Ultra | **Ultra-only:** jagged spire fields and ring arcs from frame 20. The crystalline city skyline is not added (L57). The Ambrosian read does not depend on either. |

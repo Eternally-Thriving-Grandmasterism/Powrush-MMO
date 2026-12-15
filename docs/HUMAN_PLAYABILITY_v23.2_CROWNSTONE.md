@@ -1,5 +1,7 @@
 # Crownstone set-piece — Slice 11 (v23.2.15)
 
+> **Superseded (DOCS-LINE-1):** a dated audit record. Its plates and names are old; current behaviour is on main (see [LOOP_MAP.md](LOOP_MAP.md)).
+
 **Contact:** info@Rathor.ai  
 A witnessed stone. Not the Hivelord trilemma.
 

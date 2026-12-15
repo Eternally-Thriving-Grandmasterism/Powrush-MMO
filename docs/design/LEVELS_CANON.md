@@ -99,7 +99,7 @@ Still OPEN for Sherif or playtests:
 ## Out of scope
 
 - FUN_WITHOUT_WOW :34 and :86 (the week score and the one HUD). These go with HUD-LAYOUT-1.
-- The STRANGER_LOOP :46 first-hour Quiet law stays, so there is no XP pop-up in the first hour.
+- The STRANGER_LOOP :46 first-hour Quiet law stays, but its "no XP pop-up in the first hour" half is superseded by Sherif's newer ruling (t3110u, 2026-12-13 12:29 AM ET): hits pay XP and the level-up is a repeatable reward moment. In code, the "+N combat XP" line (`client/src/combat_core.rs:521`) and the level-up toast (`client/src/level_up.rs:18`).
 - The kill-XP and HUD refusal lines are unchanged.
 
 ## Supersede pointers

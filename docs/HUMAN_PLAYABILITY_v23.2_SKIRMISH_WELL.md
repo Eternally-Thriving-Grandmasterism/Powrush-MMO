@@ -1,5 +1,7 @@
 # Skirmish well — Slice 15 / Wave 2 (v23.2.22)
 
+> **Superseded (DOCS-LINE-1):** a dated audit record. Its plates and names are old; current behaviour is on main (see [LOOP_MAP.md](LOOP_MAP.md)).
+
 **Contact:** info@Rathor.ai  
 E contests. Dawn after loss. Mercy aftercare.
 

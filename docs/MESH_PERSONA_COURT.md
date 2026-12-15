@@ -38,7 +38,7 @@ Persona / practice **dress** scales only under the named ASSET BUDGET, tied to E
 
 | Tier | Dress feel | Law |
 |---|---|---|
-| Low | phones / weak GPU | primitives / capsule LOD · readable silhouette · no authored `.glb` required |
+| Low | phones / weak GPU | primitives for props · people wear the licensed rig when its file is on disk and the glTF plugin is loaded, else capsules, never the private body (`client/src/human_presence.rs:971-983`) · readable silhouette · no authored `.glb` required |
 | Medium (default) | most PCs | simple humanoid / Place props · Peace balanced · optional on-disk glb only if already present |
 | High | gaming PCs | fuller PersonaCommit dress when assets exist · nicest hold without breaking Comfort Low |
 

@@ -110,6 +110,8 @@ Slab class, highest first:
 | 4 toast | timed | Pulse (28), Welcome (29), Pickup (34), Sovereign (35), Thriving (38), Whisper (41) |
 | 5 status | shows while a state holds | Factory (8), Spill (10), Fab (12), Embassy (13), Redemption (16), Hybrid (17), Compass (18), Well (19), ClimateState (31), Watch (32), Peer (43), PlaceName (44) |
 
+> **DOCS-LINE-1 note:** the player health bar (COMBAT-BARS-1, `client/src/combat_bars.rs:1-6`) is not a slab, so it has no class here. The quick H toggle never hides it (test CB1-B4, `client/src/combat_bars.rs:204-206`). Sherif (t3111u) put deeper hides in settings; no settings hide for the bar exists yet.
+
 Rules:
 
 - **R1, code-exclusive.** Pairs the code already excludes may share an anchor: Guidance / Practice (map pair 101), CarePrompt / CareStrip (#678), touch stick / Ledger and touch stick / Satchel (map pairs 65, 96), Settings / Places (map pair 5).

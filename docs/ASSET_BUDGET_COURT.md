@@ -59,7 +59,7 @@ WoW / SC2 lesson = **readable beauty that holds on weak hardware**, not Ultra ci
 
 | Tier | Target feel | Budget spirit |
 |---|---|---|
-| Low | phones / weak GPU | primitives / capsule LOD · reduced motion · minimal VFX |
+| Low | phones / weak GPU | primitives for props · people wear the licensed rig when its file is on disk and the glTF plugin is loaded, else capsules, never the private body (`client/src/human_presence.rs:971-983`) · reduced motion · minimal VFX |
 | Medium (default) | most PCs | simple humanoid / Place props · Peace balanced |
 | High | gaming PCs | fuller Persona dress · nicest hold without breaking 60-feel |
 

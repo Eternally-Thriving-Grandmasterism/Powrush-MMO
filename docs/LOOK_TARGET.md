@@ -71,7 +71,7 @@ WORLD_BIBLE §6 Z1-Z5 and Orbit are cited only as a PROPOSAL ([WORLD_BIBLE.md:13
 
 ## 4. Hero (direction only)
 
-- Authored body gate: the private body path at [human_presence.rs:1695](../client/src/human_presence.rs#L1695), loaded by `fn spawn_authored_ual1_presence` [:1711](../client/src/human_presence.rs#L1711). Low stays on primitives via `MeshLod::primitives_only` ([local_settings.rs:232](../shared/local_settings.rs#L232)).
+- Authored body gate: the private body path at [human_presence.rs:1846](../client/src/human_presence.rs#L1846), loaded by `fn spawn_authored_ual1_presence` [:1863](../client/src/human_presence.rs#L1863). Low never takes that private body via `MeshLod::primitives_only` ([local_settings.rs:232](../shared/local_settings.rs#L232); pinned at [human_presence.rs:3673](../client/src/human_presence.rs#L3673)); Medium and up wear the private body only when its file is on disk ([human_presence.rs:971-974](../client/src/human_presence.rs#L971)). Otherwise every preset wears the licensed rig ([human_presence.rs:262](../client/src/human_presence.rs#L262), PLACEHOLDER-SWEEP-1 [:276-280](../client/src/human_presence.rs#L276)) when its file is on disk and the glTF plugin is loaded ([:975-983](../client/src/human_presence.rs#L975)), else the capsule stack.
 - Practice dress: [ART_BIBLE.md:51-57](ART_BIBLE.md#L51). Cydruid dress rule: [ART_BIBLE.md:61](ART_BIBLE.md#L61). Not restated here.
 - Draek: see the row at [ART_BIBLE.md:54](ART_BIBLE.md#L54). Draeks carry a secret that is found through play; this page does not state it.
 - The build belongs to the planned card HERO-LOOK-1 and needs Sherif's typed look OK (#738 comment 7117117730).
@@ -84,8 +84,8 @@ Moved here by QUEUE RULING 7118811899 (#738). Only the table moves.
 
 | GraphicsPreset | MeshLod | Mesh rule (cite) |
 |---|---|---|
-| Mobile | Low | primitives only ([local_settings.rs:232](../shared/local_settings.rs#L232)) |
-| Low | Low | primitives only ([local_settings.rs:232](../shared/local_settings.rs#L232)) |
+| Mobile | Low | primitives only for props ([local_settings.rs:232](../shared/local_settings.rs#L232)); people wear the licensed rig, no shadow, when its file is on disk and the glTF plugin is loaded, else capsules, never the private body ([human_presence.rs:276-285](../client/src/human_presence.rs#L276), [:971-983](../client/src/human_presence.rs#L971)) |
+| Low | Low | primitives only for props ([local_settings.rs:232](../shared/local_settings.rs#L232)); people wear the licensed rig, no shadow, when its file is on disk and the glTF plugin is loaded, else capsules, never the private body ([human_presence.rs:276-285](../client/src/human_presence.rs#L276), [:971-983](../client/src/human_presence.rs#L971)) |
 | Medium | Medium | optional glb ([local_settings.rs:242](../shared/local_settings.rs#L242)) |
 | High | High | optional glb ([local_settings.rs:242](../shared/local_settings.rs#L242)) |
 | Ultra | High | optional glb ([local_settings.rs:242](../shared/local_settings.rs#L242)) |
