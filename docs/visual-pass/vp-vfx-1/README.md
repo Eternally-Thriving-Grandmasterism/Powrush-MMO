@@ -1,5 +1,7 @@
 # VP-VFX-1 — capped Tend / Flow VFX
 
+**Retired by TEND-FEEL-2.** The tend now answers with the TEND-FEEL-1 halo and motes (`client/src/tend_feel.rs`), so this older mote row and `client/src/tend_flow_vfx.rs` are gone. What follows is the record of the retired card.
+
 Visual feedback for the existing **Tend** (hold E at a glow) and **Flow** (allocate `1`)
 answers, so they read as part of the painted world. `client/src/tend_flow_vfx.rs` only
 *reads* `WorldAnswer`; Tend / Flow gameplay, timing, cooldowns and networking are

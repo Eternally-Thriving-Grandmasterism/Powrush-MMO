@@ -383,6 +383,8 @@ struct SlabNotices<'w> {
     guidance: Option<Res<'w, FirstSessionGuidance>>,
     week_glow: Res<'w, WeekFeelGlow>,
     wards_glow: Res<'w, WardsNoticeGlow>,
+    /// TEND-FEEL-2: where the player stands and the fight state, so the card drops "Walk to a glow" while a foe is in strike reach.
+    foe: (Option<Res<'w, crate::human_presence::SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>),
 }
 
 /// NITS-1 — the local settings the slab reads (text size, reduced motion, the use key) and Colorblind wells.
@@ -404,7 +406,8 @@ fn update_climate_state_slab(
     (time, diff, mut hold, pads, goal): SlabExtras,
 ) {
     let SlabWorld { nearby, bind, travel, nodes } = world;
-    let SlabNotices { threshold, wards, depths, guidance, week_glow, wards_glow } = notices;
+    let SlabNotices { threshold, wards, depths, guidance, week_glow, wards_glow, foe } = notices;
+    let foe_in_reach = matches!(foe, (Some(p), Some(c)) if crate::combat_core::in_reach(travel.current, &c, p.position.x, p.position.z));
     let SlabLook { settings, colorblind } = look;
     if danger_line_due(hold.last, travel.current) {
         hold.last = Some(travel.current);
@@ -477,7 +480,7 @@ fn update_climate_state_slab(
     } else if guidance_hidden {
         String::new()
     } else {
-        now_action(nearby.in_range, nearby.nodes_exist && any_to_tend, near_state, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())), colorblind.is_some_and(|c| c.show_shapes))
+        now_action(nearby.in_range, nearby.nodes_exist && any_to_tend && !foe_in_reach, near_state, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())), colorblind.is_some_and(|c| c.show_shapes))
     };
     let line = danger.unwrap_or_else(|| {
         // A line is 44 characters at most: when the place would push a line past that, the line goes without it. A Wards or Depths notice names its own place;
@@ -2051,6 +2054,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// TEND-FEEL-2 C1 — the card says "Walk to a glow" only when it applies: not while a foe is in strike reach, and again once the player steps away.
+    #[test]
+    fn tf2_c1_the_card_drops_walk_to_a_glow_while_a_foe_is_in_reach() {
+        let mut app = slab_app(NodeState::Glowing, Default::default());
+        app.insert_resource(GoalLine("Tend three glows".into()));
+        app.init_resource::<crate::combat_core::CombatState>();
+        let home = crate::combat_core::fight_home(app.world().resource::<HexTravelState>().current);
+        app.insert_resource(crate::human_presence::SoftPresence { position: Vec3::new(home[0] + 40.0, 0.0, home[1] + 40.0), ..Default::default() });
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false; app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary · Walk to a glow\nTend three glows", "far from the foe the walk line stays");
+        app.insert_resource(crate::human_presence::SoftPresence { position: Vec3::new(home[0], 0.0, home[1]), ..Default::default() }); app.update();
+        let in_fight = slab_text(&mut app);
+        assert!(!in_fight.contains("Walk to a glow") && in_fight.contains("Tend three glows"), "foe in reach: {in_fight:?}");
     }
 
     /// HN2 — the first line says the one thing to do: walk to a glow while one waits, hold the key when in reach, nothing to add when none is left; H leaves the place alone.

@@ -710,6 +710,9 @@ impl HudAnchor {
 /// so Guidance keeps this anchor. `guidance_hidden` is the lived-hour bind:
 /// the player chose to hide the slabs, so MoveAround does not keep the bar.
 /// The caller writes `Visibility` only.
+/// TEND-FEEL-2: the care prompt also follows the situation. With no glow in reach it steps aside when the Threshold orb is in reach (the Now
+/// card already says what the orb does) or a foe is in strike reach (the foe's plate says what to do), so "Walk to a glow" never sits beside
+/// "E · Tend the glow" or in a fight. A glow in reach always keeps its prompt, and a showing prompt never stops a strike (STRIKE_OVER_PROMPT).
 pub(crate) fn action_bar_prompts_showing(
     care: Option<&CareCycleOffer>,
     epi: Option<&FirstHarvestEpiphany>,
@@ -717,6 +720,7 @@ pub(crate) fn action_bar_prompts_showing(
     guidance: &FirstSessionGuidance,
     now: f64,
     guidance_hidden: bool,
+    foe_in_reach: bool,
 ) -> (bool, bool) {
     let care_strip = care.is_some_and(|offer| offer.active);
     let move_around_owns = guidance.active
@@ -726,7 +730,8 @@ pub(crate) fn action_bar_prompts_showing(
         && !guidance_hidden;
     let care_prompt = !move_around_owns
         && epi.zip(nearby).is_some_and(|(epi, nearby)| {
-            world_care_prompt_visible(
+            let stepped_aside = !nearby.in_range && (epi.threshold_near || foe_in_reach);
+            !stepped_aside && world_care_prompt_visible(
                 nearby.in_range,
                 nearby.nodes_exist,
                 epi.first_harvest_lived,
@@ -1567,6 +1572,26 @@ mod tests {
 
     /// HB1 — GOALS-ALWAYS-1: with the real H handler, the goal line shows on every press count: fresh, after one H, after two. One H takes the hideable parts off
     /// (the strip and the pillar's decoration); the Now card line stays; two Hs bring everything back. Counted on the real systems, not the whole client.
+    /// TEND-FEEL-2 P1 — the care prompt follows the situation, case by case: a glow in reach always keeps it, and with no glow in reach it steps
+    /// aside at the Threshold orb and in strike reach, so "Walk to a glow" never sits beside the orb's own line or in a fight. H still hides it.
+    #[test]
+    fn tf2_p1_the_care_prompt_follows_the_situation() {
+        let guidance = FirstSessionGuidance { objective: GuidanceObjective::HarvestWithInteract, ..Default::default() };
+        let shows = |in_range: bool, orb: bool, foe: bool, hidden: bool| {
+            let epi = FirstHarvestEpiphany { threshold_near: orb, ..Default::default() };
+            let near = NearbyMercyNode { in_range, nodes_exist: true, ..Default::default() };
+            action_bar_prompts_showing(None, Some(&epi), Some(&near), &guidance, 0.0, hidden, foe).1
+        };
+        assert!(shows(false, false, false, false), "nothing near: Walk to a glow shows");
+        assert!(!shows(false, true, false, false), "at the orb: the prompt steps aside");
+        assert!(!shows(false, false, true, false), "a foe in strike reach: the prompt steps aside");
+        assert!(!shows(false, true, true, false), "both: steps aside");
+        assert!(shows(true, false, false, false), "a glow in reach: Tend shows");
+        assert!(shows(true, true, false, false), "a glow in reach beats the orb");
+        assert!(shows(true, false, true, false), "a glow in reach beats a foe");
+        assert!(!shows(true, false, false, true), "H hides it");
+    }
+
     #[test]
     fn hb1_h_hides_decoration_and_keeps_the_goal() {
         let mut app = App::new();
@@ -1587,8 +1612,8 @@ mod tests {
             // H hides the world care prompt too, and a second H brings it back.
             let (epi, near) = (FirstHarvestEpiphany::default(), NearbyMercyNode { in_range: false, nodes_exist: true, ..Default::default() });
             let guidance = FirstSessionGuidance { objective: GuidanceObjective::HarvestWithInteract, ..Default::default() };
-            assert!(action_bar_prompts_showing(None, Some(&epi), Some(&near), &guidance, 0.0, false).1, "up: the care prompt shows");
-            assert!(!action_bar_prompts_showing(None, Some(&epi), Some(&near), &guidance, 0.0, true).1, "H hides the care prompt");
+            assert!(action_bar_prompts_showing(None, Some(&epi), Some(&near), &guidance, 0.0, false, false).1, "up: the care prompt shows");
+            assert!(!action_bar_prompts_showing(None, Some(&epi), Some(&near), &guidance, 0.0, true, false).1, "H hides the care prompt");
         }
         for want in [(true, true, false), (false, true, false)] {
             {
@@ -1705,6 +1730,7 @@ mod tests {
             &guidance,
             0.0,
             false,
+            false,
         );
         assert!(!prompt);
         let (_strip, prompt) = action_bar_prompts_showing(
@@ -1714,6 +1740,7 @@ mod tests {
             &guidance,
             0.0,
             true,
+            false,
         );
         assert!(prompt);
     }

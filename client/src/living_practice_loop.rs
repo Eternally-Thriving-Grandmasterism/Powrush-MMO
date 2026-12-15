@@ -285,6 +285,7 @@ pub(crate) fn update_practice_visibility(
         &guidance,
         time.elapsed_secs_f64(),
         guidance_hidden,
+        false, // TEND-FEEL-2: this strip keeps yielding as before; only the bottom prompt follows a foe
     );
     let show = practice.active && !practice.dismissed && !guidance_showing
         && !r2_yields_to(

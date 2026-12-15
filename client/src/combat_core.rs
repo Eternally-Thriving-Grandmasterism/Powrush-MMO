@@ -760,8 +760,8 @@ pub fn combat_fire(
     {
         let grab = fire_grab_terms(door.as_deref().copied() == Some(LaunchDoor::InYard), house.as_deref().is_some_and(|l| l.settings_open), edit.as_deref().is_some_and(|m| m.active), windows.iter().any(|w| w.focused));
         let hidden = bind.as_ref().is_some_and(|b| b.guidance_hidden);
-        let prompts = guidance.as_deref().is_some_and(|g| { let (strip, prompt) = action_bar_prompts_showing(care.as_deref(), epi.as_deref(), nearby.as_deref(), g, time.elapsed_secs_f64(), hidden); strip || prompt });
         let foe_near = travel.as_deref().zip(presence.as_deref()).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z));
+        let prompts = guidance.as_deref().is_some_and(|g| { let (strip, prompt) = action_bar_prompts_showing(care.as_deref(), epi.as_deref(), nearby.as_deref(), g, time.elapsed_secs_f64(), hidden, foe_near); strip || prompt });
         let prompts = prompts_block(prompts, foe_near); // FIRST-FIGHT-SIGNPOST-1
         let plate_open = plate.as_deref().is_some_and(places_plate_open);
         #[allow(deprecated)]
@@ -779,12 +779,12 @@ pub fn combat_fire(
         windows.iter().any(|w| w.focused),
     );
     let (now, hidden) = (time.elapsed_secs_f64(), bind.is_some_and(|b| b.guidance_hidden));
+    let reach = in_reach(travel.current, &combat, presence.position.x, presence.position.z);
     let prompts = guidance.as_deref().is_some_and(|g| {
         let (care, epi, nearby) = (care.as_deref(), epi.as_deref(), nearby.as_deref());
-        let (strip, prompt) = action_bar_prompts_showing(care, epi, nearby, g, now, hidden);
+        let (strip, prompt) = action_bar_prompts_showing(care, epi, nearby, g, now, hidden, reach);
         strip || prompt
     });
-    let reach = in_reach(travel.current, &combat, presence.position.x, presence.position.z);
     let prompts = prompts_block(prompts, reach); // FIRST-FIGHT-SIGNPOST-1
     let plate_open = plate.as_deref().is_some_and(places_plate_open);
     let allowed = fire_allowed(grab, plate_open, ui.iter().any(|i| *i != Interaction::None), prompts);
