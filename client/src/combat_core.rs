@@ -2208,7 +2208,7 @@ mod tests {
         let (mut log, mut float) = (crate::combat_text::CombatTextLog::default(), crate::combat_text::CombatTextFloaters::default());
         let ev = crate::combat_text::CombatTextEvent { kind: crate::combat_text::CombatTextKind::Counter, amount: 0, at: Vec3::ZERO, name: PREDATOR_NAME };
         crate::combat_text::apply_event(ev, &s, &mut log, &mut float);
-        let lines: Vec<&String> = log.rows.iter().chain(float.active.iter().map(|(l, _)| l)).collect();
+        let lines: Vec<&String> = log.rows.iter().chain(float.active.iter().map(|(l, _, _)| l)).collect();
         assert!(!lines.is_empty() && lines.iter().all(|l| l.as_str() == COUNTER_WORD), "{lines:?}");
         assert!(!COUNTER_WORD.chars().any(|c| c.is_ascii_digit()) && !COUNTER_WORD.to_lowercase().contains("cooldown"));
     }
