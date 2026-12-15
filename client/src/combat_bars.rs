@@ -2,7 +2,8 @@
 //! "You 185 / 200" pulse line after a hit. This is a small screen bar, bottom left, that shows while a foe is in range and for a few
 //! seconds after you were hurt. The quick H toggle never hides it: health stays readable while "Took 15" lands (Sherif, t3111u: hiding
 //! belongs deeper in settings). It is not a HUD card (UI-DOCTRINE-1 keeps its ≤3 card budget): one label and one bar, drawn on the lived
-//! UI camera.
+//! UI camera. CAMERA-CO-1: with the touch sticks up the bar sits above the stick zone, and a defeat keeps the refilled bar up for the
+//! hold beside the wake line, so the refill is seen.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -12,6 +13,7 @@ use crate::combat_core::{fight_present, hurt_line, CombatState, Predator, HEALTH
 use crate::difficulty::{hides_cues, AreaDifficulty, DifficultyTier};
 use crate::foe_plate::NAME_RANGE;
 use crate::hex_travel::HexTravelState;
+use crate::touch_controls::{TouchOverlayRoot, STICK_ZONE_BOTTOM_PX, STICK_ZONE_PX};
 use crate::human_presence::SoftPresence;
 use crate::ui_above_world::LivedUiCamera;
 
@@ -19,6 +21,10 @@ use crate::ui_above_world::LivedUiCamera;
 pub const HOLD_SECS: f64 = 6.0;
 pub const YOU_W_PX: f32 = 220.0;
 pub const YOU_H_PX: f32 = 14.0;
+/// The bar's gap from the screen's bottom edge, logical px.
+pub const YOU_BOTTOM_PX: f32 = 24.0;
+/// CAMERA-CO-1 — the gap kept above the touch stick zone when the sticks are up.
+pub const ABOVE_STICKS_PX: f32 = 12.0;
 const LABEL_PX: f32 = 15.0;
 /// Ruby fill, gold frame, deep royal-purple back (the regal set; ruby only as this small accent).
 pub const YOU_FILL: Color = Color::srgb(0.80, 0.12, 0.16);
@@ -36,6 +42,11 @@ pub fn you_fill(taken: u32) -> f32 {
     HEALTH.saturating_sub(taken) as f32 / HEALTH as f32
 }
 
+/// CAMERA-CO-1 — the bar's bottom gap: above the touch stick zone while the sticks are up, so the label never sits under them.
+pub fn you_bottom_px(sticks_up: bool) -> f32 {
+    if sticks_up { STICK_ZONE_BOTTOM_PX + STICK_ZONE_PX + ABOVE_STICKS_PX } else { YOU_BOTTOM_PX }
+}
+
 /// The label: the same words as the hurt pulse, "You 185 / 200".
 pub fn you_label(taken: u32) -> String {
     hurt_line(taken)
@@ -48,7 +59,7 @@ struct YouBarLabel;
 #[derive(Component)]
 struct YouBarFill;
 
-/// The last damage seen and when it rose.
+/// The last damage seen and when it rose, or when a defeat reseat refilled it.
 #[derive(Default)]
 struct YouMemory {
     taken: u32,
@@ -57,15 +68,17 @@ struct YouMemory {
 
 type YouFill<'w, 's> = Query<'w, 's, &'static mut Node, (With<YouBarFill>, Without<YouBar>)>;
 type YouLabel<'w, 's> = Query<'w, 's, &'static mut Text, With<YouBarLabel>>;
-type YouRoot<'w, 's> = Query<'w, 's, &'static mut Visibility, With<YouBar>>;
+type YouRoot<'w, 's> = Query<'w, 's, (&'static mut Visibility, &'static mut Node), With<YouBar>>;
+type Sticks<'w, 's> = Query<'w, 's, &'static Visibility, (With<TouchOverlayRoot>, Without<YouBar>)>;
 
-/// The bar's own entities and the camera it is spawned for.
+/// The bar's own entities, the camera it is spawned for, and the touch overlay it keeps clear of.
 #[derive(SystemParam)]
 struct YouUi<'w, 's> {
     root: YouRoot<'w, 's>,
     fill: YouFill<'w, 's>,
     label: YouLabel<'w, 's>,
     cam: Query<'w, 's, Entity, With<LivedUiCamera>>,
+    sticks: Sticks<'w, 's>,
 }
 
 /// The fight the bar reads: the damage, the place, the body, the foe and the tier.
@@ -82,9 +95,10 @@ fn you_bar(mut cmd: Commands, time: Res<Time>, mut mem: Local<YouMemory>, fight:
     let (Some(combat), Some(travel), Some(presence)) = (fight.combat.as_deref(), fight.travel.as_deref(), fight.presence.as_deref()) else { return };
     let now = time.elapsed_secs_f64();
     if combat.player_taken > mem.taken { mem.hurt_at = Some(now); }
-    if combat.player_taken == 0 && mem.taken > 0 { mem.hurt_at = None; } // reseated after a defeat
+    if combat.player_taken == 0 && mem.taken > 0 { mem.hurt_at = Some(now); } // a defeat reseat: the refilled bar stays up for the hold
     mem.taken = combat.player_taken;
-    let Ok(mut vis) = ui.root.single_mut() else {
+    let sticks_up = ui.sticks.iter().any(|v| *v == Visibility::Visible);
+    let Ok((mut vis, mut node)) = ui.root.single_mut() else {
         if let Ok(cam) = ui.cam.single() { spawn_bar(&mut cmd, cam); }
         return;
     };
@@ -95,6 +109,8 @@ fn you_bar(mut cmd: Commands, time: Res<Time>, mut mem: Local<YouMemory>, fight:
     let tier = fight.diff.as_deref().map_or(DifficultyTier::Sheltered, |d| d.tier(place));
     let want = if you_show(engaged, mem.hurt_at.map(|t| now - t), tier) { Visibility::Visible } else { Visibility::Hidden };
     vis.set_if_neq(want);
+    let bottom = Val::Px(you_bottom_px(sticks_up));
+    if node.bottom != bottom { node.bottom = bottom; }
     if want == Visibility::Hidden { return; }
     if let Ok(mut n) = ui.fill.single_mut() { let w = Val::Percent(you_fill(combat.player_taken) * 100.0); if n.width != w { n.width = w; } }
     if let Ok(mut t) = ui.label.single_mut() { let line = you_label(combat.player_taken); if t.0 != line { t.0 = line; } }
@@ -103,7 +119,7 @@ fn you_bar(mut cmd: Commands, time: Res<Time>, mut mem: Local<YouMemory>, fight:
 fn spawn_bar(cmd: &mut Commands, cam: Entity) {
     cmd.spawn((
         YouBar,
-        Node { position_type: PositionType::Absolute, left: Val::Px(20.0), bottom: Val::Px(24.0), width: Val::Px(YOU_W_PX), flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() },
+        Node { position_type: PositionType::Absolute, left: Val::Px(20.0), bottom: Val::Px(YOU_BOTTOM_PX), width: Val::Px(YOU_W_PX), flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() },
         UiTargetCamera(cam),
         Visibility::Hidden,
     ))
@@ -219,7 +235,7 @@ mod tests {
         assert_eq!(bar_vis(&mut app), Visibility::Hidden);
     }
     /// CB1-B6 — the bar's hold: just after a hurt it stays for HOLD_SECS with the foe out of range, then goes; a reseat to full health
-    /// clears the hold at once; a foe on the edge of the range counts as in range; a dead foe does not.
+    /// restarts the hold (CAMERA-CO-1, see cc1_d1); a foe on the edge of the range counts as in range; a dead foe does not.
     #[test]
     fn cb1_b6_hold_reseat_range_edge_and_dead_foe() {
         // Virtual time clamps one frame to 0.25 s, so a longer wait is several 0.2 s frames.
@@ -239,7 +255,7 @@ mod tests {
         assert_eq!(bar_vis(&mut far), Visibility::Visible, "hurt again");
         far.world_mut().resource_mut::<CombatState>().player_taken = 0;
         step(&mut far, 0.2);
-        assert_eq!(bar_vis(&mut far), Visibility::Hidden, "a reseat to full health clears the hold");
+        assert_eq!(bar_vis(&mut far), Visibility::Visible, "a reseat to full health keeps the refilled bar up");
         let mut edge = bar_app(PlaceId::Sanctuary, Some(Vec3::new(0.0, 0.0, NAME_RANGE)));
         edge.update();
         assert_eq!(bar_vis(&mut edge), Visibility::Visible, "exactly at the range edge");
@@ -252,6 +268,52 @@ mod tests {
         dead.update();
         dead.update();
         assert_eq!(bar_vis(&mut dead), Visibility::Hidden, "a defeated foe is not a fight");
+    }
+
+    fn bar_bottom(app: &mut App) -> Val { app.world_mut().query_filtered::<&Node, With<YouBar>>().single(app.world()).unwrap().bottom }
+
+    /// CAMERA-CO-1 T1 — the bar's bottom gap: 24 px without the touch sticks, above the stick zone with them, and the raised bar's
+    /// label clears the zone's top edge.
+    #[test]
+    fn cc1_t1_bar_bottom_clears_the_stick_zone() {
+        assert_eq!(you_bottom_px(false), YOU_BOTTOM_PX);
+        assert_eq!(you_bottom_px(true), STICK_ZONE_BOTTOM_PX + STICK_ZONE_PX + ABOVE_STICKS_PX);
+        assert!(you_bottom_px(true) > STICK_ZONE_BOTTOM_PX + STICK_ZONE_PX, "the raised bar sits above the zone");
+    }
+
+    /// CAMERA-CO-1 T2 — in the app, a visible touch overlay lifts the bar above the stick zone; hiding the overlay drops it back.
+    #[test]
+    fn cc1_t2_touch_overlay_lifts_the_bar() {
+        let mut app = bar_app(PlaceId::Sanctuary, Some(Vec3::new(0.0, 0.0, REACH)));
+        let sticks = app.world_mut().spawn((TouchOverlayRoot, Visibility::Hidden)).id();
+        app.update();
+        assert_eq!((bar_vis(&mut app), bar_bottom(&mut app)), (Visibility::Visible, Val::Px(YOU_BOTTOM_PX)), "no sticks: the old place");
+        *app.world_mut().get_mut::<Visibility>(sticks).unwrap() = Visibility::Visible;
+        app.update();
+        assert_eq!(bar_bottom(&mut app), Val::Px(you_bottom_px(true)), "sticks up: above the zone");
+        *app.world_mut().get_mut::<Visibility>(sticks).unwrap() = Visibility::Hidden;
+        app.update();
+        assert_eq!(bar_bottom(&mut app), Val::Px(YOU_BOTTOM_PX), "sticks down: back to the old place");
+    }
+
+    /// CAMERA-CO-1 D1 — a defeat reseat (the damage drops to 0) keeps the bar up, full, for the hold with the foe out of range, then
+    /// it goes; the refill is seen, not silent.
+    #[test]
+    fn cc1_d1_defeat_reseat_shows_the_refilled_bar_for_the_hold() {
+        let step = |app: &mut App, secs: f32| { app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(0.2))); (0..(secs / 0.2).round() as usize).for_each(|_| app.update()); };
+        let mut app = bar_app(PlaceId::Sanctuary, Some(Vec3::new(0.0, 0.0, NAME_RANGE + 5.0)));
+        step(&mut app, 0.2);
+        app.world_mut().resource_mut::<CombatState>().player_taken = HEALTH - 15;
+        step(&mut app, HOLD_SECS as f32 + 1.0);
+        assert_eq!(bar_vis(&mut app), Visibility::Hidden, "the hurt hold ran out");
+        app.world_mut().resource_mut::<CombatState>().player_taken = 0;
+        step(&mut app, 0.2);
+        assert_eq!(bar_vis(&mut app), Visibility::Visible, "the reseat shows the bar");
+        assert_eq!((bar_label(&mut app), bar_fill(&mut app)), ("You 200 / 200".to_string(), Val::Percent(100.0)), "full");
+        step(&mut app, HOLD_SECS as f32 - 1.2);
+        assert_eq!(bar_vis(&mut app), Visibility::Visible, "still inside the hold");
+        step(&mut app, 2.0);
+        assert_eq!(bar_vis(&mut app), Visibility::Hidden, "the hold ran out");
     }
 
 }

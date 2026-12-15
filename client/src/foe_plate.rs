@@ -26,8 +26,8 @@ pub const PLATE_W_PX: f32 = 170.0;
 /// COMBAT-BARS-1 — a plate that would cover the hero's head moves up to this far above it.
 const HERO_GAP_PX: f32 = 8.0;
 /// COMBAT-BARS-1 — the hero's head top and sole, metres from the body position, for the screen rect the plate keeps clear of.
-const HERO_TOP_M: f32 = 0.95;
-const HERO_SOLE_M: f32 = 0.9;
+pub(crate) const HERO_TOP_M: f32 = 0.95;
+pub(crate) const HERO_SOLE_M: f32 = 0.9;
 /// COMBAT-BARS-1 — the hero's half width as a share of its screen height.
 const HERO_HALF_W: f32 = 0.2;
 /// Over the head: the mesh top above the transform, plus a gap.

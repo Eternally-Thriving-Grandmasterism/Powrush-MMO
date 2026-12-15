@@ -48,7 +48,7 @@
  *
  * CARD CAM-MOUSE-ORBIT-1 — hold the right mouse button to orbit the follow
  * camera (yaw, pitch, distance). The scroll wheel zooms inside a clamp.
- * Defaults match CAM_BACK / CAM_UP. No orbit on the title screen or while
+ * CAMERA-CO-1 moved the defaults to CO_PITCH / CO_DIST. No orbit on the title screen or while
  * settings are open (same gate as STILL-BEFORE-YARD-1). Camera collision
  * stays deferred.
  *
@@ -146,8 +146,14 @@ pub const JUMP_BUFFER_SECS: f32 = 0.12;
 /// CARD JUMP-LAND-RECOVERY-1 — jump lock after an airborne STAND clamp. Nine fixed
 /// 1/60 ticks hold a fresh press; the first allowed (tenth) fires it once. Movement is not locked.
 const LANDING_RECOVERY_SECS: f32 = 0.15;
+/// The Ambrosian lift's base offset, back and up (the play view's default before CAMERA-CO-1).
 const CAM_BACK: f32 = 6.4;
 const CAM_UP: f32 = 2.35;
+/// CAMERA-CO-1 — the default play view looks down at 50 degrees, a raised three-quarter view like Conquer Online's
+/// (Sherif, t3134u), so a foe at the stand-off in front of the hero shows above the hero's head, not behind it.
+const CO_PITCH: f32 = 50.0_f32.to_radians();
+/// CAMERA-CO-1 — the default distance from the follow pivot, near the wheel-out view REVIEW-3 judged CO-like (still 18).
+const CO_DIST: f32 = 11.0;
 /// Radians of yaw per mouse pixel while the right button is held.
 const ORBIT_YAW_PER_PX: f32 = 0.004;
 /// Radians of pitch per mouse pixel while the right button is held.
@@ -2094,7 +2100,7 @@ fn pick_ual1_clip(
 }
 
 /// CARD CAM-MOUSE-ORBIT-1 — yaw, pitch, and distance around the player.
-/// Defaults reconstruct today's CAM_BACK / CAM_UP offset.
+/// Defaults are the CAMERA-CO-1 raised view: CO_PITCH down from CO_DIST away.
 #[derive(Resource, Debug, Clone, Copy)]
 struct FollowOrbit {
     yaw: f32,
@@ -2119,11 +2125,11 @@ impl FollowOrbit {
 }
 
 fn default_orbit_pitch() -> f32 {
-    CAM_UP.atan2(CAM_BACK)
+    CO_PITCH
 }
 
 fn default_orbit_distance() -> f32 {
-    CAM_BACK.hypot(CAM_UP)
+    CO_DIST
 }
 
 /// Yaw 0, positive pitch: camera sits on +Z, above the player.
@@ -5449,12 +5455,12 @@ mod tests {
         q.iter(app.world()).next().expect("camera").0.up().as_vec3().y
     }
 
-    /// Defaults equal today's CAM_BACK / CAM_UP view.
+    /// CAMERA-CO-1 — the default orbit is the raised view: CO_PITCH down, CO_DIST back, on +Z.
     #[test]
     fn cam_mouse_orbit_default_matches_fixed_offset() {
         let orbit = FollowOrbit::default();
         let offset = orbit.offset();
-        let fixed = Vec3::new(0.0, CAM_UP, CAM_BACK);
+        let fixed = Vec3::new(0.0, CO_DIST * CO_PITCH.sin(), CO_DIST * CO_PITCH.cos());
         assert!(
             offset.distance(fixed) < 1e-4,
             "default orbit {offset:?} left the fixed offset {fixed:?}"
@@ -5471,13 +5477,51 @@ mod tests {
         let mut app = orbit_world(Some(LaunchDoor::InYard), Some(false));
         settle_follow(&mut app);
         let presence = app.world().resource::<SoftPresence>().position;
-        let want = presence + Vec3::new(0.0, CAM_UP, CAM_BACK);
+        let want = presence + Vec3::new(0.0, CO_DIST * CO_PITCH.sin(), CO_DIST * CO_PITCH.cos());
         let got = cam_translation(&mut app);
         assert!(
             got.distance(want) < 0.02,
             "untouched camera {got:?} left {want:?}"
         );
         assert!(cam_up_y(&mut app) > 0.0, "default look flipped");
+    }
+
+    /// CAMERA-CO-1 C1 — the default view is a raised three-quarter view: between 40 and 60 degrees down, 9 to 13 m from the pivot,
+    /// higher above the pivot than it sits behind it, and inside the orbit clamps.
+    #[test]
+    fn cc1_c1_default_is_a_raised_three_quarter_view() {
+        let orbit = FollowOrbit::default();
+        assert!((40f32.to_radians()..=60f32.to_radians()).contains(&orbit.pitch), "pitch {}", orbit.pitch.to_degrees());
+        assert!((9.0..=13.0).contains(&orbit.distance), "distance {}", orbit.distance);
+        let offset = orbit.offset();
+        assert!(offset.y > offset.z && offset.z > 0.0 && offset.x.abs() < 1e-5, "up more than back, behind on +Z: {offset:?}");
+        const { assert!(CO_PITCH > CAM_PITCH_MIN && CO_PITCH < CAM_PITCH_MAX && CO_DIST > CAM_DIST_MIN && CO_DIST < CAM_DIST_MAX) };
+    }
+
+    /// CAMERA-CO-1 C2 — with Bevy's default 45 degree lens at 1280x800, the default view shows a foe at the stand-off in front of the
+    /// hero above the hero's head: its body centre and its top both land at least 8 px higher on screen than the head top. The old
+    /// chase view (CAM_BACK, CAM_UP) put even the foe's top below the head top, behind the hero (REVIEW-3 stills 09, 10, 12, 16).
+    #[test]
+    fn cc1_c2_foe_at_the_stand_off_shows_above_the_hero() {
+        use crate::foe_body::{BODY_TOP, STANDOFF};
+        use crate::foe_plate::{HERO_SOLE_M, HERO_TOP_M};
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        let target_info = Some(RenderTargetInfo { physical_size: UVec2::new(1280, 800), scale_factor: 1.0 });
+        let clip_from_view = bevy::math::proj::perspective_infinite_reverse(std::f32::consts::FRAC_PI_4, 1280.0 / 800.0, 0.1);
+        let cam = Camera { computed: ComputedCameraValues { target_info, clip_from_view, ..default() }, ..default() };
+        let look = Vec3::Y * SANCTUARY_FOLLOW_LOOK_Y;
+        let screen_y = |offset: Vec3, p: Vec3| {
+            let gt = GlobalTransform::from(Transform::from_translation(offset).looking_at(look, Vec3::Y));
+            cam.world_to_viewport(&gt, p).unwrap().y
+        };
+        let head = Vec3::Y * HERO_TOP_M;
+        let feet = Vec3::new(0.0, -HERO_SOLE_M, -STANDOFF);
+        let (centre, top) = (feet + Vec3::Y * BODY_TOP * 0.5, feet + Vec3::Y * BODY_TOP);
+        let co = FollowOrbit::default().offset();
+        assert!(screen_y(co, centre) < screen_y(co, head) - 8.0, "centre {} head {}", screen_y(co, centre), screen_y(co, head));
+        assert!(screen_y(co, top) < screen_y(co, head) - 8.0, "top {} head {}", screen_y(co, top), screen_y(co, head));
+        let old = Vec3::new(0.0, CAM_UP, CAM_BACK);
+        assert!(screen_y(old, top) > screen_y(old, head), "the old chase view hid the foe behind the hero");
     }
 
     /// Hold right mouse plus motion changes yaw and pitch.
@@ -6239,7 +6283,7 @@ mod tests {
         let start = Vec3::new(0.0, 8.0, 14.0);
         let one = follow_after(1.0 / 60.0, 1);
         let presence = Vec3::new(0.0, STAND, 0.0);
-        let want = presence + Vec3::new(0.0, CAM_UP, CAM_BACK);
+        let want = presence + FollowOrbit::default().offset();
         let expected = start.lerp(want, FOLLOW_LERP_AT_60);
         assert!(
             one.distance(expected) < 1e-3,
