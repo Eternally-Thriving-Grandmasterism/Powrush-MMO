@@ -41,6 +41,12 @@ pub const NAMES: &[Name] = &[
     Name { object: "the run key", name: "sprint", retired: &["Shift run", "LT run"] },
 ];
 
+/// TEND-FEEL-1 — the player's name for an object an internal name stands for: a retired word maps to its one name,
+/// so "Sanctuary ember" and "Horizon seed" read "glow". Any other name is already the player's word.
+pub fn player_name(internal: &str) -> &str {
+    NAMES.iter().find(|n| n.retired.iter().any(|r| r.eq_ignore_ascii_case(internal))).map_or(internal, |n| n.name)
+}
+
 /// The first retired word found in `s`, ignoring case.
 pub fn retired_in(s: &str) -> Option<&'static str> {
     let low = s.to_lowercase();

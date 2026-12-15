@@ -56,7 +56,7 @@ fn climate_mul(realm: Option<u8>) -> f32 {
 
 fn compost_line(in_range: bool, name: Option<&str>) -> String {
     match (in_range, name) {
-        (true, Some(n)) => format!("vitality went home to the {n}"),
+        (true, Some(n)) => format!("vitality went home to the {}", crate::player_words::player_name(n)),
         _ => "vitality went home to the web".to_string(),
     }
 }
@@ -105,6 +105,15 @@ fn compost_unused_vitality(
 #[cfg(test)]
 mod tests {
     use super::compost_line;
+
+    /// TEND-FEEL-1 — the compost line says the player's one name for a yard glow, never its internal name.
+    #[test]
+    fn tf8_compost_line_says_glow_for_the_yard_glows() {
+        for internal in ["Sanctuary ember", "Horizon seed"] {
+            assert_eq!(compost_line(true, Some(internal)), "vitality went home to the glow");
+        }
+        assert_eq!(compost_line(true, Some("Verdant well")), "vitality went home to the Verdant well");
+    }
 
     #[test]
     fn compost_line_names_node_only_in_range() {
