@@ -19,7 +19,11 @@ use crate::ui_above_world::{LivedUiPlate, LIVED_UI_Z_LEDGER};
 pub const TOUCH_HIT_MIN: f32 = 44.0;
 
 #[derive(Component)]
-struct TouchOverlayRoot;
+pub(crate) struct TouchOverlayRoot;
+
+/// The left stick zone's gap from the screen's bottom edge and its square size, logical px.
+pub(crate) const STICK_ZONE_BOTTOM_PX: f32 = 24.0;
+pub(crate) const STICK_ZONE_PX: f32 = 120.0;
 
 #[derive(Component)]
 struct TouchUseBtn;
@@ -87,9 +91,9 @@ GlobalZIndex(LIVED_UI_Z_LEDGER - 1),
                     Node {
                         position_type: PositionType::Absolute,
                         left: Val::Px(24.0),
-                        bottom: Val::Px(24.0),
-                        width: Val::Px(120.0),
-                        height: Val::Px(120.0),
+                        bottom: Val::Px(STICK_ZONE_BOTTOM_PX),
+                        width: Val::Px(STICK_ZONE_PX),
+                        height: Val::Px(STICK_ZONE_PX),
                         border: UiRect::all(Val::Px(2.0)),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
