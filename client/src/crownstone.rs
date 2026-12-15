@@ -68,6 +68,15 @@ TextColor(Color::srgb(0.94, 0.84, 1.0)),
         });
 }
 
+/// HEARTWOOD-LOOK-1 — the slab's one plain line (was "Crownstone · integrity 1 · path Unset · E Witness").
+pub const SLAB_LINE: &str = "E · See the Crownstone";
+
+/// HEARTWOOD-LOOK-1 (HUD-QUIET-1) — the slab shows only while it is the next thing to do: the stone is live, not yet seen, and no
+/// goal is waiting on the Now card.
+pub fn slab_shows(live: bool, witnessed: bool, goal_waiting: bool) -> bool {
+    live && !witnessed && !goal_waiting
+}
+
 fn stone_live(hour: &HourSacred, embassy: &EmbassyYard) -> bool {
     hour.hour_three_complete && hour.charter_skin_live() && embassy.embassy.seated
 }
@@ -122,20 +131,21 @@ fn update_crownstone_slab(
     hour: Res<HourSacred>,
     embassy: Res<EmbassyYard>,
     yard: Res<CrownstoneYard>,
+    goal: Option<Res<crate::first_session_guidance::GoalLine>>,
     mut root: Query<&mut Visibility, With<CrownstoneSlabRoot>>,
     mut text_q: Query<&mut Text, With<CrownstoneSlabText>>,
 ) {
-    let show = stone_live(&hour, &embassy);
+    let goal_waiting = goal.is_some_and(|g| !g.0.is_empty());
+    let show = slab_shows(stone_live(&hour, &embassy), yard.stone.witnessed, goal_waiting);
     for mut vis in &mut root {
         vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
     }
     if !show {
         return;
     }
-    let line = yard.stone.slab_line();
     for mut text in &mut text_q {
-        if text.as_str() != line {
-            **text = line.clone();
+        if text.as_str() != SLAB_LINE {
+            **text = SLAB_LINE.to_string();
         }
     }
 }
@@ -429,10 +439,10 @@ mod tests {
             let _env = crate::test_env::lock();
             let (mut app, root, text) = slab_app(true);
             assert_eq!(shown(&app, root), Visibility::Visible);
-            assert_eq!(line(&app, text), CrownstoneState::default().slab_line(), "unrevealed stone shows its default line");
+            assert_eq!(line(&app, text), SLAB_LINE, "HEARTWOOD-LOOK-1: an unseen stone shows the plain line");
             app.world_mut().resource_mut::<CrownstoneYard>().stone.witness();
             app.update();
-            assert_eq!(line(&app, text), seen(), "the slab follows the stone");
+            assert_eq!(shown(&app, root), Visibility::Hidden, "HEARTWOOD-LOOK-1: once seen, the slab goes");
         }
 
         #[test]
@@ -443,7 +453,32 @@ mod tests {
             app.world_mut().resource_mut::<CrownstoneYard>().stone.witness();
             app.update();
             assert_eq!(shown(&app, root), Visibility::Hidden);
-            assert_eq!(line(&app, text), CrownstoneState::default().slab_line(), "hidden: the text is left as it was");
+            assert_eq!(line(&app, text), SLAB_LINE, "hidden: the text is left as it was");
+        }
+
+        /// HEARTWOOD-LOOK-1 C1 — the slab's rule as a table: live, unseen and no goal waiting; and the plain line passes the word budget.
+        #[test]
+        fn hwl1_c1_slab_shows_only_when_it_is_next() {
+            assert!(slab_shows(true, false, false));
+            assert!(!slab_shows(false, false, false), "dead stone");
+            assert!(!slab_shows(true, true, false), "already seen");
+            assert!(!slab_shows(true, false, true), "a goal is waiting");
+            assert!(SLAB_LINE.split_whitespace().filter(|w| *w != "·").count() <= 6 && SLAB_LINE.chars().count() <= 44);
+            for jargon in ["integrity", "path", "Unset", "Witness"] { assert!(!SLAB_LINE.contains(jargon), "{jargon}"); }
+        }
+
+        /// HEARTWOOD-LOOK-1 C2 — in the app, a waiting goal hides the live slab and clearing the goal shows it again.
+        #[test]
+        fn hwl1_c2_a_waiting_goal_hides_the_slab() {
+            let _env = crate::test_env::lock();
+            let (mut app, root, text) = slab_app(true);
+            assert_eq!(shown(&app, root), Visibility::Visible, "no goal resource: shows");
+            app.insert_resource(crate::first_session_guidance::GoalLine("Answer the muster beacon".into()));
+            app.update();
+            assert_eq!(shown(&app, root), Visibility::Hidden, "a goal is waiting");
+            app.insert_resource(crate::first_session_guidance::GoalLine(String::new()));
+            app.update();
+            assert_eq!((shown(&app, root), line(&app, text)), (Visibility::Visible, SLAB_LINE.to_string()), "no goal: shows the plain line");
         }
 
         #[test]

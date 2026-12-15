@@ -235,11 +235,20 @@ const HEARTWOOD_WOOD_ROUGHNESS: f32 = 0.82;
 /// from the powrush.com plates (lavender and violet; jade is a council addition for the floor only; one amber lamp). The haze stays dark enough that the amber lamp and
 /// the combat tells keep their 3.0 contrast floor (pinned in the readability tests). Cite PLACE_DRESS Heartwood live/seal.
 /// Not Sanctuary graphite yard. Not Depths night.
-const HEARTWOOD_GLADE_SKY: Color = Color::srgb(0.32, 0.24, 0.60);
-const HEARTWOOD_GLADE_FOG: Color = Color::srgba(0.28, 0.20, 0.56, 1.0);
+/// HEARTWOOD-LOOK-1 — a deeper royal purple (was periwinkle 0.32, 0.24, 0.60, which read as a flat violet sky).
+const HEARTWOOD_GLADE_SKY: Color = Color::srgb(0.24, 0.10, 0.46);
+const HEARTWOOD_GLADE_FOG: Color = Color::srgba(0.20, 0.08, 0.40, 1.0);
 /// CARD HEARTWOOD-VIVID-1 — jade floor. Ground037 (mean sRGB 0.598, 0.576, 0.343, olive-khaki) lit by the 12,000 lux gold
-/// sun renders mustard; this linear tint (red cut, green held, blue lifted) turns the floor jade. Heartwood only.
-pub const HEARTWOOD_GROUND_TINT: Color = Color::linear_rgb(0.06, 1.0, 1.4);
+/// sun renders mustard; this linear tint cuts red. HEARTWOOD-LOOK-1 holds blue under green (was 0.06, 1.0, 1.4, a neon
+/// turquoise floor in the real client), so the floor reads deep emerald. Heartwood only.
+pub const HEARTWOOD_GROUND_TINT: Color = Color::linear_rgb(0.06, 0.80, 0.60);
+
+/// HEARTWOOD-LOOK-1 — the colours this card sets, for the rig test (living_ecology hwl1_r2): floor tint, sky, fog, then the Lip's log, rib and shelf.
+#[cfg(test)]
+pub(crate) fn heartwood_look_colours() -> [Color; 6] {
+    use crate::heartwood_lip::{HEARTWOOD_LOG, HEARTWOOD_RIB, HEARTWOOD_SHELF};
+    [HEARTWOOD_GROUND_TINT, HEARTWOOD_GLADE_SKY, HEARTWOOD_GLADE_FOG, HEARTWOOD_LOG, HEARTWOOD_RIB, HEARTWOOD_SHELF]
+}
 /// CARD DEPTHS-PURPOSE-1 — wet-slate floor. Rock050 (neutral grey, mean sRGB 0.351, 0.348, 0.338) lit by the warm sun rendered as
 /// cracked brown earth; this linear tint (red cut, green held, blue lifted) turns the Depths floor deep slate-teal. Depths only.
 pub const DEPTHS_GROUND_TINT: Color = Color::linear_rgb(0.06, 0.95, 2.0);
@@ -2403,14 +2412,15 @@ mod tests {
         // Today's floor, for the record: Ground037 under the gold sun with the near-white tint is the banned warm family.
         let before = lit_ground037(GROUND_TEX_TINT);
         assert!(is_brown_beige_family(before), "{:?}", srgb3(before));
-        // The jade tint: green leads and blue beats red (sun-only prediction, no sky ambient), nowhere in the banned family
-        // or warm yard earth. Measured on this value: lit sRGB (0.147, 0.462, 0.208).
+        // HEARTWOOD-LOOK-1: the emerald tint: green leads both by a wide margin (sun-only prediction, no sky ambient), nowhere
+        // in the banned family or warm yard earth, and blue stays under green in the tint itself, so the sky ambient cannot
+        // lift the floor to turquoise.
         let lit = lit_ground037(HEARTWOOD_GROUND_TINT);
         let (r, g, b) = srgb3(lit);
-        assert!(g > r + 0.2 && g > b + 0.15 && b > r, "jade, not mustard: {:?}", (r, g, b));
+        assert!(g > r + 0.2 && g > b + 0.2, "emerald, not mustard or turquoise: {:?}", (r, g, b));
         assert!(!is_brown_beige_family(lit) && !is_warm_yard_earth(lit), "{:?}", (r, g, b));
         let t = HEARTWOOD_GROUND_TINT.to_linear();
-        assert!(t.blue > t.green && t.green > t.red && t.red <= 0.1, "{t:?}");
+        assert!(t.green > t.blue && t.blue > t.red && t.red <= 0.1 && t.blue <= 0.8 * t.green, "{t:?}");
     }
 
     /// CARD DEPTHS-PURPOSE-1 — the Depths floor was cracked brown earth (Rock050 under the warm sun with the near-white tint).
@@ -6026,7 +6036,7 @@ mod tests {
         let want: [(&str, u8, [[f32; 4]; 2]); 4] = [
             ("Sanctuary", 0, [[9.08, 3.94, 4.13, 1.27], [7.39, 3.20, 3.36, 1.04]]), // FIRST-FIGHT-SIGNPOST-1: body was 10.22, 8.32
             ("Threshold", 1, [[6.18, 13.44, 10.27, 3.03], [4.56, 9.93, 7.58, 2.24]]),
-            ("Heartwood", 2, [[4.16, 9.06, 6.92, 4.15], [3.58, 7.80, 5.96, 3.57]]),
+            ("Heartwood", 2, [[6.20, 13.50, 10.32, 6.19], [5.56, 12.11, 9.25, 5.55]]), // HEARTWOOD-LOOK-1 deeper fog and sky: was 4.16 / 3.58 predator
             ("Depths", 3, [[7.83, 17.04, 13.01, 11.90], [7.64, 16.64, 12.71, 11.62]]),
         ];
         let mut below = Vec::new();
