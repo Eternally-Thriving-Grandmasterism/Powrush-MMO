@@ -1086,7 +1086,8 @@ mod tests {
     fn lts1_forced_roll_find_lands_one_row_on_i() {
         let f = (0..2048).find_map(landed).expect("a forced roll lands a find");
         let body = body(&mut open_satchel("lts1", None, Some(f.clone())));
-        assert_eq!((body.matches(f.pending.as_deref().unwrap()).count(), rows(&body)), (1, f.names.clone()), "{body}");
+        let named = NAMED_FINDS.iter().find(|n| n.name == f.names[0]).unwrap();
+        assert_eq!((body.matches(find_line(named).as_str()).count(), rows(&body)), (1, f.names.clone()), "{body}");
         assert!(["[1] Vitality   2.5", "[2] Harmony    1.5", "[3] Joy        0.5", "Harvests 3"].iter().all(|w| body.contains(w)), "{body}");
         assert!(body.ends_with(satchel_slot_tooltip(SatchelSlot::Vitality)) && SatchelSlot::Joy as u8 == 2);
     }

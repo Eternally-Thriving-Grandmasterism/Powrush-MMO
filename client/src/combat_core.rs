@@ -858,10 +858,11 @@ pub fn combat_fire(
     }
 }
 
-/// LOOT-DROPS-WIRE-1 — a waiting find line shows once the calm queue is done and the current pulse has expired.
-fn show_find(time: Res<Time>, finds: Option<ResMut<FoundFinds>>, mut epi: Option<ResMut<FirstHarvestEpiphany>>, calm: Option<Res<CalmQueue>>, mut cmd: Commands, assets: Option<Res<AssetServer>>, mute: Option<Res<crate::local_settings::MasterMuteGain>>) {
+/// LOOT-DROPS-WIRE-1 — a waiting find line shows once the calm queue is done and the current pulse has expired (and no find gem lies).
+fn show_find(time: Res<Time>, finds: Option<ResMut<FoundFinds>>, mut epi: Option<ResMut<FirstHarvestEpiphany>>, (calm, gems): (Option<Res<CalmQueue>>, Query<(), With<crate::fight_end::LootDrop>>), mut cmd: Commands, assets: Option<Res<AssetServer>>, mute: Option<Res<crate::local_settings::MasterMuteGain>>) {
     let (Some(mut finds), Some(epi), now) = (finds, epi.as_mut(), time.elapsed_secs_f64()) else { return };
-    if finds.pending.is_some() && find_ready(calm.is_some_and(|c| c.done(now)), epi.pulse_until, now) {
+    // FIGHT-END-1: while the find gem lies on the ground the line waits; picking it up (or the glow ending) lets it show.
+    if finds.pending.is_some() && gems.is_empty() && find_ready(calm.is_some_and(|c| c.done(now)), epi.pulse_until, now) {
         if let Some(line) = finds.pending.take() { set_pulse(epi, line, now + CUE_SECS); play_find(&mut cmd, assets.as_deref(), mute.as_deref()); }
     }
 }
@@ -2649,6 +2650,20 @@ mod tests {
         app
     }
 
+    /// FIGHT-END-1 C1 — the find line waits while the find gem lies on the ground and shows once it is gone.
+    #[test]
+    fn fe1_c1_the_find_line_waits_while_the_gem_lies() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = sfx_find_app("Found Yard-Worn Tend Hook");
+        let gem = app.world_mut().spawn(crate::fight_end::LootDrop { place: PlaceId::Sanctuary, age: 0.0 }).id();
+        app.world_mut().run_system_once(show_find).unwrap();
+        assert!(app.world().resource::<FoundFinds>().pending.is_some(), "waits while the gem lies");
+        app.world_mut().despawn(gem);
+        app.world_mut().run_system_once(show_find).unwrap();
+        assert!(app.world().resource::<FoundFinds>().pending.is_none(), "shows once it is gone");
+        assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "Found Yard-Worn Tend Hook");
+    }
+
     #[test]
     fn sfx_wire_find_reveal_once() {
         use bevy::ecs::system::RunSystemOnce;
@@ -2831,7 +2846,7 @@ mod tests {
             let f = w.resource::<FoundFinds>().clone();
             assert_eq!(f.names.len(), 1);
             let named = NAMED_FINDS.iter().find(|n| n.name == f.names[0]).expect("named");
-            assert_eq!(f.pending.as_deref(), Some(find_line(named).as_str()));
+            assert_eq!(f.pending.as_deref(), Some(crate::loot_drops::find_toast(named).as_str()));
             assert_eq!(FoundFinds::decode(Some(&std::fs::read_to_string(dir.join(FINDS_SAVE)).unwrap())).names, f.names);
         });
     }
@@ -3008,7 +3023,7 @@ mod tests {
             tend_breathe_answer().to_string(), "taken with mercy".to_string(), String::new(),
         ];
         v.extend((0..crate::skill_xp::SKILL_NAMES.len()).map(|k| level_up_line(k, 2)));
-        v.extend(shared::temper::NAMED_FINDS.iter().map(crate::loot_drops::find_line));
+        v.extend(shared::temper::NAMED_FINDS.iter().map(crate::loot_drops::find_toast));
         v.push(fire_cue(PlaceId::Heartwood, &CombatState { predator_taken: HIT, ..default() }, true, XP_PER_LANDED_HIT).unwrap());
         v.push(take_pulse_line(false, "North Well", 0.4, "E", &SoftRbePool::default().line()));
         v
@@ -3102,7 +3117,7 @@ mod tests {
         // the older allowed lines (finds, tells, level-ups) are skipped here; every other line must be hidden
         // The near misses are never filtered, so a rule that is too broad cannot hide itself by passing them.
         let near = sapling_near_misses();
-        let older = |l: &String| !(pulse_line_is_take_or_tend(l) || l == LUNGE_TELL_TEXT || l == crate::droid::DROID_TELL_TEXT || shared::temper::NAMED_FINDS.iter().any(|f| crate::loot_drops::find_line(f) == *l));
+        let older = |l: &String| !(pulse_line_is_take_or_tend(l) || l == LUNGE_TELL_TEXT || l == crate::droid::DROID_TELL_TEXT || shared::temper::NAMED_FINDS.iter().any(|f| crate::loot_drops::find_toast(f) == *l));
         let mut hidden: Vec<String> = not_on_the_sapling_list().into_iter().filter(|l| older(l) && !l.ends_with(&level_up_line(crate::skill_xp::COMBAT, 2))).collect();
         hidden.retain(|l| !crate::hud_presets::pulse_passes_clean_hide(l) || near.contains(l));
         assert!(hidden.len() >= 20 && near.iter().all(|l| hidden.contains(l)), "{}", hidden.len());
@@ -3336,7 +3351,7 @@ mod tests {
         yard("lv2b", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, PREDATOR_HOME, |app| { cross(app, HEALTH - HIT); let want = { let combat = app.world().resource::<CombatState>(); assert!(combat.predator_taken >= HEALTH); fire_line(PlaceId::Heartwood, combat, true, XP_PER_LANDED_HIT, Some(2)).unwrap() }; assert!(want.ends_with(&level_up_line(COMBAT, 2))); assert_eq!(pulse_of(app), (want, Visibility::Visible)); });
     }
     #[test]
-    fn lv3_combat_level_visible_on_the_next_frame() { yard("lv3", HudPresetId::Classic, PlaceId::Sanctuary, DifficultyTier::Sheltered, STAVEHOLD_FIGHT_HOME, |app| { let find = crate::loot_drops::find_line(&shared::temper::NAMED_FINDS[0]); { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (find.clone(), CUE_SECS); } tick(app, 0.0); tick(app, 0.0); assert_eq!(pulse_of(app), (find, Visibility::Visible)); cross(app, 0); assert_eq!(pulse_of(app), (level_up_line(COMBAT, 2), Visibility::Visible)); }); }
+    fn lv3_combat_level_visible_on_the_next_frame() { yard("lv3", HudPresetId::Classic, PlaceId::Sanctuary, DifficultyTier::Sheltered, STAVEHOLD_FIGHT_HOME, |app| { let find = crate::loot_drops::find_toast(&shared::temper::NAMED_FINDS[0]); { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (find.clone(), CUE_SECS); } tick(app, 0.0); tick(app, 0.0); assert_eq!(pulse_of(app), (find, Visibility::Visible)); cross(app, 0); assert_eq!(pulse_of(app), (level_up_line(COMBAT, 2), Visibility::Visible)); }); }
     #[test]
     fn nr1_charter_fire_and_wake_stay_hidden() { yard("nr1", HudPresetId::Classic, PlaceId::Sanctuary, DifficultyTier::Sheltered, STAVEHOLD_FIGHT_HOME, |app| { let lines = ["Not your charter / Peace visitor".to_string(), fire_cue(PlaceId::Heartwood, &CombatState { predator_taken: HIT, ..default() }, true, XP_PER_LANDED_HIT).unwrap(), wake_cue_at(PlaceId::Heartwood), wake_cue_at(PlaceId::Sanctuary)]; for line in lines { { let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); (epi.pulse_line, epi.pulse_until) = (line.clone(), CUE_SECS); } tick(app, 0.0); assert_eq!((pulse_of(app).1, app.world().resource::<FirstHarvestEpiphany>().pulse_line.as_str()), (Visibility::Hidden, line.as_str()), "{line}"); } }); }
     #[test]
