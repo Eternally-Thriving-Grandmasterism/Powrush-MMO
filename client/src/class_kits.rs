@@ -110,12 +110,31 @@ pub fn key_line(action: KeyAction) -> &'static str {
         KeyAction::Empty => "",
     }
 }
-/// The line shown for a key: the same as key_line, but Plate states its true length when a Shell adds to it (3.5 s inside Bulwark).
+/// A key's full line: the same as key_line, but Plate states its true length when a Shell adds to it (3.5 s inside Bulwark).
+/// FIGHT-HUD-1: the fight tip shows key_name instead, so this full line is no longer on the tip.
 pub fn key_text(action: KeyAction, plate_bonus: f32) -> String {
     if action == KeyAction::Plate && plate_bonus > 0.0 {
         return format!("Plate, {:.1} s, incoming damage reduced by 30%.", crate::combat_core::PLATE_SECS + plate_bonus);
     }
     key_line(action).to_string()
+}
+/// FIGHT-HUD-1: a key's short name for the fight tip's second line (UI-DOCTRINE-1: two lines, 44 characters).
+pub fn key_name(action: KeyAction) -> &'static str {
+    match action {
+        KeyAction::Strike => "Strike",
+        KeyAction::Plate => "Plate",
+        KeyAction::Wall => "Wall",
+        KeyAction::Lance => "Lance",
+        KeyAction::Step => "Step",
+        KeyAction::Empty => "",
+    }
+}
+/// FIGHT-HUD-1: the tip span for key slot 1 or 2, by its key number: slot 1 opens line two ("2 Plate"),
+/// slot 2 follows on that line (" · 3 Wall"). Empty for an empty key.
+pub fn tip_span(slot: usize, action: KeyAction) -> String {
+    let name = key_name(action);
+    if name.is_empty() { return String::new(); }
+    format!("{}{} {name}", if slot <= 1 { "\n" } else { " · " }, slot + 1)
 }
 /// Bright when ready, dim when not (Q3 a).
 pub fn ready_tint(base: Color, ready: bool) -> Color { if ready { base } else { base.with_alpha(0.38) } }
@@ -234,12 +253,11 @@ fn lance_tell_show(kit: Res<KitState>, mut tell: Query<(&mut Transform, &mut Vis
     }
 }
 
-fn kit_tip_lines(time: Res<Time>, kit: Res<KitState>, combat: Res<CombatState>, finds: Option<Res<crate::loot_drops::FoundFinds>>, mut lines: Query<(&KitTipLine, &mut TextSpan, &mut TextColor)>) {
+fn kit_tip_lines(time: Res<Time>, kit: Res<KitState>, combat: Res<CombatState>, mut lines: Query<(&KitTipLine, &mut TextSpan, &mut TextColor)>) {
     let (keys, now) = (kit.keys(), time.elapsed_secs_f64());
-    let bonus = shell_plate_bonus(crate::combat_core::shell_equipped(finds.as_deref()), live_kit(kit.class));
     for (line, mut span, mut color) in &mut lines {
         let action = keys[line.0.min(3)];
-        let want = format!("\n{}", key_text(action, bonus));
+        let want = tip_span(line.0, action);
         if span.0 != want { span.0 = want; }
         let tint = ready_tint(crate::ui_kit::TITLE_TEXT_PRIMARY, key_ready(action, &combat, &kit, now));
         if color.0 != tint { color.0 = tint; }
@@ -265,6 +283,24 @@ mod tests {
             if let Some(kit) = live_kit(c) { assert_eq!(c.kit(), Some(kit), "{c:?}: the live kit is the persona's own"); }
         }
         assert_ne!(key_actions(live_kit(ClassChoice::Legionnaire)), key_actions(live_kit(ClassChoice::Vaultlance)), "two classes, two kits");
+    }
+
+    /// FIGHT-HUD-1 T1: the fight tip fits UI-DOCTRINE-1 for every class: two lines, 44 characters and 6 words a line at most.
+    #[test]
+    fn fhud1_t1_the_fight_tip_is_two_short_lines_for_every_class() {
+        for c in ALL {
+            let k = key_actions(live_kit(c));
+            let tip = format!("{}{}{}", crate::combat_core::slot_tooltip(0).unwrap(), tip_span(1, k[1]), tip_span(2, k[2]));
+            let lines: Vec<&str> = tip.lines().collect();
+            assert_eq!(lines.len(), 2, "{c:?}: {tip:?}");
+            for l in &lines {
+                assert!(l.chars().count() <= 44 && l.split_whitespace().filter(|w| *w != "·").count() <= 6, "{c:?}: {l:?}");
+            }
+            assert_eq!(lines[1], format!("2 {} · 3 {}", key_name(k[1]), key_name(k[2])), "{c:?}");
+        }
+        assert_eq!((tip_span(1, KeyAction::Plate), tip_span(2, KeyAction::Wall), tip_span(2, KeyAction::Empty)), ("\n2 Plate".to_string(), " · 3 Wall".to_string(), String::new()));
+        let all = [KeyAction::Strike, KeyAction::Plate, KeyAction::Wall, KeyAction::Lance, KeyAction::Step, KeyAction::Empty];
+        assert_eq!(all.map(key_name), ["Strike", "Plate", "Wall", "Lance", "Step", ""]);
     }
 
     #[test]

@@ -96,7 +96,7 @@ pub const ID_GUIDANCE: &str = "Guidance";
 pub const ID_PRACTICE: &str = "Practice";
 pub const ID_VOICE: &str = "Voice";
 pub const ID_ALLOCATE: &str = "Allocate";
-/// HUD-LAYOUT-1. ABILITY-TOOLTIP-SHOW-1 / STRIKE-HINT-1: combat_core spawns it as one two-line Text, slot 0's strike line then slot 1's Plate line (shown in reach).
+/// HUD-LAYOUT-1. ABILITY-TOOLTIP-SHOW-1 / STRIKE-HINT-1: combat_core spawns it as one two-line Text, slot 0's strike line then the kit keys line, "2 Plate · 3 Wall" (FIGHT-HUD-1; shown in reach).
 pub const ID_ABILITY_TIP: &str = "AbilityTip";
 
 const ACTION_BAR_OCCUPANTS: [HudOccupant; 5] = [
