@@ -43,9 +43,14 @@ use crate::ui_above_world::LivedUiPlate;
 use crate::world_answer::{fire_world_answer, AnswerKind, WorldAnswer};
 
 const PROMPT_LINGER: f64 = 2.4;
-const PULSE_SECS: f64 = 4.2;
+/// TEND-FEEL-2 — how long the tend and take line lingers (was 4.2 s): about the level-up toast's 2.6 s, so it is read and gone before the next tend.
+const PULSE_SECS: f64 = 2.6;
 const WELCOME_SECS: f64 = 6.0;
 const REPEAT_COOLDOWN: f64 = 1.2;
+/// TEND-FEEL-2 — where the player stands and the fight state, read together to know whether a foe is in strike reach.
+type FoeReach<'w> = (Option<Res<'w, HexTravelState>>, Option<Res<'w, SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>);
+/// TEND-FEEL-2 — the care prompt's last params, grouped (the close-up offer and gate, pads, settings, and the foe reach).
+type CareExtras<'w, 's> = (Option<Res<'w, crate::human_presence::CloseUpOffer>>, crate::human_presence::CloseUpGate<'w>, Query<'w, 's, (), With<Gamepad>>, Option<Res<'w, crate::local_settings::LocalSettingsState>>, FoeReach<'w>);
 /// UI-CALM-1 — first-harvest holds, one panel at a time (council defaults, Sherif may veto).
 pub const CALM_WHISPER_SECS: f64 = 4.2;
 pub const CALM_THRIVING_SECS: f64 = 4.0;
@@ -875,10 +880,11 @@ pub(crate) fn update_world_care_prompt(
     bind: Option<Res<LivedHourBind>>,
     mut root: Query<&mut Visibility, With<WorldCarePromptRoot>>,
     mut text_q: Query<&mut Text, With<WorldCarePromptText>>,
-    (offer, gate, pads, settings): (Option<Res<crate::human_presence::CloseUpOffer>>, crate::human_presence::CloseUpGate, Query<(), With<Gamepad>>, Option<Res<crate::local_settings::LocalSettingsState>>),
+    (offer, gate, pads, settings, foe): CareExtras,
     mut arm: Local<CloseUpOfferArm>,
 ) {
     let now = time.elapsed_secs_f64();
+    let foe_in_reach = matches!(foe, (Some(t), Some(p), Some(c)) if crate::combat_core::in_reach(t.current, &c, p.position.x, p.position.z));
     let guidance_hidden = bind.as_ref().is_some_and(|bind| bind.guidance_hidden);
     let (_care_strip, show) = action_bar_prompts_showing(
         care.as_deref(),
@@ -887,6 +893,7 @@ pub(crate) fn update_world_care_prompt(
         guidance.as_ref(),
         now,
         guidance_hidden,
+        foe_in_reach,
     );
     for mut vis in &mut root {
         vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
@@ -1574,6 +1581,54 @@ mod tests {
             Visibility::Visible,
             "inactive care strip leaves the in-range prompt visible"
         );
+    }
+
+    /// TEND-FEEL-2 P3 — the tend and take line lingers 2.6 s, not 4.2 s: no longer than the level-up toast, and shorter than the calm pulse hold.
+    #[test]
+    fn tf2_p3_the_tend_line_lingers_a_short_while() {
+        const { assert!(PULSE_SECS <= crate::level_up::TOAST_SECS as f64 + 0.05 && PULSE_SECS >= 2.0) };
+        const { assert!(PULSE_SECS < CALM_PULSE_SECS) };
+    }
+
+    /// TEND-FEEL-2 P2 — the real world-care prompt follows the situation. With a glow in the yard but none in reach: it shows on its own, steps
+    /// aside at the Threshold orb (the Now card says the tend there), steps aside with a foe in strike reach, and with a glow in reach it stays.
+    #[test]
+    fn tf2_p2_the_care_prompt_steps_aside_at_the_orb_and_in_a_fight() {
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins)
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<NearbyMercyNode>()
+            .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Heartwood })
+            .init_resource::<crate::combat_core::CombatState>()
+            .add_systems(Update, update_world_care_prompt);
+        app.insert_resource(SoftPresence { position: Vec3::new(40.0, 0.0, 40.0), ..Default::default() });
+        app.world_mut().spawn((WorldCarePromptRoot, Visibility::Hidden));
+        app.world_mut().spawn((WorldCarePromptText, Text::new("")));
+        {
+            let mut guidance = app.world_mut().resource_mut::<FirstSessionGuidance>();
+            guidance.objective = GuidanceObjective::HarvestWithInteract;
+            let mut nearby = app.world_mut().resource_mut::<NearbyMercyNode>();
+            nearby.nodes_exist = true;
+        }
+        let text = |app: &mut App| { let mut q = app.world_mut().query_filtered::<&Text, With<WorldCarePromptText>>(); q.single(app.world()).unwrap().as_str().to_string() };
+        app.update();
+        assert_eq!((world_care_prompt_vis(&mut app), text(&mut app).as_str()), (Visibility::Visible, "Walk to a glow"), "a glow somewhere, none in reach: the walk line shows");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().threshold_near = true;
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "at the orb the walk line is gone, so it never sits beside the orb's tend line");
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true;
+        app.update();
+        assert_eq!((world_care_prompt_vis(&mut app), text(&mut app).as_str()), (Visibility::Visible, tap_vs_hold_prompt()), "a glow in reach keeps its own line");
+        {
+            app.world_mut().resource_mut::<FirstHarvestEpiphany>().threshold_near = false;
+            app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+            let home = crate::combat_core::fight_home(shared::hex_travel::PlaceId::Heartwood);
+            app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(home[0], 0.0, home[1]);
+        }
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "with the foe in strike reach the walk line is gone");
+        assert!(crate::combat_core::STRIKE_OVER_PROMPT && !crate::combat_core::prompts_block(true, true), "and a showing prompt still never stops a strike in reach");
     }
 
     fn world_care_prompt_vis(app: &mut App) -> Visibility {

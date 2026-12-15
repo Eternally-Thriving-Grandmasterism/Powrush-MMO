@@ -1084,6 +1084,7 @@ pub(crate) fn update_guidance_visibility(
         &guidance,
         time.elapsed_secs_f64(),
         hidden_by_bind,
+        false, // TEND-FEEL-2: this strip keeps yielding as before; only the bottom prompt follows a foe
     );
     // CARD GUIDE-HIDES-AT-GLOW-1 — hide while the mercy node is in range.
     // Leaving range shows the strip again unless an existing hide reason

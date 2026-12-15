@@ -41,7 +41,7 @@ Acceptance for every card: before/after **Low + Medium** shots in `docs/visual-p
 | 9 | VP-WATER-1 | water, falls, reflections (SSR High+) | 9 |
 | 10 | VP-GLOW-1 | warm lamps, bloom, Use glow | 6 |
 | 11 | VP-CHAR-1 | character dress/material pass | 11 |
-| 12 | VP-VFX-1 | capped Tend/Flow VFX | 12 |
+| 12 | VP-VFX-1 | capped Tend/Flow VFX (retired by TEND-FEEL-2; tend_feel is live) | 12 |
 | 13 | VP-ULTRA-1 | Ultra preset: SSAO, SSR, TAA, volumetric fog, env lighting, max vegetation (after quick wins) | 13 |
 
 **Beauty per millisecond ranking** (estimate; re-rank with measured GPU ms after each card): AIR-1 > LIGHT-1 > SKY-2 > AA-1 > MAT-1 > GLOW-1 > TERRAIN-1 > AO-1 > WATER-1 > VEG-1 > CHAR-1 > VFX-1 > ULTRA-1. Cheap fullscreen/lighting changes first; geometry- and screen-space-heavy work later and limited to High/Ultra.

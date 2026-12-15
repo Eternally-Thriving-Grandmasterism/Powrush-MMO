@@ -16,7 +16,17 @@ use crate::mercy_harvest_nodes::{MercyHarvestNode, NearbyMercyNode};
 pub const BURST_SECS: f32 = 0.9;
 /// Halo radius at rest, and the scale it swells to halfway through.
 pub const HALO_R: f32 = 0.6;
-pub const HALO_PEAK: f32 = 2.2;
+/// TEND-FEEL-2 — the halo peaks at 1.6 x (was 2.2 x, a 1.32 m dome at High that turned travelers standing in it into flat gold silhouettes).
+pub const HALO_PEAK: f32 = 1.6;
+/// TEND-FEEL-2 — the halo is a soft wash: its blend alpha and emissive scale (was 0.3 and 2.5), so what it adds to any pixel stays under HALO_ADD_MAX.
+pub const HALO_ALPHA: f32 = 0.10;
+pub const HALO_EMISSIVE: f32 = 2.0;
+/// The most the halo may add to one colour channel behind it: well under half, so a traveler inside it keeps its own colour.
+pub const HALO_ADD_MAX: f32 = 0.21;
+/// What the halo adds to a channel of the pixel behind it, at its strongest: alpha x emissive x the gold channel.
+pub fn halo_add() -> f32 {
+    HALO_ALPHA * HALO_EMISSIVE * GOLD[0].max(GOLD[1]).max(GOLD[2])
+}
 /// The note: the existing soft well sting (generated sines, already licensed), a fifth up, NOTE_GAP_SECS after the tend.
 pub const NOTE_ASSET: &str = shared::peace_audio::STING_ASSET;
 pub const NOTE_SPEED: f32 = 1.5;
@@ -111,7 +121,7 @@ fn tend_feel_play(
     let (Some(meshes), Some(mats)) = (world.meshes.as_deref_mut(), world.mats.as_deref_mut()) else { return };
     let gold = Color::srgb(GOLD[0], GOLD[1], GOLD[2]);
     let root = cmd.spawn((TendBurst { born: now }, Name::new("TendBurst"), Transform::from_translation(at), Visibility::Visible)).id();
-    let halo_mat = mats.add(StandardMaterial { base_color: gold.with_alpha(0.3), emissive: LinearRgba::rgb(GOLD[0] * 2.5, GOLD[1] * 2.5, GOLD[2] * 2.5), unlit: true, alpha_mode: AlphaMode::Add, ..default() });
+    let halo_mat = mats.add(StandardMaterial { base_color: gold.with_alpha(HALO_ALPHA), emissive: LinearRgba::rgb(GOLD[0] * HALO_EMISSIVE, GOLD[1] * HALO_EMISSIVE, GOLD[2] * HALO_EMISSIVE), unlit: true, alpha_mode: AlphaMode::Add, ..default() });
     let halo = cmd.spawn((TendHalo { born: now }, Name::new("TendHalo"), Mesh3d(meshes.add(Sphere::new(HALO_R))), MeshMaterial3d(halo_mat), Transform::default())).id();
     cmd.entity(root).add_child(halo);
     let n = mote_count(preset, reduced);
@@ -236,7 +246,7 @@ mod tests {
     #[test]
     fn tf3_the_halo_swells_and_settles_and_the_motes_rise() {
         assert!((halo_scale(0.0) - 1.0).abs() < 1e-4 && (halo_scale(BURST_SECS) - 1.0).abs() < 1e-4 && (halo_scale(9.0) - 1.0).abs() < 1e-4);
-        assert!((halo_scale(BURST_SECS / 2.0) - HALO_PEAK).abs() < 1e-4 && halo_scale(BURST_SECS * 0.25) > 1.5);
+        assert!((halo_scale(BURST_SECS / 2.0) - HALO_PEAK).abs() < 1e-4 && halo_scale(BURST_SECS * 0.25) > 1.3);
         let mut app = app_with(GraphicsPreset::Medium, false);
         tick(&mut app, 0.016);
         tend(&mut app);
@@ -245,7 +255,7 @@ mod tests {
         tick(&mut app, 0.3);
         let y1: f32 = app.world_mut().query_filtered::<&Transform, With<TendMote>>().iter(app.world()).map(|t| t.translation.y).sum();
         let s = app.world_mut().query_filtered::<&Transform, With<TendHalo>>().single(app.world()).unwrap().scale.x;
-        assert!(y1 > y0 && s > 1.5, "{y0} {y1} {s}");
+        assert!(y1 > y0 && s > 1.3, "{y0} {y1} {s}");
     }
 
     /// TF4 — the note: one soft note, a fifth up, NOTE_GAP_SECS after the tend, from the licensed well sting; mute and zero gain are silent.
@@ -265,6 +275,27 @@ mod tests {
         assert_eq!((app.world_mut().query::<&AudioPlayer>().iter(app.world()).count(), count::<PendingTendNote>(&mut app)), (n, 0), "the note after the gap");
         let speeds: Vec<f32> = app.world_mut().query::<&PlaybackSettings>().iter(app.world()).map(|p| p.speed).collect();
         assert!(speeds.iter().all(|s| *s == NOTE_SPEED) && speeds.len() == n, "{speeds:?}");
+    }
+
+    /// TEND-FEEL-2 T1 — the High dome is tamed: the halo's peak radius is at most 1 m, what it adds to a pixel behind it is at most HALO_ADD_MAX
+    /// (the old 0.3 alpha x 2.5 emissive added about 0.7), and the material really spawned at every preset carries those numbers.
+    #[test]
+    fn tf2_t1_the_halo_is_a_soft_wash_not_a_dome_at_every_preset() {
+        const { assert!(HALO_R * HALO_PEAK <= 1.0) };
+        assert!(halo_add() <= HALO_ADD_MAX && halo_add() >= 0.1, "adds {}", halo_add());
+        assert!(0.3 * 2.5 * GOLD[0].max(GOLD[1]).max(GOLD[2]) > 2.0 * HALO_ADD_MAX, "the old halo added far more");
+        for preset in [GraphicsPreset::Mobile, GraphicsPreset::Low, GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra] {
+            let mut app = app_with(preset, false);
+            tick(&mut app, 0.016);
+            tend(&mut app);
+            tick(&mut app, 0.016);
+            let world = app.world_mut();
+            let handle = world.query_filtered::<&MeshMaterial3d<StandardMaterial>, With<TendHalo>>().single(world).unwrap().0.clone();
+            let mat = world.resource::<Assets<StandardMaterial>>().get(&handle).unwrap();
+            let (a, e) = (mat.base_color.to_srgba().alpha, mat.emissive);
+            assert!(mat.alpha_mode == AlphaMode::Add && (a - HALO_ALPHA).abs() < 1e-6, "{preset:?}: alpha {a}");
+            assert!(a * e.red.max(e.green).max(e.blue) <= HALO_ADD_MAX + 1e-6, "{preset:?}: the halo adds {}", a * e.red.max(e.green).max(e.blue));
+        }
     }
 
     /// TF5 — rig test: the halo and mote materials are gold in base and emissive (within 0.03 of level_up::GOLD), never leaf, green skin or
