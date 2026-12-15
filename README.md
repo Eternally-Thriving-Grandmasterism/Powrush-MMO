@@ -12,7 +12,7 @@ Head `be8fbab7545928415008fe940f59b15117a95b62` (tree dbda8eeb). Before frames: 
 
 | file | build | preset | HUD | setup |
 |---|---|---|---|---|
-| a-* | main | L/M/H | Classic | approach, at foe, hit (strike 4 or 5), later (strike 10) |
+| a-* | main | L/M/H | Classic | approach, at foe, hit (strike 4 at Low, 7 at Medium, 5 at High), later (strike 10) |
 | b-* | head | L/M/H | Classic | the same frames |
 | f-* | main and head | L/M/H | Classic | the yard right after Play, before any step |
 | c-* | head | Medium | Classic / Minimal | HUD tab, approach, hit |
@@ -39,7 +39,7 @@ Sources:
 - f-low-before-yard.jpg ← main-low-00b-yard
 - a-med-1-approach.jpg ← main-medium-01-approach
 - a-med-2-at-foe.jpg ← main-medium-03-at-foe
-- a-med-3-hit.jpg ← main-medium-h05
+- a-med-3-hit.jpg ← main-medium-h07
 - a-med-4-later.jpg ← main-medium-h10
 - f-med-before-yard.jpg ← main-medium-00b-yard
 - a-high-1-approach.jpg ← main-high-01-approach
@@ -54,7 +54,7 @@ Sources:
 - f-low-after-yard.jpg ← head-low-00b-yard
 - b-med-1-approach.jpg ← head-medium-01-approach
 - b-med-2-at-foe.jpg ← head-medium-03-at-foe
-- b-med-3-hit.jpg ← head-medium-h05
+- b-med-3-hit.jpg ← head-medium-h07
 - b-med-4-later.jpg ← head-medium-h10
 - f-med-after-yard.jpg ← head-medium-00b-yard
 - b-high-1-approach.jpg ← head-high-01-approach
