@@ -5,7 +5,6 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use bevy::window::PrimaryWindow;
 
 use crate::combat_core::{fight_present, foe_name, in_reach, CombatState, Predator, HEALTH};
 use crate::human_presence::SoftPresence;
@@ -20,15 +19,26 @@ pub const NAME_RANGE: f32 = 14.0;
 pub const PROMPT_LEAD: f32 = 3.0;
 /// After a hit, the bar stays up this long even out of reach.
 pub const BAR_HOLD_SECS: f64 = 6.0;
-pub const BAR_W_PX: f32 = 72.0;
-pub const BAR_H_PX: f32 = 6.0;
+pub const BAR_W_PX: f32 = 120.0;
+pub const BAR_H_PX: f32 = 10.0;
+/// COMBAT-BARS-1 — the plate column's width: wide enough for the 20-character prompt at its size.
+pub const PLATE_W_PX: f32 = 170.0;
+/// COMBAT-BARS-1 — a plate that would cover the hero's head moves up to this far above it.
+const HERO_GAP_PX: f32 = 8.0;
+/// COMBAT-BARS-1 — the hero's head top and sole, metres from the body position, for the screen rect the plate keeps clear of.
+const HERO_TOP_M: f32 = 0.95;
+const HERO_SOLE_M: f32 = 0.9;
+/// COMBAT-BARS-1 — the hero's half width as a share of its screen height.
+const HERO_HALF_W: f32 = 0.2;
 /// Over the head: the mesh top above the transform, plus a gap.
-const PLATE_LIFT: f32 = crate::foe_body::BODY_TOP - crate::foe_body::BODY_SEAT_Y + 0.35;
-const NAME_PX: f32 = 14.0;
-const PROMPT_PX: f32 = 13.0;
+pub(crate) const PLATE_LIFT: f32 = crate::foe_body::BODY_TOP - crate::foe_body::BODY_SEAT_Y + 0.35;
+const NAME_PX: f32 = 18.0;
+const PROMPT_PX: f32 = 15.0;
 const NAME_COLOR: Color = Color::srgb(1.0, 0.92, 0.70);
 const BAR_BACK: Color = Color::srgba(0.05, 0.03, 0.08, 0.85);
 const BAR_FILL: Color = Color::srgb(0.80, 0.12, 0.16);
+/// COMBAT-BARS-1 — the bar's frame is the logo gold, the same as the player's bar.
+const BAR_FRAME: Color = crate::combat_bars::YOU_FRAME;
 
 /// What the plate shows this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,6 +57,15 @@ pub fn plate_show(shown: bool, dist: f32, reach: bool, since_hit: Option<f64>, h
     let engaged = reach || since_hit.is_some_and(|s| s < BAR_HOLD_SECS);
     let near = dist <= crate::combat_core::REACH + PROMPT_LEAD;
     PlateShow { name: true, bar: engaged, prompt: near && !hit_once }
+}
+
+/// COMBAT-BARS-1 — a plate that overlaps the hero's head-to-feet screen box moves straight up until its bottom sits HERO_GAP_PX above
+/// the box's top (the head top); with no overlap, touching edges included, or no box, it stays where it is.
+pub(crate) fn clear_of_hero(plate: Rect, hero: Option<Rect>) -> Rect {
+    let Some(h) = hero else { return plate };
+    if plate.intersect(h).is_empty() { return plate; }
+    let dy = h.min.y - HERO_GAP_PX - plate.max.y;
+    Rect::from_corners(plate.min + Vec2::Y * dy, plate.max + Vec2::Y * dy)
 }
 
 /// The bar's fill share, 0..=1, from the shown pool (left, total).
@@ -70,6 +89,13 @@ struct FoePlatePrompt;
 pub struct FoePlateRect(pub Option<Rect>);
 /// The plate's on-screen height: the name, the bar and the prompt lines.
 pub const PLATE_H_PX: f32 = (NAME_PX + BAR_H_PX + PROMPT_PX) * 1.6;
+/// COMBAT-BARS-1 — the hero's head-to-feet screen box from the world camera: from the head top (HERO_TOP_M above the body) to the sole
+/// (HERO_SOLE_M below), centred on the head point, HERO_HALF_W of its height to each side. None when either point is out of view.
+fn hero_rect(cam: &Camera, gt: &GlobalTransform, body: Vec3) -> Option<Rect> {
+    let (top, sole) = (cam.world_to_viewport(gt, body + Vec3::Y * HERO_TOP_M).ok()?, cam.world_to_viewport(gt, body - Vec3::Y * HERO_SOLE_M).ok()?);
+    let half = (sole.y - top.y).abs() * HERO_HALF_W;
+    Some(Rect::from_corners(Vec2::new(top.x - half, top.y), Vec2::new(top.x + half, sole.y)))
+}
 
 /// The last predator damage seen and when it rose.
 #[derive(Resource, Default)]
@@ -92,13 +118,12 @@ type FightState<'w> = (Option<Res<'w, CombatState>>, Option<Res<'w, HexTravelSta
 /// The world camera, filtered apart from the lived UI camera.
 type WorldCam<'w, 's> = Query<'w, 's, (&'static Camera, &'static GlobalTransform), (With<Camera3d>, Without<LivedUiCamera>)>;
 
-/// Where the plate projects from: the foe, the two cameras and the window.
+/// Where the plate projects from: the foe and the two cameras.
 #[derive(SystemParam)]
 struct PlateView<'w, 's> {
     foe: Query<'w, 's, &'static GlobalTransform, With<Predator>>,
     ui: Query<'w, 's, Entity, With<LivedUiCamera>>,
     world: WorldCam<'w, 's>,
-    win: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
 }
 
 /// The plate entities the system writes.
@@ -131,20 +156,20 @@ fn foe_plate(
     let shown = fight_present(place) && combat.predator_taken < HEALTH && foe_at.is_some();
     let dist = foe_at.map_or(f32::MAX, |f| Vec2::new(f.x - p.x, f.z - p.z).length());
     let show = plate_show(shown, dist, in_reach(place, &combat, p.x, p.z), mem.hit_at.map(|t| now - t), combat.predator_taken > 0);
-    let screen = foe_at.zip(view.world.single().ok()).zip(view.win.single().ok()).and_then(|((f, (cam, gt)), w)| {
-        cam.world_to_viewport(gt, f + Vec3::Y * PLATE_LIFT).ok().map(|vp| (vp, w.resolution.width(), w.resolution.height()))
-    });
-    let Some((vp, _w, _h)) = screen.filter(|_| show.name) else {
+    let cam = view.world.single().ok();
+    let screen = foe_at.zip(cam).and_then(|(f, (cam, gt))| cam.world_to_viewport(gt, f + Vec3::Y * PLATE_LIFT).ok());
+    let hero = cam.and_then(|(cam, gt)| hero_rect(cam, gt, presence.render_position(0.0)));
+    let Some(vp) = screen.filter(|_| show.name) else {
         vis.set_if_neq(Visibility::Hidden);
         if rect.0.is_some() { rect.0 = None; }
         return;
     };
     let _ = root;
-    // Centre the plate column on the head point; its bottom edge sits on that point.
-    let at = Vec2::new(vp.x - BAR_W_PX, vp.y - PLATE_H_PX);
-    node.left = Val::Px(at.x);
-    node.top = Val::Px(at.y);
-    let want = Some(Rect::from_corners(at, at + Vec2::new(BAR_W_PX * 2.0, PLATE_H_PX)));
+    // Centre the plate column on the head point; its bottom edge sits on that point. COMBAT-BARS-1: over the hero's head it rises clear.
+    let spot = clear_of_hero(Rect::from_corners(Vec2::new(vp.x - PLATE_W_PX / 2.0, vp.y - PLATE_H_PX), Vec2::new(vp.x + PLATE_W_PX / 2.0, vp.y)), hero);
+    node.left = Val::Px(spot.min.x);
+    node.top = Val::Px(spot.min.y);
+    let want = Some(spot);
     if rect.0 != want { rect.0 = want; }
     vis.set_if_neq(Visibility::Visible);
     if let Ok((mut text, mut v)) = out.parts.p0().single_mut() {
@@ -158,18 +183,18 @@ fn foe_plate(
 }
 
 fn spawn_plate(cmd: &mut Commands, cam: Entity) {
-    let text_node = || Node { align_self: AlignSelf::Center, ..default() };
+    let text_node = || Node { align_self: AlignSelf::Center, padding: UiRect::axes(Val::Px(6.0), Val::Px(1.0)), ..default() };
     cmd.spawn((
         FoePlate,
-        Node { position_type: PositionType::Absolute, width: Val::Px(BAR_W_PX * 2.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(2.0), ..default() },
+        Node { position_type: PositionType::Absolute, width: Val::Px(PLATE_W_PX), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(2.0), ..default() },
         UiTargetCamera(cam),
         Visibility::Hidden,
     ))
     .with_children(|c| {
-        c.spawn((FoePlateName, text_node(), Text::new(""), TextFont { font_size: FontSize::Px(NAME_PX), ..default() }, TextColor(NAME_COLOR), Visibility::Inherited));
-        c.spawn((FoePlateBar, Node { width: Val::Px(BAR_W_PX), height: Val::Px(BAR_H_PX), ..default() }, BackgroundColor(BAR_BACK), Visibility::Hidden))
+        c.spawn((FoePlateName, text_node(), BackgroundColor(BAR_BACK), Text::new(""), TextFont { font_size: FontSize::Px(NAME_PX), ..default() }, TextColor(NAME_COLOR), Visibility::Inherited));
+        c.spawn((FoePlateBar, Node { width: Val::Px(BAR_W_PX), height: Val::Px(BAR_H_PX), border: UiRect::all(Val::Px(2.0)), ..default() }, BackgroundColor(BAR_BACK), BorderColor::all(BAR_FRAME), Visibility::Hidden))
             .with_child((FoePlateFill, Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(BAR_FILL)));
-        c.spawn((FoePlatePrompt, text_node(), Text::new(FIRST_FIGHT_PROMPT), TextFont { font_size: FontSize::Px(PROMPT_PX), ..default() }, TextColor(Color::WHITE), Visibility::Hidden));
+        c.spawn((FoePlatePrompt, text_node(), BackgroundColor(BAR_BACK), Text::new(FIRST_FIGHT_PROMPT), TextFont { font_size: FontSize::Px(PROMPT_PX), ..default() }, TextColor(Color::WHITE), Visibility::Hidden));
     });
 }
 
@@ -183,6 +208,8 @@ impl Plugin for FoePlatePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lived_hour_bind::LivedHourBind;
+    use bevy::window::PrimaryWindow;
     use crate::combat_core::REACH;
 
     /// FFS1-P1 — the one first-fight prompt fits UI-DOCTRINE-1 (≤6 words, ≤44 characters) and reads as player text.
@@ -219,6 +246,33 @@ mod tests {
         assert_eq!(bar_fill((0, 100)), 0.0);
     }
 
+    /// CB1-P1 — a plate over the hero's head-to-feet box rises to just above it; one that clears the box, or has no box rect, stays.
+    #[test]
+    fn cb1_p1_the_plate_rises_clear_of_the_hero_and_otherwise_stays() {
+        let plate = Rect::from_corners(Vec2::new(100.0, 300.0), Vec2::new(270.0, 370.0));
+        let hero = Rect::from_corners(Vec2::new(150.0, 340.0), Vec2::new(210.0, 600.0));
+        let moved = clear_of_hero(plate, Some(hero));
+        assert_eq!(moved.max.y, hero.min.y - HERO_GAP_PX, "its bottom sits just above the head");
+        assert_eq!((moved.min.x, moved.size()), (plate.min.x, plate.size()), "straight up, same size");
+        assert!(moved.intersect(hero).is_empty());
+        assert_eq!(clear_of_hero(plate, None), plate);
+        let beside = Rect::from_corners(Vec2::new(300.0, 340.0), Vec2::new(360.0, 600.0));
+        assert_eq!(clear_of_hero(plate, Some(beside)), plate, "no overlap, no move");
+        let touching = Rect::from_corners(Vec2::new(150.0, 370.0), Vec2::new(210.0, 600.0));
+        assert_eq!(clear_of_hero(plate, Some(touching)), plate, "touching edges do not count");
+    }
+
+    /// CB1-P2 — the plate is legible: the name reads at 18 px or more, the bar at 100 px by 8 or more, the column fits the prompt, the
+    /// bar frame is the logo gold and the fill is ruby, neither brown nor beige.
+    #[test]
+    fn cb1_p2_the_plate_is_big_enough_to_read() {
+        const { assert!(NAME_PX >= 18.0 && PROMPT_PX >= 15.0 && BAR_W_PX >= 100.0 && BAR_H_PX >= 8.0) };
+        assert!(PLATE_W_PX >= FIRST_FIGHT_PROMPT.chars().count() as f32 * PROMPT_PX * 0.55, "the column fits the prompt");
+        const { assert!(PLATE_W_PX >= BAR_W_PX) };
+        assert_eq!(BAR_FRAME, crate::combat_bars::YOU_FRAME);
+        assert!(!crate::climate_plane::is_brown_beige_family(BAR_FILL) && !crate::climate_plane::is_brown_beige_family(BAR_BACK));
+    }
+
     /// FFS1-P4 — the plate spawns once, for the UI camera, hidden, with the name, a bar and the prompt as its parts; with no world camera
     /// it stays hidden, and after it spawns a frame writes the yard name.
     #[test]
@@ -238,4 +292,68 @@ mod tests {
         assert_eq!(prompt, [FIRST_FIGHT_PROMPT]);
         assert_eq!(app.world_mut().query_filtered::<(), With<FoePlateFill>>().iter(app.world()).count(), 1);
     }
+    fn view_app(hero: Vec3, foe: Vec3) -> App {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(FoePlatePlugin);
+        app.insert_resource(CombatState::default());
+        app.insert_resource(HexTravelState { current: shared::hex_travel::PlaceId::Sanctuary });
+        app.insert_resource(SoftPresence { position: hero, velocity: Vec3::ZERO, grounded: true, prev_tick: None, curr_tick: None });
+        app.insert_resource(LivedHourBind::default());
+        app.world_mut().spawn(LivedUiCamera);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        let cam = Camera { computed: ComputedCameraValues { target_info: Some(RenderTargetInfo { physical_size: UVec2::new(1280, 720), scale_factor: 1.0 }), clip_from_view: bevy::math::proj::perspective_infinite_reverse(1.0, 1280.0 / 720.0, 0.1), ..default() }, ..default() };
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::default(), cam));
+        app.world_mut().spawn((Predator, GlobalTransform::from_translation(foe)));
+        app
+    }
+    fn plate_parts(app: &mut App) -> (Visibility, Visibility, Visibility) {
+        let vis = |app: &mut App, f: u8| -> Visibility {
+            match f {
+                0 => *app.world_mut().query_filtered::<&Visibility, With<FoePlate>>().single(app.world()).unwrap(),
+                1 => *app.world_mut().query_filtered::<&Visibility, With<FoePlateBar>>().single(app.world()).unwrap(),
+                _ => *app.world_mut().query_filtered::<&Visibility, With<FoePlatePrompt>>().single(app.world()).unwrap(),
+            }
+        };
+        (vis(app, 0), vis(app, 1), vis(app, 2))
+    }
+
+    /// CB1-P3 — through the real system: after a hit the plate and its bar show; the quick H state (guidance_hidden) leaves the bar up;
+    /// the plate is centred on the foe's head point and sits clear of the hero's head-to-feet box.
+    #[test]
+    fn cb1_p3_the_plate_bar_ignores_h_and_clears_the_hero_through_the_real_system() {
+        let (hero, foe) = (Vec3::new(0.0, -0.6, -5.0), Vec3::new(0.0, -0.6, -6.0));
+        let mut app = view_app(hero, foe);
+        app.world_mut().resource_mut::<CombatState>().predator_taken = 8; // a hit has landed: the bar is up (the foe's reach point is its own home, not this foe)
+        for _ in 0..3 { app.update(); }
+        let on = (Visibility::Visible, Visibility::Inherited, Visibility::Hidden);
+        assert_eq!(plate_parts(&mut app), on, "the plate and its bar up after a hit; no prompt after the first hit");
+        app.world_mut().resource_mut::<LivedHourBind>().guidance_hidden = true;
+        app.update();
+        assert_eq!(plate_parts(&mut app), on, "H does not hide the plate's bar");
+        let rect = app.world().resource::<FoePlateRect>().0.expect("the plate has a screen rect");
+        let cam = app.world_mut().query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>().single(app.world()).map(|(c, g)| (c.clone(), *g)).unwrap();
+        let hero_px = hero_rect(&cam.0, &cam.1, hero).expect("hero projects");
+        assert!(rect.intersect(hero_px).is_empty(), "the plate {rect:?} sits clear of the hero {hero_px:?}");
+        assert!(rect.max.y <= hero_px.min.y - HERO_GAP_PX + 1e-2 || rect.min.x >= hero_px.max.x || rect.max.x <= hero_px.min.x);
+        let head = cam.0.world_to_viewport(&cam.1, foe + Vec3::Y * PLATE_LIFT).unwrap();
+        assert!((rect.center().x - head.x).abs() < 1e-2, "the plate is centred on the foe's head point: {} vs {}", rect.center().x, head.x);
+        assert!(rect.max.y <= head.y + 1e-2 && (rect.width() - PLATE_W_PX).abs() < 1e-3 && (rect.height() - PLATE_H_PX).abs() < 1e-3);
+    }
+
+    /// CB1-P4 — the hero's head-to-feet screen box runs from the head top to the sole, centred on the body, and its width is a fixed share of its height.
+    #[test]
+    fn cb1_p4_hero_rect_spans_head_to_sole() {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        let cam = Camera { computed: ComputedCameraValues { target_info: Some(RenderTargetInfo { physical_size: UVec2::new(1280, 720), scale_factor: 1.0 }), clip_from_view: bevy::math::proj::perspective_infinite_reverse(1.0, 1280.0 / 720.0, 0.1), ..default() }, ..default() };
+        let gt = GlobalTransform::default();
+        let body = Vec3::new(0.0, -0.6, -5.0);
+        let r = hero_rect(&cam, &gt, body).expect("in view");
+        let (top, sole) = (cam.world_to_viewport(&gt, body + Vec3::Y * HERO_TOP_M).unwrap(), cam.world_to_viewport(&gt, body - Vec3::Y * HERO_SOLE_M).unwrap());
+        assert_eq!((r.min.y, r.max.y), (top.y, sole.y));
+        assert!((r.center().x - top.x).abs() < 1e-3);
+        assert!((r.width() - 2.0 * HERO_HALF_W * r.height()).abs() < 1e-2);
+        assert!(hero_rect(&cam, &gt, Vec3::new(0.0, 0.0, 5.0)).is_none(), "behind the camera there is no rect");
+    }
+
 }
