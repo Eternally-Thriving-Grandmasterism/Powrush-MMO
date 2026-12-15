@@ -430,7 +430,7 @@ fn mesh3d_site_count_guard() {
         site!("light_gen.rs", 4), site!("living_ecology.rs", 7), site!("local_human_sim.rs", 0), site!("loot_glow.rs", 1), site!("waypoint.rs", 1),
         site!("mercy_harvest_nodes.rs", 1), site!("sky_backdrop.rs", 6), site!("stone_ground.rs", 1),
         site!("vegetation.rs", 4), site!("water.rs", 3),
-        site!("wood_expedition.rs", 1), site!("yard_regrowth.rs", 0), site!("class_kits.rs", 1), site!("homeland.rs", 1), site!("level_up.rs", 2),
+        site!("wood_expedition.rs", 1), site!("yard_regrowth.rs", 0), site!("class_kits.rs", 1), site!("homeland.rs", 1), site!("level_up.rs", 2), site!("fight_end.rs", 4),
         site!("tend_feel.rs", 2),
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }

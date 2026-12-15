@@ -106,7 +106,7 @@ impl FoundFinds {
             self.dry = self.dry.saturating_add(1);
             return false;
         };
-        self.names.push(f.name); self.pending = Some(find_line(f)); self.dry = 0; true
+        self.names.push(f.name); self.pending = Some(find_toast(f)); self.dry = 0; true
     }
     /// LOOT-PITY-1 — `drop_once`, then save when a find landed or `dry` moved. True when a new find lands.
     pub fn drop_once_saved(&mut self, tier: DifficultyTier, strikes: u32, place: u32) -> bool {
@@ -119,7 +119,7 @@ impl FoundFinds {
     pub fn first_find(&mut self, strikes: u32, place: u32) -> bool {
         if !self.names.is_empty() || self.pending.is_some() { return false; }
         let Some(f) = roll_named_find(DifficultyTier::Sheltered, LOOT_BASE_CHANCE, None, 0, loot_hash(loot_hash(strikes, place, 0), place, 1)) else { return false };
-        self.names.push(f.name); self.pending = Some(find_line(f)); self.dry = 0; true
+        self.names.push(f.name); self.pending = Some(find_toast(f)); self.dry = 0; true
     }
     pub fn encode(&self) -> String {
         let names = serde_json::to_string(&self.names).unwrap_or_default();
@@ -172,6 +172,8 @@ struct FindsDoc {
     lift: serde_json::Value,
 }
 pub fn find_line(f: &NamedFind) -> String { format!("{} · {}", f.name, f.sentence) }
+/// FIGHT-END-1 — the find line on the pulse strip: "Found" and the name, at most 44 characters (UI-DOCTRINE-1). The sentence stays in the satchel row.
+pub fn find_toast(f: &NamedFind) -> String { format!("Found {}", f.name) }
 /// The waiting line shows only once the calm queue is done and the current pulse line has expired.
 pub fn find_ready(calm_done: bool, pulse_until: f64, now: f64) -> bool { calm_done && pulse_until <= now }
 /// Live, then `.bak`, read raw like wood: `read_named` rejects the pre-JSON newline save, so it cannot be the only path.
@@ -248,7 +250,7 @@ pub(crate) mod tests {
             assert!(!c.drop_once(DifficultyTier::Sworn, s, 1) && c == all, "all owned never drops");
             let Some(line) = a.pending.take() else { assert_eq!(a, FoundFinds { dry: 1, ..FoundFinds::default() }); continue };
             found += 1;
-            assert!(NAMED_FINDS.iter().any(|n| n.name == a.names[0] && line == format!("{} · {}", n.name, n.sentence)));
+            assert!(NAMED_FINDS.iter().any(|n| n.name == a.names[0] && line == find_toast(n)));
             let mut w = FoundFinds { names: vec![], pending: Some(line), equipped: None, dry: 0, lift: Default::default() };
             assert!(!w.drop_once(DifficultyTier::Sworn, s, 1) && w.names.is_empty(), "no re-roll while a line waits");
             let mut o = FoundFinds { names: a.names.clone(), pending: None, equipped: None, dry: 0, lift: Default::default() };
@@ -449,7 +451,7 @@ pub(crate) mod tests {
             let mut f = FoundFinds::default();
             assert!(f.first_find(seed, place));
             let named = NAMED_FINDS.iter().find(|n| n.name == f.names[0]).unwrap();
-            assert_eq!((f.names.len(), f.pending.as_deref()), (1, Some(find_line(named).as_str())));
+            assert_eq!((f.names.len(), f.pending.as_deref()), (1, Some(find_toast(named).as_str())));
             assert!(!f.first_find(seed, place) && f.names.len() == 1 && f.pending.is_some());
             let mut owned = FoundFinds { names: vec![NAMED_FINDS[0].name], pending: None, equipped: None, dry: 0, lift: Default::default() };
             assert!(!owned.first_find(seed, place) && owned.names.len() == 1 && owned.pending.is_none());
@@ -608,7 +610,7 @@ pub(crate) mod tests {
             let h = loot_hash(s, 5, 1);
             let want = roll_unowned_find(DifficultyTier::Sheltered, LOOT_BASE_CHANCE, None, &owned, 0, loot_hash(h, 5, 1)).unwrap();
             assert!(f.drop_once(DifficultyTier::Sheltered, s, 5));
-            assert_eq!((f.names[1], f.pending.as_deref()), (want.name, Some(find_line(want).as_str())));
+            assert_eq!((f.names[1], f.pending.as_deref()), (want.name, Some(find_toast(want).as_str())));
         }
     }
 

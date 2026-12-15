@@ -1718,12 +1718,13 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 24] = [
+        const NOT_TREES: [(&str, usize, &str); 25] = [
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
             ("climate_plane.rs", 4, "the plate ground plane and the plate-edge fence posts and rails"),
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
             ("depths_landing.rs", 5, "the Depths landing disc, node sphere, crystal vein cone, bulb and glow sphere"),
             ("droid.rs", 4, "the droid body block and its telegraph discs"),
+            ("fight_end.rs", 2, "the defeat ring and the find gem"),
             ("flow_weather.rs", 2, "the weather motes"),
             ("grazer.rs", 1, "the grazer body sphere"),
             ("heartwood_lip.rs", 5, "the Heartwood walkway, rib, threshold node and pond"),

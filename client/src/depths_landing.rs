@@ -669,7 +669,7 @@ mod tests {
         for l in yard { assert!(pulse_line_is_sapling(l) && !is_vein_line(l) && crate::hud_presets::pulse_passes_clean_hide(l), "yard line {l}"); }
         for l in vein { assert!(is_vein_line(l) && !pulse_line_is_sapling(l) && crate::hud_presets::pulse_passes_clean_hide(l), "vein line {l}"); }
         assert!(crate::hud_presets::pulse_passes_clean_hide(crate::combat_core::LUNGE_TELL_TEXT) && crate::hud_presets::pulse_passes_clean_hide(crate::droid::DROID_TELL_TEXT), "older tells still pass");
-        assert!(crate::hud_presets::pulse_passes_clean_hide(&crate::loot_drops::find_line(&shared::temper::NAMED_FINDS[0])), "a find line still passes");
+        assert!(crate::hud_presets::pulse_passes_clean_hide(&crate::loot_drops::find_toast(&shared::temper::NAMED_FINDS[0])), "a find line still passes");
         for l in ["E tend the sapling", "Vein tended", "Your tree has grown", "The Deep Lantern", "Hit Heartwood Prowler 8"] { assert!(!crate::hud_presets::pulse_passes_clean_hide(l), "near miss {l} stays hidden"); }
     }
 

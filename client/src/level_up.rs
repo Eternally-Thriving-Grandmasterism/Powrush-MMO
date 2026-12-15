@@ -23,8 +23,16 @@ pub const CHIME_GAP_SECS: f32 = 0.14;
 pub const CHIME_GAIN: f32 = 0.06;
 /// Vivid gold for the column and sparks (emissive, unlit).
 pub const GOLD: [f32; 3] = [1.0, 0.78, 0.16];
-pub const COLUMN_R: f32 = 0.9;
+/// FIGHT-END-1 — a slimmer column that starts above the head (was radius 0.9 from the feet), so the hero and the foe stay in
+/// view; the sparks keep the old ring at the feet.
+pub const COLUMN_R: f32 = 0.35;
 pub const COLUMN_H: f32 = 4.0;
+/// FIGHT-END-1 — the column's foot, metres above the player's feet (just over the head).
+pub const COLUMN_BASE: f32 = 2.0;
+/// FIGHT-END-1 — the column's alpha (was 0.35).
+pub const COLUMN_ALPHA: f32 = 0.25;
+/// The ring the sparks rise from (the old column radius).
+pub const SPARK_RING: f32 = 0.9;
 
 /// Sparks by preset; 0 with reduced motion.
 pub fn spark_count(preset: GraphicsPreset, reduced_motion: bool) -> usize {
@@ -72,9 +80,9 @@ fn level_up_play(
     let at = presence.as_ref().map_or(Vec3::ZERO, |p| p.position);
     if let (Some(meshes), Some(mats)) = (meshes.as_deref_mut(), mats.as_deref_mut()) {
         let gold = Color::srgb(GOLD[0], GOLD[1], GOLD[2]);
-        let col_mat = mats.add(StandardMaterial { base_color: gold.with_alpha(0.35), emissive: LinearRgba::rgb(GOLD[0] * 3.0, GOLD[1] * 3.0, GOLD[2] * 3.0), unlit: true, alpha_mode: AlphaMode::Add, ..default() });
+        let col_mat = mats.add(StandardMaterial { base_color: gold.with_alpha(COLUMN_ALPHA), emissive: LinearRgba::rgb(GOLD[0] * 3.0, GOLD[1] * 3.0, GOLD[2] * 3.0), unlit: true, alpha_mode: AlphaMode::Add, ..default() });
         let root = cmd.spawn((LevelBurst { born: now }, Name::new("LevelUpBurst"), Transform::from_translation(Vec3::new(at.x, at.y - 0.9, at.z)), Visibility::Visible)).id();
-        let col = cmd.spawn((LevelColumn, Name::new("LevelUpColumn"), Mesh3d(meshes.add(Cylinder::new(COLUMN_R, COLUMN_H))), MeshMaterial3d(col_mat), Transform::from_xyz(0.0, COLUMN_H / 2.0, 0.0))).id();
+        let col = cmd.spawn((LevelColumn, Name::new("LevelUpColumn"), Mesh3d(meshes.add(Cylinder::new(COLUMN_R, COLUMN_H))), MeshMaterial3d(col_mat), Transform::from_xyz(0.0, COLUMN_BASE + COLUMN_H / 2.0, 0.0))).id();
         cmd.entity(root).add_child(col);
         let n = spark_count(preset, reduced);
         if n > 0 {
@@ -83,7 +91,7 @@ fn level_up_play(
             for k in 0..n {
                 let a = k as f32 / n as f32 * std::f32::consts::TAU;
                 let dir = Vec3::new(a.cos(), 0.0, a.sin());
-                let s = cmd.spawn((LevelSpark { dir, speed: 1.6 + (k % 3) as f32 * 0.5 }, Name::new("LevelUpSpark"), Mesh3d(spark_mesh.clone()), MeshMaterial3d(spark_mat.clone()), Transform::from_translation(dir * COLUMN_R + Vec3::Y * 0.2))).id();
+                let s = cmd.spawn((LevelSpark { dir, speed: 1.6 + (k % 3) as f32 * 0.5 }, Name::new("LevelUpSpark"), Mesh3d(spark_mesh.clone()), MeshMaterial3d(spark_mat.clone()), Transform::from_translation(dir * SPARK_RING + Vec3::Y * 0.2))).id();
                 cmd.entity(root).add_child(s);
             }
         }
@@ -174,6 +182,28 @@ mod tests {
             assert_eq!((count::<LevelBurst>(&mut app), count::<LevelSpark>(&mut app), count::<LevelToast>(&mut app)), (0, 0, 0), "it clears");
         }
         assert_eq!(spark_count(GraphicsPreset::Mobile, false), 4);
+    }
+    /// FIGHT-END-1 B1 — the slimmer column: radius 0.35 (was 0.9), alpha 0.25 (was 0.35), its foot 2 m over the player's feet so
+    /// the hero (and a foe beside them) stay in view, at every preset; the sparks still rise from the old 0.9 m ring.
+    #[test]
+    fn fe1_b1_the_column_is_slim_and_starts_over_the_head() {
+        assert_eq!((COLUMN_R, COLUMN_H, COLUMN_BASE, COLUMN_ALPHA, SPARK_RING), (0.35, 4.0, 2.0, 0.25, 0.9));
+        for preset in [GraphicsPreset::Low, GraphicsPreset::Medium, GraphicsPreset::High] {
+            let mut app = app_with(preset, false);
+            tick(&mut app, 0.016);
+            push(&mut app, 4, 2);
+            tick(&mut app, 0.016);
+            let (t, h, mesh) = { let mut q = app.world_mut().query_filtered::<(&Transform, &MeshMaterial3d<StandardMaterial>, &Mesh3d), With<LevelColumn>>(); let (t, m, me) = q.single(app.world()).unwrap(); (*t, m.0.clone(), me.0.clone()) };
+            let foot = t.translation.y - COLUMN_H * t.scale.y / 2.0;
+            assert!(foot >= 1.9, "{preset:?} the column starts over the head: {foot}");
+            let mat = app.world().resource::<Assets<StandardMaterial>>().get(&h).unwrap();
+            assert_eq!(mat.base_color.alpha(), COLUMN_ALPHA);
+            let pos = app.world().resource::<Assets<Mesh>>().get(&mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
+            let r = pos.iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).fold(0.0f32, f32::max);
+            assert!((r - COLUMN_R).abs() < 1e-3, "{preset:?} radius {r}");
+            let rings: Vec<f32> = app.world_mut().query_filtered::<&Transform, With<LevelSpark>>().iter(app.world()).map(|t| t.translation.xz().length()).collect();
+            assert!(rings.iter().all(|d| (d - SPARK_RING).abs() < 0.05), "{preset:?} sparks on the 0.9 m ring");
+        }
     }
     fn push(app: &mut App, skill: usize, level: u32) { app.world_mut().resource_mut::<LevelUpQueue>().ups.push((skill, level)); }
 
