@@ -41,11 +41,27 @@ pub(crate) const THRESHOLD_ORB: Color = crate::climate_plane::HEARTWOOD_AMBER_LA
 /// HEARTWOOD-LOOK-1 — the orb's glow: the amber lamp in linear light at this share, so it reads lit like a well.
 const THRESHOLD_ORB_GLOW: f32 = 0.6;
 
+/// HEARTWOOD-LOOK-2 — the pond is vivid sapphire water (was the bath's dark teal 0.06, 0.24, 0.28 at 0.78 alpha, which read as a hole
+/// in the green floor). Opaque and lit from within so shade cannot darken it. Heartwood's pond only; the Sanctuary moat keeps its bath.
+pub(crate) const HEARTWOOD_POND: Color = Color::srgb(0.14, 0.50, 0.96);
+/// HEARTWOOD-LOOK-2 — the pond's glow: the pond colour in linear light at this share.
+pub(crate) const HEARTWOOD_POND_GLOW: f32 = 0.35;
+
+/// HEARTWOOD-LOOK-2 — the bath's shading and roughness at this preset, wearing the pond colour, opaque, with the glow.
+pub(crate) fn heartwood_pond_material(preset: GraphicsPreset) -> StandardMaterial {
+    StandardMaterial {
+        base_color: HEARTWOOD_POND,
+        emissive: HEARTWOOD_POND.to_linear() * HEARTWOOD_POND_GLOW,
+        alpha_mode: AlphaMode::Opaque,
+        ..crate::water::bath_material(preset)
+    }
+}
+
 #[derive(Component)]
 struct HeartwoodLipProp;
 
 #[derive(Component)]
-struct HeartwoodWater;
+pub(crate) struct HeartwoodWater;
 
 #[derive(Component)]
 struct ThresholdShelf;
@@ -210,7 +226,7 @@ fn sync_heartwood_lip(
     commands.spawn((
         (
             Mesh3d(meshes.add(Cylinder::new(WATER_POND_RADIUS, 0.04))),
-            MeshMaterial3d(materials.add(crate::water::bath_material(preset))),
+            MeshMaterial3d(materials.add(heartwood_pond_material(preset))),
             Transform::from_xyz(WATER_POND_CENTER[0], 0.01, WATER_POND_CENTER[1]),
         ),
         HeartwoodWater,
@@ -373,6 +389,37 @@ mod tests {
         let e = orb.emissive;
         assert!(e.red > e.green && e.green > e.blue && e.red > 0.3, "it glows amber: {e:?}");
         assert!(!leaf(orb.base_color) && !bark(orb.base_color) && !crate::climate_plane::is_brown_beige_family(orb.base_color));
+    }
+
+    /// HEARTWOOD-LOOK-2 T3 (rig colour pinned) — the Heartwood pond is vivid sapphire (blue well over red and green), opaque and glowing at
+    /// every preset, not the bath's dark teal that read as a hole; and the Lip spawns the pond wearing exactly that material.
+    #[test]
+    fn hwl2_t3_pond_is_vivid_sapphire_water_not_a_hole() {
+        let s = HEARTWOOD_POND.to_srgba();
+        assert_eq!((s.red, s.green, s.blue), (0.14, 0.50, 0.96));
+        assert!(s.blue > s.green + 0.4 && s.green > s.red + 0.3, "vivid blue, not pink or brown: {s:?}");
+        assert!(!crate::climate_plane::is_brown_beige_family(HEARTWOOD_POND));
+        let bath = crate::water::bath_material(GraphicsPreset::Medium).base_color.to_srgba();
+        assert!(s.blue > bath.blue + 0.5 && s.green > bath.green + 0.2, "far brighter than the old dark bath {bath:?}");
+        assert_eq!(HEARTWOOD_POND_GLOW, 0.35);
+        for preset in GraphicsPreset::ALL {
+            let m = heartwood_pond_material(preset);
+            assert_eq!((m.base_color, m.alpha_mode), (HEARTWOOD_POND, AlphaMode::Opaque), "{preset:?}");
+            let want = HEARTWOOD_POND.to_linear() * HEARTWOOD_POND_GLOW;
+            assert_eq!((m.emissive.red, m.emissive.green, m.emissive.blue), (want.red, want.green, want.blue), "{preset:?}");
+            assert!(m.emissive.blue > m.emissive.green && m.emissive.green > m.emissive.red && m.emissive.blue > 0.2, "{:?}", m.emissive);
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>();
+        app.insert_resource(HexTravelState { current: PlaceId::Heartwood });
+        app.init_resource::<HeartwoodLipState>().init_resource::<ThresholdShelfSession>().init_resource::<SoftPresence>();
+        app.add_systems(Update, sync_heartwood_lip);
+        app.update();
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<&MeshMaterial3d<StandardMaterial>, With<HeartwoodWater>>();
+        let h = q.single(world).expect("one pond").0.clone();
+        let m = world.resource::<Assets<StandardMaterial>>().get(&h).unwrap();
+        assert_eq!((m.base_color, m.alpha_mode), (HEARTWOOD_POND, AlphaMode::Opaque));
     }
 
     /// Body standing at the existing shelf with the real harvest loop live and

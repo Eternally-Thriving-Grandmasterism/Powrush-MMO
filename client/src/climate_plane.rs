@@ -199,6 +199,9 @@ const SANCTUARY_WELL_GOLD: Color = Color::srgb(0.86, 0.66, 0.29);
 /// PLACEHOLDER-SWEEP-1 — a vivid spring meadow [VETO] (was olive 0.33, 0.40, 0.20), apart from the spruce green and the Heartwood floor.
 const SANCTUARY_VALLEY_EARTH: Color = Color::srgb(0.30, 0.58, 0.16);
 const SANCTUARY_VALLEY_STONE: Color = Color::srgb(0.70, 0.72, 0.76);
+/// HEARTWOOD-LOOK-2 — the yard fence is royal purple (was the pale valley stone, which the gold sun turned tan). Red stays under
+/// half of blue, so the sun cannot pull it beige; it is deeper than the path slate (0.46, 0.40, 0.78) so the rim reads as a fence.
+pub(crate) const SANCTUARY_FENCE: Color = Color::srgb(0.26, 0.14, 0.80);
 const SANCTUARY_VALLEY_SKY: Color = Color::srgb(0.55, 0.72, 0.92);
 const SANCTUARY_VALLEY_FOG: Color = Color::srgba(0.70, 0.79, 0.90, 1.0);
 const SANCTUARY_VALLEY_AMBIENT: Color = Color::srgb(0.70, 0.80, 1.0);
@@ -241,13 +244,19 @@ const HEARTWOOD_GLADE_FOG: Color = Color::srgba(0.20, 0.08, 0.40, 1.0);
 /// CARD HEARTWOOD-VIVID-1 — jade floor. Ground037 (mean sRGB 0.598, 0.576, 0.343, olive-khaki) lit by the 12,000 lux gold
 /// sun renders mustard; this linear tint cuts red. HEARTWOOD-LOOK-1 holds blue under green (was 0.06, 1.0, 1.4, a neon
 /// turquoise floor in the real client), so the floor reads deep emerald. Heartwood only.
-pub const HEARTWOOD_GROUND_TINT: Color = Color::linear_rgb(0.06, 0.80, 0.60);
+/// HEARTWOOD-LOOK-2 — the same hue family at 0.7 of the brightness (was 0.06, 0.80, 0.60), so the floor is darker and less flat.
+pub const HEARTWOOD_GROUND_TINT: Color = Color::linear_rgb(0.042, 0.56, 0.42);
 
 /// HEARTWOOD-LOOK-1 — the colours this card sets, for the rig test (living_ecology hwl1_r2): floor tint, sky, fog, then the Lip's log, rib and shelf.
+/// HEARTWOOD-LOOK-2 adds the ward post, the pond and the yard fence.
 #[cfg(test)]
-pub(crate) fn heartwood_look_colours() -> [Color; 6] {
-    use crate::heartwood_lip::{HEARTWOOD_LOG, HEARTWOOD_RIB, HEARTWOOD_SHELF};
-    [HEARTWOOD_GROUND_TINT, HEARTWOOD_GLADE_SKY, HEARTWOOD_GLADE_FOG, HEARTWOOD_LOG, HEARTWOOD_RIB, HEARTWOOD_SHELF]
+pub(crate) fn heartwood_look_colours() -> [Color; 9] {
+    use crate::heartwood_lip::{HEARTWOOD_LOG, HEARTWOOD_POND, HEARTWOOD_RIB, HEARTWOOD_SHELF};
+    [
+        HEARTWOOD_GROUND_TINT, HEARTWOOD_GLADE_SKY, HEARTWOOD_GLADE_FOG, HEARTWOOD_LOG, HEARTWOOD_RIB, HEARTWOOD_SHELF,
+        // HEARTWOOD-LOOK-2: the ward post, the pond and the yard fence.
+        crate::heartwood_wards::WARD_POST, HEARTWOOD_POND, SANCTUARY_FENCE,
+    ]
 }
 /// CARD DEPTHS-PURPOSE-1 — wet-slate floor. Rock050 (neutral grey, mean sRGB 0.351, 0.348, 0.338) lit by the warm sun rendered as
 /// cracked brown earth; this linear tint (red cut, green held, blue lifted) turns the Depths floor deep slate-teal. Depths only.
@@ -418,6 +427,8 @@ struct ClimateLook {
     ambient: Color,
     node: Color,
     stone: Color,
+    /// HEARTWOOD-LOOK-2 — the plate-edge posts and rails (the path stones keep their own slate).
+    fence: Color,
     fog_start: f32,
     fog_end: f32,
     ambient_bright: f32,
@@ -442,6 +453,7 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
             ambient: Color::srgb(0.78, 0.74, 1.0),
             node: HEARTWOOD_AMBER_LAMP,
             stone: Color::srgb(0.36, 0.26, 0.62),
+            fence: Color::srgb(0.36, 0.26, 0.62),
             fog_start: HEARTWOOD_FOG_START,
             fog_end: HEARTWOOD_FOG_END,
             ambient_bright: 260.0,
@@ -467,6 +479,7 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
             ambient: Color::srgb(0.45, 0.48, 0.58),
             node: THRESHOLD_TEND_SEAM,
             stone: Color::srgb(0.20, 0.20, 0.25),
+            fence: Color::srgb(0.20, 0.20, 0.25),
             fog_start: THRESHOLD_FOG_START,
             fog_end: THRESHOLD_FOG_END,
             ambient_bright: 200.0,
@@ -488,6 +501,7 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
             ambient: Color::srgb(0.18, 0.42, 0.38),
             node: DEPTHS_TEAL_PEACE,
             stone: Color::srgb(0.08, 0.15, 0.17),
+            fence: Color::srgb(0.08, 0.15, 0.17),
             fog_start: DEPTHS_FOG_START,
             fog_end: DEPTHS_FOG_END,
             ambient_bright: 90.0,
@@ -507,6 +521,7 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
             ambient: SANCTUARY_VALLEY_AMBIENT,
             node: SANCTUARY_WELL_GOLD,
             stone: SANCTUARY_VALLEY_STONE,
+            fence: SANCTUARY_FENCE,
             fog_start: SANCTUARY_FOG_START,
             fog_end: SANCTUARY_FOG_END,
             ambient_bright: 250.0,
@@ -1581,9 +1596,9 @@ fn spawn_climate_place(
         metallic: 0.0,
         ..default()
     });
-    // Same roughness family as ground: the plate-edge posts and rails keep the pale valley stone.
+    // Same roughness family as ground: the plate-edge posts and rails wear the place's fence colour.
     let stone_mat = materials.add(StandardMaterial {
-        base_color: look.stone,
+        base_color: look.fence,
         perceptual_roughness: SANCTUARY_YARD_ROUGHNESS,
         metallic: 0.0,
         ..default()
@@ -1989,7 +2004,7 @@ fn apply_climate_look(
     }
     for (handle, step) in &stones {
         if let Some(mut mat) = materials.get_mut(handle) {
-            mat.base_color = if step { step_stone_colour(look.stone) } else { look.stone };
+            mat.base_color = if step { step_stone_colour(look.stone) } else { look.fence };
             mat.perceptual_roughness = look.roughness;
             mat.metallic = 0.0;
         }
@@ -6099,6 +6114,34 @@ mod tests {
         }
     }
 
+    /// HEARTWOOD-LOOK-2 T1 (rig colours pinned) — the Heartwood floor tint is the old tint at 0.7 of its brightness (same hue family, a
+    /// darker lit floor that stays green), and the yard fence is royal purple (red under half of blue, not the old pale stone, not
+    /// brown or beige, still purple after the gold sun); only the Sanctuary changes its fence, every other place keeps its stone.
+    #[test]
+    fn hwl2_t1_floor_is_darker_and_the_yard_fence_is_royal_purple() {
+        let t = HEARTWOOD_GROUND_TINT.to_linear();
+        assert_eq!((t.red, t.green, t.blue), (0.042, 0.56, 0.42));
+        for (new, old) in [(t.red, 0.06), (t.green, 0.80), (t.blue, 0.60)] {
+            assert!((new - 0.7 * old).abs() < 1e-6, "same family, 0.7 of the brightness: {new} vs {old}");
+        }
+        let (lit, was) = (lit_ground037(HEARTWOOD_GROUND_TINT).to_srgba(), lit_ground037(Color::linear_rgb(0.06, 0.80, 0.60)).to_srgba());
+        assert!(lit.green < was.green - 0.05, "darker: {lit:?} vs {was:?}");
+        assert!(lit.green > lit.red + 0.2 && lit.green > lit.blue + 0.2, "still green: {lit:?}");
+        assert!(!is_brown_beige_family(HEARTWOOD_GROUND_TINT), "not brown or beige");
+        assert_eq!(srgb3(SANCTUARY_FENCE), (0.26, 0.14, 0.80));
+        let f = SANCTUARY_FENCE.to_srgba();
+        assert!(f.red <= 0.5 * f.blue && f.blue >= 0.5, "royal purple, not pink: {f:?}");
+        assert!(!is_brown_beige_family(SANCTUARY_FENCE) && !is_warm_yard_earth(SANCTUARY_FENCE));
+        assert!(srgb3(SANCTUARY_FENCE) != srgb3(SANCTUARY_VALLEY_STONE), "no longer the pale stone");
+        let (sun, l) = (SANCTUARY_SUN.color.to_linear(), SANCTUARY_FENCE.to_linear());
+        assert!(l.blue * sun.blue > 2.0 * l.red * sun.red, "still purple under the gold sun");
+        for realm in 0..=4u8 {
+            let look = look_for(Some(realm));
+            let want = if realm == 0 { SANCTUARY_FENCE } else { look.stone };
+            assert_eq!(srgb3(look.fence), srgb3(want), "realm {realm}");
+        }
+    }
+
     /// PLACEHOLDER-SWEEP-1 rig test — the Sanctuary meadow is vivid spring green (no olive, no brown), apart from the spruce and
     /// the Heartwood floor, shared by the backdrop ring; the twelve path stones wear the shaped slab in the royal-purple slate.
     #[test]
@@ -6142,7 +6185,7 @@ mod tests {
         let c = crate::prop_shapes::STEP_STONE_SRGB;
         assert_eq!(rows.iter().filter(|r| r.1).count(), 12);
         for (h, step) in rows {
-            let want = if step { Color::srgb(c[0], c[1], c[2]) } else { SANCTUARY_VALLEY_STONE };
+            let want = if step { Color::srgb(c[0], c[1], c[2]) } else { SANCTUARY_FENCE };
             assert_eq!(mats.get(&h).unwrap().base_color, want, "step {step}");
         }
     }
@@ -6200,7 +6243,7 @@ mod tests {
                 app.world_mut().resource_mut::<SoftPlayerRealm>().current = Some(realm);
                 app.update();
                 let color = app.world().resource::<Assets<StandardMaterial>>().get(&rim[0].2).unwrap().base_color;
-                assert_eq!(color, look_for(Some(realm)).stone, "{preset:?} realm {realm}");
+                assert_eq!(color, look_for(Some(realm)).fence, "{preset:?} realm {realm}");
                 let step = app.world().resource::<Assets<StandardMaterial>>().get(&path[0].2).unwrap().base_color;
                 assert_eq!(step, step_stone_colour(look_for(Some(realm)).stone), "{preset:?} realm {realm} path stones");
                 let mut vis = app.world_mut().query::<(&Name, &Visibility)>();
