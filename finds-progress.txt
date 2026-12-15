@@ -1,0 +1,12 @@
+hw8-s1 13:50:39 finds={"schema":"powrush_finds_v1","names":[],"dry":2}
+hw8-s2 13:54:41 finds={"schema":"powrush_finds_v1","names":[],"dry":3}
+hw8-s3 13:58:23 finds={"schema":"powrush_finds_v1","names":[],"dry":4}
+hw8-s4 14:02:03 finds={"schema":"powrush_finds_v1","names":[],"dry":5}
+hw8-s5 14:05:44 finds={"schema":"powrush_finds_v1","names":[],"dry":5}
+hw8-s6 14:09:25 finds={"schema":"powrush_finds_v1","names":[],"dry":5}
+hw8-s7 14:13:05 finds={"schema":"powrush_finds_v1","names":[],"dry":6}
+hw8-s8 14:16:46 finds={"schema":"powrush_finds_v1","names":[],"dry":7}
+hw8-s9 14:20:56 finds={"schema":"powrush_finds_v1","names":[],"dry":7}
+hw8-s10 14:24:37 finds={"schema":"powrush_finds_v1","names":[],"dry":8}
+hw8-s11 14:28:18 finds={"schema":"powrush_finds_v1","names":[],"dry":8}
+hw8-s12 14:31:27 finds={"schema":"powrush_finds_v1","names":["Yard-Worn Tend Hook"]}
