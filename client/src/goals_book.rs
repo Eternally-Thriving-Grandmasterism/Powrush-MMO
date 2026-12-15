@@ -32,12 +32,16 @@ pub struct GoalsSnapshot {
     pub heartwood_clears: u8,
     /// HOMELAND-PILOT-1: the homeland chain's step, for a person who has a homeland (a Human today); None for everyone else.
     pub reach: Option<crate::homeland::ReachStep>,
+    /// NEXT-GOAL-1: the combat skill's level; None when the skill is not tracked (no combat step then).
+    pub combat: Option<u32>,
+    /// NEXT-GOAL-1: a live foe is in strike reach, so the Now card names the combat step.
+    pub in_fight: bool,
 }
 
 impl Default for GoalsSnapshot {
     fn default() -> Self {
         Self { objective: GuidanceObjective::MoveAround, nodes_required: 0, tree_ready: false, place: PlaceId::Sanctuary, hour_two_held: false,
-               hour_three_held: false, well_rank: None, well_step: DrawStep::Empty, heartwood_clears: 0, reach: None }
+               hour_three_held: false, well_rank: None, well_step: DrawStep::Empty, heartwood_clears: 0, reach: None, combat: None, in_fight: false }
     }
 }
 
@@ -75,6 +79,24 @@ fn step_goal(s: &GoalsSnapshot) -> Option<Goal> {
     })
 }
 
+/// NEXT-GOAL-1: the combat step shows below this combat level, so it is a short ladder (Level 1 to 2, then 2 to 3), not a standing grind.
+pub const COMBAT_STEP_BELOW: u32 = 3;
+
+/// NEXT-GOAL-1: the one combat next step. "Strike the Prowler" until Level 2, then the pointer "Strike on to Level 3". Not listed once the
+/// book is held and the Heartwood Prowler goal or the homeland chain's Prowler step says to fight, and gone at Level 3. Before the book the
+/// chain's Prowler step says "Finish the first hours to open the way out" (homeland.rs), which names no fight, so the step stays.
+pub fn combat_goal(s: &GoalsSnapshot) -> Option<Goal> {
+    let level = s.combat?;
+    let prowler_named = s.hour_three_held && (s.heartwood_clears == 0 || s.reach == Some(crate::homeland::ReachStep::Prowler));
+    if level >= COMBAT_STEP_BELOW || prowler_named { return None; }
+    let reward = "Hits train your combat skill.";
+    Some(if level < 2 {
+        goal("Strike the Prowler", "Walk up to it, then click or press 1.", reward)
+    } else {
+        goal(&format!("Strike on to Level {}", level + 1), &format!("Level {level} is yours. Keep landing hits."), reward)
+    })
+}
+
 fn tree_goal() -> Goal { goal("Chop your tree for wood", "Walk to your tree in the yard and press E.", "Wood, which you can refine with Q.") }
 
 fn prowler_goal() -> Goal {
@@ -97,6 +119,7 @@ fn oath_done(s: &GoalsSnapshot) -> bool { matches!(s.well_rank, Some(WellswornRa
 pub fn derive_goals(s: &GoalsSnapshot) -> Vec<Goal> {
     let mut open = Vec::new();
     if let Some(g) = step_goal(s) { open.push(g); }
+    if let Some(g) = combat_goal(s) { open.push(g); }
     let reach_goal = s.reach.and_then(|r| r.goal(s.hour_three_held));
     if let Some((title, how, reward)) = reach_goal { open.push(goal(title, how, reward)); }
     if s.tree_ready && s.place == PlaceId::Sanctuary { open.push(tree_goal()); }
@@ -116,7 +139,12 @@ pub fn derive_goals(s: &GoalsSnapshot) -> Vec<Goal> {
 }
 
 /// GOALS-ALWAYS-1: the title of the first open goal, the one the Now card keeps on screen. None when nothing is waiting. Titles are the list's own words.
-pub fn current_goal_title(s: &GoalsSnapshot) -> Option<String> { derive_goals(s).into_iter().find(|g| !g.done).map(|g| g.title) }
+/// NEXT-GOAL-1: with a foe in strike reach the combat step comes first, so the card in a fight no longer says "Tend three glows".
+pub fn current_goal_title(s: &GoalsSnapshot) -> Option<String> {
+    let goals = derive_goals(s);
+    if s.in_fight { if let Some(c) = combat_goal(s).filter(|c| goals.contains(c)) { return Some(c.title); } }
+    goals.into_iter().find(|g| !g.done).map(|g| g.title)
+}
 
 /// The text of the goals half. Open goals as three short lines each; done goals as one line.
 pub fn goals_text(goals: &[Goal]) -> String {
@@ -192,6 +220,67 @@ mod tests {
         assert!(!text.contains("Gives:"));
         assert!(!oath_done(&GoalsSnapshot { well_rank: Some(WellswornRank::Drawn), ..book_held() }));
         for r in [WellswornRank::Sworn, WellswornRank::Stave, WellswornRank::Wellkeeper] { assert!(oath_done(&GoalsSnapshot { well_rank: Some(r), ..book_held() })); }
+    }
+
+    fn fighter(level: u32) -> GoalsSnapshot { GoalsSnapshot { combat: Some(level), ..snap(O::MoveAround) } }
+
+    /// NG1 G1 — the combat step is one short ladder: "Strike the Prowler" at Level 1, the pointer "Strike on to Level 3" at Level 2, gone at Level 3;
+    /// it sits right under the hours step; no combat skill tracked means no step; the Heartwood Prowler goal and the homeland Prowler step
+    /// already say to fight, so it is not listed twice.
+    #[test]
+    fn ng1_g1_the_combat_step_is_a_short_ladder() {
+        let titles = |s: &GoalsSnapshot| derive_goals(s).into_iter().filter(|g| !g.done).map(|g| g.title).collect::<Vec<_>>();
+        assert_eq!(titles(&fighter(1)), ["Tend three glows", "Strike the Prowler", "Draw from the Verdant well"]);
+        assert_eq!(titles(&fighter(2)), ["Tend three glows", "Strike on to Level 3", "Draw from the Verdant well"]);
+        assert_eq!(titles(&fighter(3)), ["Tend three glows", "Draw from the Verdant well"], "gone at Level 3");
+        assert_eq!(titles(&fighter(40)), ["Tend three glows", "Draw from the Verdant well"]);
+        assert_eq!(titles(&snap(O::MoveAround)), ["Tend three glows", "Draw from the Verdant well"], "no combat skill tracked, no step");
+        let held = GoalsSnapshot { combat: Some(1), ..book_held() };
+        assert_eq!(titles(&held), ["Defeat the Heartwood Prowler", "Draw from the Verdant well"], "the Heartwood goal already says it");
+        let cleared = GoalsSnapshot { combat: Some(1), heartwood_clears: 1, ..book_held() };
+        assert_eq!(titles(&cleared), ["Strike the Prowler", "Draw from the Verdant well"], "after a clear the step is a plain ladder again");
+        // The chain's Prowler step names the fight only once the book is held; before it, it says to finish the first hours.
+        let early = GoalsSnapshot { combat: Some(1), reach: Some(crate::homeland::ReachStep::Prowler), ..snap(O::MoveAround) };
+        assert_eq!(titles(&early), ["Tend three glows", "Strike the Prowler", "Finish the first hours to open the way out"], "before the book the step stays");
+        assert_eq!(current_goal_title(&GoalsSnapshot { in_fight: true, ..early.clone() }).as_deref(), Some("Strike the Prowler"), "and the card names it in a fight");
+        let late = GoalsSnapshot { combat: Some(1), reach: Some(crate::homeland::ReachStep::Prowler), heartwood_clears: 1, ..book_held() };
+        assert!(!titles(&late).iter().any(|t| t.starts_with("Strike")), "after the book the chain's step already says it: {:?}", titles(&late));
+        assert_eq!(titles(&late)[0], "Defeat the Heartwood Prowler");
+        let text = goals_text(&derive_goals(&fighter(2)));
+        assert!(text.contains("• Strike on to Level 3
+  Level 2 is yours. Keep landing hits.
+  Gives: Hits train your combat skill."), "{text}");
+    }
+
+    /// NG1 G2 — the Now card's goal: with a foe in strike reach the combat step is first; out of reach, and at Level 3, the first open goal stays.
+    #[test]
+    fn ng1_g2_the_card_names_the_combat_step_only_in_a_fight() {
+        let fight = |level: u32, in_fight: bool| current_goal_title(&GoalsSnapshot { in_fight, ..fighter(level) }).unwrap();
+        assert_eq!(fight(1, true), "Strike the Prowler");
+        assert_eq!(fight(2, true), "Strike on to Level 3");
+        assert_eq!(fight(1, false), "Tend three glows");
+        assert_eq!(fight(2, false), "Tend three glows");
+        assert_eq!(fight(3, true), "Tend three glows", "no combat step left to name");
+        assert_eq!(current_goal_title(&GoalsSnapshot { in_fight: true, ..snap(O::MoveAround) }).as_deref(), Some("Tend three glows"), "no combat skill tracked");
+    }
+
+    /// NG1 W1 — the words: every new combat-step line is pinned, a title is 6 words at most and 44 characters at most, and so is every line.
+    #[test]
+    fn ng1_w1_the_combat_step_words_fit_the_doctrine() {
+        let mut seen = Vec::new();
+        for level in [1, 2] {
+            let g = combat_goal(&fighter(level)).unwrap();
+            for line in [&g.title, &g.how, &g.reward] { assert!(line.chars().count() <= 44, "{line}"); }
+            assert!(g.title.split_whitespace().count() <= 6, "{}", g.title);
+            seen.push((g.title, g.how, g.reward));
+        }
+        assert_eq!(seen, [
+            ("Strike the Prowler".to_string(), "Walk up to it, then click or press 1.".to_string(), "Hits train your combat skill.".to_string()),
+            ("Strike on to Level 3".to_string(), "Level 2 is yours. Keep landing hits.".to_string(), "Hits train your combat skill.".to_string()),
+        ]);
+        let card = crate::abundance_journey_echo::goal_line("Strike on to Level 3", true);
+        assert_eq!(card, "Strike on to Level 3 · J Goals");
+        assert!(card.chars().count() <= crate::abundance_journey_echo::CARD_LINE_MAX);
     }
 
     /// GB5 — never more than three open goals, and the order is step, tree, Prowler, oath.
