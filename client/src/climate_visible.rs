@@ -2071,6 +2071,33 @@ mod tests {
         assert!(!in_fight.contains("Walk to a glow") && in_fight.contains("Tend three glows"), "foe in reach: {in_fight:?}");
     }
 
+    /// NG1 N1 — the real goal-line system feeding the real Now card: in a fight its two lines are the place and the combat step (Level 1,
+    /// Level 2, and a Human whose homeland chain is at its Prowler step before the book), both within 44 characters; out of reach it is
+    /// back to the tend goal.
+    #[test]
+    fn ng1_n1_the_fight_card_names_the_place_and_the_combat_step() {
+        use crate::homeland::{HomelandChain, ReachStep};
+        for (level, chain, want) in [(1, None, "Strike the Prowler"), (2, None, "Strike on to Level 3"), (1, Some(ReachStep::Prowler), "Strike the Prowler")] {
+            let mut app = slab_app(NodeState::Glowing, Default::default());
+            app.init_resource::<GoalLine>().init_resource::<crate::reveal::RevealState>().init_resource::<FirstSessionGuidance>()
+                .init_resource::<crate::combat_core::CombatState>().init_resource::<crate::skill_xp::SkillXp>()
+                .insert_resource(crate::title_screen::LaunchDoor::InYard)
+                .add_systems(Update, crate::first_session_guidance::update_goal_line.before(update_climate_state_slab));
+            app.world_mut().resource_mut::<FirstSessionGuidance>().nodes_present = 3;
+            app.world_mut().resource_mut::<crate::skill_xp::SkillXp>().xp[crate::skill_xp::COMBAT] = crate::skill_xp::xp_for_level(level);
+            if let Some(step) = chain { app.insert_resource(HomelandChain { step, raised_at: None, shown: false }); }
+            let home = crate::combat_core::fight_home(app.world().resource::<HexTravelState>().current);
+            let stand = |app: &mut App, d: f32| { app.insert_resource(crate::human_presence::SoftPresence { position: Vec3::new(home[0] + d, 0.0, home[1]), ..Default::default() }); app.update(); };
+            app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+            stand(&mut app, 0.0);
+            let card = slab_text(&mut app);
+            assert_eq!(card, format!("Sanctuary\n{want}"), "level {level} chain {chain:?}");
+            assert!(card.lines().all(|l| l.chars().count() <= crate::abundance_journey_echo::CARD_LINE_MAX), "{card}");
+            stand(&mut app, 40.0);
+            assert!(slab_text(&mut app).ends_with("\nTend three glows"), "out of reach: {}", slab_text(&mut app));
+        }
+    }
+
     /// HN2 — the first line says the one thing to do: walk to a glow while one waits, hold the key when in reach, nothing to add when none is left; H leaves the place alone.
     #[test]
     fn hn2_the_first_line_is_the_one_thing_to_do() {

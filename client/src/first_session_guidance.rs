@@ -4710,6 +4710,31 @@ mod tests {
         assert_eq!(app.world().resource::<GoalLine>().0, "", "no goal line outside the yard");
     }
 
+    /// NG1 S1 — the real goal-line system: out of reach the card keeps "Tend three glows"; with a foe in strike reach it says "Strike the Prowler",
+    /// at Level 2 "Strike on to Level 3"; a downed foe sends it back to the tend step; the J cue follows the first tend.
+    #[test]
+    fn ng1_s1_the_goal_line_follows_the_fight() {
+        use crate::combat_core::{fight_home, CombatState, HEALTH};
+        let mut app = ga_app();
+        let home = fight_home(PlaceId::Sanctuary);
+        app.insert_resource(CombatState::default()).insert_resource(crate::skill_xp::SkillXp::default()).insert_resource(HexTravelState { current: PlaceId::Sanctuary });
+        let stand = |app: &mut App, near: bool| { let d = if near { 0.0 } else { 40.0 }; app.insert_resource(crate::human_presence::SoftPresence { position: Vec3::new(home[0] + d, 0.0, home[1]), ..Default::default() }); app.update(); };
+        let line = |app: &App| app.world().resource::<GoalLine>().0.clone();
+        stand(&mut app, false);
+        assert_eq!(line(&app), "Tend three glows", "out of reach");
+        stand(&mut app, true);
+        assert_eq!(line(&app), "Strike the Prowler", "foe in reach");
+        app.world_mut().resource_mut::<FirstSessionGuidance>().harvests_completed = 1; app.update();
+        assert_eq!(line(&app), "Strike the Prowler · J Goals", "the J cue follows the first tend");
+        app.world_mut().resource_mut::<crate::skill_xp::SkillXp>().xp[crate::skill_xp::COMBAT] = crate::skill_xp::xp_for_level(2); app.update();
+        assert_eq!(line(&app), "Strike on to Level 3 · J Goals", "Level 2 points on");
+        app.world_mut().resource_mut::<CombatState>().predator_taken = HEALTH; app.update();
+        assert_eq!(line(&app), "Tend three glows · J Goals", "the foe is down, the card goes back to the tend step");
+        app.world_mut().resource_mut::<CombatState>().predator_taken = 0;
+        app.world_mut().resource_mut::<crate::skill_xp::SkillXp>().xp[crate::skill_xp::COMBAT] = crate::skill_xp::xp_for_level(3); app.update();
+        assert_eq!(line(&app), "Tend three glows · J Goals", "Level 3: no combat step left");
+    }
+
     /// GA2 — the first H on a save says how to undo it, once; the answer is saved with the save and no later H says it again.
     #[test]
     fn ga2_first_h_says_how_to_bring_it_back() {

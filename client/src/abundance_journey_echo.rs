@@ -425,6 +425,9 @@ pub(crate) struct GoalState<'w> {
     realm: Option<Res<'w, SoftPlayerRealm>>,
     lineage: Option<Res<'w, crate::player_lineage::PlayerLineage>>,
     chain: Option<Res<'w, crate::homeland::HomelandChain>>,
+    /// NEXT-GOAL-1: the combat level and whether a foe is in strike reach.
+    skills: Option<Res<'w, crate::skill_xp::SkillXp>>,
+    fight: (Option<Res<'w, crate::combat_core::CombatState>>, Option<Res<'w, crate::human_presence::SoftPresence>>),
 }
 
 impl GoalState<'_> {
@@ -440,6 +443,9 @@ impl GoalState<'_> {
         if let Some(d) = self.diff.as_deref() { snap.heartwood_clears = d.clears[slot(PlaceId::Heartwood)]; }
         // HOMELAND-PILOT-1: a Human carries the homeland chain everywhere (the Prowler step is fought in Heartwood).
         if self.lineage.as_deref().is_none_or(|l| l.current == crate::player_lineage::Lineage::Human) { snap.reach = self.chain.as_deref().map(|c| c.step); }
+        // NEXT-GOAL-1: the combat step reads the combat level and whether a live foe is in strike reach here.
+        if let Some(s) = self.skills.as_deref() { snap.combat = Some(crate::skill_xp::level_for_xp(s.xp[crate::skill_xp::COMBAT])); }
+        if let (Some(c), Some(p)) = (self.fight.0.as_deref(), self.fight.1.as_deref()) { snap.in_fight = crate::combat_core::in_reach(snap.place, c, p.position.x, p.position.z); }
         snap
     }
 }
