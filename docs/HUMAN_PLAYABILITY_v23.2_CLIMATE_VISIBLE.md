@@ -1,5 +1,7 @@
 # Climate visible — Slice 16 (v23.2.23)
 
+> **Superseded (DOCS-LINE-1):** a dated audit record. Its plates and names are old; current behaviour is on main (see [LOOP_MAP.md](LOOP_MAP.md)).
+
 **Contact:** info@Rathor.ai  
 Nodes speak Idle / Glowing / Tended / Resting / Stressed.
 

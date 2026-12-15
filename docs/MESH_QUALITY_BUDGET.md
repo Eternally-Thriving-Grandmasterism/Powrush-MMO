@@ -18,7 +18,7 @@ Diablo 2 Remastered lesson = fidelity tiers for **performance + clarity**, not n
 
 | Tier | Audience | Mesh / feel |
 |---|---|---|
-| Low | phones / weak GPU | primitives / capsule LOD · reduced motion |
+| Low | phones / weak GPU | primitives for props · people wear the licensed rig when its file is on disk and the glTF plugin is loaded, else capsules, never the private body (`client/src/human_presence.rs:971-983`) · reduced motion |
 | Medium (default) | most PCs | simple humanoid / Place props · Peace balanced |
 | High | gaming PCs | fuller PersonaCommit dress · nicest hold |
 

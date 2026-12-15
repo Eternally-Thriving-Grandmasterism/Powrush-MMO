@@ -50,7 +50,7 @@ Verified on GitHub `main` (`origin/main` tip `23f1ede6`, 2026-09-11) before citi
 | Candidate | What already lives there (read, not rewrite) |
 |---|---|
 | `client/src/living_body.rs` | Breath, heavy, winded, shade. Carry multiplier. Sim state the body should *show*. |
-| `client/src/human_presence.rs` | Human-scale spawn, FixedUpdate locomotion, stop-on-release, follow camera (`CAM_BACK` / `CAM_UP`). Current still is a capsule on the climate plane. |
+| `client/src/human_presence.rs` | Human-scale spawn, FixedUpdate locomotion, stop-on-release, follow camera (the CAMERA-CO-1 `FollowOrbit`, 50 degrees down at 11 m: `CO_PITCH` / `CO_DIST`, `client/src/human_presence.rs:152-156`; `CAM_BACK` / `CAM_UP` at :149-151 are only the Ambrosian lift offset). The body: at Medium and up the private UAL1 body when its file is on disk, else the licensed rig (`PLAYER_BODY_GLB`, :262) when its file is on disk and the glTF plugin is loaded, else the capsule stack (:971-983); Low and Mobile never take the private body (DOCS-LINE-1, main `bb6e3c33`). |
 | `client/src/local_player.rs` | Local player entity identity. The readable person is **this** body, not a crowd or a peer ghost. |
 | `client/src/harvest_feel.rs` | Soft pool, Tend vs Take credit, rumble, camera punch on first juice. Action juice already exists; the pose must rhyme with it. |
 | `client/src/feel_move.rs` | Fixed 60 Hz, one Use buffer ≤120 ms folded into `PlayerInput.interact`. The action read must match this tick, not a cutscene. |
