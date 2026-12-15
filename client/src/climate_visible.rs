@@ -23,8 +23,8 @@
 //!
 //! CARD FLESH-THRESHOLD-DRESS — pipe-air iron fog lives on the Threshold
 //! climate look. The shelf is still Heartwood plus `threshold_near` (no
-//! PlaceId). This slab keeps the name "Threshold" and the shared well glow
-//! so the tend-seam accent stays readable. No second HUD. No new verbs.
+//! PlaceId). HEARTWOOD-LOOK-1: this slab names the room "Heartwood" at the
+//! orb too; the shared well glow keeps the tend-seam accent readable.
 //!
 //! CARD FLESH-WELL-SPEECH — the same well words (Idle / Glowing / Tended /
 //! Resting / Stressed) take the Place dress already named on these looks.
@@ -411,18 +411,18 @@ fn update_climate_state_slab(
         hold.until = time.elapsed_secs_f64() + crate::first_whisper::HOLD_SECS;
     }
     let danger = danger_hold_line(time.elapsed_secs_f64(), hold.until, travel.current, diff.as_deref());
-    let threshold_line = threshold_speech_if_near(threshold.as_deref());
+    let threshold_face = threshold_face_if_near(threshold.as_deref());
     let wards_line = wards_notice_if_near(wards.as_deref());
     let depths_line = depths_restore_line(depths.as_deref());
     let guidance_hidden = climate_caption_guidance_hidden(
         bind.guidance_hidden,
         guidance.as_ref().map(|g| g.dismissed).unwrap_or(false),
     );
-    let place = place_clarity_label(travel.current, threshold_line.is_some());
+    let place = place_clarity_label(travel.current);
     // H-2026-09-10-1: place + well mood stay on this one slab even when H hid the card.
     let show = climate_slab_should_show(
         nearby.in_range,
-        threshold_line.is_some(),
+        threshold_face.is_some(),
         wards_line.is_some(),
         depths_line.is_some(),
         guidance_hidden,
@@ -470,6 +470,7 @@ fn update_climate_state_slab(
     // HUD-NOW-1: "Place · one thing to do". The mood, want, race and standing words are not on the card; the H toggle leaves the place alone.
     let near_state = nearest.map(|n| well_state_in_hour(&bind.hour.nodes, n.climate_id));
     let any_to_tend = bind.hour.nodes.iter().any(|c| c.state == NodeState::Glowing);
+    let threshold_line = threshold_face.map(|face| threshold_now(face, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref()))));
     let special = compose_climate_slab_line(None, wards_line, depths_line, threshold_line, String::new());
     let body = if !special.is_empty() {
         special
@@ -523,11 +524,11 @@ fn climate_slab_should_show(
 }
 
 /// Hour place name on the one climate slab (four rooms, not a second HUD).
-fn place_clarity_label(current: PlaceId, threshold_near: bool) -> &'static str {
+/// HEARTWOOD-LOOK-1: at the Threshold orb the room is still "Heartwood" (it was "Threshold", a name no first-time player has).
+fn place_clarity_label(current: PlaceId) -> &'static str {
     match current {
         PlaceId::Sanctuary => "Sanctuary",
         PlaceId::Depths => "Depths",
-        PlaceId::Heartwood if threshold_near => "Threshold",
         PlaceId::Heartwood => "Heartwood",
     }
 }
@@ -544,10 +545,10 @@ fn place_clarity_line(place: &str, body: String) -> String {
 }
 
 /// CARD DANGER-READ-1 — entry danger line "Place · Tier" from existing words only:
-/// `place_clarity_label` (never the Threshold form) and the tier's `name()`. Pure
+/// `place_clarity_label` and the tier's `name()`. Pure
 /// DANGER-READ-SHOW-1 shows it once per area entry on this slab, for `first_whisper::HOLD_SECS`.
 fn entry_danger_line(place: PlaceId, tier: crate::difficulty::DifficultyTier) -> String {
-    place_clarity_line(place_clarity_label(place, false), tier.name().to_string())
+    place_clarity_line(place_clarity_label(place), tier.name().to_string())
 }
 
 /// DANGER-READ-SHOW-1 — last place the danger line was armed for, and when its hold ends.
@@ -659,7 +660,7 @@ fn well_state_sentence(name: &str, state: NodeState, shapes: bool) -> String {
 
 /// CARD FLESH-WELL-SPEECH — dress already named on the FLESH climate looks.
 /// Phrases the existing well words. Not a new state. Not a second slab row.
-/// Threshold stays the Heartwood shelf label (`place_clarity_label`), not a PlaceId.
+/// The "Threshold" dress is test vocabulary only; since HEARTWOOD-LOOK-1 the slab never names the room "Threshold".
 #[cfg(test)]
 fn well_place_dress(place_label: &str) -> &'static str {
     match place_label {
@@ -716,10 +717,19 @@ fn compose_climate_slab_line(
     }
 }
 
-fn threshold_speech_if_near(threshold: Option<&ThresholdShelfSession>) -> Option<String> {
-    threshold
-        .filter(|session| session.near)
-        .map(|session| session.node.speech())
+/// The Threshold orb's face while the player is near it.
+fn threshold_face_if_near(threshold: Option<&ThresholdShelfSession>) -> Option<NodeState> {
+    threshold.filter(|session| session.near).map(|session| session.node.face())
+}
+
+/// HEARTWOOD-LOOK-1 — the Now card's plain line at the Threshold orb (was "Threshold node · Idle · Tend / Flow / Reserve / Mend").
+/// One press tends it, so the line says the key, not "Hold"; a tended or tired orb reuses the wells' own words.
+pub(crate) fn threshold_now(face: NodeState, key: &str) -> String {
+    match face {
+        NodeState::Idle | NodeState::Glowing => format!("{key} · Tend the glow"),
+        NodeState::Tended | NodeState::Resting => "Tended · let it breathe".to_string(),
+        NodeState::Stressed => "Tired · let it breathe".to_string(),
+    }
 }
 
 fn wards_notice_if_near(wards: Option<&WardSession>) -> Option<String> {
@@ -901,10 +911,10 @@ mod tests {
         use crate::climate_plane::{PlaceMood, PLACE_WELL_GLOW_SCALE, weather_bed_for};
         use shared::local_settings::WeatherFidelity;
 
-        assert_eq!(place_clarity_label(PlaceId::Heartwood, true), "Threshold");
-        assert_eq!(place_clarity_label(PlaceId::Heartwood, false), "Heartwood");
-        assert_eq!(place_clarity_label(PlaceId::Sanctuary, true), "Sanctuary");
-        assert_eq!(place_clarity_label(PlaceId::Depths, true), "Depths");
+        // HEARTWOOD-LOOK-1: the orb no longer renames the room.
+        assert_eq!(place_clarity_label(PlaceId::Heartwood), "Heartwood");
+        assert_eq!(place_clarity_label(PlaceId::Sanctuary), "Sanctuary");
+        assert_eq!(place_clarity_label(PlaceId::Depths), "Depths");
         let line = place_clarity_line(
             "Threshold",
             well_state_sentence_in_place("North Well", NodeState::Glowing, true, "Threshold"),
@@ -951,23 +961,34 @@ mod tests {
         assert!(pipe.fog_end < yard.fog_end);
         assert!(pipe.fog_end > wet.fog_end);
         let mut session = ThresholdShelfSession::default();
-        assert_eq!(threshold_speech_if_near(Some(&session)), None);
+        assert_eq!(threshold_face_if_near(Some(&session)), None);
         session.near = true;
-        let speech = threshold_speech_if_near(Some(&session)).expect("Threshold speech");
-        assert!(THRESHOLD_PEACE_VERBS.iter().all(|verb| speech.contains(verb)));
+        let speech = threshold_now(threshold_face_if_near(Some(&session)).expect("Threshold face"), "E");
         assert!(speech.contains("Tend"));
         let lower = speech.to_ascii_lowercase();
         assert!(!lower.contains("portal"));
         assert!(!lower.contains("market"));
     }
 
+    /// HEARTWOOD-LOOK-1 T1 — near the orb the card reads plain words for each face, under the word and length budget, with none of the
+    /// old terms; away from it there is no line. The shared speech (a log line only) keeps the four verbs.
     #[test]
-    fn threshold_uses_the_existing_speech_slab() {
+    fn hwl1_t1_threshold_line_is_plain() {
         let mut session = ThresholdShelfSession::default();
-        assert_eq!(threshold_speech_if_near(Some(&session)), None);
+        assert_eq!(threshold_face_if_near(Some(&session)), None);
         session.near = true;
-        let line = threshold_speech_if_near(Some(&session)).expect("Threshold speech");
-        assert!(THRESHOLD_PEACE_VERBS.iter().all(|verb| line.contains(verb)));
+        assert_eq!(threshold_face_if_near(Some(&session)), Some(NodeState::Idle));
+        assert_eq!(threshold_now(NodeState::Idle, "E"), "E · Tend the glow");
+        assert_eq!(threshold_now(NodeState::Glowing, "F"), "F · Tend the glow");
+        assert_eq!(threshold_now(NodeState::Tended, "E"), "Tended · let it breathe");
+        assert_eq!(threshold_now(NodeState::Resting, "E"), "Tended · let it breathe");
+        assert_eq!(threshold_now(NodeState::Stressed, "E"), "Tired · let it breathe");
+        for face in [NodeState::Idle, NodeState::Tended, NodeState::Stressed] {
+            let line = threshold_now(face, "E");
+            assert!(line.split_whitespace().filter(|w| *w != "·").count() <= 6 && line.chars().count() <= 44, "{line}");
+            for jargon in ["Threshold", "node", "Flow", "Reserve", "Mend", "Idle"] { assert!(!line.contains(jargon), "{line}"); }
+        }
+        assert!(THRESHOLD_PEACE_VERBS.iter().all(|verb| session.node.speech().contains(verb)));
     }
 
     #[test]
@@ -1038,10 +1059,9 @@ mod tests {
         );
         assert!(line.contains("Idle"));
         assert!(line.contains("warm-gold yard"));
-        let heart = place_clarity_label(PlaceId::Heartwood, false);
+        let heart = place_clarity_label(PlaceId::Heartwood);
         assert_eq!(heart, "Heartwood");
-        assert_eq!(place_clarity_label(PlaceId::Heartwood, true), "Threshold");
-        assert_eq!(place_clarity_label(PlaceId::Depths, false), "Depths");
+        assert_eq!(place_clarity_label(PlaceId::Depths), "Depths");
     }
 
     #[test]
@@ -1134,8 +1154,8 @@ mod tests {
     #[test]
     fn every_mood_reads_out_of_reach_in_every_place() {
         for place in [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths] {
-            for threshold_near in [false, true] {
-                let label = place_clarity_label(place, threshold_near);
+            {
+                let label = place_clarity_label(place);
                 for state in [
                     NodeState::Idle,
                     NodeState::Glowing,
@@ -1494,7 +1514,8 @@ mod tests {
             (PlaceId::Depths, false, "Depths", "teal Peace · wet-stone quiet"),
         ];
         for (place_id, near, label, dress) in places {
-            assert_eq!(place_clarity_label(place_id, near), label);
+            // HEARTWOOD-LOOK-1: the slab says "Heartwood" at the orb; the Threshold row keeps only the test dress vocabulary.
+            assert_eq!(place_clarity_label(place_id), if near { "Heartwood" } else { label });
             assert_eq!(well_place_dress(label), dress);
             for (state, word, token) in states {
                 let bare = well_state_caption(state, true);
@@ -1534,10 +1555,7 @@ mod tests {
                 assert!(!in_range.contains('\n'));
             }
         }
-        assert_ne!(
-            well_place_dress(place_clarity_label(PlaceId::Heartwood, true)),
-            well_place_dress(place_clarity_label(PlaceId::Heartwood, false))
-        );
+        assert_ne!(well_place_dress("Threshold"), well_place_dress(place_clarity_label(PlaceId::Heartwood)));
         assert_eq!(
             place_clarity_line(
                 "Sanctuary",
@@ -1850,7 +1868,7 @@ mod tests {
     /// DANGER-READ-SHOW-1 — Threshold is the Heartwood shelf label, not a PlaceId, so it is no entry.
     #[test]
     fn danger_line_due_threshold_is_no_entry() {
-        assert_eq!(place_clarity_label(PlaceId::Heartwood, true), "Threshold");
+        assert_eq!(place_clarity_label(PlaceId::Heartwood), "Heartwood");
         assert!(!danger_line_due(Some(PlaceId::Heartwood), PlaceId::Heartwood));
     }
 
@@ -2096,7 +2114,28 @@ mod tests {
         let shelf = line(PlaceId::Heartwood, &|a| { a.insert_resource(ThresholdShelfSession { near: true, ..Default::default() }); });
         let over: Vec<(&str, usize)> = [("wards", &wards), ("depths", &depths), ("shelf", &shelf)].into_iter().filter(|(_, l)| l.chars().count() > 44).map(|(n, l)| (n, l.chars().count())).collect();
         assert_eq!((wards.as_str(), depths.as_str()), ("Wards · E tend · Well · Grove · Ember", "Depths Peace · teal · wet-stone · restored"), "the place leaves when it would push the notice past 44");
-        assert_eq!((over, shelf.as_str()), (vec![("shelf", 52)], "Threshold node · Idle · Tend / Flow / Reserve / Mend"), "GAP: only the Threshold node line is over 44");
+        // HEARTWOOD-LOOK-1: the Threshold line is plain now and under 44, so none is over.
+        assert!(over.is_empty() && shelf.ends_with("E · Tend the glow"), "{over:?} {shelf}");
+    }
+
+    /// HEARTWOOD-LOOK-1 T2 — the whole rendered Now card at the Threshold orb, as the real slab system writes it: the room stays "Heartwood",
+    /// the line is plain, and the goal keeps the second line. Every line is 44 characters or fewer, and no old Threshold jargon is on the card.
+    #[test]
+    fn hwl1_t2_the_card_at_the_orb_reads_heartwood() {
+        let card = |goal: Option<&str>| -> String {
+            let mut app = slab_app(NodeState::Glowing, Default::default());
+            app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+            app.insert_resource(ThresholdShelfSession { near: true, ..Default::default() });
+            if let Some(goal) = goal { app.insert_resource(GoalLine(goal.into())); }
+            app.update();
+            slab_text(&mut app)
+        };
+        let with_goal = card(Some("Answer the muster beacon · J Goals"));
+        assert_eq!(with_goal, "Heartwood · E · Tend the glow
+Answer the muster beacon · J Goals");
+        assert_eq!(card(None), "Heartwood · E · Tend the glow");
+        assert!(with_goal.lines().all(|l| l.chars().count() <= 44), "{with_goal}");
+        for old in ["Threshold", "node", "Idle", "Flow", "Reserve", "Mend"] { assert!(!with_goal.contains(old), "{old}: {with_goal}"); }
     }
 
     /// GA1b — GOALS-ALWAYS-1: the real Now card carries the current goal as its last line, with H up or down, and no goal line when there is no goal.

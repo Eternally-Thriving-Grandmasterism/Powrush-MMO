@@ -30,11 +30,16 @@ use crate::climate_plane::{PropMesh, PropMeshFit};
 
 const STAND_HEIGHT: f32 = 0.90;
 
-/// CARD HEARTWOOD-VIVID-1 — the Lip props stay living-wood in shape (capsule logs, ribs, shelf) and read vivid orchid and
-/// plum, not bark-brown. Props only; no body or character uses these colours.
-pub(crate) const HEARTWOOD_LOG: Color = Color::srgb(0.48, 0.26, 0.62);
-pub(crate) const HEARTWOOD_RIB: Color = Color::srgb(0.34, 0.20, 0.52);
-pub(crate) const HEARTWOOD_SHELF: Color = Color::srgb(0.55, 0.34, 0.70);
+/// CARD HEARTWOOD-VIVID-1 — the Lip props stay living-wood in shape (capsule logs, ribs, shelf), never bark-brown. Props only;
+/// no body or character uses these colours. HEARTWOOD-LOOK-1: royal purple with red well under blue (was orchid and plum,
+/// 0.48 / 0.34 / 0.55 red, which read pink under the gold sun).
+pub(crate) const HEARTWOOD_LOG: Color = Color::srgb(0.24, 0.10, 0.64);
+pub(crate) const HEARTWOOD_RIB: Color = Color::srgb(0.18, 0.07, 0.48);
+pub(crate) const HEARTWOOD_SHELF: Color = Color::srgb(0.30, 0.14, 0.72);
+/// HEARTWOOD-LOOK-1 — the Threshold orb wears the wells' amber lamp, the room's one warm accent (was a pale mint 0.42, 0.60, 0.48).
+pub(crate) const THRESHOLD_ORB: Color = crate::climate_plane::HEARTWOOD_AMBER_LAMP;
+/// HEARTWOOD-LOOK-1 — the orb's glow: the amber lamp in linear light at this share, so it reads lit like a well.
+const THRESHOLD_ORB_GLOW: f32 = 0.6;
 
 #[derive(Component)]
 struct HeartwoodLipProp;
@@ -187,8 +192,8 @@ fn sync_heartwood_lip(
         (
             Mesh3d(meshes.add(Sphere::new(THRESHOLD_NODE_RADIUS))),
             MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::srgb(0.42, 0.60, 0.48),
-                emissive: LinearRgba::new(0.08, 0.18, 0.10, 1.0),
+                base_color: THRESHOLD_ORB,
+                emissive: THRESHOLD_ORB.to_linear() * THRESHOLD_ORB_GLOW,
                 perceptual_roughness: 0.58,
                 ..default()
             })),
@@ -336,6 +341,39 @@ mod tests {
         threshold_node_is_valid, threshold_shelf_is_valid, visit_threshold, ThresholdPeaceNode,
         ThresholdShelfState, ThresholdVerb, THRESHOLD_PEACE_VERBS, THRESHOLD_SHELF_CENTER,
     };
+
+    /// HEARTWOOD-LOOK-1 P1 — the prop colours this card touches (the rig test is hwl1_r2 in living_ecology.rs). Entering Heartwood spawns
+    /// the Lip; every log, rib and the shelf wear royal purple (red at most 45 percent of blue), none of them leaf, green-skin, bark or the
+    /// banned brown and beige family, and none has a child mesh. The Threshold orb wears the amber lamp and glows amber.
+    #[test]
+    fn hwl1_p1_lip_props_are_royal_purple_and_the_orb_is_the_amber_lamp() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>();
+        app.insert_resource(HexTravelState { current: PlaceId::Heartwood });
+        app.init_resource::<HeartwoodLipState>().init_resource::<ThresholdShelfSession>().init_resource::<SoftPresence>();
+        app.add_systems(Update, sync_heartwood_lip);
+        app.update();
+        let leaf = |c: Color| { let c = c.to_srgba(); c.green > c.red + 0.08 && c.green > c.blue + 0.08 };
+        let bark = |c: Color| { let c = c.to_srgba(); c.red > c.green && c.green > c.blue && c.red - c.blue >= 0.12 && c.red <= 0.34 };
+        let world = app.world_mut();
+        let mut props = world.query_filtered::<(&MeshMaterial3d<StandardMaterial>, Option<&Children>), Or<(With<HeartwoodLipProp>, With<ThresholdShelf>)>>();
+        let handles: Vec<Handle<StandardMaterial>> = props.iter(world).map(|(m, kids)| { assert!(kids.is_none(), "a prop has no child mesh"); m.0.clone() }).collect();
+        let mut orb = world.query_filtered::<&MeshMaterial3d<StandardMaterial>, With<ThresholdPeaceOrb>>();
+        let orb_handle = orb.single(world).unwrap().0.clone();
+        let mats = world.resource::<Assets<StandardMaterial>>();
+        let seen: Vec<Color> = handles.iter().map(|h| mats.get(h).unwrap().base_color).collect();
+        assert_eq!(seen.len(), HEARTWOOD_LIP_INSTANCES.len() + 1, "every Lip instance and the shelf");
+        for c in &seen {
+            let s = c.to_srgba();
+            assert!(s.red <= 0.45 * s.blue && s.blue >= 0.4, "royal purple, not pink: {s:?}");
+            assert!(!leaf(*c) && !bark(*c) && !crate::climate_plane::is_brown_beige_family(*c), "{s:?}");
+        }
+        let orb = mats.get(&orb_handle).unwrap();
+        assert_eq!(orb.base_color, crate::climate_plane::HEARTWOOD_AMBER_LAMP, "the orb is the amber lamp");
+        let e = orb.emissive;
+        assert!(e.red > e.green && e.green > e.blue && e.red > 0.3, "it glows amber: {e:?}");
+        assert!(!leaf(orb.base_color) && !bark(orb.base_color) && !crate::climate_plane::is_brown_beige_family(orb.base_color));
+    }
 
     /// Body standing at the existing shelf with the real harvest loop live and
     /// a glowing node in reach, so the Use edge is genuinely contested.

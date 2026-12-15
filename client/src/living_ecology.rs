@@ -1138,6 +1138,70 @@ mod tests {
         assert_eq!(tree_leaf, 5 + 5 * 3 + 4);
     }
 
+    /// HEARTWOOD-LOOK-1 R2 — the rig test for this card's colours. The real character rigs (the player person and the travelers Mira,
+    /// Ko and Ren) spawn with the player in Heartwood, and every material, painted material and vertex colour, walked through every
+    /// child mesh, is checked: none is leaf, bark or green-skin, and none takes the hue of a colour this card sets (the floor tint, the
+    /// sky, the fog, the log, rib and shelf purples). The orb's amber lamp predates this card and is not a body colour check here.
+    #[test]
+    fn hwl1_r2_no_rig_in_heartwood_wears_this_cards_colours() {
+        use crate::human_presence::{HumanPresence, HumanPresencePlugin};
+        use crate::local_human_sim::LocalHumanSimPlugin;
+        use crate::sky_backdrop::SkyBackdropPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_resource::<crate::climate_plane::AmbientcgTexCache>()
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<crate::painterly_shader::PainterlyMaterial>()
+            .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Heartwood })
+            .add_plugins((LivingEcologyPlugin, SkyBackdropPlugin, HumanPresencePlugin, LocalHumanSimPlugin));
+        app.finish();
+        app.cleanup();
+        app.world_mut().run_schedule(Startup);
+        let world = app.world_mut();
+        let mut roots: Vec<(String, Entity)> = world.query_filtered::<Entity, With<HumanPresence>>().iter(world).map(|e| ("player".to_string(), e)).collect();
+        let mut named = world.query::<(Entity, &Name)>();
+        roots.extend(named.iter(world).filter(|(_, n)| ["Mira", "Ko", "Ren"].contains(&n.as_str())).map(|(e, n)| (n.as_str().to_string(), e)));
+        let hue = |c: LinearRgba| { let m = c.red.max(c.green).max(c.blue).max(1e-6); [c.red / m, c.green / m, c.blue / m] };
+        let card = crate::climate_plane::heartwood_look_colours();
+        let card_hues: Vec<[f32; 3]> = card.iter().map(|c| hue(c.to_linear())).collect();
+        let near_card = |c: Color| { let l = c.to_linear(); let h = hue(l); l.red.max(l.green).max(l.blue) > 0.02 && card_hues.iter().any(|t| h.iter().zip(t).all(|(a, b)| (a - b).abs() < 0.03)) };
+        assert!(card.iter().all(|c| near_card(*c)), "the check flags the card's own colours");
+        // The floor tint is green by design (a jade floor, ART_BIBLE.md:79), so only the sky, fog and props must not be plant colours themselves.
+        for c in &card[1..] { assert!(!is_leaf_or_green_skin(*c) && !is_bark(*c), "{:?}", c.to_srgba()); }
+        assert!(!near_card(Color::srgb(0.85, 0.62, 0.48)), "and passes a skin tone");
+        let bad = |c: Color| is_leaf_or_green_skin(c) || is_bark(c) || near_card(c);
+        let mut checked = std::collections::BTreeMap::<String, u32>::new();
+        let mut stack: Vec<(String, Entity)> = roots.clone();
+        let mut seen = std::collections::HashSet::new();
+        let mut child_hits = 0u32;
+        while let Some((who, e)) = stack.pop() {
+            if !seen.insert(e) { continue; }
+            if let Some(children) = world.get::<Children>(e) { stack.extend(children.iter().map(|c| (who.clone(), c))); }
+            let mut hit = 0u32;
+            if let Some(mat) = world.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                let c = world.resource::<Assets<StandardMaterial>>().get(&mat.0).expect("material").base_color;
+                assert!(!bad(c), "{who} material {:?}", c.to_srgba());
+                hit += 1;
+            }
+            if let Some(mat) = world.get::<MeshMaterial3d<crate::painterly_shader::PainterlyMaterial>>(e) {
+                let c = world.resource::<Assets<crate::painterly_shader::PainterlyMaterial>>().get(&mat.0).expect("painted").base.base_color;
+                assert!(!bad(c), "{who} painted material {:?}", c.to_srgba());
+                hit += 1;
+            }
+            if let Some(mesh) = world.get::<Mesh3d>(e) {
+                if let Some(bevy::mesh::VertexAttributeValues::Float32x4(cols)) = world.resource::<Assets<Mesh>>().get(&mesh.0).and_then(|m| m.attribute(Mesh::ATTRIBUTE_COLOR)) {
+                    for v in cols { assert!(!bad(Color::linear_rgba(v[0], v[1], v[2], v[3])), "{who} vertex colour {v:?}"); }
+                }
+            }
+            if !roots.iter().any(|(_, r)| *r == e) { child_hits += hit; }
+            *checked.entry(who).or_default() += hit;
+        }
+        for who in ["player", "Mira", "Ko", "Ren"] { assert!(checked.get(who).copied().unwrap_or(0) >= 1, "{who}: no material reached: {checked:?}"); }
+        assert!(child_hits >= 1, "the walk reached child meshes: {checked:?}");
+    }
+
     /// CARD SANCTUARY-STONE-1 — Sherif's no-tree-people rule for a card that adds a material colour. The Sanctuary stone tint is a
     /// cool-tinted neutral-grey result, not leaf, bark or green-skin. No rig (the player person and the three travelers, walked through
     /// every child mesh) wears leaf, bark or green-skin in a material or a vertex colour, or the stone tint's hue. The traveler glb
@@ -1186,7 +1250,7 @@ mod tests {
             c.to_linear().red.max(c.to_linear().green).max(c.to_linear().blue) > 0.02
                 && tint_hues.iter().any(|th| h.iter().zip(th).all(|(a, b)| (a - b).abs() < 0.03))
         };
-        assert!(near_tint(Color::linear_rgb(0.03, 0.5, 0.7)), "and a half-brightness Heartwood floor tint");
+        assert!(near_tint(Color::linear_rgb(0.03, 0.40, 0.30)), "and a half-brightness Heartwood floor tint (HEARTWOOD-LOOK-1 emerald)");
         assert!(near_tint(Color::linear_rgb(0.225, 0.40, 0.80)), "the hue check can match a half-brightness tint");
         assert!(!near_tint(Color::linear_rgb(0.5, 0.4, 0.2)), "and rejects brown");
         let bad = |c: Color| is_leaf_or_green_skin(c) || is_bark(c) || near_tint(c);
