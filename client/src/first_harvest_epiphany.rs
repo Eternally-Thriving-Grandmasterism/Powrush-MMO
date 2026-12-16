@@ -48,7 +48,7 @@ const PULSE_SECS: f64 = 2.6;
 const WELCOME_SECS: f64 = 6.0;
 const REPEAT_COOLDOWN: f64 = 1.2;
 /// TEND-FEEL-2 — where the player stands and the fight state, read together to know whether a foe is in strike reach.
-type FoeReach<'w> = (Option<Res<'w, HexTravelState>>, Option<Res<'w, SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>);
+type FoeReach<'w> = (Option<Res<'w, HexTravelState>>, Option<Res<'w, SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>, Option<Res<'w, crate::droid::DroidState>>);
 /// TEND-FEEL-2 — the care prompt's last params, grouped (the close-up offer and gate, pads, settings, and the foe reach).
 type CareExtras<'w, 's> = (Option<Res<'w, crate::human_presence::CloseUpOffer>>, crate::human_presence::CloseUpGate<'w>, Query<'w, 's, (), With<Gamepad>>, Option<Res<'w, crate::local_settings::LocalSettingsState>>, FoeReach<'w>);
 /// UI-CALM-1 — first-harvest holds, one panel at a time (council defaults, Sherif may veto).
@@ -887,7 +887,7 @@ pub(crate) fn update_world_care_prompt(
     mut arm: Local<CloseUpOfferArm>,
 ) {
     let now = time.elapsed_secs_f64();
-    let foe_in_reach = matches!(foe, (Some(t), Some(p), Some(c)) if crate::combat_core::in_reach(t.current, &c, p.position.x, p.position.z));
+    let foe_in_reach = matches!(foe, (Some(t), Some(p), Some(c), d) if crate::droid::any_foe_in_reach(t.current, &c, d.as_deref(), p.position.x, p.position.z)); // SENTRY-FIGHT-1: the Sentry's reach too
     let guidance_hidden = bind.as_ref().is_some_and(|bind| bind.guidance_hidden);
     let (_care_strip, show) = action_bar_prompts_showing(
         care.as_deref(),
@@ -1683,6 +1683,50 @@ mod tests {
         app.update();
         assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "the gem is gone: the call clears");
         assert!(crate::combat_core::STRIKE_OVER_PROMPT && !crate::combat_core::prompts_block(true, true), "a showing prompt never stops a strike in reach");
+    }
+
+    /// SENTRY-FIGHT-1 SF1-P1 — the real care prompt steps aside in the Threshold Sentry's reach as it does in the Prowler's (TEND-FEEL-2): with a
+    /// glow somewhere and none in reach it shows away from the Sentry, is gone in its reach, comes back when the Sentry is down, and a glow in
+    /// reach keeps it. GEM-CALL-1's find call steps aside there too (a gem lies at the Prowler's home, 36 m away, so the two never overlap).
+    #[test]
+    fn sf1_p1_the_care_prompt_steps_aside_in_the_sentrys_reach() {
+        use crate::droid::{DroidState, DROID_HOME};
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins)
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<NearbyMercyNode>()
+            .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Heartwood })
+            .init_resource::<crate::combat_core::CombatState>()
+            .init_resource::<DroidState>()
+            .add_systems(Update, update_world_care_prompt);
+        app.insert_resource(SoftPresence { position: Vec3::new(40.0, 0.0, 40.0), ..Default::default() });
+        app.world_mut().spawn((WorldCarePromptRoot, Visibility::Hidden));
+        app.world_mut().spawn((WorldCarePromptText, Text::new("")));
+        app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::HarvestWithInteract;
+        app.world_mut().resource_mut::<NearbyMercyNode>().nodes_exist = true;
+        let at = |app: &mut App, x: f32, z: f32| app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(x, 0.0, z);
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Visible, "away from both foes: the walk line shows");
+        at(&mut app, DROID_HOME[0], DROID_HOME[1]);
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "in the Sentry's reach the walk line is gone");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_lies = true;
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "the find call steps aside there too");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_lies = false;
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true;
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Visible, "a glow in reach keeps its tend line");
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+        at(&mut app, DROID_HOME[0] + crate::droid::DROID_REACH + 0.5, DROID_HOME[1]);
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Visible, "just outside its reach the line is back");
+        at(&mut app, DROID_HOME[0], DROID_HOME[1]);
+        app.world_mut().resource_mut::<DroidState>().taken = crate::combat_core::HEALTH;
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Visible, "a down Sentry no longer holds the prompt aside");
+        assert!(crate::combat_core::STRIKE_OVER_PROMPT && !crate::combat_core::prompts_block(true, true), "a showing prompt still never stops a strike in reach");
     }
 
     fn world_care_prompt_vis(app: &mut App) -> Visibility {

@@ -6,7 +6,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 
-use crate::combat_core::{fight_present, foe_name, in_reach, CombatState, Predator, HEALTH};
+use crate::combat_core::{fight_present, foe_name, in_reach, predator_present, CombatState, Predator, HEALTH};
+use crate::droid::{droid_alive, droid_in_reach, DROID_NAME};
 use crate::human_presence::SoftPresence;
 use crate::ui_above_world::LivedUiCamera;
 use crate::hex_travel::HexTravelState;
@@ -102,6 +103,9 @@ fn hero_rect(cam: &Camera, gt: &GlobalTransform, body: Vec3) -> Option<Rect> {
 struct FoePlateMemory {
     taken: u32,
     hit_at: Option<f64>,
+    /// SENTRY-FIGHT-1 — the same pair for the Threshold Sentry.
+    sentry_taken: u32,
+    sentry_hit_at: Option<f64>,
 }
 
 /// The plate's root node, filtered apart from its parts.
@@ -113,6 +117,12 @@ type PlateParts<'w, 's> = ParamSet<'w, 's, (
     Query<'w, 's, &'static mut Node, (With<FoePlateFill>, Without<FoePlate>)>,
     Query<'w, 's, &'static mut Visibility, (With<FoePlatePrompt>, Without<FoePlate>)>,
 )>;
+/// SENTRY-FIGHT-1 — which foe the one plate follows: the Sentry when it is up and in name range, and the Prowler is not up or is farther.
+/// The Sentry and the Prowler stand 36 m apart in Heartwood, so in practice the nearer one is the one being fought.
+pub fn plate_on_sentry(prowler: Option<f32>, sentry: Option<f32>) -> bool {
+    sentry.is_some_and(|s| s <= NAME_RANGE && prowler.is_none_or(|p| p > NAME_RANGE || s < p))
+}
+
 /// The fight, the place and the player the plate reads.
 type FightState<'w> = (Option<Res<'w, CombatState>>, Option<Res<'w, HexTravelState>>, Option<Res<'w, SoftPresence>>);
 /// The world camera, filtered apart from the lived UI camera.
@@ -122,6 +132,8 @@ type WorldCam<'w, 's> = Query<'w, 's, (&'static Camera, &'static GlobalTransform
 #[derive(SystemParam)]
 struct PlateView<'w, 's> {
     foe: Query<'w, 's, &'static GlobalTransform, With<Predator>>,
+    sentry: Query<'w, 's, &'static GlobalTransform, With<crate::droid::Droid>>,
+    sentry_state: Option<Res<'w, crate::droid::DroidState>>,
     ui: Query<'w, 's, Entity, With<LivedUiCamera>>,
     world: WorldCam<'w, 's>,
 }
@@ -155,7 +167,22 @@ fn foe_plate(
     let foe_at = view.foe.iter().next().map(|g| g.translation());
     let shown = fight_present(place) && combat.predator_taken < HEALTH && foe_at.is_some();
     let dist = foe_at.map_or(f32::MAX, |f| Vec2::new(f.x - p.x, f.z - p.z).length());
-    let show = plate_show(shown, dist, in_reach(place, &combat, p.x, p.z), mem.hit_at.map(|t| now - t), combat.predator_taken > 0);
+    // SENTRY-FIGHT-1: the same plate follows the Threshold Sentry when it is the foe in range.
+    let sentry = view.sentry_state.as_deref().filter(|d| predator_present(place) && droid_alive(d)).zip(view.sentry.iter().next().map(|g| g.translation()));
+    if let Some(d) = view.sentry_state.as_deref() {
+        if d.taken < mem.sentry_taken { mem.sentry_hit_at = None; }
+        if d.taken > mem.sentry_taken { mem.sentry_hit_at = Some(now); }
+        mem.sentry_taken = d.taken;
+    }
+    let sentry_dist = sentry.map(|(_, f)| Vec2::new(f.x - p.x, f.z - p.z).length());
+    let on_sentry = plate_on_sentry(shown.then_some(dist), sentry_dist);
+    let (foe_at, name, reach, since_hit, hit_once, fill) = match sentry.filter(|_| on_sentry) {
+        Some((d, f)) => (Some(f), DROID_NAME, droid_in_reach(place, d, p.x, p.z), mem.sentry_hit_at.map(|t| now - t), d.taken > 0, bar_fill((HEALTH.saturating_sub(d.taken), HEALTH))),
+        None => (foe_at, foe_name(place), in_reach(place, &combat, p.x, p.z), mem.hit_at.map(|t| now - t), combat.predator_taken > 0, bar_fill(combat.shown_pool())),
+    };
+    let shown = on_sentry || shown;
+    let dist = foe_at.map_or(f32::MAX, |f| Vec2::new(f.x - p.x, f.z - p.z).length());
+    let show = plate_show(shown, dist, reach, since_hit, hit_once);
     let cam = view.world.single().ok();
     let screen = foe_at.zip(cam).and_then(|(f, (cam, gt))| cam.world_to_viewport(gt, f + Vec3::Y * PLATE_LIFT).ok());
     let hero = cam.and_then(|(cam, gt)| hero_rect(cam, gt, presence.render_position(0.0)));
@@ -173,12 +200,12 @@ fn foe_plate(
     if rect.0 != want { rect.0 = want; }
     vis.set_if_neq(Visibility::Visible);
     if let Ok((mut text, mut v)) = out.parts.p0().single_mut() {
-        let want = foe_name(place);
+        let want = name;
         if text.0 != want { text.0 = want.to_string(); }
         v.set_if_neq(Visibility::Inherited);
     }
     if let Ok(mut v) = out.parts.p1().single_mut() { v.set_if_neq(if show.bar { Visibility::Inherited } else { Visibility::Hidden }); }
-    if let Ok(mut n) = out.parts.p2().single_mut() { let w = Val::Percent(bar_fill(combat.shown_pool()) * 100.0); if n.width != w { n.width = w; } }
+    if let Ok(mut n) = out.parts.p2().single_mut() { let w = Val::Percent(fill * 100.0); if n.width != w { n.width = w; } }
     if let Ok(mut v) = out.parts.p3().single_mut() { v.set_if_neq(if show.prompt { Visibility::Inherited } else { Visibility::Hidden }); }
 }
 
@@ -356,4 +383,62 @@ mod tests {
         assert!(hero_rect(&cam, &gt, Vec3::new(0.0, 0.0, 5.0)).is_none(), "behind the camera there is no rect");
     }
 
+    /// SENTRY-FIGHT-1 SF1-F1 — which foe the plate follows: the Sentry when it is in name range and the Prowler is not up or is farther; the
+    /// Prowler otherwise (ties go to the Prowler); neither with the Sentry out of range or down.
+    #[test]
+    fn sf1_f1_the_plate_follows_the_nearer_foe() {
+        assert!(plate_on_sentry(None, Some(3.0)), "no Prowler up");
+        assert!(plate_on_sentry(Some(36.0), Some(3.0)), "the Prowler is out of range");
+        assert!(plate_on_sentry(Some(10.0), Some(3.0)), "the Sentry is nearer");
+        assert!(!plate_on_sentry(Some(3.0), Some(10.0)) && !plate_on_sentry(Some(3.0), Some(3.0)), "the Prowler is nearer, or tied");
+        assert!(!plate_on_sentry(Some(3.0), None) && !plate_on_sentry(None, None), "no Sentry");
+        assert!(plate_on_sentry(None, Some(NAME_RANGE)) && !plate_on_sentry(None, Some(NAME_RANGE + 0.01)), "name range");
+    }
+
+    /// SENTRY-FIGHT-1 SF1-F2 — through the real system, in Heartwood: near the Sentry the plate shows its own name "Threshold Sentry" (the Prowler's
+    /// plate code, no new plate), with the strike prompt before the first hit; after a hit the bar shows its share and the prompt is gone;
+    /// away from it the plate is gone; a down Sentry shows none; and the Prowler's own plate is unchanged.
+    #[test]
+    fn sf1_f2_the_sentry_gets_the_prowlers_plate() {
+        use crate::droid::{Droid, DroidState, DROID_HOME};
+        let text = |app: &mut App| app.world_mut().query_filtered::<&Text, With<FoePlateName>>().single(app.world()).unwrap().0.clone();
+        let fill = |app: &mut App| app.world_mut().query_filtered::<&Node, With<FoePlateFill>>().single(app.world()).unwrap().width;
+        let [hx, hz] = DROID_HOME;
+        let mut app = view_app(Vec3::new(hx, -0.6, hz + 1.0), Vec3::new(hx, -0.6, hz));
+        let look = |app: &mut App, x: f32, z: f32| { let mut q = app.world_mut().query_filtered::<&mut GlobalTransform, With<Camera3d>>(); *q.single_mut(app.world_mut()).unwrap() = GlobalTransform::from_translation(Vec3::new(x, 0.0, z)); };
+        look(&mut app, hx, hz + 5.0);
+        app.world_mut().resource_mut::<HexTravelState>().current = shared::hex_travel::PlaceId::Heartwood;
+        app.insert_resource(DroidState::default());
+        let pred: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<Predator>>().iter(app.world()).collect();
+        for e in pred { app.world_mut().entity_mut(e).insert(GlobalTransform::from_translation(Vec3::new(-18.0, -0.6, -18.0))); }
+        app.world_mut().spawn((Droid, GlobalTransform::from_translation(Vec3::new(hx, -0.6, hz))));
+        for _ in 0..3 { app.update(); }
+        assert_eq!(plate_parts(&mut app), (Visibility::Visible, Visibility::Inherited, Visibility::Inherited), "plate, bar and prompt at the Sentry");
+        assert_eq!(text(&mut app), crate::droid::DROID_NAME);
+        assert_eq!(fill(&mut app), Val::Percent(100.0));
+        app.world_mut().resource_mut::<DroidState>().taken = 2 * crate::combat_core::HIT;
+        for _ in 0..3 { app.update(); }
+        assert_eq!(plate_parts(&mut app), (Visibility::Visible, Visibility::Inherited, Visibility::Hidden), "after a hit: the bar, no prompt");
+        assert_eq!(fill(&mut app), Val::Percent((HEALTH - 2 * crate::combat_core::HIT) as f32 / HEALTH as f32 * 100.0));
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(hx, -0.6, hz + crate::combat_core::REACH + 3.0);
+        app.update();
+        assert_eq!(plate_parts(&mut app), (Visibility::Visible, Visibility::Inherited, Visibility::Hidden), "just out of reach after a hit: the plate and bar linger");
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(hx, -0.6, hz + 4.0 * NAME_RANGE);
+        app.update();
+        assert_eq!(plate_parts(&mut app).0, Visibility::Hidden, "far from both foes: no plate");
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(hx, -0.6, hz + 1.0);
+        app.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+        app.update();
+        assert_eq!(plate_parts(&mut app).0, Visibility::Hidden, "a down Sentry has no plate");
+        app.world_mut().resource_mut::<DroidState>().taken = 0;
+        app.world_mut().resource_mut::<HexTravelState>().current = shared::hex_travel::PlaceId::Sanctuary;
+        app.update();
+        assert_eq!(plate_parts(&mut app).0, Visibility::Hidden, "the yard has no Sentry: no plate there");
+        app.world_mut().resource_mut::<HexTravelState>().current = shared::hex_travel::PlaceId::Heartwood;
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(-18.0, -0.6, -17.0);
+        look(&mut app, -18.0, -13.0);
+        for _ in 0..3 { app.update(); }
+        assert_eq!(text(&mut app), crate::combat_core::PREDATOR_NAME, "at the Prowler the plate still reads its name");
+        assert_eq!(plate_parts(&mut app).0, Visibility::Visible);
+    }
 }
