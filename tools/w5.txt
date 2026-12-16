@@ -1,0 +1,60 @@
+sleep 15
+click 640 330
+sleep 10
+click 640 427
+sleep 5
+click 640 644
+sleep 15
+click 640 330
+sleep 40
+shot 00-arrive
+hold s 3.0
+shot r0
+hold s 0.4
+key 3
+shot r01
+hold s 0.4
+key 3
+shot r02
+hold s 0.4
+key 3
+shot r03
+hold s 0.4
+key 3
+shot r04
+hold s 0.4
+key 3
+shot r05
+hold s 0.4
+key 3
+shot r06
+hold s 0.4
+key 3
+shot r07
+hold s 0.4
+key 3
+shot r08
+hold s 0.4
+key 3
+shot r09
+hold s 0.4
+key 3
+shot r10
+hold s 0.4
+key 3
+shot r11
+hold s 0.4
+key 3
+shot r12
+hold s 0.4
+key 3
+shot r13
+hold s 0.4
+key 3
+shot r14
+hold s 0.4
+key 3
+shot r15
+hold s 0.4
+key 3
+shot r16

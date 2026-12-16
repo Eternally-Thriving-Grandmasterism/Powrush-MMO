@@ -1,0 +1,52 @@
+sleep 14
+click 640 427
+sleep 1
+click 640 427
+sleep 1
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 26
+hold w 5.0
+sleep 0.4
+hold w 2.0
+sleep 0.4
+hold w 1.0
+sleep 0.4
+shot reach
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+key 2
+shot p1
+sleep 0.25
+shot p2
+sleep 0.25
+shot p3
+sleep 0.25
+shot p4
+sleep 0.25
+shot p5
+sleep 0.25
+sleep 3
+key 3
+shot w1
+sleep 0.25
+shot w2
+sleep 0.25
+shot w3
+sleep 0.25
+shot w4
+sleep 0.25
+shot w5
+sleep 0.25
+sleep 4
+shot rest
+key Escape
+sleep 1.5
+click 705 52
+sleep 1.5
+shot 99-hudtab

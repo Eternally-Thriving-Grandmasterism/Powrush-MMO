@@ -1,0 +1,52 @@
+sleep 14
+click 640 427
+sleep 1
+click 640 427
+sleep 1
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 26
+shot spawn
+hold w 5.0
+sleep 0.4
+hold w 2.0
+sleep 0.4
+hold w 1.0
+sleep 0.4
+shot reach
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+shot f-hit2
+key 2
+shot f2a
+sleep 0.5
+shot f2b
+sleep 4.5
+key 3
+shot f3a
+sleep 0.5
+shot f3b
+sleep 4.5
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+shot f-hit
+key Escape
+sleep 1.5
+click 705 52
+sleep 1.5
+shot 99-hudtab

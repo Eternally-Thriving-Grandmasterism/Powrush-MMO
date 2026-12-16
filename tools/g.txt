@@ -1,0 +1,56 @@
+sleep 15
+click 640 330
+sleep 10
+click 640 427
+sleep 5
+click 640 644
+sleep 15
+click 640 330
+sleep 40
+shot 00-arrive
+down w
+down a
+sleep 4
+up a
+up w
+shot 01-4s
+down w
+down a
+sleep 4
+up a
+up w
+sleep 0.3
+shot 02-8s
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+shot 03-hit
+sleep 1
+shot 03b
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+click 640 520
+sleep 0.5
+shot 04-later
+key Escape
+sleep 1.5
+click 705 52
+sleep 1.5
+shot 99-hudtab
