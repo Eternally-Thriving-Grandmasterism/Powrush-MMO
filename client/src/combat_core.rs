@@ -4320,6 +4320,27 @@ mod tests {").next().unwrap();
             assert!(app.world().resource::<CombatState>().player_taken >= DROID_HIT, "GAP (stated in the lead): in its reach it fires while a tend prompt shows");
         });
     }
+    /// GEM-CALL-1 GC1-S1 — the find call never stops a strike in reach (STRIKE_OVER_PROMPT, Sherif t3182u). In Heartwood with a gem
+    /// lying, the call holds the care prompt; in the Sentry's reach the prompt term is clear and the strike lands; out of reach it
+    /// gates the strike as the walk line always has.
+    #[test]
+    fn gc1_s1_the_find_call_never_stops_a_strike_in_reach() {
+        use crate::droid::{DroidState, DROID_HOME};
+        for (tag, at, gated) in [("gc1s1in", DROID_HOME, false), ("gc1s1out", [0.0, 0.0], true)] {
+            sv1_yard(tag, at, |app| {
+                app.init_resource::<StrikeBuffer>();
+                // Past the first minute (MoveAround keeps the bar for the guidance strip, as before).
+                app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().objective = crate::first_session_guidance::GuidanceObjective::OpenInventory;
+                app.world_mut().resource_mut::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().find_lies = true;
+                tick(app, 0.0);
+                assert_eq!(app.world().resource::<CombatState>().strike_terms.map(|t| t.3), Some(gated), "{tag}: the call's prompt term");
+                if !gated {
+                    cc2a_keys(app, &[KeyCode::Digit1]);
+                    assert_eq!(app.world().resource::<DroidState>().taken, HIT, "the strike lands on the sentry while the find call shows");
+                }
+            });
+        }
+    }
     #[test]
     fn sv1_t5_the_wall_key_works_in_the_sentrys_reach_with_a_prompt_up_and_not_out_of_it() {
         for (tag, at, want) in [("sv1t5in", crate::droid::DROID_HOME, WALL_SECS), ("sv1t5out", [0.0, 0.0], 0.0)] {

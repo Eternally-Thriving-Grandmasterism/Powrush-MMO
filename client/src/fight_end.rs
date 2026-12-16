@@ -4,6 +4,7 @@
 //! (combat_core show_find waits while a gem lies); the find is already won and saved at the defeat, so the reward logic is
 //! unchanged, and a gem left alone goes when the loot glow ends, so the line still shows. Reduced motion keeps the fades and
 //! drops the sink, the spread, the spin and the bob. No text, no sound, no input.
+//! GEM-CALL-1 — while a gem lies, find_lies on FirstHarvestEpiphany is up, and the care prompt calls the player to it (FIND_CALL).
 
 use bevy::prelude::*;
 use shared::hex_travel::PlaceId;
@@ -41,6 +42,13 @@ pub const DROP_GROW: f32 = 0.3;
 pub const PICKUP_RADIUS: f32 = 1.2;
 /// After a pickup the loot glow fades out over this many seconds.
 pub const PICKUP_FADE: f32 = 0.5;
+/// GEM-CALL-1 — the care prompt's line while a find gem lies in the Place and no glow is in reach. Same shape as "Walk to a glow";
+/// the pickup is a walk, so the call names no key and no take verb (Take is the tap-E verb on a glow). PROPOSAL for Sherif's veto.
+pub const FIND_CALL: &str = "Walk to the find";
+/// GEM-CALL-1 — the care prompt's line: the find call while a gem lies and no glow is in reach; a glow in reach keeps its tend line.
+pub fn care_line(line: &'static str, find_lies: bool, glow_in_reach: bool) -> &'static str { if find_lies && !glow_in_reach { FIND_CALL } else { line } }
+/// GEM-CALL-1 — the find call holds the care prompt while a gem lies, no glow is in reach and the prompts are not hidden (H).
+pub fn find_call_shows(find_lies: bool, glow_in_reach: bool, hidden: bool) -> bool { find_lies && !glow_in_reach && !hidden }
 
 /// The beat's root, on the ground where the Prowler stood.
 #[derive(Component, Debug)]
@@ -194,8 +202,10 @@ fn tend_loot_drop(
     settings: Option<Res<LocalSettingsState>>,
     mut drops: Query<(Entity, &mut LootDrop, &mut Transform)>,
     mut glows: Query<&mut LootGlow>,
+    epi: Option<ResMut<crate::first_harvest_epiphany::FirstHarvestEpiphany>>,
 ) {
     let reduced = settings.is_some_and(|s| s.inner.reduced_motion);
+    let mut lies = false;
     for (e, mut drop, mut t) in &mut drops {
         drop.age += time.delta_secs();
         let moved = travel.as_ref().is_some_and(|tr| tr.current != drop.place);
@@ -209,7 +219,10 @@ fn tend_loot_drop(
         t.translation.y = drop_height(drop.age, reduced);
         if !reduced { t.rotate_y(DROP_SPIN * time.delta_secs()); }
         t.scale = Vec3::new(1.0, 1.4, 1.0) * (drop.age / DROP_GROW).clamp(0.0, 1.0);
+        lies = true;
     }
+    // GEM-CALL-1: the call is up while a gem lies; it clears on pickup and when the gem goes. Compare before write.
+    if let Some(mut epi) = epi { if epi.find_lies != lies { epi.find_lies = lies; } }
 }
 
 #[cfg(test)]
@@ -396,6 +409,63 @@ mod tests {
             .insert_resource(HexTravelState { current: PlaceId::Sanctuary }).add_plugins(FightEndPlugin);
         tick(&mut app, 0.016); tick(&mut app, 0.016);
         assert_eq!(count::<LootDrop>(&mut app), 0);
+    }
+
+    /// GEM-CALL-1 GC1-C1 — the find call is one short line inside UI-DOCTRINE-1, shaped like the walk line, with no key and no take
+    /// verb; it takes the care prompt only while a gem lies, no glow is in reach and H has not hidden the prompts.
+    #[test]
+    fn gc1_c1_the_find_call_is_short_and_follows_the_gem() {
+        assert_eq!(FIND_CALL, "Walk to the find");
+        assert!(FIND_CALL.chars().count() <= 44 && FIND_CALL.split_whitespace().count() <= 6);
+        assert!(!FIND_CALL.contains("Take") && !FIND_CALL.contains("E ") && !FIND_CALL.contains('·'), "the pickup is a walk");
+        let walk = crate::first_harvest_epiphany::world_care_prompt_line(false, true, true);
+        assert_eq!(walk, "Walk to a glow");
+        assert_eq!(care_line(walk, true, false), FIND_CALL);
+        assert_eq!(care_line(walk, false, false), walk);
+        let tend = crate::first_harvest_epiphany::tap_vs_hold_prompt();
+        assert_eq!(care_line(tend, true, true), tend, "a glow in reach keeps its tend line");
+        let cases = [(true, false, false), (false, false, false), (true, true, false), (true, false, true)];
+        assert_eq!(cases.map(|(l, g, h)| find_call_shows(l, g, h)), [true, false, false, false]);
+    }
+
+    /// GEM-CALL-1 GC1-C2 — the care prompt's flag follows the gem: up while it lies, down on pickup, when it goes with the glow, when
+    /// the Prowler rises and when the player leaves the Place; a kill with no find calls nothing.
+    #[test]
+    fn gc1_c2_the_call_clears_on_pickup_and_when_the_gem_goes() {
+        use crate::first_harvest_epiphany::FirstHarvestEpiphany;
+        let lies = |app: &App| app.world().resource::<FirstHarvestEpiphany>().find_lies;
+        let start = |n: Option<usize>| {
+            let mut app = app_with(false);
+            app.init_resource::<FirstHarvestEpiphany>();
+            if let Some(n) = n { app.world_mut().resource_mut::<FoundFinds>().names.push(NAMED_FINDS[n].name); }
+            down(&mut app);
+            tick(&mut app, 0.016);
+            tick(&mut app, 0.016);
+            app
+        };
+        let mut app = start(Some(0));
+        assert!(lies(&app), "the gem lies: the call is up");
+        for _ in 0..3 { tick(&mut app, 0.1); }
+        let at = app.world_mut().query_filtered::<&Transform, With<LootDrop>>().single(app.world()).unwrap().translation;
+        assert!(lies(&app), "walking toward it keeps the call");
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(at.x, 0.9, at.z);
+        tick(&mut app, 0.016);
+        assert_eq!(count::<LootDrop>(&mut app), 0);
+        assert!(!lies(&app), "picked up: the call clears");
+        let mut app = start(Some(1));
+        for _ in 0..19 { tick(&mut app, 1.0); }
+        assert!(lies(&app), "still lying at 19 s");
+        tick(&mut app, 1.1);
+        assert!(!lies(&app), "gone with the glow: the call clears");
+        for rise in [true, false] {
+            let mut app = start(Some(2));
+            assert!(lies(&app));
+            if rise { app.world_mut().resource_mut::<CombatState>().predator_taken = 0; } else { app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood; }
+            tick(&mut app, 0.016);
+            assert!(!lies(&app), "rise {rise}: the call clears");
+        }
+        let app = start(None);
+        assert!(!lies(&app), "a kill with no find calls nothing");
     }
 
     /// FE1 T1 — the find line on the pulse strip is "Found" and the name: at most 44 characters and 6 words for every named find.

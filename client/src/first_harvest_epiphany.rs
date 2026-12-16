@@ -114,6 +114,8 @@ pub struct FirstHarvestEpiphany {
     pub well_in_reach: bool,
     /// At the Heartwood Threshold pipe. E Tends the node; do not harvest.
     pub threshold_near: bool,
+    /// GEM-CALL-1: a find gem lies in this Place (fight_end writes it each frame); the care prompt calls the player to it.
+    pub find_lies: bool,
     /// At the Heartwood Wards posts. E tends session dress; do not harvest.
     pub wards_near: bool,
     /// At the Depths Peace node. E restores that hex file; do not harvest.
@@ -149,6 +151,7 @@ impl Default for FirstHarvestEpiphany {
             well_near: false,
             well_in_reach: false,
             threshold_near: false,
+            find_lies: false,
             wards_near: false,
             depths_near: false,
             plaque_near: false,
@@ -903,6 +906,7 @@ pub(crate) fn update_world_care_prompt(
         nearby.nodes_exist,
         state.first_harvest_lived,
     );
+    let line = crate::fight_end::care_line(line, state.find_lies, nearby.in_range); // GEM-CALL-1
     let line = if line == tap_vs_hold_prompt() { connected_use_label(!pads.is_empty(), settings.as_deref()).map(|u| line.replace("E ", &format!("{u} "))).unwrap_or_else(|| line.to_string()) } else { line.to_string() };
     if nearby.distance > crate::mercy_harvest_nodes::HARVEST_REACH + CLOSE_UP_REARM_PAD {
         arm.latched = false;
@@ -1629,6 +1633,56 @@ mod tests {
         app.update();
         assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "with the foe in strike reach the walk line is gone");
         assert!(crate::combat_core::STRIKE_OVER_PROMPT && !crate::combat_core::prompts_block(true, true), "and a showing prompt still never stops a strike in reach");
+    }
+
+    /// GEM-CALL-1 GC1-P1 — the real care prompt calls the player to the find gem. After the first harvest, with the walk line timed
+    /// out, a lying gem brings the prompt back reading "Walk to the find"; a glow in reach keeps its tend line; at the orb it steps
+    /// aside; H hides it; with no gem it is hidden again. A showing prompt still never stops a strike in reach.
+    #[test]
+    fn gc1_p1_the_care_prompt_calls_the_player_to_the_find() {
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins)
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<NearbyMercyNode>()
+            .insert_resource(crate::hex_travel::HexTravelState { current: shared::hex_travel::PlaceId::Sanctuary })
+            .init_resource::<crate::combat_core::CombatState>()
+            .add_systems(Update, update_world_care_prompt);
+        app.insert_resource(SoftPresence { position: Vec3::new(40.0, 0.0, 40.0), ..Default::default() });
+        app.world_mut().spawn((WorldCarePromptRoot, Visibility::Hidden));
+        app.world_mut().spawn((WorldCarePromptText, Text::new("")));
+        {
+            let mut epi = app.world_mut().resource_mut::<FirstHarvestEpiphany>();
+            epi.first_harvest_lived = true;
+            epi.prompt_until = -1.0;
+            app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::OpenInventory;
+            app.world_mut().resource_mut::<NearbyMercyNode>().nodes_exist = true;
+        }
+        let text = |app: &mut App| { let mut q = app.world_mut().query_filtered::<&Text, With<WorldCarePromptText>>(); q.single(app.world()).unwrap().as_str().to_string() };
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "no gem: the timed-out walk line stays hidden");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_lies = true;
+        app.update();
+        assert_eq!((world_care_prompt_vis(&mut app), text(&mut app).as_str()), (Visibility::Visible, crate::fight_end::FIND_CALL), "a gem lies: the call shows");
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true;
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Visible);
+        assert!(text(&mut app).starts_with(tap_vs_hold_prompt()), "a glow in reach keeps its tend line: {}", text(&mut app));
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().threshold_near = true;
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "at the orb the call steps aside");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().threshold_near = false;
+        app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = true;
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "H hides the call");
+        app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = false;
+        app.update();
+        assert_eq!((world_care_prompt_vis(&mut app), text(&mut app).as_str()), (Visibility::Visible, crate::fight_end::FIND_CALL));
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_lies = false;
+        app.update();
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "the gem is gone: the call clears");
+        assert!(crate::combat_core::STRIKE_OVER_PROMPT && !crate::combat_core::prompts_block(true, true), "a showing prompt never stops a strike in reach");
     }
 
     fn world_care_prompt_vis(app: &mut App) -> Visibility {
