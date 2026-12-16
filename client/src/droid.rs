@@ -53,6 +53,11 @@ pub fn droid_in_reach(place: PlaceId, state: &DroidState, x: f32, z: f32) -> boo
 
 pub fn droid_alive(state: &DroidState) -> bool { state.taken < HEALTH }
 
+/// SENTRY-VISIBLE-1 — the body shows while it stands, here, and the strike gates pass with the tend-prompt term clear. The prompt term still gates the strike and the shot (`gate`), through `prompts_block`, which counts the sentry's reach.
+pub fn sentry_shown(here: bool, terms: Option<(bool, bool, bool, bool)>, state: &DroidState) -> bool {
+    here && droid_alive(state) && terms.is_none_or(|t| crate::combat_core::strike_gates(t.0, t.1, t.2, false))
+}
+
 /// The tell is up for the last `DROID_SHOT_TELL_SECS` of each cycle, only while armed.
 pub fn shot_tell_visible(shot_timer: f32, armed: bool) -> bool {
     armed && shot_timer >= DROID_SHOT_SECS - DROID_SHOT_TELL_SECS
@@ -228,7 +233,8 @@ fn droid_tick(
 ) {
     let place = travel.as_deref().map(|t| t.current);
     let tier = place.zip(diff.as_deref()).map_or(DifficultyTier::Sheltered, |(pl, d)| d.tier(pl));
-    let gate = place.is_some_and(predator_present) && door.as_deref().copied() == Some(LaunchDoor::InYard) && combat.strike_terms.map_or(true, |t| crate::combat_core::strike_gates(t.0, t.1, t.2, t.3));
+    let here = place.is_some_and(predator_present) && door.as_deref().copied() == Some(LaunchDoor::InYard);
+    let gate = here && combat.strike_terms.is_none_or(|t| crate::combat_core::strike_gates(t.0, t.1, t.2, t.3));
     let at = presence.as_deref().map(|p| p.position);
     let reach = gate && place.zip(at).is_some_and(|(pl, p)| droid_in_reach(pl, &state, p.x, p.z));
     let strike_b = state.taken;
@@ -263,7 +269,8 @@ fn droid_tick(
         }
     }
     let alive = gate && droid_alive(&state);
-    body.iter_mut().for_each(|mut v| _ = v.set_if_neq(show(alive)));
+    let seen = sentry_shown(here, combat.strike_terms, &state); // SENTRY-VISIBLE-1: a tend prompt no longer hides the body
+    body.iter_mut().for_each(|mut v| _ = v.set_if_neq(show(seen)));
     let tell = alive && shot_tell_visible(state.shot_timer, armed);
     let tip_edge = !*was && armed && tell;
     if tell_arm(&mut was, armed, tell) {
