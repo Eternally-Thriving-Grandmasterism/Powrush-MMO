@@ -3440,6 +3440,7 @@ mod tests {
         cc2a(tag, DifficultyTier::Sheltered, shell, |app| {
             app.add_plugins(crate::class_kits::ClassKitsPlugin);
             app.world_mut().resource_mut::<crate::class_kits::KitState>().class = class;
+            app.world_mut().resource_mut::<SkillXp>().xp[COMBAT] = crate::skill_xp::xp_for_level(crate::class_kits::KIT_KEYS_LEVEL); // LEVEL-3-GOAL-1: the kit tests run with keys 2 and 3 open
             tick(app, 0.0);
             body(app)
         })
@@ -3464,6 +3465,24 @@ mod tests {
             assert!((0..now.len()).all(|i| i == COMBAT || now[i] == xp[i]), "only Combat moves");
             assert_eq!(app.world().resource::<SkillXp>().combat_day_hits, 1, "one daily paying hit");
         });
+    }
+    /// LEVEL-3-GOAL-1 L3G-W1 — the live yard: below Level 3, key 2 inside the Prowler's tell does nothing and the tip holds the strike
+    /// line alone; at Level 3 it raises Plate and the tip's second line reads "2 Plate · 3 Wall".
+    #[test]
+    fn l3g_w1_key_two_waits_for_level_three_in_the_live_yard() {
+        for (lvl, open) in [(1u32, false), (2, false), (3, true)] {
+            cc2a("l3gw1", DifficultyTier::Sheltered, None, |app| {
+                app.add_plugins(crate::class_kits::ClassKitsPlugin);
+                app.world_mut().resource_mut::<SkillXp>().xp[COMBAT] = crate::skill_xp::xp_for_level(lvl);
+                tick(app, 0.0);
+                cc2a_press_at(app, CC2A_TELL);
+                assert_eq!(app.world().resource::<CombatState>().plate_secs > 0.0, open, "Level {lvl}: Plate");
+                let spans: Vec<String> = app.world_mut().query::<(&crate::class_kits::KitTipLine, &TextSpan)>().iter(app.world()).map(|(_, t)| t.0.clone()).collect();
+                assert_eq!(spans.len(), 2, "the two key spans exist");
+                assert_eq!(spans.concat(), if open { "
+2 Plate · 3 Wall" } else { "" }, "Level {lvl}: tip");
+            });
+        }
     }
     #[test]
     fn ck1_w2_legionnaire_shell_holds_plate_half_a_second_longer_and_unset_is_unchanged() {

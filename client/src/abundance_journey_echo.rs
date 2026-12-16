@@ -428,6 +428,8 @@ pub(crate) struct GoalState<'w> {
     /// NEXT-GOAL-1: the combat level and whether a foe is in strike reach.
     skills: Option<Res<'w, crate::skill_xp::SkillXp>>,
     fight: (Option<Res<'w, crate::combat_core::CombatState>>, Option<Res<'w, crate::human_presence::SoftPresence>>),
+    /// LEVEL-3-GOAL-1: the class's kit, so the Level 3 step names its keys 2 and 3.
+    kit: Option<Res<'w, crate::class_kits::KitState>>,
 }
 
 impl GoalState<'_> {
@@ -446,6 +448,11 @@ impl GoalState<'_> {
         // NEXT-GOAL-1: the combat step reads the combat level and whether a live foe is in strike reach here.
         if let Some(s) = self.skills.as_deref() { snap.combat = Some(crate::skill_xp::level_for_xp(s.xp[crate::skill_xp::COMBAT])); }
         if let (Some(c), Some(p)) = (self.fight.0.as_deref(), self.fight.1.as_deref()) { snap.in_fight = crate::combat_core::in_reach(snap.place, c, p.position.x, p.position.z); }
+        if let Some(k) = self.kit.as_deref() { // LEVEL-3-GOAL-1
+            let keys = crate::class_kits::key_actions(crate::class_kits::live_kit(k.class));
+            snap.kit_keys = [crate::class_kits::key_name(keys[1]), crate::class_kits::key_name(keys[2])];
+            snap.keys_kept = k.keys_kept;
+        }
         snap
     }
 }
@@ -475,6 +482,29 @@ fn update_goals_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// LEVEL-3-GOAL-1 L3G-S1 — the live snapshot names the class's own keys 2 and 3 (a Vaultlance at Level 2 reads Lance and Step),
+    /// even while those keys are still shut; no kit leaves the default Plate and Wall.
+    #[test]
+    fn l3g_s1_the_snapshot_names_the_class_keys_while_they_are_shut() {
+        use bevy::ecs::system::RunSystemOnce;
+        let title = |kit: Option<crate::class_kits::KitState>| {
+            let mut app = App::new();
+            let mut s = crate::skill_xp::SkillXp::default();
+            s.xp[crate::skill_xp::COMBAT] = crate::skill_xp::xp_for_level(2);
+            app.insert_resource(s);
+            if let Some(k) = kit { app.insert_resource(k); }
+            app.world_mut().run_system_once(|state: GoalState| state.snapshot()).unwrap()
+        };
+        let shut = crate::class_kits::KitState { class: shared::persona::ClassChoice::Vaultlance, keys_closed: true, ..Default::default() };
+        let snap = title(Some(shut));
+        assert_eq!((snap.kit_keys, snap.combat), (["Lance", "Step"], Some(2)));
+        assert_eq!(crate::goals_book::combat_goal(&snap).unwrap().title, "Level 3 opens Lance and Step");
+        assert_eq!(title(None).kit_keys, ["Plate", "Wall"]);
+        let kept = title(Some(crate::class_kits::KitState { keys_kept: true, ..Default::default() }));
+        assert!(kept.keys_kept, "the grandfather rule reaches the step");
+        assert_eq!(crate::goals_book::combat_goal(&kept).unwrap().title, "Strike on to Level 3");
+    }
 
     /// CARD PLAYTEST-HUD-COPY-1 — '+N more' only when the list is cut.
     #[test]
