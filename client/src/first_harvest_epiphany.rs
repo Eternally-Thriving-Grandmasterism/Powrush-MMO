@@ -114,8 +114,11 @@ pub struct FirstHarvestEpiphany {
     pub well_in_reach: bool,
     /// At the Heartwood Threshold pipe. E Tends the node; do not harvest.
     pub threshold_near: bool,
-    /// GEM-CALL-1: a find gem lies in this Place (fight_end writes it each frame); the care prompt calls the player to it.
-    pub find_lies: bool,
+    /// FIND-PICKUP-1: E belongs to the find gem (fight_end writes it each frame): it can be taken and no glow is in reach. The glow-take
+    /// and tend below stay out of the way while it is up.
+    pub find_claims_e: bool,
+    /// FIND-PICKUP-1: the E tap that takes the gem, set here and spent by fight_end the next frame.
+    pub find_take: bool,
     /// At the Heartwood Wards posts. E tends session dress; do not harvest.
     pub wards_near: bool,
     /// At the Depths Peace node. E restores that hex file; do not harvest.
@@ -151,7 +154,8 @@ impl Default for FirstHarvestEpiphany {
             well_near: false,
             well_in_reach: false,
             threshold_near: false,
-            find_lies: false,
+            find_claims_e: false,
+            find_take: false,
             wards_near: false,
             depths_near: false,
             plaque_near: false,
@@ -168,6 +172,21 @@ pub(crate) fn wards_may_claim_use(wards_near: bool, well_in_reach: bool) -> bool
 }
 
 impl FirstHarvestEpiphany {
+    /// FIND-PICKUP-1: another Use already owns E here (a visitor, voice, ledger, embassy, crownstone, grove, hybrid, well, or a door), so a find
+    /// gem in reach does not take it: the gem keeps walk-over, and its label does not promise "E Take". These are the states
+    /// handle_interact_harvest answers before it reaches the gem.
+    pub fn use_owned_elsewhere(&self) -> bool {
+        self.peace_visitor
+            || self.beacon_voice
+            || self.ledger_bind
+            || self.embassy_lamp
+            || self.crownstone_near
+            || self.redemption_near
+            || self.hybrid_near
+            || self.well_near
+            || self.harvest_use_is_claimed()
+    }
+
     /// A door already owns this Use edge, so nothing may speak or credit a
     /// harvest from it — not the harvest tap, not the practice strip, not the
     /// climate ledger. The Threshold pipe and the Depths Peace node are those
@@ -623,7 +642,7 @@ pub(crate) struct HarvestClock<'w> {
     ),
 }
 
-fn connected_use_label(connected: bool, settings: Option<&crate::local_settings::LocalSettingsState>) -> Option<&'static str> {
+pub(crate) fn connected_use_label(connected: bool, settings: Option<&crate::local_settings::LocalSettingsState>) -> Option<&'static str> {
     let fallback = shared::local_settings::LocalSettings::default();
     connected.then(|| crate::input::pad_hint(crate::input::PadVerb::Use, settings.map(|s| &s.inner).unwrap_or(&fallback))).flatten()
 }
@@ -652,6 +671,7 @@ pub(crate) fn handle_interact_harvest(
     // Record it before any return so a press-frame take still arms the edge.
     let e_down = player_input.interact_held;
     let e_up = hold.was_down && !e_down;
+    let e_press = e_down && !hold.was_down; // FIND-PICKUP-1: the press edge
     hold.was_down = e_down;
     if crate::title_screen::keys_captured(clock.ctx.0.as_deref(), clock.ctx.1.as_deref(), clock.ctx.2.as_deref(), clock.ctx.3.as_deref()) {
         hold.holding = false;
@@ -708,6 +728,14 @@ pub(crate) fn handle_interact_harvest(
         return;
     }
 
+    // FIND-PICKUP-1: with a find gem in reach and no glow in reach, E takes the gem (fight_end picks it up next frame). The press is spent
+    // here: no glow-take or tend fires, and a key still held after the pickup stays inert until it is let go (holding and tended are set).
+    if state.find_claims_e && !nearby.in_range {
+        if e_press || pad_tap { state.find_take = true; }
+        if e_down { hold.holding = true; hold.tended = true; hold.started = now; }
+        if e_up { hold.holding = false; hold.tended = false; }
+        return;
+    }
     let use_label = connected_use_label(!gamepads.is_empty(), clock.settings.as_deref()).unwrap_or("E");
     if pad_tap {
         resolve_take(
@@ -906,7 +934,6 @@ pub(crate) fn update_world_care_prompt(
         nearby.nodes_exist,
         state.first_harvest_lived,
     );
-    let line = crate::fight_end::care_line(line, state.find_lies, nearby.in_range); // GEM-CALL-1
     let line = if line == tap_vs_hold_prompt() { connected_use_label(!pads.is_empty(), settings.as_deref()).map(|u| line.replace("E ", &format!("{u} "))).unwrap_or_else(|| line.to_string()) } else { line.to_string() };
     if nearby.distance > crate::mercy_harvest_nodes::HARVEST_REACH + CLOSE_UP_REARM_PAD {
         arm.latched = false;
@@ -1635,11 +1662,11 @@ mod tests {
         assert!(crate::combat_core::STRIKE_OVER_PROMPT && !crate::combat_core::prompts_block(true, true), "and a showing prompt still never stops a strike in reach");
     }
 
-    /// GEM-CALL-1 GC1-P1 — the real care prompt calls the player to the find gem. After the first harvest, with the walk line timed
-    /// out, a lying gem brings the prompt back reading "Walk to the find"; a glow in reach keeps its tend line; at the orb it steps
-    /// aside; H hides it; with no gem it is hidden again. A showing prompt still never stops a strike in reach.
+    /// FIND-PICKUP-1 FP1-C1 — the care prompt no longer calls the player to a find: a gem on the ground (E belongs to it) changes nothing on the
+    /// prompt. After the first harvest, with the walk line timed out, it stays hidden; with a glow somewhere it says the walk line as before; it never
+    /// reads "Walk to the find".
     #[test]
-    fn gc1_p1_the_care_prompt_calls_the_player_to_the_find() {
+    fn fp1_c1_the_care_prompt_no_longer_calls_the_player_to_a_find() {
         let mut app = App::new();
         app.add_plugins(bevy::MinimalPlugins)
             .init_resource::<FirstHarvestEpiphany>()
@@ -1661,33 +1688,22 @@ mod tests {
         let text = |app: &mut App| { let mut q = app.world_mut().query_filtered::<&Text, With<WorldCarePromptText>>(); q.single(app.world()).unwrap().as_str().to_string() };
         app.update();
         assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "no gem: the timed-out walk line stays hidden");
-        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_lies = true;
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_claims_e = true;
         app.update();
-        assert_eq!((world_care_prompt_vis(&mut app), text(&mut app).as_str()), (Visibility::Visible, crate::fight_end::FIND_CALL), "a gem lies: the call shows");
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "a gem is in E reach: the prompt does not call the player to it");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().first_harvest_lived = false;
+        app.update();
+        assert_eq!((world_care_prompt_vis(&mut app), text(&mut app).as_str()), (Visibility::Visible, "Walk to a glow"), "the walk line is as before");
+        assert!(!text(&mut app).contains("find"), "no find call: {}", text(&mut app));
         app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true;
         app.update();
-        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Visible);
         assert!(text(&mut app).starts_with(tap_vs_hold_prompt()), "a glow in reach keeps its tend line: {}", text(&mut app));
-        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
-        app.world_mut().resource_mut::<FirstHarvestEpiphany>().threshold_near = true;
-        app.update();
-        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "at the orb the call steps aside");
-        app.world_mut().resource_mut::<FirstHarvestEpiphany>().threshold_near = false;
-        app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = true;
-        app.update();
-        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "H hides the call");
-        app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = false;
-        app.update();
-        assert_eq!((world_care_prompt_vis(&mut app), text(&mut app).as_str()), (Visibility::Visible, crate::fight_end::FIND_CALL));
-        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_lies = false;
-        app.update();
-        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "the gem is gone: the call clears");
         assert!(crate::combat_core::STRIKE_OVER_PROMPT && !crate::combat_core::prompts_block(true, true), "a showing prompt never stops a strike in reach");
     }
 
     /// SENTRY-FIGHT-1 SF1-P1 — the real care prompt steps aside in the Threshold Sentry's reach as it does in the Prowler's (TEND-FEEL-2): with a
     /// glow somewhere and none in reach it shows away from the Sentry, is gone in its reach, comes back when the Sentry is down, and a glow in
-    /// reach keeps it. GEM-CALL-1's find call steps aside there too (a gem lies at the Prowler's home, 36 m away, so the two never overlap).
+    /// reach keeps it. (GEM-CALL-1's find call is retired by FIND-PICKUP-1.)
     #[test]
     fn sf1_p1_the_care_prompt_steps_aside_in_the_sentrys_reach() {
         use crate::droid::{DroidState, DROID_HOME};
@@ -1711,10 +1727,10 @@ mod tests {
         at(&mut app, DROID_HOME[0], DROID_HOME[1]);
         app.update();
         assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "in the Sentry's reach the walk line is gone");
-        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_lies = true;
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_claims_e = true;
         app.update();
-        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "the find call steps aside there too");
-        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_lies = false;
+        assert_eq!(world_care_prompt_vis(&mut app), Visibility::Hidden, "a gem claiming E changes nothing there");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_claims_e = false;
         app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true;
         app.update();
         assert_eq!(world_care_prompt_vis(&mut app), Visibility::Visible, "a glow in reach keeps its tend line");
@@ -1727,6 +1743,37 @@ mod tests {
         app.update();
         assert_eq!(world_care_prompt_vis(&mut app), Visibility::Visible, "a down Sentry no longer holds the prompt aside");
         assert!(crate::combat_core::STRIKE_OVER_PROMPT && !crate::combat_core::prompts_block(true, true), "a showing prompt still never stops a strike in reach");
+    }
+
+    /// FIND-PICKUP-1 FP1-E1 — E on the real interact system. With a gem in reach and no glow in reach, a press is the gem's take (find_take) and
+    /// no glow-take or tend fires, the release after it is inert, and a key still held after the gem is gone stays inert too; with a glow in reach
+    /// the press is the glow's tap-take as before, and the claim does nothing; the next press after a claimed one works normally.
+    #[test]
+    fn fp1_e1_e_takes_the_gem_and_a_glow_keeps_its_take() {
+        let hold = |app: &mut App, secs: f64| { set_use_level(app, true, true); advance_secs(app, 0.05); set_use_level(app, false, true); advance_secs(app, secs); };
+        let release = |app: &mut App| { set_use_level(app, false, false); advance_secs(app, 0.05); };
+        let mut app = player_input_tend_app();
+        { let mut n = app.world_mut().resource_mut::<NearbyMercyNode>(); n.in_range = false; n.nodes_exist = false; }
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_claims_e = true;
+        hold(&mut app, 0.1);
+        assert!(app.world().resource::<FirstHarvestEpiphany>().find_take, "the press is the gem's take");
+        assert_eq!(session_counts(&app), (0, 0), "no glow-take or tend");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_take = false; // the tap was spent (fight_end does this)
+        advance_secs(&mut app, 0.3);
+        assert!(!app.world().resource::<FirstHarvestEpiphany>().find_take, "a key held down is one take, not one per frame");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_claims_e = false; // the gem is gone, E is still down
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_take = false;
+        advance_secs(&mut app, 0.6); // no new press: the key is simply still down
+        release(&mut app);
+        assert_eq!(session_counts(&app), (0, 0), "a key held past the pickup does not take or tend a glow when let go");
+        { let mut n = app.world_mut().resource_mut::<NearbyMercyNode>(); n.in_range = true; n.nodes_exist = true; }
+        set_use_level(&mut app, true, true); advance_secs(&mut app, 0.05); release(&mut app);
+        assert_eq!(session_counts(&app).0, 1, "the next press works: a glow in reach takes as before");
+        // A glow in reach beats a stale claim.
+        let mut app = player_input_tend_app();
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_claims_e = true;
+        set_use_level(&mut app, true, true); advance_secs(&mut app, 0.05); release(&mut app);
+        assert_eq!((session_counts(&app).0, app.world().resource::<FirstHarvestEpiphany>().find_take), (1, false), "glow in reach: E takes the glow, not the gem");
     }
 
     fn world_care_prompt_vis(app: &mut App) -> Visibility {

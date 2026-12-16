@@ -130,16 +130,20 @@ fn follow_or_wait(
     }
 }
 
-fn try_mount(
+pub(crate) fn try_mount(
     keyboard: Res<ButtonInput<KeyCode>>,
     input: Res<PlayerInput>,
-    nearby_node: Res<NearbyMercyNode>,
+    (nearby_node, epi): (Res<NearbyMercyNode>, Option<Res<crate::first_harvest_epiphany::FirstHarvestEpiphany>>),
     travel: Option<Res<crate::hex_travel::HexTravelState>>,
     claim: Option<Res<crate::wood_expedition::WoodClaim>>,
     mut bond: ResMut<CompanionBond>,
     ctx: (Option<Res<crate::title_screen::LaunchDoor>>, Option<Res<crate::title_screen::HouseLabel>>, Option<Res<crate::licences_screen::LicencesScreen>>, Option<Res<crate::hex_travel::PlacesPlate>>),
 ) {
     if nearby_node.in_range {
+        return;
+    }
+    // FIND-PICKUP-1: a find gem that owns E takes this press; the deer neither mounts nor drops off.
+    if epi.is_some_and(|e| e.find_claims_e) {
         return;
     }
     let press = !crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) && (keyboard.just_pressed(soft_play_bindings::INTERACT) || input.interact);
