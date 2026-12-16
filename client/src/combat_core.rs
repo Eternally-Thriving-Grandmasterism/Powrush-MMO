@@ -455,6 +455,26 @@ pub fn line_hits_paid(book: &mut crate::hit_xp::HitXpBook, skills: &mut SkillXp,
     (gained, level)
 }
 
+/// KILL-XP-1 — Sherif t3236u ("1b"): a monster kill pays a small bonus on top of its capped hit XP, a tenth of the foe's worth
+/// (the Prowler: 12 on the 100 pool, 25 on the 200 pool), through the same tier premium as a hit. Council placeholder for playtest.
+pub const KILL_XP_DEN: u32 = 10;
+pub const fn kill_bonus_xp(worth: u32) -> u32 { worth / KILL_XP_DEN }
+/// KILL-XP-1 — the kill bonus, paid once on the blow that downs the foe and only when that blow itself paid hit XP (paid_kill), so the
+/// daily cap, the per-foe cap and the 0 for player hits hold for it too. It stays outside the hit book, so the hit caps do not move.
+/// Returns the XP gained and the level crossed.
+pub fn kill_bonus_paid(skills: &mut SkillXp, paid_kill: bool, worth: u32, tier: DifficultyTier, row: Option<RunRow>) -> (u32, Option<u32>) {
+    if !paid_kill { return (0, None); }
+    let before = skills.xp[COMBAT];
+    let level = skills.gain(COMBAT, premium_paid(tier, kill_bonus_xp(worth), row, SKILL_PREMIUM_LIVE));
+    (skills.xp[COMBAT].saturating_sub(before), level)
+}
+/// KILL-XP-1 — the kill beat with its bonus on the Pulse, e.g. "Prowler is down · +12 kill XP". PROPOSAL for Sherif's veto.
+pub fn kill_line(place: PlaceId, bonus: u32) -> String { format!("{} is down · +{bonus} kill XP", foe_name(place)) }
+/// KILL-XP-1 — true only for kill_line output, so the kill beat with its bonus passes the clean-yard Pulse hide, as the level line does.
+pub fn is_kill_line(line: &str) -> bool {
+    line.strip_suffix(" kill XP").and_then(|r| r.rsplit_once(" is down · +")).is_some_and(|(name, n)| !name.is_empty() && n.parse::<u32>().is_ok_and(|n| n > 0))
+}
+
 /// COMBAT-JUMP-DODGE-1 — a due shot connects only when the player is grounded.
 pub fn ground_shot_connects(grounded: bool) -> bool {
     grounded
@@ -816,11 +836,16 @@ pub fn combat_fire(
         let before = skills.xp[COMBAT];
         let row = runs.as_deref().and_then(|r| r.row(travel.current, tier));
         let pred_before = combat.predator_taken;
+        let day_before = skills.combat_day_hits; // KILL-XP-1: a blow that paid hit XP used one daily paying hit
         combat.pool_div = pool_div_for(tier); // COMBAT-PACE-1: the live strike path only; the pure helpers stay on the full pool
         combat.hit_clock = now; // HIT-XP-1: the minute soft cap reads this
         let (hit, level) = land_hit_paid(&mut combat, &mut skills, reach, tier, row, finds.as_deref());
         crate::combat_text::hook_after_fire(&mut cmd, travel.current, pred_before / combat.div(), combat.predator_taken / combat.div(), hit, presence.position);
         let down = hit && combat.predator_taken >= HEALTH;
+        let hit_xp_after = skills.xp[COMBAT]; // KILL-XP-1: the +XP float keeps the hit's own pay
+        let paid_kill = down && skills.combat_day_hits > day_before;
+        let (bonus, kill_level) = kill_bonus_paid(&mut skills, paid_kill, crate::hit_xp::foe_worth(HEALTH / combat.div()), tier, row);
+        let level = kill_level.or(level);
         play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), hit && !down); // COMBAT-FEEL-SFX-1: a landed hit only
         play_swing_as(&mut cmd, assets.as_deref(), mute.as_deref(), hit); // COMBAT-FEEL-1: a miss plays the whiff
         if let (true, Some(mut feel)) = (hit, feel) {
@@ -848,10 +873,11 @@ pub fn combat_fire(
             f.drop_once_saved(tier, combat.strikes, travel.current as u32); // LOOT-DROPS-WIRE-1 + LOOT-PITY-1: saved when a find lands or the dry count moves
         }
         if let (true, false, Some(f)) = (down, clears_area(travel.current), finds.as_mut()) { if f.first_find(combat.strikes, travel.current as u32) { save_finds(f); } }
-        let gained = skills.xp[COMBAT].saturating_sub(before);
+        let gained = hit_xp_after.saturating_sub(before);
         if gained > 0 { crate::combat_text::hook_xp(&mut cmd, gained, presence.position); } // HIT-XP-1: the small +XP float
         if let Some(l) = level { crate::level_up::push_level_up(&mut cmd, COMBAT, l); } // HIT-XP-1: the level-up moment
-        if let (Some(line), Some(epi)) = (fire_line(travel.current, &combat, hit, gained, level), epi.as_mut()) {
+        let cue = if bonus > 0 && level.is_none() { Some(kill_line(travel.current, bonus)) } else { fire_line(travel.current, &combat, hit, gained, level) }; // KILL-XP-1
+        if let (Some(line), Some(epi)) = (cue, epi.as_mut()) {
             let (left, total) = combat.shown_pool();
             let line = cue_line(tier, line, left, total);
             set_pulse(epi, line, now + CUE_SECS);
@@ -2843,8 +2869,8 @@ mod tests {
         in_user_dir("fp1", |dir| {
             let w = fight_frame(PlaceId::Sanctuary, HEALTH - HIT, FoundFinds::default());
             assert_eq!(w.resource::<CombatState>().predator_taken, HEALTH);
-            assert_eq!(w.resource::<SkillXp>().xp[COMBAT], XP_PER_LANDED_HIT);
-            assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, "Prowler is down"); // FIRST-FIGHT-SIGNPOST-1: the yard name
+            assert_eq!(w.resource::<SkillXp>().xp[COMBAT], XP_PER_LANDED_HIT + 12); // KILL-XP-1: the hit, then the 12 kill bonus
+            assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, "Prowler is down · +12 kill XP"); // FIRST-FIGHT-SIGNPOST-1: the yard name; KILL-XP-1
             let f = w.resource::<FoundFinds>().clone();
             assert_eq!(f.names.len(), 1);
             let named = NAMED_FINDS.iter().find(|n| n.name == f.names[0]).expect("named");
@@ -3796,8 +3822,8 @@ mod tests {
         assert_eq!([1, 2, 3].map(|b| cp1_hits_to_down(PREDATOR_LIGHT_DIV, b)), [12, 10, 10]);
         let w = cp1_live(DifficultyTier::Sheltered, 2 * HIT * 12);
         assert_eq!(w.resource::<CombatState>().predator_taken, HEALTH, "the 13th live hit downs it");
-        assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, format!("{PREDATOR_NAME} is down"));
-        assert_eq!(w.resource::<SkillXp>().xp[COMBAT], XP_PER_LANDED_HIT, "the kill pays the hit and nothing extra");
+        assert_eq!(w.resource::<FirstHarvestEpiphany>().pulse_line, format!("{PREDATOR_NAME} is down · +12 kill XP")); // KILL-XP-1
+        assert_eq!(w.resource::<SkillXp>().xp[COMBAT], XP_PER_LANDED_HIT + 12, "the kill pays the hit and the 12 kill bonus (KILL-XP-1)");
         let w = cp1_live(DifficultyTier::Sheltered, 2 * HIT * 11);
         assert_eq!(w.resource::<CombatState>().shown_pool(), (4, 100), "after 12 live hits");
     }
@@ -4551,5 +4577,132 @@ mod tests {").next().unwrap();
         assert_eq!((s.xp[COMBAT], c.hit_xp.foe_paid), (XP_PER_LANDED_HIT, XP_PER_LANDED_HIT), "a fresh Prowler pays from 0");
         let (mut c, mut s) = (CombatState { predator_taken: HIT, hit_xp: full, ..Default::default() }, SkillXp::default());
         assert!(land_hit(&mut c, &mut s, true) && s.xp[COMBAT] == 0, "the same life stays capped");
+    }
+
+    /// KILL-XP-1 KX1 — the bonus is a tenth of the foe's worth: 12 on the Sheltered 100 pool, 25 on the 200 pool. It is small against
+    /// the hit pay (a 13-hit Sheltered kill pays 130) and a level (level 2 costs 100), and more than one plain hit (10), so it reads.
+    #[test]
+    fn kx1_k1_the_kill_bonus_is_a_tenth_of_the_foes_worth() {
+        let (light, full) = (crate::hit_xp::foe_worth(HEALTH / PREDATOR_LIGHT_DIV), crate::hit_xp::foe_worth(HEALTH));
+        assert_eq!((kill_bonus_xp(light), kill_bonus_xp(full), kill_bonus_xp(0)), (12, 25, 0));
+        assert!(kill_bonus_xp(light) > XP_PER_LANDED_HIT, "more than one plain hit");
+        assert!(kill_bonus_xp(light) * 10 <= 13 * XP_PER_LANDED_HIT && kill_bonus_xp(full) * 10 <= 25 * XP_PER_LANDED_HIT, "about a tenth of the kill's hit pay");
+        assert!(kill_bonus_xp(full) < crate::skill_xp::XP_CURVE_STEP / 2, "under half of the first level's cost");
+    }
+
+    /// KILL-XP-1 KX2 — the bonus pays only on a paid kill, through the tier premium, and its own crossing is a level.
+    #[test]
+    fn kx1_k2_the_bonus_pays_only_on_a_paid_kill_through_the_tier_premium() {
+        let worth = crate::hit_xp::foe_worth(HEALTH / PREDATOR_LIGHT_DIV);
+        let mut s = SkillXp::default();
+        assert_eq!(kill_bonus_paid(&mut s, false, worth, DifficultyTier::Sheltered, None), (0, None));
+        assert_eq!((s.xp[COMBAT], s.combat_day_hits), (0, 0), "no paid kill, no bonus");
+        for tier in crate::difficulty::TIERS {
+            let mut s = SkillXp::default();
+            let want = premium_paid(tier, kill_bonus_xp(worth), None, SKILL_PREMIUM_LIVE);
+            assert_eq!(kill_bonus_paid(&mut s, true, worth, tier, None), (want, None), "{tier:?}");
+            assert_eq!((s.xp[COMBAT], s.combat_day_hits), (want, 0), "{tier:?}: the bonus is not a daily paying hit");
+        }
+        assert_eq!(premium_paid(DifficultyTier::Sheltered, 12, None, SKILL_PREMIUM_LIVE), 12, "Sheltered pays the bonus as is");
+        let mut s = SkillXp::default();
+        s.xp[COMBAT] = crate::skill_xp::xp_for_level(2) - 1;
+        assert_eq!(kill_bonus_paid(&mut s, true, worth, DifficultyTier::Sheltered, None), (12, Some(2)), "a crossing bonus is a level");
+    }
+
+    /// KILL-XP-1 KX7 — the kill line passes the clean-yard Pulse hide (Classic and Minimal), as the Combat level line does; the bare
+    /// "is down" stays hidden there as before.
+    #[test]
+    fn kx1_k7_the_kill_line_shows_in_the_clean_yard() {
+        for place in [PlaceId::Sanctuary, PlaceId::Heartwood] { assert!(is_kill_line(&kill_line(place, 12)) && crate::hud_presets::pulse_passes_clean_hide(&kill_line(place, 12)), "{place:?}"); }
+        for line in ["Prowler is down", "Prowler is down · +0 kill XP", " is down · +12 kill XP", "Prowler is down · +x kill XP", "Prowler is down · +12 XP", "Prowler 92 / 100 · +12 combat XP"] {
+            assert!(!is_kill_line(line), "{line}");
+        }
+        assert!(!crate::hud_presets::pulse_passes_clean_hide("Prowler is down"));
+        ttv_pulse_visible("kx1k7c", HudPresetId::Classic, vec![kill_line(PlaceId::Sanctuary, 12)], Visibility::Visible);
+        ttv_pulse_visible("kx1k7m", HudPresetId::Minimal, vec![kill_line(PlaceId::Sanctuary, 12)], Visibility::Visible);
+    }
+
+    /// KILL-XP-1 KX6 — a hit on a player pays 0 hit XP, so a player kill uses no daily paying hit and pays no bonus.
+    #[test]
+    fn kx1_k6_a_player_kill_pays_no_bonus() {
+        let (mut book, mut s, mut paid) = (crate::hit_xp::HitXpBook::default(), SkillXp::default(), 0u32);
+        let foe = LineFoe { kind: crate::hit_xp::FoeKind::Player, paid: &mut paid, dealt: HEALTH, max: HEALTH, worth: crate::hit_xp::foe_worth(HEALTH) };
+        let day = s.combat_day_hits;
+        let (gained, _) = line_hits_paid(&mut book, &mut s, &mut [foe], 0.0, DifficultyTier::Sheltered, None);
+        let paid_kill = s.combat_day_hits > day;
+        assert!(!paid_kill && gained == 0);
+        assert_eq!(kill_bonus_paid(&mut s, paid_kill, crate::hit_xp::foe_worth(HEALTH), DifficultyTier::Sheltered, None), (0, None));
+        assert_eq!(s.xp[COMBAT], 0);
+    }
+
+    /// KILL-XP-1 — one real combat_fire strike in Heartwood with the Pulse present; returns the app.
+    fn kx1_strike(combat: CombatState, skills: SkillXp) -> App {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<AudioSource>();
+        let mut lmb = ButtonInput::<MouseButton>::default();
+        lmb.press(FIRE);
+        let [x, z] = fight_home(PlaceId::Heartwood);
+        app.insert_resource(lmb).insert_resource(LaunchDoor::InYard).insert_resource(HexTravelState { current: PlaceId::Heartwood }).insert_resource(SoftPresence { position: Vec3::new(x, STAND_HEIGHT, z), ..Default::default() }).insert_resource(combat).insert_resource(skills).insert_resource(crate::local_settings::MasterMuteGain { gain: 1.0, muted: false })
+            .insert_resource(FirstHarvestEpiphany::default()).init_resource::<crate::combat_text::CombatTextQueue>().init_resource::<crate::level_up::LevelUpQueue>();
+        app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow));
+        app.world_mut().run_system_once(combat_fire).unwrap();
+        app
+    }
+    fn kx1_xp_floats(app: &mut App) -> Vec<u32> {
+        app.world_mut().resource::<crate::combat_text::CombatTextQueue>().events.iter().filter(|e| e.kind == crate::combat_text::CombatTextKind::Xp).map(|e| e.amount).collect()
+    }
+
+    /// KILL-XP-1 KX3 — wiring: the killing strike pays its hit XP (the +XP float shows only that) and then the bonus, and the Pulse
+    /// kill beat reads "Prowler is down · +12 kill XP". A strike that does not kill pays no bonus.
+    #[test]
+    fn kx1_k3_a_real_killing_strike_pays_the_bonus_and_says_so_on_the_kill_beat() {
+        let mut app = kx1_strike(CombatState { predator_taken: HEALTH - 1, ..Default::default() }, SkillXp::default());
+        assert_eq!(app.world().resource::<CombatState>().predator_taken, HEALTH, "the strike kills");
+        let floats = kx1_xp_floats(&mut app);
+        let (s, line) = (app.world().resource::<SkillXp>(), app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone());
+        assert_eq!(floats.len(), 1);
+        assert!(floats[0] > 0);
+        assert_eq!((s.xp[COMBAT], s.combat_day_hits), (floats[0] + 12, 1), "hit XP, then the 12 bonus; the bonus is not a daily hit");
+        assert_eq!(line, "Heartwood Prowler is down · +12 kill XP");
+        assert_eq!(line, kill_line(PlaceId::Heartwood, 12));
+        assert_eq!(line.strip_prefix(&format!("{} is down · ", foe_name(PlaceId::Heartwood))), Some("+12 kill XP"), "the bonus adds three words");
+        assert!(line.chars().count() <= crate::first_harvest_epiphany::LINE_BUDGET, "inside the 44-character line budget");
+        assert!(app.world().resource::<crate::level_up::LevelUpQueue>().ups.is_empty());
+        let mut app = kx1_strike(CombatState::default(), SkillXp::default());
+        let floats = kx1_xp_floats(&mut app);
+        assert_eq!(app.world().resource::<SkillXp>().xp[COMBAT], floats[0], "a strike that does not kill pays no bonus");
+        assert!(!app.world().resource::<FirstHarvestEpiphany>().pulse_line.contains("kill XP"));
+    }
+
+    /// KILL-XP-1 KX4 — the hit caps bind the bonus: past the daily paying hits, or with the foe life at its per-foe cap, the killing
+    /// strike pays nothing and the kill beat stays "Prowler is down".
+    #[test]
+    fn kx1_k4_past_the_daily_or_per_foe_cap_a_kill_pays_no_bonus() {
+        let mut day_full = SkillXp::default();
+        day_full.combat_day_hits = crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY;
+        let cap = crate::hit_xp::foe_cap(crate::hit_xp::foe_worth(HEALTH / PREDATOR_LIGHT_DIV));
+        let foe_full = CombatState { predator_taken: HEALTH - 1, hit_xp: crate::hit_xp::HitXpBook { foe_paid: cap, window: vec![] }, ..Default::default() };
+        for (tag, combat, skills) in [("daily", CombatState { predator_taken: HEALTH - 1, ..Default::default() }, day_full), ("per-foe", foe_full, SkillXp::default())] {
+            let app = kx1_strike(combat, skills);
+            assert_eq!(app.world().resource::<CombatState>().predator_taken, HEALTH, "{tag}: the strike still kills");
+            assert_eq!(app.world().resource::<SkillXp>().xp[COMBAT], 0, "{tag}: no hit XP, no bonus");
+            assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "Heartwood Prowler is down", "{tag}");
+        }
+    }
+
+    /// KILL-XP-1 KX5 — the level-up moment is unchanged: a kill whose bonus crosses a level pushes the moment once, and the Pulse
+    /// shows the level line as before (the bonus words give way to it).
+    #[test]
+    fn kx1_k5_a_levelling_kill_keeps_the_level_up_moment() {
+        let mut probe = kx1_strike(CombatState { predator_taken: HEALTH - 1, ..Default::default() }, SkillXp::default());
+        let hit = kx1_xp_floats(&mut probe)[0];
+        let lvl2 = crate::skill_xp::xp_for_level(2);
+        let mut skills = SkillXp::default();
+        skills.xp[COMBAT] = lvl2 - hit - 1; // the hit stays under level 2, the bonus crosses it
+        let app = kx1_strike(CombatState { predator_taken: HEALTH - 1, ..Default::default() }, skills);
+        assert_eq!(app.world().resource::<SkillXp>().xp[COMBAT], lvl2 - 1 + 12);
+        assert_eq!(app.world().resource::<crate::level_up::LevelUpQueue>().ups, vec![(COMBAT, 2)], "the moment, once");
+        assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, fire_line(PlaceId::Heartwood, app.world().resource::<CombatState>(), true, hit, Some(2)).unwrap());
     }
 }

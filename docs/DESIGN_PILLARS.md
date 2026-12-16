@@ -32,7 +32,7 @@ Inspiration only: no copied names, art or code, and no claim that this game riva
 |---|---|---|
 | Core | Fast click combat | A strike of 8 from left click, right trigger, or key 1 ([combat_core.rs:49](../client/src/combat_core.rs#L49), [:262](../client/src/combat_core.rs#L262)), with a 0.35 s tell ([:107](../client/src/combat_core.rs#L107)). Offline PvE ([:3](../client/src/combat_core.rs#L3)). |
 | Core | PK and loot | Loot is named finds on defeat ([loot_drops.rs:1](../client/src/loot_drops.rs#L1)). PK is online-only, planned ([COMBAT_AND_PVP.md:44](design/COMBAT_AND_PVP.md#L44)). |
-| Core | XP grind feel | Per-skill XP and levels ([skill_xp.rs:1](../client/src/skill_xp.rs#L1)). Combat XP is from landed hits ([:27](../client/src/skill_xp.rs#L27)). A kill pays no XP ([LEVELS_CANON.md:15](design/LEVELS_CANON.md#L15)). |
+| Core | XP grind feel | Per-skill XP and levels ([skill_xp.rs:1](../client/src/skill_xp.rs#L1)). Combat XP is from landed hits ([:27](../client/src/skill_xp.rs#L27)). A monster kill adds a small bonus; a player kill pays none ([LEVELS_CANON.md:15](design/LEVELS_CANON.md#L15)). |
 | Core | City hub | Planned. Sanctuary today is a yard ([PLACES_BIBLE.md:73](PLACES_BIBLE.md#L73)). |
 | Core | Zones | Three PlaceIds today ([hex_travel.rs:52](../shared/hex_travel.rs#L52)). Four named disk rooms ([client hex_travel.rs:4](../client/src/hex_travel.rs#L4)). Distinct traveled places are planned, under later cards WORLD-BIBLE-1 and WORLD-TRAVEL-1. This page names no new place. |
 | Core | Quests | Planned. The in-build quest sentence is [wellsworn.rs:21](../client/src/wellsworn.rs#L21). The prod client has no quest log ([LOOP_MAP.md:155](LOOP_MAP.md#L155)). |
