@@ -1,0 +1,101 @@
+{
+  "schema": "powrush_local_session_v1",
+  "vitality": 0.0,
+  "harmony": 0.0,
+  "joy": 0.0,
+  "harvests": 0,
+  "tends": 0,
+  "realm": 2,
+  "first_harvest_lived": false,
+  "whisper_lived": false,
+  "thread_strength": 0.28,
+  "companion_trust": 0.18,
+  "skills": [
+    0,
+    0,
+    16,
+    0
+  ],
+  "combat_xp": 0,
+  "combat_day": 20803,
+  "combat_day_hits": 0,
+  "difficulty": 0,
+  "area_difficulty": [
+    0,
+    0,
+    0
+  ],
+  "area_clears": [
+    0,
+    0,
+    0
+  ],
+  "run_best": [
+    [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ]
+  ]
+}
