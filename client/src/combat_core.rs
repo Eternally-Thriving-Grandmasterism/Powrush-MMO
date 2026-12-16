@@ -762,7 +762,8 @@ pub fn combat_fire(
         let hidden = bind.as_ref().is_some_and(|b| b.guidance_hidden);
         let foe_near = travel.as_deref().zip(presence.as_deref()).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z));
         let prompts = guidance.as_deref().is_some_and(|g| { let (strip, prompt) = action_bar_prompts_showing(care.as_deref(), epi.as_deref(), nearby.as_deref(), g, time.elapsed_secs_f64(), hidden, foe_near); strip || prompt });
-        let prompts = prompts_block(prompts, foe_near); // FIRST-FIGHT-SIGNPOST-1
+        let droid_near = droid.as_deref().zip(travel.as_deref()).zip(presence.as_deref()).is_some_and(|((d, t), p)| crate::droid::droid_in_reach(t.current, d, p.position.x, p.position.z)); // SENTRY-VISIBLE-1
+        let prompts = prompts_block(prompts, foe_near || droid_near); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1: the sentry's reach counts too
         let plate_open = plate.as_deref().is_some_and(places_plate_open);
         #[allow(deprecated)]
         let ui_busy = ui.iter().any(|i| *i != Interaction::None);
@@ -785,7 +786,8 @@ pub fn combat_fire(
         let (strip, prompt) = action_bar_prompts_showing(care, epi, nearby, g, now, hidden, reach);
         strip || prompt
     });
-    let prompts = prompts_block(prompts, reach); // FIRST-FIGHT-SIGNPOST-1
+    let droid_reach = droid.as_deref().is_some_and(|s| crate::droid::droid_in_reach(travel.current, s, presence.position.x, presence.position.z)); // SENTRY-VISIBLE-1: read before the prompt rule
+    let prompts = prompts_block(prompts, reach || droid_reach); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1: the sentry's reach counts too
     let plate_open = plate.as_deref().is_some_and(places_plate_open);
     let allowed = fire_allowed(grab, plate_open, ui.iter().any(|i| *i != Interaction::None), prompts);
     let plate_before = combat.plate_secs;
@@ -804,7 +806,6 @@ pub fn combat_fire(
     // COMBAT-FEEL-1: the hit lands here in Update; only expiry and reach run on the fixed tick.
     let now_fixed = fixed.map_or(0.0, |t| t.elapsed_secs_f64());
     // DROID-STRIKE-BUFFER-1: the buffer accepts the sentry's reach. `land_hit_paid` below stays on predator `reach`.
-    let droid_reach = droid.as_deref().is_some_and(|s| crate::droid::droid_in_reach(travel.current, s, presence.position.x, presence.position.z));
     let run = match buffer {
         Some(mut buf) => strike_buffer_step(&mut buf, &[], (pressed, allowed, gate, reach || droid_reach), now_fixed),
         None => pressed && allowed,
@@ -4243,6 +4244,84 @@ mod tests {").next().unwrap();
             assert_eq!(sf1_hit(app, &[KeyCode::Digit1]).0, 1, "the strike runs while the care prompt shows");
         });
     }
+    // SENTRY-VISIBLE-1 — the Sentry shows through a tend prompt, and its reach counts for STRIKE_OVER_PROMPT.
+    fn sv1_body(app: &mut App) -> Vec<Visibility> { app.world_mut().query_filtered::<&Visibility, With<crate::droid::Droid>>().iter(app.world()).copied().collect() }
+    fn sv1_yard(tag: &str, at: [f32; 2], body: impl FnOnce(&mut App)) {
+        yard(tag, HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, at, |app| {
+            cf1_thread(app); app.add_plugins(crate::droid::DroidPlugin); cf1_thread(app);
+            app.world_mut().run_schedule(Startup); tick(app, 0.0); cf1_arm(app); body(app)
+        });
+    }
+    #[test]
+    fn sv1_t1_the_tend_prompt_term_alone_no_longer_hides_the_sentry() {
+        use crate::droid::{sentry_shown, DroidState};
+        let (up, down) = (DroidState::default(), DroidState { taken: HEALTH, ..Default::default() });
+        assert!(sentry_shown(true, Some((true, false, false, true)), &up), "a tend prompt does not hide it");
+        assert!(sentry_shown(true, Some((true, false, false, false)), &up) && sentry_shown(true, None, &up));
+        for terms in [(false, false, false, false), (true, true, false, false), (true, false, true, false)] { assert!(!sentry_shown(true, Some(terms), &up), "grab, a panel or the pointer on a button still hide it: {terms:?}"); }
+        assert!(!sentry_shown(false, None, &up), "not in the yard at the sentry's place");
+        assert!(!sentry_shown(true, None, &down), "a down sentry stays hidden");
+    }
+    #[test]
+    fn sv1_t2_out_of_reach_the_prompt_shows_the_sentry_but_it_does_not_fire() {
+        sv1_yard("sv1t2", [0.0, 0.0], |app| {
+            cf1_gate(app, "care"); tick(app, 0.5);
+            assert_eq!(sv1_body(app), [Visibility::Visible], "shown with the care prompt up");
+            assert_eq!(app.world().resource::<CombatState>().strike_terms.map(|t| t.3), Some(true), "out of its reach the prompt still gates the strike");
+            tick(app, 3.0);
+            let (c, d) = (app.world().resource::<CombatState>().player_taken, app.world().resource::<crate::droid::DroidState>().shot_timer);
+            assert_eq!((c, d), (0, 0.0), "out of its reach nothing fires");
+        });
+    }
+    #[test]
+    fn sv1_t3_every_other_gate_still_hides_the_sentry() {
+        sv1_yard("sv1t3ctl", [0.0, 0.0], |app| { tick(app, 0.5); assert_eq!(sv1_body(app), [Visibility::Visible], "control: no gate, shown"); });
+        for gate in ["settings", "hud", "places", "hover", "focus"] {
+            sv1_yard(&format!("sv1t3{gate}"), [0.0, 0.0], |app| { cf1_gate(app, gate); tick(app, 0.5); assert_eq!(sv1_body(app), [Visibility::Hidden], "{gate}"); });
+        }
+        sv1_yard("sv1t3door", [0.0, 0.0], |app| { app.insert_resource(LaunchDoor::Title); tick(app, 0.5); assert_eq!(sv1_body(app), [Visibility::Hidden], "off the yard door"); });
+    }
+    #[test]
+    fn sv1_t4_in_reach_a_tend_prompt_does_not_stop_the_strike_and_the_sentry_fires() {
+        use crate::droid::{DroidState, DROID_HIT, DROID_HOME};
+        sv1_yard("sv1t4", DROID_HOME, |app| {
+            app.init_resource::<StrikeBuffer>();
+            cf1_gate(app, "care"); tick(app, 0.0);
+            assert_eq!(app.world().resource::<CombatState>().strike_terms.map(|t| t.3), Some(false), "in the sentry's reach the prompt term is clear");
+            cc2a_keys(app, &[KeyCode::Digit1]);
+            assert_eq!(app.world().resource::<DroidState>().taken, HIT, "the strike lands on the sentry while the care prompt shows");
+            tick(app, 3.0);
+            assert!(app.world().resource::<CombatState>().player_taken >= DROID_HIT, "GAP (stated in the lead): in its reach it fires while a tend prompt shows");
+        });
+    }
+    #[test]
+    fn sv1_t5_the_wall_key_works_in_the_sentrys_reach_with_a_prompt_up_and_not_out_of_it() {
+        for (tag, at, want) in [("sv1t5in", crate::droid::DROID_HOME, WALL_SECS), ("sv1t5out", [0.0, 0.0], 0.0)] {
+            sv1_yard(tag, at, |app| {
+                cf1_gate(app, "care"); tick(app, 0.0);
+                app.world_mut().resource_mut::<CombatState>().droid_tell = true;
+                cc2a_keys(app, &[KeyCode::Digit3]);
+                assert!((app.world().resource::<CombatState>().wall_secs - want).abs() < 1e-3, "{tag}: wall {}", app.world().resource::<CombatState>().wall_secs);
+            });
+        }
+    }
+    /// SENTRY-VISIBLE-1 (tend-first) — nothing a Heartwood player tends or reads stands inside the sentry's reach, so showing it on arrival
+    /// puts no tend spot under fire. Samples the ring of the reach and the mercy glows (mercy_harvest_nodes.rs:332-346).
+    #[test]
+    fn sv1_t6_no_heartwood_tend_spot_is_inside_the_sentrys_reach() {
+        use crate::droid::{DROID_HOME, DROID_REACH};
+        let place = PlaceId::Heartwood;
+        for i in 0..=72u32 {
+            for r in [0.0, DROID_REACH * 0.5, DROID_REACH] {
+                let a = std::f32::consts::TAU * i as f32 / 72.0;
+                let (x, z) = (DROID_HOME[0] + r * a.cos(), DROID_HOME[1] + r * a.sin());
+                assert!(!shared::threshold_shelf::threshold_use_in_reach(place, x, z) && !crate::heartwood_plaque::plaque_in_reach(place, x, z), "({x}, {z})");
+                assert!(!shared::heartwood_lamp::in_lamp_disk(place, x, z) && !shared::heartwood_lamp::in_water(place, x, z), "({x}, {z})");
+            }
+        }
+        for [x, z] in [[3.6f32, 0.0], [-2.4, 3.1], [1.2, -3.4]] { assert!(Vec2::new(x, z).distance(Vec2::from_array(DROID_HOME)) > DROID_REACH + crate::mercy_harvest_nodes::HARVEST_REACH, "glow ({x}, {z})"); }
+        for [x, _, z] in shared::heartwood_wards::WARD_POST_CENTERS { assert!(Vec2::new(x, z).distance(Vec2::from_array(DROID_HOME)) > DROID_REACH + shared::heartwood_wards::WARD_USE_RADIUS, "ward ({x}, {z})"); }
+    }
     /// FFS1-N1 — the yard name: "Prowler" in Sanctuary, the full canon name elsewhere; the yard pulse says it.
     #[test]
     fn ffs1_n1_the_yard_foe_is_called_prowler() {
@@ -4275,7 +4354,7 @@ mod tests {").next().unwrap();
         yard("cf1f2dctl", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, crate::droid::DROID_HOME, |app| { cf1_thread(app); app.add_plugins(crate::droid::DroidPlugin); cf1_thread(app); tick(app, crate::droid::DROID_SHOT_SECS); assert!(app.world().resource::<CombatState>().player_taken >= crate::droid::DROID_HIT, "droid control"); });
         for gate in gates {
             yard(&format!("cf1f2p{gate}"), HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, PREDATOR_HOME, |app| { cf1_thread(app); cf1_gate(app, gate); tick(app, 3.0); let c = app.world().resource::<CombatState>(); if gate == "care" && STRIKE_OVER_PROMPT { assert!(c.player_taken >= LUNGE_HIT, "predator care: the fight goes on (default a)"); } else { assert_eq!((c.player_taken, c.lunge_timer), (0, 0.0), "predator {gate}"); } });
-            yard(&format!("cf1f2d{gate}"), HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, crate::droid::DROID_HOME, |app| { cf1_thread(app); app.add_plugins(crate::droid::DroidPlugin); cf1_thread(app); cf1_gate(app, gate); tick(app, 3.0); let (c, d) = (app.world().resource::<CombatState>().player_taken, app.world().resource::<crate::droid::DroidState>().shot_timer); assert_eq!((c, d), (0, 0.0), "droid {gate}"); });
+            yard(&format!("cf1f2d{gate}"), HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, crate::droid::DROID_HOME, |app| { cf1_thread(app); app.add_plugins(crate::droid::DroidPlugin); cf1_thread(app); cf1_gate(app, gate); tick(app, 3.0); let (c, d) = (app.world().resource::<CombatState>().player_taken, app.world().resource::<crate::droid::DroidState>().shot_timer); if gate == "care" && STRIKE_OVER_PROMPT { assert!(c >= crate::droid::DROID_HIT, "droid care: in its reach the fight goes on (SENTRY-VISIBLE-1)"); } else { assert_eq!((c, d), (0, 0.0), "droid {gate}"); } });
         }
         yard("cf1f2exact", HudPresetId::Classic, PlaceId::Heartwood, DifficultyTier::Sheltered, PREDATOR_HOME, |app| {
             cf1_thread(app); tick(app, 0.0);
