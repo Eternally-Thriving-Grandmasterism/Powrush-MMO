@@ -390,7 +390,11 @@ pub(crate) fn soft_interact_harvest_credit(
     }
     // A door already claimed this Use, so it took nothing — crediting it here
     // would speak the harvest line over someone else's verb.
-    if epiphany.is_some_and(|e| e.harvest_use_is_claimed()) {
+    if epiphany.as_ref().is_some_and(|e| e.harvest_use_is_claimed()) {
+        return;
+    }
+    // FIND-PICKUP-1: a find gem that owns E took this press, so it is not a harvest.
+    if epiphany.is_some_and(|e| e.find_claims_e) {
         return;
     }
     if wood.as_ref().is_some_and(|claim| claim.blocks()) {

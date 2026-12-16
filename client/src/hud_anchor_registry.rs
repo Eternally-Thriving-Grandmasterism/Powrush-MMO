@@ -732,8 +732,7 @@ pub(crate) fn action_bar_prompts_showing(
         && epi.zip(nearby).is_some_and(|(epi, nearby)| {
             let stepped_aside = !nearby.in_range && (epi.threshold_near || foe_in_reach);
             let hidden = guidance.dismissed || (guidance_hidden && guidance.objective != GuidanceObjective::MoveAround);
-            // GEM-CALL-1: a find gem on the ground holds the prompt for its call, as the walk line does; H, the orb and strike reach still win.
-            !stepped_aside && (crate::fight_end::find_call_shows(epi.find_lies, nearby.in_range, hidden) || world_care_prompt_visible(
+            !stepped_aside && (world_care_prompt_visible(
                 nearby.in_range,
                 nearby.nodes_exist,
                 epi.first_harvest_lived,
@@ -1572,22 +1571,19 @@ mod tests {
         }
     }
 
-    /// GEM-CALL-1 GC1-A1 — every action-bar reader gets the same answer for the find call (the guidance strip, practice and the strike
-    /// gate all read this): a lying gem holds the care prompt with no glow in reach after the walk line has timed out; H hides it; the
-    /// orb and a foe in strike reach still step it aside.
+    /// FIND-PICKUP-1 FP1-A1 — every action-bar reader gets the same answer with a find gem in E reach: it holds nothing. After the first harvest
+    /// the timed-out walk line stays hidden whether or not E belongs to the gem (GEM-CALL-1's find call is retired); the orb, a foe in strike
+    /// reach and H step the prompt aside as before, and a glow in reach keeps it.
     #[test]
-    fn gc1_a1_the_action_bar_holds_the_find_call() {
+    fn fp1_a1_the_action_bar_holds_no_find_call() {
         let guidance = FirstSessionGuidance { objective: GuidanceObjective::OpenInventory, ..Default::default() };
-        let shows = |lies: bool, in_range: bool, orb: bool, foe: bool, hidden: bool| {
-            let epi = FirstHarvestEpiphany { find_lies: lies, threshold_near: orb, first_harvest_lived: true, prompt_until: -1.0, ..Default::default() };
+        let shows = |claims: bool, in_range: bool, orb: bool, foe: bool, hidden: bool| {
+            let epi = FirstHarvestEpiphany { find_claims_e: claims, threshold_near: orb, first_harvest_lived: true, prompt_until: -1.0, ..Default::default() };
             let near = NearbyMercyNode { in_range, nodes_exist: true, ..Default::default() };
             action_bar_prompts_showing(None, Some(&epi), Some(&near), &guidance, 0.0, hidden, foe).1
         };
-        assert!(!shows(false, false, false, false, false), "no gem: the timed-out walk line stays hidden");
-        assert!(shows(true, false, false, false, false), "a gem lies: the call holds the prompt");
-        assert!(!shows(true, false, false, false, true), "H hides the call");
-        assert!(!shows(true, false, true, false, false), "at the orb it steps aside");
-        assert!(!shows(true, false, false, true, false), "a foe in strike reach: it steps aside");
+        assert!(!shows(false, false, false, false, false) && !shows(true, false, false, false, false), "a gem in E reach adds no prompt");
+        assert!(!shows(true, false, true, false, false) && !shows(true, false, false, true, false) && !shows(true, true, false, false, true), "orb, foe and H as before");
         assert!(shows(true, true, false, false, false), "a glow in reach keeps the prompt (its tend line)");
     }
 

@@ -2683,7 +2683,7 @@ mod tests {
     fn fe1_c1_the_find_line_waits_while_the_gem_lies() {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = sfx_find_app("Found Yard-Worn Tend Hook");
-        let gem = app.world_mut().spawn(crate::fight_end::LootDrop { place: PlaceId::Sanctuary, age: 0.0 }).id();
+        let gem = app.world_mut().spawn(crate::fight_end::LootDrop { place: PlaceId::Sanctuary, age: 0.0, name: "" }).id();
         app.world_mut().run_system_once(show_find).unwrap();
         assert!(app.world().resource::<FoundFinds>().pending.is_some(), "waits while the gem lies");
         app.world_mut().despawn(gem);
@@ -4320,25 +4320,28 @@ mod tests {").next().unwrap();
             assert!(app.world().resource::<CombatState>().player_taken >= DROID_HIT, "GAP (stated in the lead): in its reach it fires while a tend prompt shows");
         });
     }
-    /// GEM-CALL-1 GC1-S1 — the find call never stops a strike in reach (STRIKE_OVER_PROMPT, Sherif t3182u). In Heartwood with a gem
-    /// lying, the call holds the care prompt; in the Sentry's reach the prompt term is clear and the strike lands; out of reach it
-    /// gates the strike as the walk line always has.
+    /// FIND-PICKUP-1 FP1-S1 — a find gem in E reach never stops a strike (STRIKE_OVER_PROMPT, Sherif t3182u), and adds no prompt term to the gate:
+    /// with E claimed by the gem, the strike gate's prompt term is the same as with no gem, in the Sentry's reach and out of it, and in the
+    /// Sentry's reach the strike lands.
     #[test]
-    fn gc1_s1_the_find_call_never_stops_a_strike_in_reach() {
+    fn fp1_s1_a_find_gem_in_reach_never_stops_a_strike() {
         use crate::droid::{DroidState, DROID_HOME};
-        for (tag, at, gated) in [("gc1s1in", DROID_HOME, false), ("gc1s1out", [0.0, 0.0], true)] {
-            sv1_yard(tag, at, |app| {
-                app.init_resource::<StrikeBuffer>();
-                // Past the first minute (MoveAround keeps the bar for the guidance strip, as before).
-                app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().objective = crate::first_session_guidance::GuidanceObjective::OpenInventory;
-                app.world_mut().resource_mut::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().find_lies = true;
-                tick(app, 0.0);
-                assert_eq!(app.world().resource::<CombatState>().strike_terms.map(|t| t.3), Some(gated), "{tag}: the call's prompt term");
-                if !gated {
-                    cc2a_keys(app, &[KeyCode::Digit1]);
-                    assert_eq!(app.world().resource::<DroidState>().taken, HIT, "the strike lands on the sentry while the find call shows");
-                }
-            });
+        for (tag, at) in [("fp1s1in", DROID_HOME), ("fp1s1out", [0.0, 0.0])] {
+            let mut terms = Vec::new();
+            for claims in [false, true] {
+                sv1_yard(&format!("{tag}{claims}"), at, |app| {
+                    app.init_resource::<StrikeBuffer>();
+                    app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().objective = crate::first_session_guidance::GuidanceObjective::OpenInventory;
+                    app.world_mut().resource_mut::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().find_claims_e = claims;
+                    tick(app, 0.0);
+                    terms.push(app.world().resource::<CombatState>().strike_terms.map(|t| t.3));
+                    if tag == "fp1s1in" {
+                        cc2a_keys(app, &[KeyCode::Digit1]);
+                        assert_eq!(app.world().resource::<DroidState>().taken, HIT, "the strike lands on the sentry (claims {claims})");
+                    }
+                });
+            }
+            assert_eq!(terms[0], terms[1], "{tag}: a gem in E reach adds no prompt term");
         }
     }
     /// SENTRY-FIGHT-1 SF1-T1 — the Heartwood Sentry fight shows the fight tip. In the Sentry's reach with a glow somewhere, the care prompt (which

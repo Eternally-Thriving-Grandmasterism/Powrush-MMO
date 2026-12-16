@@ -4,7 +4,10 @@
 //! (combat_core show_find waits while a gem lies); the find is already won and saved at the defeat, so the reward logic is
 //! unchanged, and a gem left alone goes when the loot glow ends, so the line still shows. Reduced motion keeps the fades and
 //! drops the sink, the spread, the spin and the bob. No text, no sound, no input.
-//! GEM-CALL-1 — while a gem lies, find_lies on FirstHarvestEpiphany is up, and the care prompt calls the player to it (FIND_CALL).
+//! FIND-PICKUP-1 — the gem carries its find's name (find_label.rs floats it over the gem). Within TAKE_REACH, E takes it (the tap is read
+//! by handle_interact_harvest, which hands it to this module), unless a glow is in reach, where E tends the glow; walking over it
+//! still picks it up. While E belongs to the gem, find_claims_e on FirstHarvestEpiphany is up so the glow-take does not also fire.
+//! The care prompt no longer calls the player to the gem (GEM-CALL-1's "Walk to the find" is retired).
 
 use bevy::prelude::*;
 use shared::hex_travel::PlaceId;
@@ -40,15 +43,14 @@ pub const DROP_STEP: f32 = 1.6;
 pub const DROP_GROW: f32 = 0.3;
 /// Walking within this many metres of the gem (on the ground) picks it up.
 pub const PICKUP_RADIUS: f32 = 1.2;
+/// FIND-PICKUP-1 — E takes the gem from this far (on the ground): the glow's own E reach, so one E reach for everything in the world.
+pub const TAKE_REACH: f32 = crate::mercy_harvest_nodes::HARVEST_REACH;
 /// After a pickup the loot glow fades out over this many seconds.
 pub const PICKUP_FADE: f32 = 0.5;
-/// GEM-CALL-1 — the care prompt's line while a find gem lies in the Place and no glow is in reach. Same shape as "Walk to a glow";
-/// the pickup is a walk, so the call names no key and no take verb (Take is the tap-E verb on a glow). PROPOSAL for Sherif's veto.
-pub const FIND_CALL: &str = "Walk to the find";
-/// GEM-CALL-1 — the care prompt's line: the find call while a gem lies and no glow is in reach; a glow in reach keeps its tend line.
-pub fn care_line(line: &'static str, find_lies: bool, glow_in_reach: bool) -> &'static str { if find_lies && !glow_in_reach { FIND_CALL } else { line } }
-/// GEM-CALL-1 — the find call holds the care prompt while a gem lies, no glow is in reach and the prompts are not hidden (H).
-pub fn find_call_shows(find_lies: bool, glow_in_reach: bool, hidden: bool) -> bool { find_lies && !glow_in_reach && !hidden }
+/// FIND-PICKUP-1 — E can take the gem: it has grown in and the player stands within TAKE_REACH of it on the ground.
+pub fn take_ready(drop: Vec2, player: Vec2, age: f32) -> bool { age >= DROP_GROW && drop.distance(player) <= TAKE_REACH }
+/// FIND-PICKUP-1 — E belongs to the gem when it can be taken and no glow is in reach (a glow in reach keeps E: tap takes it, hold tends it).
+pub fn e_goes_to_gem(take_ready: bool, glow_in_reach: bool) -> bool { take_ready && !glow_in_reach }
 
 /// The beat's root, on the ground where the Prowler stood.
 #[derive(Component, Debug)]
@@ -60,7 +62,7 @@ pub struct DefeatBody { pub y0: f32 }
 pub struct DefeatRing;
 /// The gem on the ground. While one lies, the find line waits.
 #[derive(Component, Debug)]
-pub struct LootDrop { pub place: PlaceId, pub age: f32 }
+pub struct LootDrop { pub place: PlaceId, pub age: f32, pub name: &'static str }
 
 /// The predator was standing last frame and is down now.
 pub fn just_defeated(before: u32, now: u32) -> bool { before < HEALTH && now >= HEALTH }
@@ -102,7 +104,12 @@ pub struct FightEndPlugin;
 impl Plugin for FightEndPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Update, (play_defeat_beat, age_defeat_beat).chain().after(crate::combat_core::combat_fire))
-            .add_systems(Update, (spawn_loot_drop, tend_loot_drop).chain());
+            .add_systems(Update, (spawn_loot_drop, tend_loot_drop).chain()
+                // FIND-PICKUP-1: the gem's claim on E is written before every reader of that press: the interact system, the deer
+                // mount and the practice credit.
+                .before(crate::first_harvest_epiphany::handle_interact_harvest)
+                .before(crate::companion_bond::try_mount)
+                .before(crate::living_practice_loop::soft_interact_harvest_credit));
     }
 }
 
@@ -186,7 +193,8 @@ fn spawn_loot_drop(
     let [hx, hz] = fight_home(travel.current);
     let player = presence.as_ref().map_or(Vec2::new(hx, hz), |p| p.position.xz());
     let Vec2 { x, y: z } = drop_spot(Vec2::new(hx, hz), player);
-    let mut e = cmd.spawn((LootDrop { place: travel.current, age: 0.0 }, Name::new("LootDrop"), Transform::from_xyz(x, DROP_HOVER, z).with_scale(Vec3::ZERO), Visibility::Visible));
+    let name = finds.names.last().copied().unwrap_or(""); // FIND-PICKUP-1: the new find is the last one owned
+    let mut e = cmd.spawn((LootDrop { place: travel.current, age: 0.0, name }, Name::new("LootDrop"), Transform::from_xyz(x, DROP_HOVER, z).with_scale(Vec3::ZERO), Visibility::Visible));
     if let (Some(mut meshes), Some(mut mats)) = (meshes, mats) {
         let gem = Sphere::new(DROP_RADIUS).mesh().ico(0).unwrap_or_else(|_| Sphere::new(DROP_RADIUS).mesh().build());
         e.insert((Mesh3d(meshes.add(gem)), MeshMaterial3d(mats.add(drop_material()))));
@@ -203,15 +211,21 @@ fn tend_loot_drop(
     mut drops: Query<(Entity, &mut LootDrop, &mut Transform)>,
     mut glows: Query<&mut LootGlow>,
     epi: Option<ResMut<crate::first_harvest_epiphany::FirstHarvestEpiphany>>,
+    nearby: Option<Res<crate::mercy_harvest_nodes::NearbyMercyNode>>,
 ) {
     let reduced = settings.is_some_and(|s| s.inner.reduced_motion);
-    let mut lies = false;
+    // A glow in reach, or any other Use that owns E here, keeps E (the gem is still picked up by walking over it).
+    let glow = nearby.is_some_and(|n| n.in_range) || epi.as_ref().is_some_and(|e| e.use_owned_elsewhere());
+    let take = epi.as_ref().is_some_and(|e| e.find_take);
+    let mut claims = false;
     for (e, mut drop, mut t) in &mut drops {
         drop.age += time.delta_secs();
         let moved = travel.as_ref().is_some_and(|tr| tr.current != drop.place);
         let up = combat.as_ref().is_some_and(|c| c.predator_taken < HEALTH);
         if drop.age >= GLOW_SECS || moved || up { cmd.entity(e).despawn(); continue; }
-        if presence.as_ref().is_some_and(|p| picks_up(t.translation.xz(), p.position.xz(), drop.age)) {
+        let here = presence.as_ref().map(|p| p.position.xz());
+        let to_gem = here.is_some_and(|p| e_goes_to_gem(take_ready(t.translation.xz(), p, drop.age), glow));
+        if to_gem && take || here.is_some_and(|p| picks_up(t.translation.xz(), p, drop.age)) {
             cmd.entity(e).despawn();
             for mut g in &mut glows { g.age = g.age.max(GLOW_SECS - PICKUP_FADE); }
             continue;
@@ -219,10 +233,13 @@ fn tend_loot_drop(
         t.translation.y = drop_height(drop.age, reduced);
         if !reduced { t.rotate_y(DROP_SPIN * time.delta_secs()); }
         t.scale = Vec3::new(1.0, 1.4, 1.0) * (drop.age / DROP_GROW).clamp(0.0, 1.0);
-        lies = true;
+        claims |= to_gem;
     }
-    // GEM-CALL-1: the call is up while a gem lies; it clears on pickup and when the gem goes. Compare before write.
-    if let Some(mut epi) = epi { if epi.find_lies != lies { epi.find_lies = lies; } }
+    // FIND-PICKUP-1: E belongs to the gem while it can be taken and no glow is in reach; the take tap is spent. Compare before write.
+    if let Some(mut epi) = epi {
+        if epi.find_claims_e != claims { epi.find_claims_e = claims; }
+        if epi.find_take { epi.find_take = false; }
+    }
 }
 
 #[cfg(test)]
@@ -411,61 +428,80 @@ mod tests {
         assert_eq!(count::<LootDrop>(&mut app), 0);
     }
 
-    /// GEM-CALL-1 GC1-C1 — the find call is one short line inside UI-DOCTRINE-1, shaped like the walk line, with no key and no take
-    /// verb; it takes the care prompt only while a gem lies, no glow is in reach and H has not hidden the prompts.
+    /// FIND-PICKUP-1 FP1-R1 — the take numbers: E reaches the glow's own 2.85 m (one E reach), farther than the 1.2 m walk-over; the gem must have
+    /// grown in; and E goes to the gem only when no glow is in reach.
     #[test]
-    fn gc1_c1_the_find_call_is_short_and_follows_the_gem() {
-        assert_eq!(FIND_CALL, "Walk to the find");
-        assert!(FIND_CALL.chars().count() <= 44 && FIND_CALL.split_whitespace().count() <= 6);
-        assert!(!FIND_CALL.contains("Take") && !FIND_CALL.contains("E ") && !FIND_CALL.contains('·'), "the pickup is a walk");
-        let walk = crate::first_harvest_epiphany::world_care_prompt_line(false, true, true);
-        assert_eq!(walk, "Walk to a glow");
-        assert_eq!(care_line(walk, true, false), FIND_CALL);
-        assert_eq!(care_line(walk, false, false), walk);
-        let tend = crate::first_harvest_epiphany::tap_vs_hold_prompt();
-        assert_eq!(care_line(tend, true, true), tend, "a glow in reach keeps its tend line");
-        let cases = [(true, false, false), (false, false, false), (true, true, false), (true, false, true)];
-        assert_eq!(cases.map(|(l, g, h)| find_call_shows(l, g, h)), [true, false, false, false]);
+    fn fp1_r1_the_take_reach_and_who_gets_e() {
+        assert_eq!((TAKE_REACH, PICKUP_RADIUS), (2.85, 1.2));
+        assert_eq!(TAKE_REACH, crate::mercy_harvest_nodes::HARVEST_REACH, "one E reach for the glow and the gem");
+        const { assert!(PICKUP_RADIUS < TAKE_REACH, "E reaches farther than the walk-over") };
+        assert!(take_ready(Vec2::ZERO, Vec2::new(TAKE_REACH, 0.0), DROP_GROW), "at the edge of E reach");
+        assert!(!take_ready(Vec2::ZERO, Vec2::new(TAKE_REACH + 0.01, 0.0), 5.0), "just outside it");
+        assert!(!take_ready(Vec2::ZERO, Vec2::ZERO, DROP_GROW - 0.01), "not before it has grown in");
+        assert_eq!([(true, false), (true, true), (false, false), (false, true)].map(|(t, g)| e_goes_to_gem(t, g)), [true, false, false, false], "a glow in reach keeps E");
     }
 
-    /// GEM-CALL-1 GC1-C2 — the care prompt's flag follows the gem: up while it lies, down on pickup, when it goes with the glow, when
-    /// the Prowler rises and when the player leaves the Place; a kill with no find calls nothing.
+    /// FIND-PICKUP-1 FP1-P1 — through the real system: the gem carries the find's name; within E reach (not yet walk-over) the E tap takes it
+    /// and fades the glow, and E belongs to the gem (find_claims_e) until it goes; out of E reach the tap is spent and nothing is taken; with a
+    /// glow in reach E does not take the gem and the claim is down; walking over it still picks it up with no E.
     #[test]
-    fn gc1_c2_the_call_clears_on_pickup_and_when_the_gem_goes() {
+    fn fp1_p1_e_takes_the_gem_in_reach_and_a_glow_keeps_e() {
         use crate::first_harvest_epiphany::FirstHarvestEpiphany;
-        let lies = |app: &App| app.world().resource::<FirstHarvestEpiphany>().find_lies;
-        let start = |n: Option<usize>| {
+        use crate::mercy_harvest_nodes::NearbyMercyNode;
+        let start = |n: usize| {
             let mut app = app_with(false);
-            app.init_resource::<FirstHarvestEpiphany>();
-            if let Some(n) = n { app.world_mut().resource_mut::<FoundFinds>().names.push(NAMED_FINDS[n].name); }
+            app.init_resource::<FirstHarvestEpiphany>().init_resource::<NearbyMercyNode>();
+            app.world_mut().resource_mut::<FoundFinds>().names.push(NAMED_FINDS[n].name);
+            app.world_mut().spawn(LootGlow { place: PlaceId::Sanctuary, standing: Standing::Kept, age: 1.0 });
             down(&mut app);
             tick(&mut app, 0.016);
-            tick(&mut app, 0.016);
+            for _ in 0..4 { tick(&mut app, 0.1); }
             app
         };
-        let mut app = start(Some(0));
-        assert!(lies(&app), "the gem lies: the call is up");
-        for _ in 0..3 { tick(&mut app, 0.1); }
-        let at = app.world_mut().query_filtered::<&Transform, With<LootDrop>>().single(app.world()).unwrap().translation;
-        assert!(lies(&app), "walking toward it keeps the call");
-        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(at.x, 0.9, at.z);
+        let gem_at = |app: &mut App| app.world_mut().query_filtered::<&Transform, With<LootDrop>>().single(app.world()).unwrap().translation;
+        let stand = |app: &mut App, d: f32| { let at = gem_at(app); app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(at.x, 0.9, at.z + d); };
+        let epi = |app: &App| { let e = app.world().resource::<FirstHarvestEpiphany>(); (e.find_claims_e, e.find_take) };
+        let mut app = start(3);
+        assert_eq!(app.world_mut().query::<&LootDrop>().single(app.world()).unwrap().name, NAMED_FINDS[3].name, "the gem carries its find's name");
+        stand(&mut app, 2.0);
         tick(&mut app, 0.016);
-        assert_eq!(count::<LootDrop>(&mut app), 0);
-        assert!(!lies(&app), "picked up: the call clears");
-        let mut app = start(Some(1));
-        for _ in 0..19 { tick(&mut app, 1.0); }
-        assert!(lies(&app), "still lying at 19 s");
-        tick(&mut app, 1.1);
-        assert!(!lies(&app), "gone with the glow: the call clears");
-        for rise in [true, false] {
-            let mut app = start(Some(2));
-            assert!(lies(&app));
-            if rise { app.world_mut().resource_mut::<CombatState>().predator_taken = 0; } else { app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood; }
+        assert_eq!((epi(&app), count::<LootDrop>(&mut app)), ((true, false), 1), "in E reach and beyond the walk-over: E is the gem's, nothing taken yet");
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_take = true;
+        tick(&mut app, 0.016);
+        assert_eq!(count::<LootDrop>(&mut app), 0, "the E tap takes it");
+        assert!(app.world_mut().query::<&LootGlow>().single(app.world()).unwrap().age >= GLOW_SECS - PICKUP_FADE, "and the glow fades out");
+        tick(&mut app, 0.016);
+        assert_eq!(epi(&app), (false, false), "the claim and the tap are spent once it is taken");
+        let mut app = start(1);
+        stand(&mut app, TAKE_REACH + 0.5);
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_take = true;
+        tick(&mut app, 0.016);
+        assert_eq!((epi(&app), count::<LootDrop>(&mut app)), ((false, false), 1), "out of E reach: the tap is spent and nothing is taken");
+        let mut app = start(2);
+        stand(&mut app, 2.0);
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true;
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_take = true;
+        tick(&mut app, 0.016);
+        assert_eq!((epi(&app), count::<LootDrop>(&mut app)), ((false, false), 1), "a glow in reach keeps E: the gem is not taken and not claimed");
+        // Any other Use that owns E here (a crownstone, a well, a door, ...) keeps E the same way.
+        for own in [0, 1, 2] {
+            let mut app = start(3);
+            stand(&mut app, 2.0);
+            { let mut e = app.world_mut().resource_mut::<FirstHarvestEpiphany>(); match own { 0 => e.crownstone_near = true, 1 => e.well_near = true, _ => e.threshold_near = true } e.find_take = true; }
             tick(&mut app, 0.016);
-            assert!(!lies(&app), "rise {rise}: the call clears");
+            assert_eq!((epi(&app), count::<LootDrop>(&mut app)), ((false, false), 1), "owner {own}: E is not the gem's, nothing is taken");
         }
-        let app = start(None);
-        assert!(!lies(&app), "a kill with no find calls nothing");
+        let mut app = start(4);
+        stand(&mut app, 0.8);
+        tick(&mut app, 0.016);
+        assert_eq!(count::<LootDrop>(&mut app), 0, "walking over it still picks it up, no E");
+        let mut app = start(5);
+        stand(&mut app, 2.0);
+        tick(&mut app, 0.016);
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+        tick(&mut app, 0.016);
+        tick(&mut app, 0.016);
+        assert_eq!((epi(&app), count::<LootDrop>(&mut app)), ((false, false), 0), "the gem goes with the Place: no claim is left behind");
     }
 
     /// FE1 T1 — the find line on the pulse strip is "Found" and the name: at most 44 characters and 6 words for every named find.
@@ -476,5 +512,56 @@ mod tests {
             assert_eq!(line, format!("Found {}", f.name));
             assert!(line.chars().count() <= 44 && line.split_whitespace().count() <= 6, "{line}");
         }
+    }
+    /// FP1-M1 (Clerk RETURN 7781160630) — through the real systems: with a bonded deer in mount reach (trust 0.9, nearby) and the
+    /// practice loop open, one E press with a find gem in E reach takes the gem, does not mount the deer and credits no harvest, also
+    /// when the press lands on the frame the player steps into reach. The same press with no gem mounts the deer and credits the
+    /// practice loop, so the rig is live.
+    #[test]
+    fn fp1_m1_e_on_a_gem_beside_a_bonded_deer_takes_the_gem_only() {
+        use crate::companion_bond::{try_mount, CompanionBond};
+        use crate::first_harvest_epiphany::{handle_interact_harvest, FirstHarvestEpiphany};
+        use crate::living_practice_loop::{soft_interact_harvest_credit, LivingPracticeLoop, SoftPlayerRealm};
+        use crate::mercy_harvest_nodes::NearbyMercyNode;
+        let rig = |gem: bool, same_frame: bool| {
+            let mut app = app_with(false);
+            app.init_resource::<crate::input::PlayerInput>().init_resource::<FirstHarvestEpiphany>()
+                .init_resource::<crate::first_session_guidance::FirstSessionGuidance>().init_resource::<crate::thriving_moments::ThrivingMoments>()
+                .init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>().init_resource::<NearbyMercyNode>()
+                .init_resource::<crate::harvest_feel::SoftRbePool>().init_resource::<crate::world_answer::WorldAnswer>()
+                .init_resource::<ButtonInput<KeyCode>>().init_resource::<SoftPlayerRealm>()
+                .insert_resource(CompanionBond { trust: 0.9, mounted: false, nearby: true })
+                .insert_resource(LivingPracticeLoop { active: true, dismissed: false, principle_sealed: false, realm_aware: false, ..Default::default() })
+                .add_message::<bevy::input::gamepad::GamepadRumbleRequest>()
+                .add_systems(Update, (handle_interact_harvest, try_mount, soft_interact_harvest_credit));
+            if gem {
+                app.world_mut().resource_mut::<FoundFinds>().names.push(NAMED_FINDS[3].name);
+                app.world_mut().spawn(LootGlow { place: PlaceId::Sanctuary, standing: Standing::Kept, age: 1.0 });
+                down(&mut app);
+            }
+            tick(&mut app, 0.016);
+            for _ in 0..4 { tick(&mut app, 0.1); }
+            if gem {
+                let at = app.world_mut().query_filtered::<&Transform, With<LootDrop>>().single(app.world()).unwrap().translation;
+                app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(at.x, 0.9, at.z + 2.0);
+                if !same_frame {
+                    tick(&mut app, 0.016);
+                    assert!(app.world().resource::<FirstHarvestEpiphany>().find_claims_e, "the gem owns E");
+                }
+            }
+            let before = app.world().resource::<LivingPracticeLoop>().mercy_harvests_on_surface;
+            { let mut k = app.world_mut().resource_mut::<ButtonInput<KeyCode>>(); k.press(crate::soft_play_bindings::INTERACT); }
+            { let mut i = app.world_mut().resource_mut::<crate::input::PlayerInput>(); i.interact = true; i.interact_held = true; }
+            tick(&mut app, 0.016);
+            { let mut k = app.world_mut().resource_mut::<ButtonInput<KeyCode>>(); k.release(crate::soft_play_bindings::INTERACT); k.clear(); }
+            { let mut i = app.world_mut().resource_mut::<crate::input::PlayerInput>(); i.interact = false; i.interact_held = false; }
+            tick(&mut app, 0.016);
+            let credited = app.world().resource::<LivingPracticeLoop>().mercy_harvests_on_surface != before;
+            (count::<LootDrop>(&mut app), app.world().resource::<CompanionBond>().mounted, credited)
+        };
+        assert_eq!(rig(true, false), (0, false, false), "the gem is taken; the deer is not mounted; no harvest is credited");
+        // The press on the very frame the player steps into reach: the claim is written before the mount and the credit read it.
+        assert_eq!(rig(true, true), (0, false, false), "same frame: the gem is still the press's only owner");
+        assert_eq!(rig(false, false), (0, true, true), "with no gem the same press mounts the deer and credits the practice loop");
     }
 }

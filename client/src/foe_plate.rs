@@ -92,7 +92,7 @@ pub struct FoePlateRect(pub Option<Rect>);
 pub const PLATE_H_PX: f32 = (NAME_PX + BAR_H_PX + PROMPT_PX) * 1.6;
 /// COMBAT-BARS-1 — the hero's head-to-feet screen box from the world camera: from the head top (HERO_TOP_M above the body) to the sole
 /// (HERO_SOLE_M below), centred on the head point, HERO_HALF_W of its height to each side. None when either point is out of view.
-fn hero_rect(cam: &Camera, gt: &GlobalTransform, body: Vec3) -> Option<Rect> {
+pub(crate) fn hero_rect(cam: &Camera, gt: &GlobalTransform, body: Vec3) -> Option<Rect> {
     let (top, sole) = (cam.world_to_viewport(gt, body + Vec3::Y * HERO_TOP_M).ok()?, cam.world_to_viewport(gt, body - Vec3::Y * HERO_SOLE_M).ok()?);
     let half = (sole.y - top.y).abs() * HERO_HALF_W;
     Some(Rect::from_corners(Vec2::new(top.x - half, top.y), Vec2::new(top.x + half, sole.y)))

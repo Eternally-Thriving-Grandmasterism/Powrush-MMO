@@ -327,7 +327,7 @@ TextColor(TITLE_TEXT_PRIMARY),
 
 /// CARD INTERACT-PROMPT-1 — the live Use key label from Settings. With no
 /// settings resource, the LocalSettings default's key_use speaks instead.
-fn use_key_label(settings: Option<&LocalSettingsState>) -> &'static str {
+pub(crate) fn use_key_label(settings: Option<&LocalSettingsState>) -> &'static str {
     settings
         .map(|s| s.inner.key_use)
         .unwrap_or_else(|| shared::local_settings::LocalSettings::default().key_use)
@@ -367,9 +367,8 @@ pub(crate) fn now_action(in_range: bool, glow_to_tend: bool, near: Option<NodeSt
 }
 
 /// FIGHT-HUD-1: true when the bottom care prompt is showing and says the walk line, so the walk line is not said twice.
-/// GEM-CALL-1: the find call counts too, so the card does not send the player to a glow while the prompt sends them to the find.
 fn walk_prompt_on_screen<'a>(prompt_visible: bool, mut texts: impl Iterator<Item = &'a str>) -> bool {
-    prompt_visible && texts.any(|t| t == WALK_TO_GLOW || t == crate::fight_end::FIND_CALL)
+    prompt_visible && texts.any(|t| t == WALK_TO_GLOW)
 }
 
 /// The slab's last few params, grouped to stay under Bevy's 16-param limit (GOALS-ALWAYS-1 added the goal line).
@@ -2146,27 +2145,6 @@ Tend three glows", "a down Sentry no longer holds the walk line");
         assert_eq!(slab_text(&mut app), "Sanctuary · Walk to a glow\nTend three glows", "the prompt says something else: the card says it");
         assert!(walk_prompt_on_screen(true, [WALK_TO_GLOW].into_iter()) && !walk_prompt_on_screen(false, [WALK_TO_GLOW].into_iter()));
         assert!(!walk_prompt_on_screen(true, ["Hold E · Tend"].into_iter()) && !walk_prompt_on_screen(true, std::iter::empty()));
-    }
-
-    /// GEM-CALL-1 GC1-N1 — one call at a time: while the bottom prompt says the find call, the real Now card keeps the place and the
-    /// goal and does not say "Walk to a glow"; once the prompt is back to the walk line or hidden, the card is as before.
-    #[test]
-    fn gc1_n1_the_card_does_not_send_to_a_glow_during_the_find_call() {
-        use crate::first_harvest_epiphany::{WorldCarePromptRoot, WorldCarePromptText};
-        let mut app = slab_app(NodeState::Glowing, Default::default());
-        app.insert_resource(GoalLine("Tend three glows".into()));
-        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
-        let root = app.world_mut().spawn((WorldCarePromptRoot, Visibility::Visible)).id();
-        let text = app.world_mut().spawn((WorldCarePromptText, Text::new(crate::fight_end::FIND_CALL))).id();
-        app.update();
-        assert_eq!(slab_text(&mut app), "Sanctuary\nTend three glows", "the find call is on screen: the card does not add the walk line");
-        **app.world_mut().get_mut::<Text>(text).unwrap() = WALK_TO_GLOW.into();
-        app.update();
-        assert_eq!(slab_text(&mut app), "Sanctuary\nTend three glows", "after pickup the prompt says the walk line");
-        *app.world_mut().get_mut::<Visibility>(root).unwrap() = Visibility::Hidden;
-        app.update();
-        assert_eq!(slab_text(&mut app), "Sanctuary · Walk to a glow\nTend three glows", "prompt hidden: the card says it");
-        assert!(walk_prompt_on_screen(true, [crate::fight_end::FIND_CALL].into_iter()) && !walk_prompt_on_screen(false, [crate::fight_end::FIND_CALL].into_iter()));
     }
 
     /// NG1 N1 — the real goal-line system feeding the real Now card: in a fight its two lines are the place and the combat step (Level 1,
