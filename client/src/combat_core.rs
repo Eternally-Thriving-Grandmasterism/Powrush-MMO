@@ -4341,6 +4341,31 @@ mod tests {").next().unwrap();
             });
         }
     }
+    /// SENTRY-FIGHT-1 SF1-T1 — the Heartwood Sentry fight shows the fight tip. In the Sentry's reach with a glow somewhere, the care prompt (which
+    /// outranks the tip on ACTION_BAR) is gone and the tip shows its two lines; out of reach the prompt is back and the tip is not. The strike lands.
+    #[test]
+    fn sf1_t1_in_the_sentrys_reach_the_prompt_steps_aside_and_the_tip_shows() {
+        use crate::droid::{DroidState, DROID_HOME};
+        use crate::first_harvest_epiphany::WorldCarePromptRoot;
+        let care = |app: &mut App| if app.world_mut().query_filtered::<&Visibility, With<WorldCarePromptRoot>>().iter(app.world()).any(|v| *v == Visibility::Visible) { Visibility::Visible } else { Visibility::Hidden };
+        for (tag, at, in_reach) in [("sf1t1in", DROID_HOME, true), ("sf1t1out", [0.0, 0.0], false)] {
+            sv1_yard(tag, at, |app| {
+                app.init_resource::<StrikeBuffer>();
+                app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().objective = crate::first_session_guidance::GuidanceObjective::OpenInventory; // past the first minute, not dismissed (H would hide the prompt)
+                app.world_mut().resource_mut::<crate::mercy_harvest_nodes::NearbyMercyNode>().nodes_exist = true;
+                app.world_mut().resource_mut::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().prompt_until = f64::MAX;
+                tick(app, 0.0); tick(app, 0.0);
+                let (prompt, tip) = (care(app), ats_tips(app));
+                assert_eq!((prompt == Visibility::Visible, tip.iter().all(|t| t.0 == Visibility::Visible)), (!in_reach, in_reach), "{tag}: care prompt {prompt:?}, tip {tip:?}");
+                if in_reach {
+                    assert_eq!(tip[0].1.len(), 1, "one tip slab");
+                    assert!(tip[0].1[0].starts_with("Strike: click, trigger or 1"), "the strike line leads: {:?}", tip[0].1);
+                    cc2a_keys(app, &[KeyCode::Digit1]);
+                    assert_eq!(app.world().resource::<DroidState>().taken, HIT, "the strike lands with the tip up");
+                }
+            });
+        }
+    }
     #[test]
     fn sv1_t5_the_wall_key_works_in_the_sentrys_reach_with_a_prompt_up_and_not_out_of_it() {
         for (tag, at, want) in [("sv1t5in", crate::droid::DROID_HOME, WALL_SECS), ("sv1t5out", [0.0, 0.0], 0.0)] {

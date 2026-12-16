@@ -168,7 +168,8 @@ impl Plugin for ClimateVisiblePlugin {
                         .after(crate::mercy_harvest_nodes::pulse_harvested_nodes),
                     tick_week_feel_glow,
                     tick_wards_notice_glow,
-                    update_climate_state_slab,
+                    // SENTRY-FIGHT-1: read the care prompt after it is written this frame, so the card and the prompt never disagree for a frame.
+                    update_climate_state_slab.after(crate::first_harvest_epiphany::update_world_care_prompt),
                 ),
             );
     }
@@ -393,10 +394,13 @@ struct SlabNotices<'w, 's> {
     week_glow: Res<'w, WeekFeelGlow>,
     wards_glow: Res<'w, WardsNoticeGlow>,
     /// TEND-FEEL-2: where the player stands and the fight state, so the card drops "Walk to a glow" while a foe is in strike reach.
-    foe: (Option<Res<'w, crate::human_presence::SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>),
+    /// SENTRY-FIGHT-1: and the Threshold Sentry's state, so the card reads the same foe reach as the care prompt (any_foe_in_reach).
+    foe: NowFoe<'w>,
     /// FIGHT-HUD-1: the bottom care prompt, so the card does not say "Walk to a glow" while that prompt already does.
     care_prompt: (Query<'w, 's, &'static Visibility, CarePromptRootOnly>, Query<'w, 's, &'static Text, CarePromptTextOnly>),
 }
+/// SENTRY-FIGHT-1: where the player stands, the Prowler fight and the Sentry, read together for the Now card's foe reach.
+type NowFoe<'w> = (Option<Res<'w, crate::human_presence::SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>, Option<Res<'w, crate::droid::DroidState>>);
 /// FIGHT-HUD-1: the bottom care prompt's root and text, kept apart from the Now card's own root and text.
 type CarePromptRootOnly = (With<crate::first_harvest_epiphany::WorldCarePromptRoot>, Without<ClimateStateRoot>);
 type CarePromptTextOnly = (With<crate::first_harvest_epiphany::WorldCarePromptText>, Without<ClimateStateText>);
@@ -422,7 +426,7 @@ fn update_climate_state_slab(
     let SlabWorld { nearby, bind, travel, nodes } = world;
     let SlabNotices { threshold, wards, depths, guidance, week_glow, wards_glow, foe, care_prompt } = notices;
     let walk_prompt_shown = walk_prompt_on_screen(care_prompt.0.iter().any(|v| *v == Visibility::Visible), care_prompt.1.iter().map(|t| t.as_str()));
-    let foe_in_reach = matches!(foe, (Some(p), Some(c)) if crate::combat_core::in_reach(travel.current, &c, p.position.x, p.position.z));
+    let foe_in_reach = matches!(foe, (Some(p), Some(c), d) if crate::droid::any_foe_in_reach(travel.current, &c, d.as_deref(), p.position.x, p.position.z)); // SENTRY-FIGHT-1: the Sentry's reach too
     let SlabLook { settings, colorblind } = look;
     if danger_line_due(hold.last, travel.current) {
         hold.last = Some(travel.current);
@@ -2084,6 +2088,40 @@ mod tests {
         app.insert_resource(crate::human_presence::SoftPresence { position: Vec3::new(home[0], 0.0, home[1]), ..Default::default() }); app.update();
         let in_fight = slab_text(&mut app);
         assert!(!in_fight.contains("Walk to a glow") && in_fight.contains("Tend three glows"), "foe in reach: {in_fight:?}");
+    }
+
+    /// SENTRY-FIGHT-1 SF1-N1 — the real Now card in Heartwood: away from both foes it says "Walk to a glow"; in the Threshold Sentry's
+    /// reach (2.85 m, the Prowler's) it keeps the place and the goal and drops the walk line, as the bottom prompt does; just outside
+    /// that reach, or with the Sentry down, the walk line is back.
+    #[test]
+    fn sf1_n1_the_now_card_drops_walk_to_a_glow_in_the_sentrys_reach() {
+        use crate::droid::{DroidState, DROID_HOME, DROID_REACH};
+        let mut app = slab_app(NodeState::Glowing, Default::default());
+        app.insert_resource(GoalLine("Tend three glows".into()));
+        app.insert_resource(HexTravelState { current: PlaceId::Heartwood });
+        app.init_resource::<crate::combat_core::CombatState>();
+        app.init_resource::<DroidState>();
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+        let [hx, hz] = DROID_HOME;
+        let at = |app: &mut App, x: f32, z: f32| { app.insert_resource(crate::human_presence::SoftPresence { position: Vec3::new(x, 0.0, z), ..Default::default() }); };
+        at(&mut app, hx + 3.0 * DROID_REACH, hz);
+        app.update();
+        assert_eq!(slab_text(&mut app), "Heartwood · Walk to a glow
+Tend three glows", "away from both foes the walk line stays");
+        at(&mut app, hx, hz);
+        app.update();
+        assert_eq!(slab_text(&mut app), "Heartwood
+Tend three glows", "in the Sentry's reach: the place and the goal, no walk line");
+        at(&mut app, hx + DROID_REACH + 0.05, hz);
+        app.update();
+        assert_eq!(slab_text(&mut app), "Heartwood · Walk to a glow
+Tend three glows", "just outside its reach the walk line is back");
+        at(&mut app, hx, hz);
+        app.world_mut().resource_mut::<DroidState>().taken = crate::combat_core::HEALTH;
+        app.update();
+        assert_eq!(slab_text(&mut app), "Heartwood · Walk to a glow
+Tend three glows", "a down Sentry no longer holds the walk line");
+        assert_eq!(DROID_REACH, crate::mercy_harvest_nodes::HARVEST_REACH, "the Sentry's reach is the harvest reach");
     }
 
     /// FIGHT-HUD-1 C1: "Walk to a glow" shows once. While the bottom care prompt says it, the card keeps the place and the goal;

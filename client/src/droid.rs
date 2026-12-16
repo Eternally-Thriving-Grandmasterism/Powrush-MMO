@@ -53,6 +53,12 @@ pub fn droid_in_reach(place: PlaceId, state: &DroidState, x: f32, z: f32) -> boo
 
 pub fn droid_alive(state: &DroidState) -> bool { state.taken < HEALTH }
 
+/// SENTRY-FIGHT-1 — a foe is in strike reach: the Prowler's (combat_core::in_reach) or the living Sentry's. The care prompt reads this, so it
+/// steps aside for the Sentry as TEND-FEEL-2 made it step aside for the Prowler. Strike gating is unchanged (prompts_block reads both already).
+pub fn any_foe_in_reach(place: PlaceId, combat: &CombatState, droid: Option<&DroidState>, x: f32, z: f32) -> bool {
+    crate::combat_core::in_reach(place, combat, x, z) || droid.is_some_and(|d| droid_in_reach(place, d, x, z))
+}
+
 /// SENTRY-VISIBLE-1 — the body shows while it stands, here, and the strike gates pass with the tend-prompt term clear. The prompt term still gates the strike and the shot (`gate`), through `prompts_block`, which counts the sentry's reach.
 pub fn sentry_shown(here: bool, terms: Option<(bool, bool, bool, bool)>, state: &DroidState) -> bool {
     here && droid_alive(state) && terms.is_none_or(|t| crate::combat_core::strike_gates(t.0, t.1, t.2, false))
@@ -1207,5 +1213,19 @@ mod tests {
         assert_eq!(tick(&mut app, PREDATOR_TELL_SECS), Visibility::Hidden, "hidden after respawn");
         let s = app.world().resource::<DroidState>();
         assert!(s.taken == 0 && s.down_secs == 0.0);
+    }
+    /// SENTRY-FIGHT-1 SF1-R1 — the one reach the care prompt reads: the Prowler's or the living Sentry's, nothing elsewhere or once the Sentry is down.
+    #[test]
+    fn sf1_r1_any_foe_in_reach_counts_the_sentry_and_the_prowler() {
+        use crate::combat_core::{CombatState, PREDATOR_HOME, REACH};
+        let (up, down, c) = (DroidState::default(), DroidState { taken: HEALTH, ..Default::default() }, CombatState::default());
+        let at = |place, d: Option<&DroidState>, x: f32, z: f32| any_foe_in_reach(place, &c, d, x, z);
+        assert!(at(PlaceId::Heartwood, Some(&up), DROID_HOME[0], DROID_HOME[1]), "the Sentry's reach");
+        assert!(at(PlaceId::Heartwood, Some(&up), PREDATOR_HOME[0], PREDATOR_HOME[1]), "the Prowler's reach still counts");
+        assert!(!at(PlaceId::Heartwood, Some(&up), DROID_HOME[0] + DROID_REACH + 1e-3, DROID_HOME[1]), "just outside both");
+        assert!(!at(PlaceId::Heartwood, Some(&down), DROID_HOME[0], DROID_HOME[1]), "a down Sentry has no reach");
+        assert!(!at(PlaceId::Heartwood, None, DROID_HOME[0], DROID_HOME[1]), "no droid state: only the Prowler counts");
+        assert!(!at(PlaceId::Sanctuary, Some(&up), DROID_HOME[0], DROID_HOME[1]), "not in the yard");
+        assert_eq!(DROID_REACH, REACH, "the same reach as the Prowler");
     }
 }
