@@ -1,0 +1,10 @@
+head medium classic a-head-medium fresh Y.txt
+head low classic a-head-low fresh Y.txt
+head high classic a-head-high fresh Yhi.txt
+head medium minimal d-head-medium-minimal fresh Y.txt
+head medium classic f-head-floatoff fresh F.txt
+main medium classic a-main-medium fresh Y.txt
+main low classic a-main-low fresh Y.txt
+main high classic a-main-high fresh Yhi.txt
+main medium minimal d-main-medium-minimal fresh Y.txt
+main medium classic f-main-floatoff fresh F.txt

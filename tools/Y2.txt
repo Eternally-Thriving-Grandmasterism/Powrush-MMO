@@ -1,0 +1,132 @@
+sleep 26
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 26
+shot 00-spawn
+hold w 5.0
+sleep 0.4
+hold w 2.0
+sleep 0.4
+hold w 1.0
+sleep 0.4
+shot 02-reach
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+shot h05
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.1
+shot h10a
+sleep 0.25
+shot h10b
+sleep 0.25
+shot h10c
+sleep 0.25
+shot h10d
+sleep 0.4
+shot h10e
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.5
+shot h12
+click 640 520
+sleep 0.1
+shot h13a
+sleep 0.3
+shot h13b
+sleep 0.3
+shot h13c
+click 640 520
+sleep 0.1
+shot h14a
+sleep 0.3
+shot h14b
+sleep 0.3
+shot h14c
+click 640 520
+sleep 0.1
+shot h15a
+sleep 0.3
+shot h15b
+sleep 0.3
+shot h15c
+click 640 520
+sleep 0.1
+shot h16a
+sleep 0.3
+shot h16b
+sleep 0.3
+shot h16c
+click 640 520
+sleep 0.1
+shot h17a
+sleep 0.3
+shot h17b
+sleep 0.3
+shot h17c
+click 640 520
+sleep 0.1
+shot h18a
+sleep 0.3
+shot h18b
+sleep 0.3
+shot h18c
+click 640 520
+sleep 0.1
+shot h19a
+sleep 0.3
+shot h19b
+sleep 0.3
+shot h19c
+click 640 520
+sleep 0.1
+shot h20a
+sleep 0.3
+shot h20b
+sleep 0.3
+shot h20c
+click 640 520
+sleep 0.1
+shot h21a
+sleep 0.3
+shot h21b
+sleep 0.3
+shot h21c
+sleep 1.5
+shot k3s
+sleep 5
+shot k8s
+key m
+sleep 2
+shot m-skills
+key m
+sleep 1.5
+key Escape
+sleep 1.5
+click 705 52
+sleep 1.5
+shot 99-hudtab
+click 491 52
+sleep 1.5
+shot 99-comfort
+key Escape
+sleep 3
