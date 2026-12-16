@@ -1,0 +1,8 @@
+main low classic p-main-low P.txt
+head low classic p-head-low P.txt
+main medium classic p-main-medium P.txt
+head medium classic p-head-medium P.txt
+main high classic p-main-high P.txt
+head high classic p-head-high P.txt
+main medium minimal p-main-medium-minimal P.txt
+head medium minimal p-head-medium-minimal P.txt

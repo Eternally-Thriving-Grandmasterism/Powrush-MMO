@@ -1,0 +1,57 @@
+sleep 15
+click 640 330
+sleep 10
+click 640 427
+sleep 5
+click 640 644
+sleep 15
+click 640 330
+sleep 40
+shot 01-arrive
+hold s 0.6
+sleep 0.4
+hold s 0.6
+sleep 0.4
+hold s 0.6
+sleep 0.4
+hold s 0.6
+sleep 0.4
+hold s 0.6
+sleep 0.4
+hold s 0.6
+sleep 0.4
+hold s 0.6
+sleep 0.4
+hold s 0.6
+sleep 0.4
+shot s-reach
+click 640 520
+shot c01
+click 640 520
+shot c02
+click 640 520
+shot c03
+click 640 520
+shot c04
+click 640 520
+shot c05
+click 640 520
+shot c06
+click 640 520
+shot c07
+click 640 520
+shot c08
+click 640 520
+shot c09
+click 640 520
+shot c10
+click 640 520
+shot c11
+click 640 520
+shot c12
+click 640 520
+shot c13
+click 640 520
+shot c14
+sleep 1
+shot rest

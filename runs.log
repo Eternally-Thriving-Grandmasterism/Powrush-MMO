@@ -1,0 +1,30 @@
+p-main-low 23:00:23
+p-head-low 23:02:43
+p-main-medium 23:05:01
+p-head-medium 23:07:20
+p-main-high 23:09:40
+p-head-high 23:11:58
+p-main-medium-minimal 23:14:13
+p-head-medium-minimal 23:16:29
+h-main-medium 23:19:01
+h-head-low 23:21:29
+h-head-medium 23:24:02
+h-head-high 23:26:32
+h-head-medium-minimal 23:29:03
+h-main-medium-minimal 23:31:35
+g-main-medium 23:33:33
+g-head-medium 23:35:30
+w-head-medium 23:37:35
+j-head-medium 23:39:50
+23:40:01 all b1-b3 runs done; reviewing
+g2-head-medium 23:42:26
+23:42:47 b4 g2 done; w solid ok; j not struck; reviewing all, then evidence
+23:43:30 started t.list (Comfort+HUD tab preset proof)
+t-head-low 23:45:18
+t-head-medium 23:47:08
+t-head-high 23:48:58
+t-main-low 23:50:48
+t-main-medium 23:52:37
+s-head-medium 23:54:40
+s-head-low 23:56:39
+s-head-high 23:58:39

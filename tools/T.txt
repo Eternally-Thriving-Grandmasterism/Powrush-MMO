@@ -1,0 +1,21 @@
+sleep 15
+click 640 330
+sleep 10
+click 640 427
+sleep 5
+click 640 644
+sleep 15
+click 640 330
+sleep 40
+key Escape
+sleep 1.5
+shot t00-esc
+click 491 52
+sleep 1.5
+shot t01-comfort
+click 705 52
+sleep 1.5
+shot t02-hud
+click 705 52
+sleep 1.5
+shot t03-hud

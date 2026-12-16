@@ -1,0 +1,45 @@
+sleep 15
+click 640 330
+sleep 10
+click 640 427
+sleep 5
+click 640 644
+sleep 15
+click 640 330
+sleep 40
+shot 01-arrive
+hold w 0.5
+sleep 0.3
+shot g01
+hold w 0.5
+sleep 0.3
+shot g02
+hold w 0.5
+sleep 0.3
+shot g03
+hold w 0.5
+sleep 0.3
+shot g04
+hold w 0.5
+sleep 0.3
+shot g05
+hold w 0.5
+sleep 0.3
+shot g06
+hold w 0.5
+sleep 0.3
+shot g07
+hold w 0.5
+sleep 0.3
+shot g08
+hold w 0.5
+sleep 0.3
+shot g09
+hold w 0.5
+sleep 0.3
+shot g10
+key Escape
+sleep 1.5
+click 705 52
+sleep 1.5
+shot 99-hudtab

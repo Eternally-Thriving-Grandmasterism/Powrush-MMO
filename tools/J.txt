@@ -1,0 +1,80 @@
+sleep 15
+click 640 330
+sleep 10
+click 640 427
+sleep 5
+click 640 644
+sleep 15
+click 640 330
+sleep 40
+shot 01-arrive
+hold s 0.6
+sleep 0.4
+shot s01
+hold s 0.6
+sleep 0.4
+shot s02
+hold s 0.6
+sleep 0.4
+shot s03
+hold s 0.6
+sleep 0.4
+shot s04
+hold s 0.6
+sleep 0.4
+shot s05
+hold s 0.6
+sleep 0.4
+shot s06
+hold s 0.6
+sleep 0.4
+shot s07
+hold s 0.6
+sleep 0.4
+shot s08
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+shot j03
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+shot j06
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+shot j09
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+shot j12
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+click 640 520
+sleep 0.6
+shot j15
+click 640 520
+sleep 0.6
+sleep 1
+shot j-after1
+sleep 3
+shot j-after2
+key Escape
+sleep 1.5
+click 705 52
+sleep 1.5
+shot 99-hudtab
