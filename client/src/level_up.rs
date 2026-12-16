@@ -70,6 +70,7 @@ fn level_up_play(
     presence: Option<Res<SoftPresence>>, settings: Option<Res<LocalSettingsState>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>, mut mats: Option<ResMut<Assets<StandardMaterial>>>,
     ui: Query<Entity, With<LivedUiCamera>>, old: Query<Entity, Or<(With<LevelBurst>, With<LevelToast>)>>,
+    kit: Option<Res<crate::class_kits::KitState>>,
 ) {
     let Some((skill, level)) = queue.ups.drain(..).next_back() else { return };
     count.0 = count.0.wrapping_add(1);
@@ -100,7 +101,9 @@ fn level_up_play(
         let gold = Color::srgb(1.0, 0.86, 0.32);
         let t = cmd.spawn((LevelToast { born: now }, Node { position_type: PositionType::Absolute, top: Val::Percent(22.0), width: Val::Percent(100.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() }, UiTargetCamera(cam), Pickable::IGNORE)).id();
         let big = cmd.spawn((Text::new(toast_title(level)), TextFont { font_size: FontSize::Px(46.0), ..default() }, TextColor(gold))).id();
-        let sub = cmd.spawn((Text::new(toast_sub(skill)), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(Color::srgb(1.0, 0.95, 0.8)))).id();
+        // LEVEL-3-GOAL-1: at the level that opens keys 2 and 3 the second line names them ("Combat · Plate and Wall learned").
+        let sub_line = kit.as_deref().and_then(|k| crate::class_kits::keys_learned_sub(skill, level, k)).unwrap_or_else(|| toast_sub(skill).to_string());
+        let sub = cmd.spawn((Text::new(sub_line), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(Color::srgb(1.0, 0.95, 0.8)))).id();
         cmd.entity(t).add_children(&[big, sub]);
     }
 }
@@ -225,6 +228,29 @@ mod tests {
         push(&mut app, 0, 9); push(&mut app, 1, 3);
         tick(&mut app, 0.016);
         assert_eq!(app.world().resource::<LevelUpCount>().0, 5, "two in one frame play once, for the last");
+    }
+
+    /// LEVEL-3-GOAL-1 L3G-T1 — the learned beat rides the level-up toast: at Combat Level 3 its second line reads "Combat · Plate and
+    /// Wall learned" (still two lines). A kept save, Level 4 and another skill keep the skill name.
+    #[test]
+    fn l3g_t1_the_toast_names_the_keys_learned_at_level_three() {
+        use crate::class_kits::KitState;
+        let toast = |kit: KitState, skill: usize, level: u32| {
+            let mut app = app_with(GraphicsPreset::Medium, false);
+            app.insert_resource(kit);
+            tick(&mut app, 0.016);
+            push(&mut app, skill, level);
+            tick(&mut app, 0.016);
+            let t = { let mut q = app.world_mut().query_filtered::<&Children, With<LevelToast>>(); q.single(app.world()).unwrap().iter().collect::<Vec<Entity>>() };
+            t.iter().map(|e| app.world().get::<Text>(*e).unwrap().0.clone()).collect::<Vec<String>>()
+        };
+        let c = crate::skill_xp::COMBAT;
+        assert_eq!(toast(KitState::default(), c, 3), ["Level 3", "Combat · Plate and Wall learned"]);
+        let vault = KitState { class: shared::persona::ClassChoice::Vaultlance, ..Default::default() };
+        assert_eq!(toast(vault, c, 3), ["Level 3", "Combat · Lance and Step learned"]);
+        assert_eq!(toast(KitState { keys_kept: true, ..Default::default() }, c, 3), ["Level 3", "Combat"]);
+        assert_eq!(toast(KitState::default(), c, 4), ["Level 4", "Combat"]);
+        assert_eq!(toast(KitState::default(), 0, 3)[1], toast_sub(0));
     }
 
     /// LU3 — the chime: two notes, the second higher and later, from the licensed asset; mute and zero gain are silent.

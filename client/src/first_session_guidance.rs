@@ -4727,7 +4727,7 @@ mod tests {
         app.world_mut().resource_mut::<FirstSessionGuidance>().harvests_completed = 1; app.update();
         assert_eq!(line(&app), "Strike the Prowler · J Goals", "the J cue follows the first tend");
         app.world_mut().resource_mut::<crate::skill_xp::SkillXp>().xp[crate::skill_xp::COMBAT] = crate::skill_xp::xp_for_level(2); app.update();
-        assert_eq!(line(&app), "Strike on to Level 3 · J Goals", "Level 2 points on");
+        assert_eq!(line(&app), "Level 3 opens Plate and Wall · J Goals", "Level 2 points on");
         app.world_mut().resource_mut::<CombatState>().predator_taken = HEALTH; app.update();
         assert_eq!(line(&app), "Tend three glows · J Goals", "the foe is down, the card goes back to the tend step");
         app.world_mut().resource_mut::<CombatState>().predator_taken = 0;

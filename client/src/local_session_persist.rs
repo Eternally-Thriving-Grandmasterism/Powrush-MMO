@@ -57,6 +57,8 @@ struct SessionBlob {
     #[serde(default)] area_clears: Option<[u8; 3]>,
     /// RUN-LEDGER-1. Best clear rows per area and tier; any bad value loads as no ledger.
     #[serde(default, deserialize_with = "crate::run_ledger::lenient")] run_best: Option<crate::run_ledger::RunBestSave>,
+    /// LEVEL-3-GOAL-1. Keys 2 and 3 kept open below Level 3 (grandfather rule); None, a save from before the card, keeps them.
+    #[serde(default)] kit_keys_kept: Option<bool>,
 }
 
 impl Default for SessionBlob {
@@ -79,6 +81,7 @@ impl Default for SessionBlob {
             combat_day_hits: None,
             difficulty: None, area_difficulty: None, area_clears: None,
             run_best: None,
+            kit_keys_kept: None,
         }
     }
 }
@@ -124,10 +127,13 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 9] = [
+const LENIENT_KEYS: [&str; 10] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
-    "difficulty", "area_difficulty", "area_clears",
+    "difficulty", "area_difficulty", "area_clears", "kit_keys_kept",
 ];
+
+/// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
+pub fn kit_keys_kept_on_load(saved: Option<bool>) -> bool { saved.unwrap_or(true) }
 
 /// The blob and how many optional fields were reset (0 for a file that parses strictly).
 fn read_session_blob_report(path: &Path) -> Option<(SessionBlob, usize)> {
@@ -207,6 +213,7 @@ fn load_local_session(
     skills: Option<ResMut<SkillXp>>,
     diff: Option<ResMut<AreaDifficulty>>,
     ledger: Option<ResMut<RunLedger>>,
+    kit: Option<ResMut<crate::class_kits::KitState>>,
 ) {
     if persist.loaded {
         return;
@@ -234,6 +241,7 @@ fn load_local_session(
     bond.mounted = false;
     if let Some(mut diff) = diff { *diff = AreaDifficulty::from_save(blob.difficulty, blob.area_difficulty, blob.area_clears); }
     if let (Some(mut l), Some(best)) = (ledger, blob.run_best) { l.best = best; }
+    if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
     if let Some(mut skills) = skills {
         skills.xp =
             skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends);
@@ -278,6 +286,7 @@ fn save_local_session(
     skills: Option<Res<SkillXp>>,
     diff: Option<Res<AreaDifficulty>>,
     ledger: Option<Res<RunLedger>>,
+    kit: Option<Res<crate::class_kits::KitState>>,
 ) {
     if !persist.dirty {
         return;
@@ -301,6 +310,7 @@ fn save_local_session(
         combat_day_hits: skills.as_ref().map(|s| s.combat_day_hits),
         difficulty: saved.map(|s| s.0), area_difficulty: saved.map(|s| s.1), area_clears: saved.map(|s| s.2),
         run_best: ledger.as_ref().map(|l| l.best),
+        kit_keys_kept: kit.as_ref().map(|k| k.keys_kept),
     };
     persist.dirty = false;
     let Ok(json) = serde_json::to_string_pretty(&blob) else { return };
@@ -651,6 +661,51 @@ mod tests {
     }
     fn ss_absent(key: &str) -> serde_json::Value {
         if key == "thread_strength" || key == "companion_trust" { 0.0.into() } else { serde_json::Value::Null }
+    }
+
+    /// LEVEL-3-GOAL-1 L3G-P1 — the grandfather rule on a real load: a Level 2 save from before the card (no field, or a bad value) or one
+    /// that kept the keys loads with keys 2 and 3 open; one that says it did not keep them loads shut. The next save writes the field.
+    #[test]
+    fn l3g_p1_a_loaded_level_two_save_with_the_keys_keeps_them() {
+        use crate::class_kits::{KeyAction, KitState};
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-l3g-p1-{}", std::process::id()));
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        let l2 = crate::skill_xp::xp_for_level(2);
+        for (field, kept) in [("", true), (",\"kit_keys_kept\":true", true), (",\"kit_keys_kept\":false", false), (",\"kit_keys_kept\":\"x\"", true)] {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let live = dir.join("powrush_local_session.json");
+            fs::write(&live, format!("{{{SS_CORE},\"combat_xp\":{l2}{field}}}")).unwrap();
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, LocalSessionPersistPlugin))
+                .init_resource::<SoftRbePool>().init_resource::<SoftPlayerRealm>()
+                .init_resource::<FirstHarvestEpiphany>().init_resource::<HumanInventory>()
+                .init_resource::<PersistentWeb>().init_resource::<CompanionBond>()
+                .init_resource::<SkillXp>().init_resource::<KitState>()
+                .add_systems(Update, crate::class_kits::sync_key_level);
+            crate::test_env::single_thread(&mut app);
+            app.update();
+            app.update();
+            assert_eq!(crate::skill_xp::level_for_xp(app.world().resource::<SkillXp>().xp[COMBAT]), 2, "{field}");
+            let keys = app.world().resource::<KitState>().keys();
+            let want = if kept { [KeyAction::Plate, KeyAction::Wall] } else { [KeyAction::Empty, KeyAction::Empty] };
+            assert_eq!([keys[1], keys[2]], want, "{field}");
+            app.world_mut().resource_mut::<CompanionBond>().trust = 0.5;
+            app.update();
+            let saved: serde_json::Value = serde_json::from_slice(&fs::read(&live).unwrap()).unwrap();
+            assert_eq!(saved["kit_keys_kept"], serde_json::Value::Bool(kept), "{field}");
+        }
+        drop(env);
     }
 
     /// SESSION-LENIENT-1 (SS1): one bad optional value loads as absent; every other field is kept.
