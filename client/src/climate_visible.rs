@@ -348,9 +348,12 @@ fn in_range_use_line(name: &str, caption: &str, hint: &str, key: &str) -> String
 /// a Tended node only tires further, and a Resting or Stressed node refuses and costs standing (on_tired_refuse), so those say "let it breathe".
 /// `shapes` (Colorblind wells on) adds the B3 shape token: after the state word for Tended, Resting and Stressed, and first for Glowing and Idle,
 /// which have no state word on this line. Either way the state never rests on hue alone.
+/// FIGHT-HUD-1: the walk line, shared with the bottom care prompt (first_harvest_epiphany::world_care_prompt_line).
+pub(crate) const WALK_TO_GLOW: &str = "Walk to a glow";
+
 pub(crate) fn now_action(in_range: bool, glow_to_tend: bool, near: Option<NodeState>, key: &str, shapes: bool) -> String {
     let Some(state) = near.filter(|_| in_range) else {
-        return if glow_to_tend { "Walk to a glow".to_string() } else { String::new() };
+        return if glow_to_tend { WALK_TO_GLOW.to_string() } else { String::new() };
     };
     let (word, todo) = match state {
         NodeState::Glowing | NodeState::Idle => (None, format!("Hold {key} · Tend")),
@@ -360,6 +363,11 @@ pub(crate) fn now_action(in_range: bool, glow_to_tend: bool, near: Option<NodeSt
     };
     let shape = shapes.then(|| well_state_token(state));
     word.into_iter().chain(shape).chain(std::iter::once(todo.as_str())).collect::<Vec<_>>().join(" · ")
+}
+
+/// FIGHT-HUD-1: true when the bottom care prompt is showing and says the walk line, so the walk line is not said twice.
+fn walk_prompt_on_screen<'a>(prompt_visible: bool, mut texts: impl Iterator<Item = &'a str>) -> bool {
+    prompt_visible && texts.any(|t| t == WALK_TO_GLOW)
 }
 
 /// The slab's last few params, grouped to stay under Bevy's 16-param limit (GOALS-ALWAYS-1 added the goal line).
@@ -376,7 +384,7 @@ struct SlabWorld<'w, 's> {
 
 /// NITS-1 — the notices that can take the slab's first line, the guidance switch, and the glows that lift its rim.
 #[derive(bevy::ecs::system::SystemParam)]
-struct SlabNotices<'w> {
+struct SlabNotices<'w, 's> {
     threshold: Option<Res<'w, ThresholdShelfSession>>,
     wards: Option<Res<'w, WardSession>>,
     depths: Option<Res<'w, DepthsPeaceTend>>,
@@ -385,7 +393,12 @@ struct SlabNotices<'w> {
     wards_glow: Res<'w, WardsNoticeGlow>,
     /// TEND-FEEL-2: where the player stands and the fight state, so the card drops "Walk to a glow" while a foe is in strike reach.
     foe: (Option<Res<'w, crate::human_presence::SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>),
+    /// FIGHT-HUD-1: the bottom care prompt, so the card does not say "Walk to a glow" while that prompt already does.
+    care_prompt: (Query<'w, 's, &'static Visibility, CarePromptRootOnly>, Query<'w, 's, &'static Text, CarePromptTextOnly>),
 }
+/// FIGHT-HUD-1: the bottom care prompt's root and text, kept apart from the Now card's own root and text.
+type CarePromptRootOnly = (With<crate::first_harvest_epiphany::WorldCarePromptRoot>, Without<ClimateStateRoot>);
+type CarePromptTextOnly = (With<crate::first_harvest_epiphany::WorldCarePromptText>, Without<ClimateStateText>);
 
 /// NITS-1 — the local settings the slab reads (text size, reduced motion, the use key) and Colorblind wells.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -406,7 +419,8 @@ fn update_climate_state_slab(
     (time, diff, mut hold, pads, goal): SlabExtras,
 ) {
     let SlabWorld { nearby, bind, travel, nodes } = world;
-    let SlabNotices { threshold, wards, depths, guidance, week_glow, wards_glow, foe } = notices;
+    let SlabNotices { threshold, wards, depths, guidance, week_glow, wards_glow, foe, care_prompt } = notices;
+    let walk_prompt_shown = walk_prompt_on_screen(care_prompt.0.iter().any(|v| *v == Visibility::Visible), care_prompt.1.iter().map(|t| t.as_str()));
     let foe_in_reach = matches!(foe, (Some(p), Some(c)) if crate::combat_core::in_reach(travel.current, &c, p.position.x, p.position.z));
     let SlabLook { settings, colorblind } = look;
     if danger_line_due(hold.last, travel.current) {
@@ -480,7 +494,7 @@ fn update_climate_state_slab(
     } else if guidance_hidden {
         String::new()
     } else {
-        now_action(nearby.in_range, nearby.nodes_exist && any_to_tend && !foe_in_reach, near_state, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())), colorblind.is_some_and(|c| c.show_shapes))
+        now_action(nearby.in_range, nearby.nodes_exist && any_to_tend && !foe_in_reach && !walk_prompt_shown, near_state, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())), colorblind.is_some_and(|c| c.show_shapes))
     };
     let line = danger.unwrap_or_else(|| {
         // A line is 44 characters at most: when the place would push a line past that, the line goes without it. A Wards or Depths notice names its own place;
@@ -2069,6 +2083,30 @@ mod tests {
         app.insert_resource(crate::human_presence::SoftPresence { position: Vec3::new(home[0], 0.0, home[1]), ..Default::default() }); app.update();
         let in_fight = slab_text(&mut app);
         assert!(!in_fight.contains("Walk to a glow") && in_fight.contains("Tend three glows"), "foe in reach: {in_fight:?}");
+    }
+
+    /// FIGHT-HUD-1 C1: "Walk to a glow" shows once. While the bottom care prompt says it, the card keeps the place and the goal;
+    /// when that prompt is hidden or says something else, the card says it again.
+    #[test]
+    fn fhud1_c1_the_card_leaves_walk_to_a_glow_to_the_bottom_prompt() {
+        use crate::first_harvest_epiphany::{world_care_prompt_line, WorldCarePromptRoot, WorldCarePromptText};
+        assert_eq!(world_care_prompt_line(false, true, false), WALK_TO_GLOW, "the prompt and the card share the words");
+        let mut app = slab_app(NodeState::Glowing, Default::default());
+        app.insert_resource(GoalLine("Tend three glows".into()));
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+        let root = app.world_mut().spawn((WorldCarePromptRoot, Visibility::Visible)).id();
+        let text = app.world_mut().spawn((WorldCarePromptText, Text::new(WALK_TO_GLOW))).id();
+        app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary\nTend three glows", "the prompt says it, so the card does not");
+        *app.world_mut().get_mut::<Visibility>(root).unwrap() = Visibility::Hidden;
+        app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary · Walk to a glow\nTend three glows", "prompt hidden: the card says it");
+        *app.world_mut().get_mut::<Visibility>(root).unwrap() = Visibility::Visible;
+        **app.world_mut().get_mut::<Text>(text).unwrap() = "The node remembers your care".into();
+        app.update();
+        assert_eq!(slab_text(&mut app), "Sanctuary · Walk to a glow\nTend three glows", "the prompt says something else: the card says it");
+        assert!(walk_prompt_on_screen(true, [WALK_TO_GLOW].into_iter()) && !walk_prompt_on_screen(false, [WALK_TO_GLOW].into_iter()));
+        assert!(!walk_prompt_on_screen(true, ["Hold E · Tend"].into_iter()) && !walk_prompt_on_screen(true, std::iter::empty()));
     }
 
     /// NG1 N1 — the real goal-line system feeding the real Now card: in a fight its two lines are the place and the combat step (Level 1,

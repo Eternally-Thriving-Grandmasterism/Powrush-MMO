@@ -325,7 +325,7 @@ pub fn slot_strikes(slot: Option<u32>) -> bool {
 pub fn slot_tooltip(slot: u32) -> Option<String> {
     if slot == 1 { return Some("Plate, 3 s, incoming damage reduced by 30%.".into()); }
     if slot == 2 { return Some("Wall, 4 m, 4 s, blocks shots.".into()); }
-    slot_strikes(Some(slot)).then(|| "Strike: left click, right trigger or 1".into())
+    slot_strikes(Some(slot)).then(|| "Strike: click, trigger or 1".into())
 }
 
 /// One strike decision per frame: LMB/pad as before, or key 1 while no panel is open.
@@ -1248,10 +1248,11 @@ fn spawn_ability_tip(mut commands: Commands) {
     let node = Node { position_type: PositionType::Absolute, bottom: ACTION_BAR.bottom(), right: ACTION_BAR.right(), width: Val::Px(240.0), padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(Val::Px(1.5)), ..default() };
     commands.spawn((node, BackgroundColor(TITLE_PLATE_BG), crate::ui_frame::plate_frame(), BorderColor::all(TITLE_BORDER), Visibility::Hidden, HudSlab(ID_ABILITY_TIP))).with_children(|tip| {
         // CLASS-KIT-1: key 1's line is the root; keys 2 and 3 are spans that class_kits rewrites per kit and dims when not ready.
+        // FIGHT-HUD-1: two short lines, the strike line then the kit keys by number ("2 Plate · 3 Wall").
         let font = TextFont { font_size: FontSize::Px(15.5 / 1.2), ..default() };
         tip.spawn((Text::new(slot_tooltip(0).unwrap_or_default()), font.clone(), TextColor(TITLE_TEXT_PRIMARY))).with_children(|t| {
-            t.spawn((TextSpan::new(format!("\n{}", slot_tooltip(1).unwrap_or_default())), font.clone(), TextColor(TITLE_TEXT_PRIMARY), crate::class_kits::KitTipLine(1)));
-            t.spawn((TextSpan::new(format!("\n{}", slot_tooltip(2).unwrap_or_default())), font.clone(), TextColor(TITLE_TEXT_PRIMARY), crate::class_kits::KitTipLine(2)));
+            t.spawn((TextSpan::new(crate::class_kits::tip_span(1, crate::class_kits::KeyAction::Plate)), font.clone(), TextColor(TITLE_TEXT_PRIMARY), crate::class_kits::KitTipLine(1)));
+            t.spawn((TextSpan::new(crate::class_kits::tip_span(2, crate::class_kits::KeyAction::Wall)), font.clone(), TextColor(TITLE_TEXT_PRIMARY), crate::class_kits::KitTipLine(2)));
         });
     });
 }
@@ -1313,7 +1314,7 @@ mod tests {
     fn slot_tooltip_tracks_hit_reach_and_strike_slots() {
         let text = slot_tooltip(0).expect("slot 0 strikes");
         assert_eq!(text, SH_STRIKE); // STRIKE-HINT-1: the pinned bytes
-        assert!(["left click", "right trigger", " 1"].iter().all(|w| text.contains(w)), "{text}");
+        assert!(["click", "trigger", " 1"].iter().all(|w| text.contains(w)), "{text}");
         for s in 0..=4 {
             assert_eq!(slot_tooltip(s).is_some(), s <= 2, "slot {s}"); // BULWARK-WALL-TIP-1: slot 1 Plate, slot 2 Wall
         }
@@ -3501,16 +3502,16 @@ mod tests {
         ck1("ck1w4", shared::persona::ClassChoice::Vaultlance, None, |app| {
             app.world_mut().resource_mut::<FirstSessionGuidance>().dismiss(); tick(app, 0.0);
             let tips = ats_tips(app);
-            assert_eq!(tips[0].1, vec![format!("{SH_STRIKE}\nLine lance, hits the whole line, jumping or not, after 0.4 s, 20.\nStep, 6 m, no damage.")]);
+            assert_eq!(tips[0].1, vec![format!("{SH_STRIKE}\n2 Lance · 3 Step")]);
         });
         ck1("ck1w4b", shared::persona::ClassChoice::Legionnaire, None, |app| {
             tick(app, 0.0);
-            assert_eq!(ats_tips(app)[0].1, vec![format!("{SH_STRIKE}\n{ATS_PLATE}\n{ATS_WALL}")]);
+            assert_eq!(ats_tips(app)[0].1, vec![format!("{SH_STRIKE}\n2 Plate · 3 Wall")]);
         });
-        // The Shell tip states the true length inside the Bulwark kit (3.5 s), and the plain 3 s without a Shell.
+        // FIGHT-HUD-1: the tip names the keys only, so a Shell leaves it as it is (the 3.5 s Plate is pinned in class_kits).
         ck1("ck1w4c", shared::persona::ClassChoice::Legionnaire, Some(0), |app| {
             tick(app, 0.0); tick(app, 0.0);
-            assert_eq!(ats_tips(app)[0].1, vec![format!("{SH_STRIKE}\nPlate, 3.5 s, incoming damage reduced by 30%.\n{ATS_WALL}")]);
+            assert_eq!(ats_tips(app)[0].1, vec![format!("{SH_STRIKE}\n2 Plate · 3 Wall")]);
         });
     }
     #[test]
@@ -4058,12 +4059,12 @@ mod tests {").next().unwrap();
     }
 
     // STRIKE-HINT-1 SH1-F1..F9 — CUT 7156717529: one tip Text, strike line first, Plate second (T-A); AbilityTip ranks above Guidance (H2-b).
-    const SH_STRIKE: &str = "Strike: left click, right trigger or 1";
+    const SH_STRIKE: &str = "Strike: click, trigger or 1";
     const SH_TIP_SHOW: &str = r#"fn ability_tip_show(combat: Res<CombatState>, (travel, presence, droid): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>, Option<Res<crate::droid::DroidState>>), mut slabs: Query<(&crate::hud_anchor_registry::HudSlab, &mut Visibility)>) {
     let show = travel.zip(presence).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z) || droid.as_deref().is_some_and(|d| crate::droid::droid_alive(d) && crate::droid::droid_in_reach(t.current, d, p.position.x, p.position.z)));
     for (_, mut vis) in slabs.iter_mut().filter(|(s, _)| s.0 == crate::hud_anchor_registry::ID_ABILITY_TIP) { vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden }); }
 }"#;
-    fn sh_want() -> String { format!("{SH_STRIKE}\n{ATS_PLATE}\n{ATS_WALL}") }
+    fn sh_want() -> String { format!("{SH_STRIKE}\n2 Plate · 3 Wall") }
     fn sh_shown(app: &mut App) -> bool { ats_tips(app) == [(Visibility::Visible, vec![sh_want()])] && !ats_yielded(app) }
     fn sh_at(app: &mut App, place: PlaceId, at: [f32; 2]) { app.world_mut().resource_mut::<HexTravelState>().current = place; app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(at[0], 0.9, at[1]); tick(app, 0.0); }
     fn sh_hidden(app: &mut App) -> bool { ats_all(app, Visibility::Hidden) && !ats_tips(app).is_empty() }
@@ -4119,7 +4120,7 @@ mod tests {").next().unwrap();
         assert_eq!(slot_tooltip(0).as_deref(), Some(SH_STRIKE));
         let prod = include_str!("combat_core.rs").split("\n#[cfg(test)]\nmod tests {").next().unwrap();
         let spawn = &prod[prod.find("fn spawn_ability_tip(").unwrap()..prod.find("fn ability_tip_show(").unwrap()];
-        assert_eq!((prod.matches("slot_tooltip(0)").count(), spawn.matches("slot_tooltip(0)").count(), spawn.find("slot_tooltip(0)") < spawn.find("slot_tooltip(1)")), (1, 1, true));
+        assert_eq!((prod.matches("slot_tooltip(0)").count(), spawn.matches("slot_tooltip(0)").count(), spawn.find("slot_tooltip(0)") < spawn.find("tip_span(1")), (1, 1, true));
         assert_eq!((prod.matches("HudSlab(ID_ABILITY_TIP)").count(), prod.matches("\"Strike: ").count(), spawn.matches("Text::new(").count(), spawn.contains("pad_hint")), (1, 1, 1, false));
         assert!(prod.contains(SH_TIP_SHOW), "ability_tip_show stays byte-identical");
     }
@@ -4370,7 +4371,7 @@ mod tests {").next().unwrap();
             assert_eq!(app.world().resource::<CombatState>().player_taken - before, plate_hit(LUNGE_HIT), "key 2 in the tell");
             let tips = ats_tips(app);
             assert_eq!(tips.len(), 1, "one tip");
-            assert_eq!((tips[0].0, tips[0].1.as_slice()), (Visibility::Visible, [format!("{}\n{}\n{}", slot_tooltip(0).unwrap(), slot_tooltip(1).unwrap(), slot_tooltip(2).unwrap())].as_slice()), "Plate tip through HudLayoutPlugin");
+            assert_eq!((tips[0].0, tips[0].1.as_slice()), (Visibility::Visible, [format!("{}\n2 Plate · 3 Wall", slot_tooltip(0).unwrap())].as_slice()), "Plate tip through HudLayoutPlugin");
         });
     }
     #[test]
