@@ -31,6 +31,15 @@ pub fn key_actions(kit: Option<ClassKit>) -> [KeyAction; 4] {
     }
 }
 
+/// LEVEL-3-GOAL-1 — keys 2 and 3 open at this Combat level (LEVELS_CANON R3: levels unlock access, not raw stats). Below it the kit
+/// is the Strike alone, and the tip shows only the strike line. Council placeholder for playtest.
+pub const KIT_KEYS_LEVEL: u32 = 3;
+pub const fn keys_open(combat_level: u32) -> bool { combat_level >= KIT_KEYS_LEVEL }
+/// LEVEL-3-GOAL-1 — the kit's keys with 2 and 3 left empty while they are not open yet. The class still decides what they are.
+pub fn open_keys(keys: [KeyAction; 4], open: bool) -> [KeyAction; 4] {
+    if open { keys } else { [keys[0], KeyAction::Empty, KeyAction::Empty, keys[3]] }
+}
+
 /// COMBAT_AND_PVP.md:455 "Line lance, air-true, 0.4 s, 20" (air-true: a jump does not dodge it). The plate says it in plain words.
 pub const LANCE_TELL_SECS: f32 = 0.4;
 pub const LANCE_HIT: u32 = 20;
@@ -84,9 +93,11 @@ pub struct KitState {
     pub step_ready_at: f64,
     pub lances_landed: u32,
     pub steps: u32,
+    /// LEVEL-3-GOAL-1: keys 2 and 3 are not open yet (Combat below KIT_KEYS_LEVEL). Default open, so a world with no skills keeps today's keys.
+    pub keys_closed: bool,
 }
 impl KitState {
-    pub fn keys(&self) -> [KeyAction; 4] { key_actions(live_kit(self.class)) }
+    pub fn keys(&self) -> [KeyAction; 4] { open_keys(key_actions(live_kit(self.class)), !self.keys_closed) }
 }
 /// Q3 a — is this key ready now? The Strike is always ready; Plate and Wall while not standing; Lance and Step after their rest.
 pub fn key_ready(action: KeyAction, combat: &CombatState, kit: &KitState, now: f64) -> bool {
@@ -152,6 +163,7 @@ impl Plugin for ClassKitsPlugin {
         app.init_resource::<KitState>()
             .add_systems(Startup, spawn_lance_tell)
             .add_systems(Update, sync_class)
+            .add_systems(Update, sync_key_level.before(crate::combat_core::combat_fire)) // LEVEL-3-GOAL-1
             .add_systems(Update, (kit_keys, lance_tell_show, kit_tip_lines).chain().after(crate::combat_core::combat_fire).after(sync_class));
     }
 }
@@ -162,6 +174,12 @@ fn sync_class(persona: Option<Res<crate::title_screen::PersonaCreatorState>>, mu
         let class = crate::title_screen::effective_class(&p);
         if kit.class != class { kit.class = class; }
     }
+}
+
+/// LEVEL-3-GOAL-1 — keys 2 and 3 follow the Combat level; compare before write. No skills resource leaves them open.
+fn sync_key_level(skills: Option<Res<crate::skill_xp::SkillXp>>, mut kit: ResMut<KitState>) {
+    let closed = skills.is_some_and(|s| !keys_open(crate::skill_xp::level_for_xp(s.xp[crate::skill_xp::COMBAT])));
+    if kit.keys_closed != closed { kit.keys_closed = closed; }
 }
 
 fn spawn_lance_tell(mut commands: Commands, (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>)) {
@@ -269,6 +287,44 @@ mod tests {
     use super::*;
 
     const ALL: [ClassChoice; 7] = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Vaultlance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper];
+
+    /// LEVEL-3-GOAL-1 L3G-K1 — keys 2 and 3 open at Combat Level 3 for every class; below it the kit is the Strike alone, the class still
+    /// decides what 2 and 3 are, and an unopened key leaves no tip span (no greyed key).
+    #[test]
+    fn l3g_k1_keys_two_and_three_open_at_level_three_for_every_class() {
+        assert_eq!([0, 1, 2, 3, 4, 50].map(keys_open), [false, false, false, true, true, true]);
+        for class in ALL {
+            let full = key_actions(live_kit(class));
+            assert_eq!(open_keys(full, true), full, "{class:?}");
+            assert_eq!(open_keys(full, false), [KeyAction::Strike, KeyAction::Empty, KeyAction::Empty, full[3]], "{class:?}");
+            let shut = KitState { class, keys_closed: true, ..Default::default() };
+            assert_eq!(shut.keys(), open_keys(full, false), "{class:?}");
+            assert_eq!(KitState { class, ..Default::default() }.keys(), full, "{class:?}: default open");
+            assert_eq!((tip_span(1, shut.keys()[1]), tip_span(2, shut.keys()[2])), (String::new(), String::new()), "{class:?}: nothing to grey");
+            assert!(!key_ready(shut.keys()[1], &CombatState::default(), &shut, 0.0));
+        }
+    }
+
+    /// LEVEL-3-GOAL-1 L3G-K2 — the live kit follows the Combat level: shut at Level 1 and 2, open from Level 3, open with no skills.
+    #[test]
+    fn l3g_k2_the_kit_follows_the_combat_level() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.init_resource::<KitState>();
+        let at = |app: &mut App, xp: Option<u32>| {
+            match xp {
+                Some(x) => { let mut s = crate::skill_xp::SkillXp::default(); s.xp[crate::skill_xp::COMBAT] = x; app.insert_resource(s); }
+                None => { app.world_mut().remove_resource::<crate::skill_xp::SkillXp>(); }
+            }
+            app.world_mut().run_system_once(sync_key_level).unwrap();
+            app.world().resource::<KitState>().keys_closed
+        };
+        let l3 = crate::skill_xp::xp_for_level(KIT_KEYS_LEVEL);
+        assert!(at(&mut app, Some(0)) && at(&mut app, Some(crate::skill_xp::xp_for_level(2))) && at(&mut app, Some(l3 - 1)), "shut below Level 3");
+        assert!(!at(&mut app, Some(l3)) && !at(&mut app, Some(crate::skill_xp::XP_CAP)), "open from Level 3");
+        assert!(at(&mut app, Some(0)), "shut again on a Level 1 save");
+        assert!(!at(&mut app, None), "no skills: today's keys");
+    }
 
     #[test]
     fn ck1_class_decides_the_keys_and_other_classes_keep_todays() {

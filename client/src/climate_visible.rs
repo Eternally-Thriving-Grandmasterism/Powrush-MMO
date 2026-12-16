@@ -2115,7 +2115,7 @@ mod tests {
     #[test]
     fn ng1_n1_the_fight_card_names_the_place_and_the_combat_step() {
         use crate::homeland::{HomelandChain, ReachStep};
-        for (level, chain, want) in [(1, None, "Strike the Prowler"), (2, None, "Strike on to Level 3"), (1, Some(ReachStep::Prowler), "Strike the Prowler")] {
+        for (level, chain, want) in [(1, None, "Strike the Prowler"), (2, None, "Level 3 opens Plate and Wall"), (1, Some(ReachStep::Prowler), "Strike the Prowler")] {
             let mut app = slab_app(NodeState::Glowing, Default::default());
             app.init_resource::<GoalLine>().init_resource::<crate::reveal::RevealState>().init_resource::<FirstSessionGuidance>()
                 .init_resource::<crate::combat_core::CombatState>().init_resource::<crate::skill_xp::SkillXp>()
