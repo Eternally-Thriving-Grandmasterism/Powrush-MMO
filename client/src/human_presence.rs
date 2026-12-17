@@ -2367,6 +2367,11 @@ struct FollowTimePads<'w, 's> {
 /// CARD CAMERA-UX-1d — raw look eases this toward the mode's scale; raw off sets it.
 struct CloseUpZoom(f32);
 
+/// FIND-PICKUP-2 — a look-only effect mesh (the loot glow's disc and pillar, the find gem, the defeat beat): the follow camera's wall
+/// ray passes through it, so standing in a loot glow or taking a gem never pulls the camera in to the hero's head.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct CamSeeThrough;
+
 impl Default for CloseUpZoom {
     fn default() -> Self {
         Self(1.0)
@@ -2585,7 +2590,7 @@ fn pull_camera_from_walls(
     realm: Option<Res<crate::living_practice_loop::SoftPlayerRealm>>,
     door: Option<Res<LaunchDoor>>,
     mut ray_cast: MeshRayCast,
-    roots: Query<Entity, With<HumanPresence>>,
+    (roots, see_through): (Query<Entity, With<HumanPresence>>, Query<(), With<CamSeeThrough>>),
     children: Query<&Children>,
     mut cams: Query<&mut Transform, With<Camera3d>>,
     mut body: Local<Vec<Entity>>,
@@ -2602,7 +2607,8 @@ fn pull_camera_from_walls(
         extend_presence_body(root, &children, &mut body);
     }
     // CARD PT-CAM-TRUNK-1 A1 — trunks leave the pull ray in the filter, so a wall behind one still pulls.
-    let filter = |entity: Entity| follow_ray_keeps_entity(entity, body.as_slice()) && !trunks.contains(entity);
+    // FIND-PICKUP-2 — look-only effects (CamSeeThrough) leave the pull ray too.
+    let filter = |entity: Entity| follow_ray_keeps_entity(entity, body.as_slice()) && !trunks.contains(entity) && !see_through.contains(entity);
     let trunk_filter = |entity: Entity| trunks.contains(entity);
     let trunk_settings = MeshRayCastSettings::default().with_filter(&trunk_filter).never_early_exit();
     let settings = MeshRayCastSettings::default()
@@ -6612,6 +6618,28 @@ mod tests {
         app.world_mut().despawn(old);
         app.update();
         assert_eq!(app.world().get::<MeshMaterial3d<StandardMaterial>>(e).unwrap().0, shared);
+    }
+
+    /// FIND-PICKUP-2 FP2-C2 — through the real pull system: an ordinary mesh between the hero and the lens pulls it in (the rig is live);
+    /// the same mesh marked CamSeeThrough (a loot glow pillar, a gem) leaves the camera where it was; a real wall behind it still pulls.
+    #[test]
+    fn fp2_c2_a_see_through_effect_between_hero_and_lens_does_not_pull_but_a_wall_behind_it_does() {
+        let mut app = collide_app();
+        let at = pivot_of(&app) + Vec3::Z * 1.5;
+        let pillar = spawn_tree_part(&mut app, Mesh::from(Cylinder::new(0.3, 2.4)), at, Vec3::new(0.3, 1.2, 0.3));
+        spawn_follow_cam(&mut app, 6.0);
+        app.update();
+        assert!(cam_distance_from_pivot(&mut app) < 2.0, "the rig is live: an ordinary mesh there pulls the lens in");
+        let mut app = collide_app();
+        let pillar2 = spawn_tree_part(&mut app, Mesh::from(Cylinder::new(0.3, 2.4)), at, Vec3::new(0.3, 1.2, 0.3));
+        app.world_mut().entity_mut(pillar2).insert(CamSeeThrough);
+        spawn_follow_cam(&mut app, 6.0);
+        app.update();
+        assert!((cam_distance_from_pivot(&mut app) - 6.0).abs() < 1e-4, "a loot glow pillar or gem (CamSeeThrough) leaves the camera where it was");
+        spawn_wall(&mut app, 3.0);
+        app.update();
+        assert!((cam_distance_from_pivot(&mut app) - pulled_camera_distance(6.0, Some(3.0))).abs() < 1e-3, "a real wall behind it still pulls");
+        let _ = pillar;
     }
 
     /// CARD PT-CAM-TRUNK-1 A1 — a wall behind a marked trunk still pulls to hit − margin.

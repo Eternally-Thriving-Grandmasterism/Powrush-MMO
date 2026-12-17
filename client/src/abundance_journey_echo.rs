@@ -451,7 +451,7 @@ impl GoalState<'_> {
         if let Some(k) = self.kit.as_deref() { // LEVEL-3-GOAL-1
             let keys = crate::class_kits::key_actions(crate::class_kits::live_kit(k.class));
             snap.kit_keys = [crate::class_kits::key_name(keys[1]), crate::class_kits::key_name(keys[2])];
-            snap.keys_kept = k.keys_kept;
+            snap.keys_open = !k.keys_closed; // FIND-PICKUP-2: the goal reads the key state itself
         }
         snap
     }
@@ -502,8 +502,8 @@ mod tests {
         assert_eq!(crate::goals_book::combat_goal(&snap).unwrap().title, "Level 3 opens Lance and Step");
         assert_eq!(title(None).kit_keys, ["Plate", "Wall"]);
         let kept = title(Some(crate::class_kits::KitState { keys_kept: true, ..Default::default() }));
-        assert!(kept.keys_kept, "the grandfather rule reaches the step");
-        assert_eq!(crate::goals_book::combat_goal(&kept).unwrap().title, "Strike on to Level 3");
+        assert!(kept.keys_open, "a kept save's open keys reach the step");
+        assert_eq!(crate::goals_book::combat_goal(&kept), None, "FIND-PICKUP-2: keys already open, no Level 3 step");
     }
 
     /// CARD PLAYTEST-HUD-COPY-1 — '+N more' only when the list is cut.
