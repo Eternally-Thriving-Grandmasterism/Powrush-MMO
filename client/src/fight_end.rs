@@ -14,7 +14,7 @@ use shared::hex_travel::PlaceId;
 
 use crate::combat_core::{fight_home, CombatState, Predator, HEALTH};
 use crate::hex_travel::HexTravelState;
-use crate::human_presence::SoftPresence;
+use crate::human_presence::{CamSeeThrough, SoftPresence};
 use crate::local_settings::LocalSettingsState;
 use crate::loot_drops::FoundFinds;
 use crate::loot_glow::{LootGlow, GLOW_SECS};
@@ -36,9 +36,9 @@ pub const DROP_RADIUS: f32 = 0.22;
 pub const DROP_HOVER: f32 = 0.55;
 pub const DROP_BOB: f32 = 0.08;
 pub const DROP_SPIN: f32 = 1.5;
-/// The gem lands this many metres past the fight home, away from the player, so the player who struck from the spot still
-/// sees it land and takes a step to pick it up (it is more than PICKUP_RADIUS away from where they stood).
-pub const DROP_STEP: f32 = 1.6;
+/// FIND-PICKUP-2 — the gem lands this many metres from the player, on the line toward the fight home: inside E reach (TAKE_REACH)
+/// from wherever they struck, so "E Take" shows without a step, and past the walk-over (PICKUP_RADIUS), so it is seen land first.
+pub const DROP_STEP: f32 = 1.8;
 /// Seconds the gem takes to grow in after the find lands.
 pub const DROP_GROW: f32 = 0.3;
 /// Walking within this many metres of the gem (on the ground) picks it up.
@@ -79,10 +79,10 @@ pub fn ring_scale(age: f32, reduced: bool) -> f32 {
 pub fn drop_height(age: f32, reduced: bool) -> f32 {
     if reduced { DROP_HOVER } else { DROP_HOVER + DROP_BOB * (std::f32::consts::TAU * age / 1.6).sin() }
 }
-/// Where the gem lands: DROP_STEP past the fight home, on the far side from the player (straight +z if they stand on it).
+/// Where the gem lands: DROP_STEP from the player toward the fight home (straight +z if they stand on it).
 pub fn drop_spot(home: Vec2, player: Vec2) -> Vec2 {
-    let away = (home - player).try_normalize().unwrap_or(Vec2::Y);
-    home + away * DROP_STEP
+    let toward = (home - player).try_normalize().unwrap_or(Vec2::Y);
+    player + toward * DROP_STEP
 }
 /// The player picks the gem up once it has grown in and they stand within PICKUP_RADIUS of it on the ground.
 pub fn picks_up(drop: Vec2, player: Vec2, age: f32) -> bool { age >= DROP_GROW && drop.distance(player) <= PICKUP_RADIUS }
@@ -132,10 +132,10 @@ fn play_defeat_beat(
     let (Ok((at, body)), Some(mut meshes), Some(mut mats)) = (foe.single(), meshes, mats) else { return };
     for e in &old { cmd.entity(e).despawn(); }
     let ring = Torus::new(RING_RADIUS - RING_TUBE, RING_RADIUS + RING_TUBE);
-    let root = cmd.spawn((DefeatBeat { age: 0.0 }, Name::new("DefeatBeat"), Transform::from_xyz(at.translation.x, 0.0, at.translation.z), Visibility::Visible)).id();
-    let b = cmd.spawn((DefeatBody { y0: at.translation.y }, Name::new("DefeatBody"), Mesh3d(body.0.clone()), MeshMaterial3d(mats.add(defeat_body_material())),
+    let root = cmd.spawn((DefeatBeat { age: 0.0 }, CamSeeThrough, Name::new("DefeatBeat"), Transform::from_xyz(at.translation.x, 0.0, at.translation.z), Visibility::Visible)).id();
+    let b = cmd.spawn((DefeatBody { y0: at.translation.y }, CamSeeThrough, Name::new("DefeatBody"), Mesh3d(body.0.clone()), MeshMaterial3d(mats.add(defeat_body_material())),
         Transform { translation: Vec3::new(0.0, at.translation.y, 0.0), rotation: at.rotation, scale: at.scale })).id();
-    let r = cmd.spawn((DefeatRing, Name::new("DefeatRing"), Mesh3d(meshes.add(ring)), MeshMaterial3d(mats.add(defeat_ring_material())),
+    let r = cmd.spawn((DefeatRing, CamSeeThrough, Name::new("DefeatRing"), Mesh3d(meshes.add(ring)), MeshMaterial3d(mats.add(defeat_ring_material())),
         Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::splat(RING_FROM)))).id();
     cmd.entity(root).add_children(&[b, r]);
 }
@@ -174,7 +174,7 @@ fn age_defeat_beat(
 }
 
 /// A new named find (the owned list grew) puts one gem by the fight home of the current Place (where the loot glow shows),
-/// a step past it from the player.
+/// DROP_STEP from the player toward it (FIND-PICKUP-2: inside E reach).
 /// A save that loads with finds shows nothing. At most one gem lies; a newer one replaces it.
 fn spawn_loot_drop(
     mut cmd: Commands,
@@ -194,7 +194,7 @@ fn spawn_loot_drop(
     let player = presence.as_ref().map_or(Vec2::new(hx, hz), |p| p.position.xz());
     let Vec2 { x, y: z } = drop_spot(Vec2::new(hx, hz), player);
     let name = finds.names.last().copied().unwrap_or(""); // FIND-PICKUP-1: the new find is the last one owned
-    let mut e = cmd.spawn((LootDrop { place: travel.current, age: 0.0, name }, Name::new("LootDrop"), Transform::from_xyz(x, DROP_HOVER, z).with_scale(Vec3::ZERO), Visibility::Visible));
+    let mut e = cmd.spawn((LootDrop { place: travel.current, age: 0.0, name }, CamSeeThrough, Name::new("LootDrop"), Transform::from_xyz(x, DROP_HOVER, z).with_scale(Vec3::ZERO), Visibility::Visible));
     if let (Some(mut meshes), Some(mut mats)) = (meshes, mats) {
         let gem = Sphere::new(DROP_RADIUS).mesh().ico(0).unwrap_or_else(|_| Sphere::new(DROP_RADIUS).mesh().build());
         e.insert((Mesh3d(meshes.add(gem)), MeshMaterial3d(mats.add(drop_material()))));
@@ -285,11 +285,11 @@ mod tests {
         assert!((drop_height(0.4, false) - DROP_HOVER).abs() > 0.05 && (drop_height(0.4, false) - DROP_HOVER).abs() <= DROP_BOB);
         assert!(picks_up(Vec2::ZERO, Vec2::new(PICKUP_RADIUS, 0.0), DROP_GROW) && !picks_up(Vec2::ZERO, Vec2::new(PICKUP_RADIUS + 0.01, 0.0), 5.0));
         assert!(!picks_up(Vec2::ZERO, Vec2::ZERO, DROP_GROW - 0.01), "not before it has grown in");
-        assert_eq!(drop_spot(Vec2::new(1.0, 1.0), Vec2::new(1.0, -2.0)), Vec2::new(1.0, 1.0 + DROP_STEP), "past the home, away from the player");
+        assert_eq!(drop_spot(Vec2::new(1.0, 1.0), Vec2::new(1.0, -2.0)), Vec2::new(1.0, -2.0 + DROP_STEP), "DROP_STEP from the player, toward the home");
         assert_eq!(drop_spot(Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.0)), Vec2::new(1.0, 1.0 + DROP_STEP), "straight +z when standing on it");
         const { assert!(DROP_STEP > PICKUP_RADIUS, "landing from the spot never picks it up at once") };
         assert_eq!((DEFEAT_SECS, DEFEAT_SINK, RING_RADIUS, RING_TUBE, RING_FROM, RING_TO), (0.7, 0.8, 0.8, 0.06, 0.5, 2.0));
-        assert_eq!((DROP_RADIUS, DROP_HOVER, DROP_BOB, DROP_SPIN, DROP_GROW, PICKUP_RADIUS, PICKUP_FADE, DROP_STEP), (0.22, 0.55, 0.08, 1.5, 0.3, 1.2, 0.5, 1.6));
+        assert_eq!((DROP_RADIUS, DROP_HOVER, DROP_BOB, DROP_SPIN, DROP_GROW, PICKUP_RADIUS, PICKUP_FADE, DROP_STEP), (0.22, 0.55, 0.08, 1.5, 0.3, 1.2, 0.5, 1.8));
     }
 
     /// FE1 D2 — the kill plays one beat where the Prowler stood (body and ring), the body sinks and fades, the ring spreads, and it
@@ -502,6 +502,50 @@ mod tests {
         tick(&mut app, 0.016);
         tick(&mut app, 0.016);
         assert_eq!((epi(&app), count::<LootDrop>(&mut app)), ((false, false), 0), "the gem goes with the Place: no claim is left behind");
+    }
+
+    /// FIND-PICKUP-2 FP2-D1 — the gem lands inside E reach from every strike stance. For both fight homes, from 16 directions and every
+    /// distance the strike reaches (0 to REACH), the gem lands within TAKE_REACH of the player and beyond the walk-over radius; and
+    /// through the real systems, a kill from the default stance (1.4 m out) gives E to the gem with no step ("E Take").
+    #[test]
+    fn fp2_d1_the_gem_lands_inside_e_reach_from_every_strike_stance() {
+        for place in [PlaceId::Sanctuary, PlaceId::Heartwood] {
+            let home = Vec2::from_array(fight_home(place));
+            for k in 0..16 {
+                let dir = Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0);
+                for d in [0.0, 0.5, 1.0, 1.4, 2.0, 2.5, crate::combat_core::REACH] {
+                    let player = home + dir * d;
+                    let gap = drop_spot(home, player).distance(player);
+                    assert!(gap <= TAKE_REACH && gap > PICKUP_RADIUS, "{place:?} dir {k} d {d}: gem {gap} m away");
+                    assert!(take_ready(drop_spot(home, player), player, DROP_GROW) && !picks_up(drop_spot(home, player), player, DROP_GROW));
+                }
+            }
+        }
+        use crate::first_harvest_epiphany::FirstHarvestEpiphany;
+        let mut app = app_with(false);
+        app.init_resource::<FirstHarvestEpiphany>().init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>();
+        let [hx, hz] = fight_home(PlaceId::Sanctuary);
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(hx, 0.9, hz + 1.4);
+        app.world_mut().resource_mut::<FoundFinds>().names.push(NAMED_FINDS[2].name);
+        down(&mut app);
+        tick(&mut app, 0.016);
+        assert!(!app.world().resource::<FirstHarvestEpiphany>().find_claims_e, "still growing in: not yet");
+        tick(&mut app, DROP_GROW + 0.1);
+        assert_eq!((app.world().resource::<FirstHarvestEpiphany>().find_claims_e, count::<LootDrop>(&mut app)), (true, 1), "no step: E is the gem's, and it was not walked over");
+    }
+
+    /// FIND-PICKUP-2 FP2-C1 — the gem and the defeat beat are look-only for the follow camera: each carries CamSeeThrough, so the wall ray
+    /// passes through them (the loot glow's parts carry it too, loot_glow.rs).
+    #[test]
+    fn fp2_c1_the_gem_and_the_defeat_beat_never_pull_the_camera() {
+        let mut app = app_with(false);
+        app.world_mut().resource_mut::<FoundFinds>().names.push(NAMED_FINDS[2].name);
+        down(&mut app);
+        tick(&mut app, 0.016);
+        tick(&mut app, 0.016);
+        let see = |app: &mut App| app.world_mut().query_filtered::<Entity, With<CamSeeThrough>>().iter(app.world()).count();
+        let all = count::<LootDrop>(&mut app) + count::<DefeatBeat>(&mut app) + count::<DefeatBody>(&mut app) + count::<DefeatRing>(&mut app);
+        assert_eq!((all, see(&mut app)), (4, 4), "gem, beat root, body and ring all see-through");
     }
 
     /// FE1 T1 — the find line on the pulse strip is "Found" and the name: at most 44 characters and 6 words for every named find.

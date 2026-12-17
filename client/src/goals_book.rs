@@ -38,15 +38,15 @@ pub struct GoalsSnapshot {
     pub in_fight: bool,
     /// LEVEL-3-GOAL-1: the names of the class's keys 2 and 3, for the Level 3 step.
     pub kit_keys: [&'static str; 2],
-    /// LEVEL-3-GOAL-1: the save kept keys 2 and 3 (grandfather rule), so the Level 2 step promises nothing they already have.
-    pub keys_kept: bool,
+    /// FIND-PICKUP-2: keys 2 and 3 are open now (the live KitState, a kept save's included), so there is no Level 3 step to point at.
+    pub keys_open: bool,
 }
 
 impl Default for GoalsSnapshot {
     fn default() -> Self {
         Self { objective: GuidanceObjective::MoveAround, nodes_required: 0, tree_ready: false, place: PlaceId::Sanctuary, hour_two_held: false,
                hour_three_held: false, well_rank: None, well_step: DrawStep::Empty, heartwood_clears: 0, reach: None, combat: None, in_fight: false,
-               kit_keys: ["Plate", "Wall"], keys_kept: false }
+               kit_keys: ["Plate", "Wall"], keys_open: false }
     }
 }
 
@@ -98,12 +98,11 @@ pub const COMBAT_STEP_BELOW: u32 = 3;
 pub fn combat_goal(s: &GoalsSnapshot) -> Option<Goal> {
     let level = s.combat?;
     // LEVEL-3-GOAL-1: only "Strike the Prowler" repeats the Heartwood goal; the Level 2 step names what Level 3 opens, so it stays.
-    if level >= COMBAT_STEP_BELOW || (level < 2 && prowler_named(s)) { return None; }
+    // FIND-PICKUP-2: with keys 2 and 3 already open (a kept save) the Level 2 step has nothing to promise, so it is not listed.
+    if level >= COMBAT_STEP_BELOW || (level < 2 && prowler_named(s)) || (level >= 2 && s.keys_open) { return None; }
     let reward = "Hits train your combat skill.";
     Some(if level < 2 {
         goal("Strike the Prowler", "Walk up to it, then click or press 1.", reward)
-    } else if s.keys_kept {
-        goal(&format!("Strike on to Level {}", level + 1), &format!("Level {level} is yours. Keep landing hits."), reward)
     } else {
         // LEVEL-3-GOAL-1: the step names what Level 3 opens, the class's keys 2 and 3.
         let [two, three] = s.kit_keys;
@@ -334,12 +333,15 @@ mod tests {
         assert_eq!(titles(&GoalsSnapshot { combat: Some(3), ..held }), ["Defeat the Heartwood Prowler", "Draw from the Verdant well"], "gone at Level 3");
     }
 
-    /// LEVEL-3-GOAL-1 L3G-G2 — a kept save (grandfather rule) already has keys 2 and 3, so its Level 2 step keeps today's words.
+    /// FIND-PICKUP-2 FP2-G1 (was L3G-G2) — with keys 2 and 3 already open (a kept save) there is no Level 2 step: no "Strike on to
+    /// Level 3" and no "Level 3 opens" line; Level 1 is unchanged; with the keys shut the Level 2 step names what Level 3 opens.
     #[test]
-    fn l3g_g2_a_kept_save_keeps_todays_level_two_step() {
-        let g = combat_goal(&GoalsSnapshot { keys_kept: true, ..fighter(2) }).unwrap();
-        assert_eq!((g.title.as_str(), g.reward.as_str()), ("Strike on to Level 3", "Hits train your combat skill."));
-        assert_eq!(combat_goal(&GoalsSnapshot { keys_kept: true, ..fighter(1) }).unwrap().title, "Strike the Prowler");
+    fn fp2_g1_open_keys_drop_the_level_two_step() {
+        assert_eq!(combat_goal(&GoalsSnapshot { keys_open: true, ..fighter(2) }), None);
+        let titles = |s: &GoalsSnapshot| derive_goals(s).into_iter().filter(|g| !g.done).map(|g| g.title).collect::<Vec<_>>();
+        assert_eq!(titles(&GoalsSnapshot { keys_open: true, ..fighter(2) }), ["Tend three glows", "Draw from the Verdant well"]);
+        assert_eq!(combat_goal(&GoalsSnapshot { keys_open: true, ..fighter(1) }).unwrap().title, "Strike the Prowler");
+        assert_eq!(combat_goal(&fighter(2)).unwrap().title, "Level 3 opens Plate and Wall");
     }
 
     /// GB5 — never more than three open goals, and the order is step, tree, Prowler, oath.

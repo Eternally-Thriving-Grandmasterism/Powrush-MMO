@@ -94,7 +94,7 @@ fn spawn_loot_glow(
     let mut root = commands.spawn((Name::new("LootGlow"), LootGlow { place: travel.current, standing, age: 0.0 }, Transform::from_xyz(x, 0.0, z), Visibility::default()));
     root.with_children(|c| {
         let mut part = |peak: f32, mesh: Mesh, at: Transform| {
-            let mut e = c.spawn((LootGlowPart { peak }, at, Visibility::default()));
+            let mut e = c.spawn((LootGlowPart { peak }, crate::human_presence::CamSeeThrough, at, Visibility::default())); // FIND-PICKUP-2: never pulls the camera
             if let (Some(ms), Some(mats)) = (meshes.as_mut(), materials.as_mut()) { e.insert((Mesh3d(ms.add(mesh)), MeshMaterial3d(mats.add(glow_material(rgb))))); }
         };
         part(DISC_ALPHA, Cylinder::new(DISC_RADIUS, DISC_THICK).into(), Transform::from_xyz(0.0, DISC_THICK, 0.0));
@@ -188,6 +188,17 @@ mod tests {
         assert!(cols.iter().enumerate().all(|(i, c)| cols.iter().skip(i + 1).all(|d| c != d)), "four distinct colours; height is the cue that never needs colour");
         assert_eq!(find_standing(NAMED_FINDS[0].name), Some(NAMED_FINDS[0].standing()));
         assert_eq!(find_standing("no such find"), None);
+    }
+
+    /// FIND-PICKUP-2 FP2-C3 — the disc and the pillar are look-only for the follow camera (CamSeeThrough), so standing in a loot glow never
+    /// pulls the camera in to the hero's head.
+    #[test]
+    fn fp2_c3_the_glow_parts_never_pull_the_camera() {
+        let mut app = app_with(PlaceId::Sanctuary, &[], None);
+        find_lands(&mut app, name_at(Standing::Storied, 0));
+        let parts = app.world_mut().query_filtered::<Entity, With<LootGlowPart>>().iter(app.world()).count();
+        let see = app.world_mut().query_filtered::<Entity, (With<LootGlowPart>, With<crate::human_presence::CamSeeThrough>)>().iter(app.world()).count();
+        assert_eq!((parts, see), (2, 2), "disc and pillar, both see-through");
     }
 
     /// GL2 — the level: in over 0.4 s, full, out over the last 2 s, and down with the predator's rise tell.
