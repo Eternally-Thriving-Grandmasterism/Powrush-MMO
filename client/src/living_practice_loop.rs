@@ -394,7 +394,8 @@ pub(crate) fn soft_interact_harvest_credit(
         return;
     }
     // FIND-PICKUP-1: a find gem that owns E took this press, so it is not a harvest.
-    if epiphany.is_some_and(|e| e.find_claims_e) {
+    // HUNT-SKIN-1: so did a body or scrap that owns E.
+    if epiphany.is_some_and(|e| e.find_claims_e || e.hunt_claims_e) {
         return;
     }
     if wood.as_ref().is_some_and(|claim| claim.blocks()) {

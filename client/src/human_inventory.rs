@@ -468,6 +468,7 @@ fn update_satchel(
     house_label: Res<HouseLabel>,
     yard: Option<Res<crate::fabricator::FabricatorYard>>,
     finds: Option<Res<FoundFinds>>,
+    materials: Option<Res<crate::hunt_skin::Materials>>,
     mut root: Query<&mut Visibility, With<SatchelRoot>>,
     mut body: Query<&mut Text, With<SatchelBody>>,
     pads: Query<(), With<Gamepad>>,
@@ -522,6 +523,8 @@ fn update_satchel(
         .filter(|n| *n > 0)
         .map(|n| format!("\n\nLaneCrate {n}"))
         .unwrap_or_default();
+    // HUNT-SKIN-1: one materials line, only once the hunt has paid something.
+    let materials_block = materials.as_deref().and_then(crate::hunt_skin::materials_line).map(|l| format!("\n\n{l}")).unwrap_or_default();
     let owned = shared::local_settings::LocalSettings::default();
     let live = settings.as_ref().map(|s| &s.inner).unwrap_or(&owned);
     let mut tip = satchel_slot_tooltip(inv.selected).to_string();
@@ -537,7 +540,7 @@ abundance is held, not hoarded
 {} [2] Harmony    {:.1}
 {} [3] Joy        {:.1}
 
-Harvests {}{find_block}{crate_block}{temper_block}
+Harvests {}{find_block}{crate_block}{materials_block}{temper_block}
 
 {}",
         finds.as_ref().and_then(|f| f.equipped_find()).map(|f| format!("Gear: {}", f.name)).unwrap_or_else(|| "Gear: none equipped".into()),
@@ -1063,6 +1066,17 @@ mod tests {
         crate::test_env::single_thread(&mut app);
         app.update();
         app
+    }
+
+    /// HUNT-SKIN-1 HS1-I1 — the satchel lists the materials line once there is any hide or scrap, and nothing before.
+    #[test]
+    fn hs1_i1_the_satchel_shows_hide_and_scrap_once_carried() {
+        with_satchel("hs1-i1", None, |app| {
+            app.insert_resource(crate::hunt_skin::Materials::default()); app.update();
+            assert!(!body(app).contains("Hide"), "no materials yet: no line");
+            app.insert_resource(crate::hunt_skin::Materials { hide: 2, scrap: 1 }); app.update();
+            assert!(body(app).contains("Hide 2 · Scrap 1"), "{}", body(app));
+        });
     }
 
       fn with_satchel(tag: &str, finds: Option<FoundFinds>, run: impl FnOnce(&mut App)) { in_user_dir(tag, |dir| run(&mut dir_satchel(dir, None, finds))); }
