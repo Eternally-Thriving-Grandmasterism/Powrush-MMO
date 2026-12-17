@@ -1,0 +1,16 @@
+head medium classic a-head-medium fresh F.txt
+main medium classic a-main-medium fresh F.txt
+head low classic a-head-low fresh F.txt
+main low classic a-main-low fresh F.txt
+head high classic a-head-high fresh Fhi.txt
+main high classic a-main-high fresh Fhi.txt
+head medium minimal e-head-medium-minimal fresh F.txt
+main medium minimal e-main-medium-minimal fresh F.txt
+head medium classic d-head-medium-kept lvl D.txt 200
+main medium classic d-main-medium-kept lvl D.txt 200
+head low classic d-head-low-kept lvl D.txt 200
+main low classic d-main-low-kept lvl D.txt 200
+head high classic d-head-high-kept lvl Dhi.txt 200
+head medium classic d-head-medium-control lvlk D.txt 200
+head medium minimal e-head-medium-minimal-kept lvl D.txt 200
+main medium minimal e-main-medium-minimal-kept lvl D.txt 200

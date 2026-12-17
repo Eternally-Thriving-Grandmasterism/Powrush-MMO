@@ -1,0 +1,113 @@
+sleep 32
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 26
+shot 00-spawn
+hold w 5.0
+sleep 0.4
+hold w 1.5
+sleep 0.4
+approach w 25
+sleep 0.3
+shot 02-reach
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+shot h10
+click 640 520
+sleep 0.15
+shot k11a
+sleep 0.35
+shot k11b
+click 640 520
+sleep 0.15
+shot k12a
+sleep 0.35
+shot k12b
+click 640 520
+sleep 0.15
+shot k13a
+sleep 0.35
+shot k13b
+click 640 520
+sleep 0.15
+shot k14a
+sleep 0.35
+shot k14b
+click 640 520
+sleep 0.15
+shot k15a
+sleep 0.35
+shot k15b
+click 640 520
+sleep 0.15
+shot k16a
+sleep 0.35
+shot k16b
+click 640 520
+sleep 0.15
+shot k17a
+sleep 0.35
+shot k17b
+sleep 0.2
+shot p0
+sleep 0.5
+shot p1
+sleep 0.8
+shot p2
+key e
+sleep 0.3
+shot e1a
+sleep 1.0
+shot e1b
+sleep 1.2
+shot e1c
+key e
+sleep 0.5
+shot e2a
+sleep 1.0
+shot e2b
+hold w 0.2
+sleep 0.3
+shot c1
+hold w 0.2
+sleep 0.3
+shot c2
+hold w 0.2
+sleep 0.3
+shot c3
+hold w 0.2
+sleep 0.3
+shot c4
+sleep 1.0
+shot c9
+key Escape
+sleep 1.5
+click 705 52
+sleep 1.5
+shot 99-hudtab
+click 491 52
+sleep 1.5
+shot 99-comfort
+key Escape
+sleep 3

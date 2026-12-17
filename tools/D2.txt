@@ -1,0 +1,45 @@
+sleep 26
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 26
+shot 00-spawn
+hold w 0.7
+sleep 0.5
+hold e 4
+sleep 0.5
+key j
+sleep 1.5
+shot 01-jbook
+key j
+sleep 1.0
+shot 01b-jclosed
+hold w 5.0
+sleep 0.4
+hold w 1.5
+sleep 0.4
+approach w 25
+sleep 0.3
+shot 02-reach
+sleep 0.5
+shot 03-reach
+click 640 520
+sleep 0.6
+shot 04-fight
+click 640 520
+sleep 0.6
+shot 05-fight
+hold s 2.5
+sleep 1.0
+shot 06-away
+escmenu
+click 705 52
+sleep 1.5
+shot 99-hudtab
+click 491 52
+sleep 1.5
+shot 99-comfort
+key Escape
+sleep 3
