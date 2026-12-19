@@ -1,0 +1,29 @@
+2026-12-19T22:13:47.762955Z  INFO bevy_diagnostic::system_information_diagnostics_plugin::internal: SystemInfo { os: "Linux (Debian GNU/Linux 13)", kernel: "6.12.115+", cpu: "Intel(R) Xeon(R) Processor", core_count: "8", memory: "15.6 GiB" }
+2026-12-19T22:13:47.771696Z  WARN winit::platform_impl::linux::x11::xdisplay: error setting XSETTINGS; Xft options won't reload automatically
+2026-12-19T22:13:47.808584Z  INFO bevy_render::renderer: AdapterInfo { name: "llvmpipe (LLVM 19.1.7, 256 bits)", vendor: 65541, device: 0, device_type: Cpu, device_pci_bus_id: "", driver: "llvmpipe", driver_info: "Mesa 25.0.7-2+deb13u1 (LLVM 19.1.7)", backend: Vulkan, subgroup_min_size: 8, subgroup_max_size: 8, transient_saves_memory: Some(false), limit_bucket: None }
+2026-12-19T22:13:47.808650Z  WARN bevy_render::renderer: The selected adapter is using a driver that only supports software rendering. This is likely to be very slow. See https://bevy.org/learn/errors/b0006/
+2026-12-19T22:13:48.033243Z  INFO powrush::gen: Sanctuary Prime · G0 light gen OFF (Settings Grove · light or POWRUSH_GEN=light) mode="off"
+2026-12-19T22:13:48.061049Z  INFO bevy_pbr::cluster: GPU clustering is supported on this device.
+2026-12-19T22:13:48.061222Z  INFO bevy_render::batching::gpu_preprocessing: GPU preprocessing is fully supported on this device.
+2026-12-19T22:13:48.064703Z  INFO bevy_winit::system: Creating new window Powrush (67v0)
+2026-12-19T22:13:48.065031Z  WARN winit::platform_impl::linux::x11::util::randr: XRandR reported that the display's 0mm in size, which is certifiably insane
+2026-12-19T22:13:48.065135Z  INFO winit::platform_impl::linux::x11::window: Guessed window scale factor: 1
+2026-12-19T22:13:48.075372Z  INFO powrush::steam_autocloud: Abundance Auto-Cloud stage directories ready stage=/home/box/.local/share/powrush/steam_cloud/abundance portable=steam_cloud/abundance
+2026-12-19T22:13:48.075485Z  INFO powrush::ui: lived UI camera above world (soft GPU) ui_order=10 world_order=0
+2026-12-19T22:13:48.075520Z  INFO powrush::loading: boot loading panel up
+2026-12-19T22:13:48.075683Z  INFO powrush::steam_autocloud: seeded empty powrush_lattice_flow_share.json path=/tmp/bu1h-user-agDD/powrush_lattice_flow_share.json
+2026-12-19T22:13:48.075912Z  INFO powrush::nodes: three mercy harvest nodes seeded in the walk plane
+2026-12-19T22:13:48.076175Z  INFO powrush::session: local session restored v=2.5 trust=0.0 thread=0.05000000074505806
+2026-12-19T22:13:48.076757Z  WARN powrush::climate: no Camera3d yet — fog waits for world camera (ui-above-world)
+2026-12-19T22:13:48.076791Z  INFO powrush::climate: climate plane seeded — Sanctuary Prime warm yard
+2026-12-19T22:13:48.077121Z  INFO powrush::presence: player wears the licensed Quaternius rig — primitives lane skipped
+2026-12-19T22:13:48.080695Z  INFO powrush::ecology: Sanctuary Prime · Heartwood + Spires + Abyssal threads seeded
+2026-12-19T22:13:48.097497Z  INFO powrush::sim: three practice travelers — not a live shard
+2026-12-19T22:13:48.658972Z  INFO powrush::climate: place shifted climate="Sanctuary Prime" id=0
+2026-12-19T22:13:48.660909Z  INFO powrush::sovereign: local first session — offline, single human, complete without peers
+2026-12-19T22:13:49.847885Z  INFO powrush::loading: boot loading panel down fraction=1.0 elapsed=1.641880989074707
+2026-12-19T22:14:48.886545Z  INFO powrush::mercy_transport: Idle care — soft durability nudge
+2026-12-19T22:14:48.889110Z  INFO powrush::steam_autocloud: /tmp/bu1h-user-agDD/powrush_abundance_journey.json: No such file or directory (os error 2)
+2026-12-19T22:14:48.889448Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os· journey/portable· lattice/os✓ lattice/portable✓") exports=1 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-19T22:14:49.079510Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os· journey/portable· lattice/os✓ lattice/portable✓ carries=1
+2026-12-19T22:14:51.881968Z  INFO powrush::freshness: first compost — carry wants to move

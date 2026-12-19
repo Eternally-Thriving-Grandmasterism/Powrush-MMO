@@ -1,0 +1,24 @@
+sleep 15
+key 1
+sleep 6
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+key 1
+sleep 42
+hold w 6.8
+sleep 2.6
+hold s 1.4
+sleep 0.5
+key i
+sleep 1.2
+shot 01-inv-injured-bandage-ready
+key b
+sleep 0.8
+shot 02-after-bandage-heal
+key 6
+sleep 1.1
+key 6
+sleep 1.1
+shot 03-step2-crimson-no-overlap

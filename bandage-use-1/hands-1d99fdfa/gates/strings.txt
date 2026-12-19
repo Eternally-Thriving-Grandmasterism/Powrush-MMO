@@ -1,0 +1,4 @@
+'Use Bandage': main=0 head=1
+'Bandage used · +': main=0 head=2
+'B bandage': main=0 head=2
+'6 salvage': main=0 head=2
