@@ -36,16 +36,20 @@ pub fn take_line(key: &str) -> String { format!("{key} {TAKE_WORD}") }
 /// HUNT-SKIN-1 — the verb for a body ("Hold E Skin": 3 words, 11 characters).
 pub const SKIN_WORD: &str = "Skin";
 pub fn skin_line(key: &str) -> String { format!("Hold {key} {SKIN_WORD}") }
+/// ORE-VEIN-1 — the verb for an ore vein ("Hold E Mine": 3 words, 11 characters).
+pub const MINE_WORD: &str = "Mine";
+pub fn mine_line(key: &str) -> String { format!("Hold {key} {MINE_WORD}") }
 
 /// HUNT-SKIN-1 — what a marked object asks of E.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MarkVerb { Take, Skin }
+/// ORE-VEIN-1: an ore vein asks for the held Mine.
+pub enum MarkVerb { Take, Skin, Mine }
 /// HUNT-SKIN-1 — a world object that floats this label: its plain name, and its verb line while E is its own (claimed, written by
 /// hunt_skin.rs each frame). lift: metres above the object's centre.
 #[derive(Component, Debug, Clone)]
 pub struct WorldMark { pub place: PlaceId, pub age: f32, pub name: &'static str, pub verb: MarkVerb, pub lift: f32, pub claimed: bool }
 /// The verb line for a mark with the player's Use key.
-pub fn mark_line(verb: MarkVerb, key: &str) -> String { match verb { MarkVerb::Take => take_line(key), MarkVerb::Skin => skin_line(key) } }
+pub fn mark_line(verb: MarkVerb, key: &str) -> String { match verb { MarkVerb::Take => take_line(key), MarkVerb::Skin => skin_line(key), MarkVerb::Mine => mine_line(key) } }
 
 /// What the label shows this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
