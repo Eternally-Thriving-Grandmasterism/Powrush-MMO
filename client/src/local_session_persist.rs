@@ -70,6 +70,10 @@ struct SessionBlob {
     #[serde(default)] smithing_xp: Option<u32>,
     #[serde(default)] crafted_gear: Option<Vec<String>>,
     #[serde(default)] equipped_crafted: Option<String>,
+    /// LOOT-PLUS-1. +1/+2 drops and per-item Temper +N levels; `None` (an older save) loads as 0 / empty.
+    #[serde(default)] plus1_drops: Option<u32>,
+    #[serde(default)] plus2_drops: Option<u32>,
+    #[serde(default)] gear_temper: Option<std::collections::BTreeMap<String, u8>>,
 }
 
 impl Default for SessionBlob {
@@ -96,6 +100,7 @@ impl Default for SessionBlob {
             hide: None, scrap: None, skinning_xp: None,
             ore: None, mining_xp: None,
             smithing_xp: None, crafted_gear: None, equipped_crafted: None,
+            plus1_drops: None, plus2_drops: None, gear_temper: None,
         }
     }
 }
@@ -141,10 +146,10 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 18] = [
+const LENIENT_KEYS: [&str; 21] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
-    "smithing_xp", "crafted_gear", "equipped_crafted",
+    "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper",
 ];
 
 /// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
@@ -217,6 +222,17 @@ impl Plugin for LocalSessionPersistPlugin {
     }
 }
 
+type GearMatsMut<'w> = (
+    Option<ResMut<'w, crate::hunt_skin::Materials>>,
+    Option<ResMut<'w, crate::forge::CraftedGear>>,
+    Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
+);
+type GearMatsRef<'w> = (
+    Option<Res<'w, crate::hunt_skin::Materials>>,
+    Option<Res<'w, crate::forge::CraftedGear>>,
+    Option<Res<'w, crate::loot_plus::LootPlusState>>,
+);
+
 fn load_local_session(
     mut persist: ResMut<LocalSessionPersist>,
     mut pool: ResMut<SoftRbePool>,
@@ -229,7 +245,7 @@ fn load_local_session(
     diff: Option<ResMut<AreaDifficulty>>,
     ledger: Option<ResMut<RunLedger>>,
     kit: Option<ResMut<crate::class_kits::KitState>>,
-    (materials, crafted): (Option<ResMut<crate::hunt_skin::Materials>>, Option<ResMut<crate::forge::CraftedGear>>),
+    (materials, crafted, loot_plus): GearMatsMut,
 ) {
     if persist.loaded {
         return;
@@ -260,6 +276,7 @@ fn load_local_session(
     if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
     if let Some(mut m) = materials { *m = crate::hunt_skin::loaded_materials_with_ore(blob.hide, blob.scrap, blob.ore); }
     if let Some(mut g) = crafted { *g = crate::forge::CraftedGear::from_save(blob.crafted_gear, blob.equipped_crafted); }
+    if let Some(mut p) = loot_plus { *p = crate::loot_plus::LootPlusState::from_save(blob.plus1_drops, blob.plus2_drops, blob.gear_temper); }
     if let Some(mut skills) = skills {
         skills.xp = crate::skill_xp::with_smithing(crate::skill_xp::with_mining(crate::skill_xp::with_skinning(
             skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends), blob.skinning_xp), blob.mining_xp), blob.smithing_xp);
@@ -282,7 +299,7 @@ fn mark_dirty(
     bond: Res<CompanionBond>,
     mut persist: ResMut<LocalSessionPersist>,
     ledger: Option<Res<RunLedger>>,
-    (materials, crafted): (Option<Res<crate::hunt_skin::Materials>>, Option<Res<crate::forge::CraftedGear>>),
+    (materials, crafted, loot_plus): GearMatsRef,
 ) {
     if pool.is_changed()
         || realm.is_changed()
@@ -292,6 +309,7 @@ fn mark_dirty(
         || ledger.as_ref().is_some_and(|l| l.is_changed())
         || materials.as_ref().is_some_and(|m| m.is_changed())
         || crafted.as_ref().is_some_and(|c| c.is_changed())
+        || loot_plus.as_ref().is_some_and(|p| p.is_changed())
     {
         persist.dirty = true;
     }
@@ -308,7 +326,7 @@ fn save_local_session(
     diff: Option<Res<AreaDifficulty>>,
     ledger: Option<Res<RunLedger>>,
     kit: Option<Res<crate::class_kits::KitState>>,
-    (materials, crafted): (Option<Res<crate::hunt_skin::Materials>>, Option<Res<crate::forge::CraftedGear>>),
+    (materials, crafted, loot_plus): GearMatsRef,
 ) {
     if !persist.dirty {
         return;
@@ -341,6 +359,9 @@ fn save_local_session(
         smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),
         crafted_gear: crafted.as_ref().filter(|c| !c.items.is_empty()).map(|c| c.items.clone()),
         equipped_crafted: crafted.as_ref().and_then(|c| c.equipped_name().map(str::to_string)),
+        plus1_drops: loot_plus.as_ref().map(|p| p.plus1_drops),
+        plus2_drops: loot_plus.as_ref().map(|p| p.plus2_drops),
+        gear_temper: loot_plus.as_ref().and_then(|p| p.saved_temper()),
     };
     persist.dirty = false;
     let Ok(json) = serde_json::to_string_pretty(&blob) else { return };
@@ -957,5 +978,34 @@ mod tests {
         assert_eq!((w.resource::<SoftRbePool>().harvests, w.resource::<SoftRbePool>().tends, w.resource::<CompanionBond>().trust), (9, 4, 0.75));
         assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0, 0, 0, 0], "skills kept, the bad combat_xp loads as 0 (and no Skinning yet)");
         assert_eq!(*w.resource::<AreaDifficulty>(), AreaDifficulty::from_save(None, Some([1, 2, 3]), Some([4, 5, 6])), "the bad default tier is Sheltered; area marks and clears kept");
+    }
+
+    /// LOOT-PLUS-1 — plus1_drops, plus2_drops, and gear_temper roundtrip cleanly in powrush_local_session.json,
+    /// older saves load as 0 / empty, and malformed optional fields reset leniently without losing the session.
+    #[test]
+    fn lp1_loot_plus_roundtrips_and_old_save_loads_zero() {
+        let temp = TempSession::new("lp1-rt");
+        let mut temper = std::collections::BTreeMap::new();
+        temper.insert(crate::forge::FORGED_BLADE.to_string(), 3);
+        save_blob_at(&temp.path, &SessionBlob {
+            plus1_drops: Some(2),
+            plus2_drops: Some(1),
+            gear_temper: Some(temper.clone()),
+            ..Default::default()
+        });
+        let loaded = load_blob_at(&temp.path).unwrap();
+        let state = crate::loot_plus::LootPlusState::from_save(loaded.plus1_drops, loaded.plus2_drops, loaded.gear_temper);
+        assert_eq!((state.plus1_drops, state.plus2_drops, state.temper_of(crate::forge::FORGED_BLADE)), (2, 1, 3));
+
+        // Older save without LOOT-PLUS-1 fields loads cleanly at 0 / empty
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":1.0,"harmony":0.0,"joy":0.0,"harvests":1,"tends":1,"realm":0,"first_harvest_lived":true,"whisper_lived":true}"#).unwrap();
+        let old = load_blob_at(&temp.path).unwrap();
+        let old_state = crate::loot_plus::LootPlusState::from_save(old.plus1_drops, old.plus2_drops, old.gear_temper);
+        assert_eq!(old_state, crate::loot_plus::LootPlusState::default());
+
+        // Malformed gear_temper resets leniently while keeping core session
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":2.0,"harmony":0.0,"joy":0.0,"harvests":4,"tends":2,"realm":0,"first_harvest_lived":true,"whisper_lived":true,"plus1_drops":5,"gear_temper":"bad"}"#).unwrap();
+        let (bad, reset) = read_session_blob_report(&temp.path).unwrap();
+        assert_eq!((reset, bad.harvests, bad.plus1_drops, bad.gear_temper), (1, 4, Some(5), None));
     }
 }

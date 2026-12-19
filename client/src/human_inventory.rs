@@ -87,25 +87,34 @@ pub const INVENTORY_TITLE: &str = "Inventory";
 /// Unified Inventory panel width in logical px (matches the zero-overlap HUD layout contract).
 pub const INVENTORY_WIDTH: f32 = 300.0;
 
-/// Modular action-button hook for INV-UNIFIED-1 (and future LOOT-PLUS-1 / SALVAGE-1).
+/// Modular action-button hook for INV-UNIFIED-1 / LOOT-PLUS-1 (and future SALVAGE-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InventoryAction {
     Equip,
+    Combine,
 }
 
 impl InventoryAction {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Equip => "Equip",
+            Self::Combine => "Combine",
         }
     }
 }
 
 /// Returns only actions that are valid right now (UI-DOCTRINE-1: 0 greyed buttons).
-pub fn valid_inventory_actions(finds: Option<&FoundFinds>, crafted: Option<&crate::forge::CraftedGear>) -> Vec<InventoryAction> {
+pub fn valid_inventory_actions(
+    finds: Option<&FoundFinds>,
+    crafted: Option<&crate::forge::CraftedGear>,
+    plus: Option<&crate::loot_plus::LootPlusState>,
+) -> Vec<InventoryAction> {
     let mut actions = Vec::new();
     if finds.is_some_and(|f| !f.names.is_empty()) || crafted.is_some_and(|c| !c.items.is_empty()) {
         actions.push(InventoryAction::Equip);
+    }
+    if crate::loot_plus::can_combine(finds, crafted, plus) {
+        actions.push(InventoryAction::Combine);
     }
     actions
 }
@@ -203,6 +212,7 @@ impl Plugin for HumanInventoryPlugin {
                     toggle_satchel,
                     slot_select_when_open,
                     equip_when_open.before(update_satchel),
+                    combine_when_open.before(update_satchel),
                     inventory_action_buttons.before(update_satchel),
                     notice_pickup,
                     feed_allocate_surplus,
@@ -364,31 +374,33 @@ TextColor(TITLE_TEXT_PRIMARY),
                         InventoryActionRow,
                     ))
                     .with_children(|bar| {
-                        bar.spawn((
-                            Interaction::None,
-                            Node {
-                                display: Display::None,
-                                padding: UiRect::axes(
-                                    Val::Px(ui_kit::SPACE_L),
-                                    Val::Px(ui_kit::SPACE_XS),
-                                ),
-                                border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
-                                ..default()
-                            },
-                            BackgroundColor(ui_kit::TITLE_BTN_BG),
-                            BorderColor::all(ui_kit::TITLE_BORDER),
-                            InventoryActionButton(InventoryAction::Equip),
-                        ))
-                        .with_children(|btn| {
-                            btn.spawn((
-                                (
-                                    Text::new(InventoryAction::Equip.label()),
-                                    ui_kit::font(ui_kit::TYPE_SMALL),
-                                    TextColor(TITLE_TEXT_PRIMARY),
-                                ),
-                                SatchelFontBase(ui_kit::TYPE_SMALL),
-                            ));
-                        });
+                        for action in [InventoryAction::Equip, InventoryAction::Combine] {
+                            bar.spawn((
+                                Interaction::None,
+                                Node {
+                                    display: Display::None,
+                                    padding: UiRect::axes(
+                                        Val::Px(ui_kit::SPACE_L),
+                                        Val::Px(ui_kit::SPACE_XS),
+                                    ),
+                                    border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                                    ..default()
+                                },
+                                BackgroundColor(ui_kit::TITLE_BTN_BG),
+                                BorderColor::all(ui_kit::TITLE_BORDER),
+                                InventoryActionButton(action),
+                            ))
+                            .with_children(|btn| {
+                                btn.spawn((
+                                    (
+                                        Text::new(action.label()),
+                                        ui_kit::font(ui_kit::TYPE_SMALL),
+                                        TextColor(TITLE_TEXT_PRIMARY),
+                                    ),
+                                    SatchelFontBase(ui_kit::TYPE_SMALL),
+                                ));
+                            });
+                        }
                     });
                 });
 
@@ -585,19 +597,68 @@ struct ActionGates<'w> {
     inv: Res<'w, HumanInventory>,
 }
 
+#[derive(SystemParam)]
+struct CombineWrite<'w> {
+    time: Res<'w, Time>,
+    inv: ResMut<'w, HumanInventory>,
+    epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
+    plus: Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
+}
+
+fn run_combine(
+    finds: Option<&FoundFinds>,
+    crafted: Option<&crate::forge::CraftedGear>,
+    cw: &mut CombineWrite,
+) {
+    let Some(plus) = cw.plus.as_deref_mut() else { return };
+    if let Some((name, level)) = crate::loot_plus::combine_equipped(finds, crafted, plus) {
+        let line = crate::loot_plus::combined_line(&name, level);
+        let until = cw.time.elapsed_secs_f64() + crate::hunt_skin::ADDED_SECS;
+        cw.inv.pickup_line = line.clone();
+        cw.inv.pickup_until = until;
+        if let Some(epi) = cw.epi.as_deref_mut() {
+            epi.pulse_line = line;
+            epi.pulse_until = until;
+        }
+    }
+}
+
+fn combine_when_open(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    panels: Res<HumanSoftPanels>,
+    allocate: Res<RbeAllocateChoice>,
+    label: Res<HouseLabel>,
+    finds: Option<Res<FoundFinds>>,
+    crafted: Option<Res<crate::forge::CraftedGear>>,
+    mut cw: CombineWrite,
+) {
+    if !keyboard.just_pressed(KeyCode::Digit5)
+        || !cw.inv.open
+        || panels.realm_open
+        || allocate.panel_open
+        || label.settings_open
+    {
+        return;
+    }
+    run_combine(finds.as_deref(), crafted.as_deref(), &mut cw);
+}
+
 fn inventory_action_buttons(
-    gates: ActionGates,
+    panels: Res<HumanSoftPanels>,
+    allocate: Res<RbeAllocateChoice>,
+    label: Res<HouseLabel>,
     mut finds: Option<ResMut<FoundFinds>>,
     mut crafted: Option<ResMut<crate::forge::CraftedGear>>,
+    mut cw: CombineWrite,
     mut buttons: Query<
         (&Interaction, &InventoryActionButton, &mut BackgroundColor),
         Changed<Interaction>,
     >,
 ) {
-    let live = gates.inv.open
-        && !gates.panels.realm_open
-        && !gates.allocate.panel_open
-        && !gates.label.settings_open;
+    let live = cw.inv.open
+        && !panels.realm_open
+        && !allocate.panel_open
+        && !label.settings_open;
     for (interaction, action, mut bg) in &mut buttons {
         match interaction {
             Interaction::Pressed if live => {
@@ -605,6 +666,9 @@ fn inventory_action_buttons(
                 match action.0 {
                     InventoryAction::Equip => {
                         cycle_all_equipped(finds.as_deref_mut(), crafted.as_deref_mut());
+                    }
+                    InventoryAction::Combine => {
+                        run_combine(finds.as_deref(), crafted.as_deref(), &mut cw);
                     }
                 }
             }
@@ -796,6 +860,7 @@ struct InventoryRead<'w, 's> {
     yard: Option<Res<'w, crate::fabricator::FabricatorYard>>,
     finds: Option<Res<'w, FoundFinds>>,
     crafted: Option<Res<'w, crate::forge::CraftedGear>>,
+    loot_plus: Option<Res<'w, crate::loot_plus::LootPlusState>>,
     materials: Option<Res<'w, crate::hunt_skin::Materials>>,
     pads: Query<'w, 's, (), With<Gamepad>>,
     settings: Option<Res<'w, LocalSettingsState>>,
@@ -863,12 +928,22 @@ fn update_satchel(
         .and_then(|f| f.equipped_find())
         .map(|f| f.name)
         .or_else(|| read.crafted.as_deref().and_then(|c| c.equipped_name()));
-    let equipped_line = crate::gear_power::equipped_gear_line(read.finds.as_deref(), read.crafted.as_deref());
+    let equipped_line = crate::gear_power::equipped_gear_line_with_plus(
+        read.finds.as_deref(),
+        read.crafted.as_deref(),
+        read.loot_plus.as_deref(),
+    );
+    let plus_ref = read.loot_plus.as_deref();
     let find_rows: String = NAMED_FINDS
         .iter()
         .filter(|n| read.finds.as_ref().is_some_and(|f| f.names.contains(&n.name)))
         .map(|n| {
-            let mut row = find_line(n);
+            let lvl = plus_ref.map_or(0, |p| p.temper_of(n.name));
+            let mut row = if lvl > 0 {
+                format!("{} · {}", crate::loot_plus::gear_display_name(n.name, lvl), n.sentence)
+            } else {
+                find_line(n)
+            };
             if equipped_name == Some(n.name) {
                 row.push_str(" · Equipped");
             }
@@ -883,12 +958,24 @@ fn update_satchel(
                 .into_iter()
                 .map(|name| {
                     let count = c.count(name);
-                    let mut row = if count > 1 { format!("{name} ×{count}") } else { name.to_string() };
+                    let shown = crate::loot_plus::gear_display_name(
+                        name,
+                        plus_ref.map_or(0, |p| p.temper_of(name)),
+                    );
+                    let mut row = if count > 1 { format!("{shown} ×{count}") } else { shown };
                     if equipped_name == Some(name) {
                         row.push_str(" · Equipped");
                     }
                     format!("\n{row}")
                 })
+                .collect()
+        })
+        .unwrap_or_default();
+    let drop_lines: String = plus_ref
+        .map(|p| {
+            crate::loot_plus::drop_rows(p)
+                .into_iter()
+                .map(|r| format!("\n{r}"))
                 .collect()
         })
         .unwrap_or_default();
@@ -898,11 +985,11 @@ fn update_satchel(
         .and_then(|y| y.fab.last_tempered.as_ref())
         .map(|item| format!("\n{}", satchel_temper_display(item)))
         .unwrap_or_default();
-    let gear_text = format!("{equipped_line}{find_rows}{crafted_rows}{temper_block}");
+    let gear_text = format!("{equipped_line}{find_rows}{crafted_rows}{drop_lines}{temper_block}");
     set_text(&mut texts.gear, &gear_text);
 
     // Action bar: only valid actions render (UI-DOCTRINE-1: 0 greyed buttons).
-    let actions = valid_inventory_actions(read.finds.as_deref(), read.crafted.as_deref());
+    let actions = valid_inventory_actions(read.finds.as_deref(), read.crafted.as_deref(), plus_ref);
     let row_display = if actions.is_empty() { Display::None } else { Display::Flex };
     for mut node in &mut layout.action_row {
         if node.display != row_display {
@@ -1965,21 +2052,23 @@ mod tests {
     #[test]
     fn inv1_u2_zero_greyed_buttons_equip_shows_only_with_finds() {
         with_satchel("inv1-u2-empty", None, |app| {
-            assert!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None).is_empty());
+            assert!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None, None).is_empty());
             let w = app.world_mut();
             assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::None);
-            let (_, btn_node) = w.query::<(&InventoryActionButton, &Node)>().single(w).unwrap();
-            assert_eq!(btn_node.display, Display::None);
+            for (_, btn_node) in w.query::<(&InventoryActionButton, &Node)>().iter(w) {
+                assert_eq!(btn_node.display, Display::None);
+            }
         });
         in_user_dir("inv1-u2-click", |dir| {
             let mut app = dir_satchel(dir, None, Some(two()));
             app.add_systems(Update, inventory_action_buttons.before(update_satchel));
             app.update();
-            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None), vec![InventoryAction::Equip]);
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None, None), vec![InventoryAction::Equip]);
             {
                 let w = app.world_mut();
                 assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::Flex);
-                let (btn_e, _) = w.query::<(Entity, &InventoryActionButton)>().single(w).unwrap();
+                let btn_e = w.query::<(Entity, &InventoryActionButton)>().iter(w)
+                    .find(|(_, a)| a.0 == InventoryAction::Equip).unwrap().0;
                 *w.get_mut::<Interaction>(btn_e).unwrap() = Interaction::Pressed;
             }
             app.update();
@@ -2017,7 +2106,7 @@ mod tests {
             g.add(crate::forge::FORGED_BLADE);
             app.insert_resource(g);
             app.update();
-            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), Some(app.world().resource::<crate::forge::CraftedGear>())), vec![InventoryAction::Equip]);
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), Some(app.world().resource::<crate::forge::CraftedGear>()), None), vec![InventoryAction::Equip]);
             let b = body(app);
             assert!(b.contains("Forged Blade"), "{b}");
             assert!(b.contains("Gear: none equipped"), "{b}");
@@ -2069,6 +2158,59 @@ mod tests {
             let b3 = body(app);
             assert!(b3.contains("Gear: Forged Blade (+4 strike)"), "{b3}");
             assert!(b3.contains("Forged Blade · Equipped"), "{b3}");
+        });
+    }
+
+    /// LOOT-PLUS-1 — unified Inventory shows +1/+2 drops and live Combine button when equipped & < +9,
+    /// updates header/row to "+1 (+5 strike)" with toast on click, and hides Combine when out of drops or at +9.
+    #[test]
+    fn lp1_inventory_combine_button_and_display() {
+        in_user_dir("lp1-inv-combine", |dir| {
+            let mut app = dir_satchel(dir, None, None);
+            app.add_systems(Update, inventory_action_buttons.before(update_satchel));
+            let mut g = crate::forge::CraftedGear::default();
+            g.add(crate::forge::FORGED_BLADE);
+            assert!(g.equip(crate::forge::FORGED_BLADE));
+            app.insert_resource(g);
+            app.insert_resource(crate::loot_plus::LootPlusState {
+                plus1_drops: 1,
+                plus2_drops: 1,
+                ..Default::default()
+            });
+            app.update();
+
+            let before = body(&mut app);
+            assert!(before.contains("Gear: Forged Blade (+4 strike)"), "{before}");
+            assert!(before.contains("Plain Blade +1"), "{before}");
+            assert!(before.contains("Plain Blade +2"), "{before}");
+            {
+                let w = app.world_mut();
+                let combine_e = w.query::<(Entity, &InventoryActionButton, &Node)>().iter(w)
+                    .find(|(_, a, _)| a.0 == InventoryAction::Combine)
+                    .map(|(e, _, n)| (e, n.display))
+                    .unwrap();
+                assert_eq!(combine_e.1, Display::Flex, "Combine visible when equipped + drops held");
+                *w.get_mut::<Interaction>(combine_e.0).unwrap() = Interaction::Pressed;
+            }
+            app.update();
+
+            let after = body(&mut app);
+            assert!(after.contains("Gear: Forged Blade +1 (+5 strike)"), "{after}");
+            assert!(after.contains("Forged Blade +1 · Equipped"), "{after}");
+            assert!(!after.contains("Plain Blade +1"), "consumed +1 drop removed: {after}");
+            assert!(after.contains("Plain Blade +2"), "remaining +2 drop still listed: {after}");
+            assert_eq!(app.world().resource::<HumanInventory>().pickup_line, "Forged Blade +1 · combined");
+
+            // At +9 cap, Combine button hides (0 greyed buttons)
+            app.world_mut().resource_mut::<crate::loot_plus::LootPlusState>()
+                .gear_temper.insert(crate::forge::FORGED_BLADE.to_string(), crate::loot_plus::TEMPER_MAX);
+            app.update();
+            let w = app.world_mut();
+            let cap_disp = w.query::<(&InventoryActionButton, &Node)>().iter(w)
+                .find(|(a, _)| a.0 == InventoryAction::Combine)
+                .map(|(_, n)| n.display)
+                .unwrap();
+            assert_eq!(cap_disp, Display::None, "Combine hidden at +9 cap");
         });
     }
 }

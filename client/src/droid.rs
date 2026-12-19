@@ -233,7 +233,7 @@ fn droid_tick(
     (mut cmd, assets, diff, mut was): (Commands, Option<Res<AssetServer>>, Option<Res<AreaDifficulty>>, Local<bool>),
     mute: Option<Res<crate::local_settings::MasterMuteGain>>,
     mut settings: Option<ResMut<crate::local_settings::LocalSettingsState>>,
-    (finds, crafted): (Option<Res<crate::loot_drops::FoundFinds>>, Option<Res<crate::forge::CraftedGear>>), // GEAR-STRIKE-DROID-1 + GEAR-FELT-1
+    (finds, crafted, loot_plus): (Option<Res<crate::loot_drops::FoundFinds>>, Option<Res<crate::forge::CraftedGear>>, Option<Res<crate::loot_plus::LootPlusState>>), // GEAR-STRIKE-DROID-1 + GEAR-FELT-1 + LOOT-PLUS-1
     mut turn: Query<&mut Transform, With<crate::human_presence::HumanPresence>>, // STRIKE-FACE-DROID-1
     (mut rumble, pads, mut pool): (Option<MessageWriter<bevy::input::gamepad::GamepadRumbleRequest>>, Query<Entity, With<Gamepad>>, Option<ResMut<crate::harvest_feel::SoftRbePool>>), // HIT-KICK-DROID-1
 ) {
@@ -244,7 +244,7 @@ fn droid_tick(
     let at = presence.as_deref().map(|p| p.position);
     let reach = gate && place.zip(at).is_some_and(|(pl, p)| droid_in_reach(pl, &state, p.x, p.z));
     let strike_b = state.taken;
-    let line = geared_strike_step(&mut state, &mut last, combat.strikes, (gate, reach), crate::gear_power::active_strike_bonus(finds.as_deref(), crafted.as_deref())); // GEAR-STRIKE-DROID-1 + GEAR-FELT-1
+    let line = geared_strike_step(&mut state, &mut last, combat.strikes, (gate, reach), crate::gear_power::active_strike_bonus_with_plus(finds.as_deref(), crafted.as_deref(), loot_plus.as_deref())); // GEAR-STRIKE-DROID-1 + GEAR-FELT-1 + LOOT-PLUS-1
     let down = state.taken > strike_b && !droid_alive(&state);
     if line.as_ref().is_some_and(|l| !l.starts_with("Missed")) {
         play_hit(&mut cmd, assets.as_deref(), mute.as_deref(), !down);
