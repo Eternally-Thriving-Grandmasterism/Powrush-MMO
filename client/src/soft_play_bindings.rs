@@ -110,7 +110,7 @@ pub fn realm_travel_just_pressed(keyboard: &ButtonInput<KeyCode>) -> bool {
 }
 
 pub fn soft_play_legend() -> &'static str {
-    "WASD move · Space jump · E interact · Shift sprint · I satchel · P practice · R allocate · J journey · M mercy · Z realm"
+    "WASD move · Space jump · E interact · Shift sprint · I inventory · P practice · R allocate · J journey · M mercy · Z realm"
 }
 
 pub fn locomotion_legend() -> &'static str {

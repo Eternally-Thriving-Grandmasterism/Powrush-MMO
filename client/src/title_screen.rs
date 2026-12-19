@@ -4161,7 +4161,7 @@ impl PeaceAction {
             Self::Jump => "Jump",
             Self::Sprint => "Sprint",
             Self::Use => "Use",
-            Self::Satchel => "Satchel",
+            Self::Satchel => "Inventory",
             Self::Hide => "Hide",
             Self::Allocate => "Allocate",
         }

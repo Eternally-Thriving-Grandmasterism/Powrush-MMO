@@ -1254,6 +1254,7 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || crate::first_harvest_epiphany::pulse_line_is_take_or_tend(pulse_line)
         || crate::yard_regrowth::pulse_line_is_sapling(pulse_line)
         || crate::hunt_skin::pulse_line_is_added(pulse_line) // HUNT-SKIN-1: "Hide added" / "Scrap added", a reward moment like a find
+        || pulse_line == crate::hunt_skin::INVENTORY_FULL // INV-UNIFIED-1: "Inventory full" cap toast
         || crate::depths_landing::is_vein_line(pulse_line) // DEPTHS-PURPOSE-1
         || crate::homeland::pulse_line_is_homeland(pulse_line) // HOMELAND-PILOT-1
         || pulse_line == crate::first_session_guidance::H_TOAST // GOALS-ALWAYS-1: the first H tells how to bring things back

@@ -1045,7 +1045,7 @@ mod goals_tests {
     fn gb13_the_plate_reads_live_state() {
         let mut app = body_app();
         let text = goals_now(&mut app);
-        assert!(text.contains("• Tend a glow") && text.contains("Gives: What you tend goes into your satchel"), "{text}");
+        assert!(text.contains("• Tend a glow") && text.contains("Gives: What you tend goes into your inventory"), "{text}");
         assert!(text.contains("• Draw from the Verdant well") && !text.contains("Prowler"), "{text}");
         app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::PlantHouse;
         assert!(goals_now(&mut app).contains("• Plant a House stake"));

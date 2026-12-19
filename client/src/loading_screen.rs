@@ -457,7 +457,7 @@ mod tests {
             "Walk (default WASD), jump (Space), sprint (Shift)."
         );
         assert_eq!(LOADING_LINES[8], "Walk to a glow and tend it (default E).");
-        assert_eq!(LOADING_LINES[9], "Open your satchel (default I).");
+        assert_eq!(LOADING_LINES[9], "Open your inventory (default I).");
         assert_eq!(
             LOADING_LINES[10],
             "After a tend, allocate (default R): 1 flow, 2 reserve."

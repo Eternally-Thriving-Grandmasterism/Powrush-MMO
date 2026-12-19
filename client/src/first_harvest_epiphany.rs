@@ -757,7 +757,7 @@ pub(crate) fn handle_interact_harvest(
         hold.holding = true;
         hold.started = now;
         hold.tended = false;
-        if nearby.nodes_exist && !nearby.in_range {
+        if nearby.nodes_exist && !nearby.in_range && !(state.pulse_line == crate::hunt_skin::INVENTORY_FULL && now < state.pulse_until) {
             state.pulse_until = now + 2.0;
             let name = spoken_node(nearby.name.unwrap_or("the glow"));
             state.pulse_line = format!("Step closer to {name} · then {use_label}");
@@ -807,9 +807,11 @@ fn resolve_take(
         return;
     }
     if nearby.nodes_exist && !nearby.in_range {
-        state.pulse_until = now + 2.2;
-        let name = spoken_node(nearby.name.unwrap_or("the glow"));
-        state.pulse_line = format!("Step closer to {name} · then {use_label}");
+        if !(state.pulse_line == crate::hunt_skin::INVENTORY_FULL && now < state.pulse_until) {
+            state.pulse_until = now + 2.2;
+            let name = spoken_node(nearby.name.unwrap_or("the glow"));
+            state.pulse_line = format!("Step closer to {name} · then {use_label}");
+        }
         return;
     }
 

@@ -71,9 +71,9 @@ fn step_goal(s: &GoalsSnapshot) -> Option<Goal> {
     Some(match s.objective {
         MoveAround | ApproachGlowingNode | HarvestWithInteract | FeelFirstEpiphany | MeetCouncilWhisper => {
             let title = if s.nodes_required > 1 { format!("Tend {} glows", count_word(s.nodes_required)) } else { "Tend a glow".to_string() };
-            Goal { title, how: "Walk to a glow, then hold E to tend it.".into(), reward: "What you tend goes into your satchel (press I). The yard answers you.".into(), done: false }
+            Goal { title, how: "Walk to a glow, then hold E to tend it.".into(), reward: "What you tend goes into your inventory (press I). The yard answers you.".into(), done: false }
         }
-        OpenInventory => goal("Open your satchel", "Press I.", "You see what you tended. It opens the next step; there is nothing to carry yet."),
+        OpenInventory => goal("Open your inventory", "Press I.", "You see what you tended. It opens the next step; there is nothing to carry yet."),
         ShareAbundance => goal("Share what you tended", "Press R, then 1 to give it to the flow or 2 to keep it in reserve.", "Your choice is written in your journey below."),
         StepCharter => goal("Step out to the ridge", "Press Tab once.", "The ridge opens. There is nothing to carry yet."),
         PlantHouse => goal("Plant a House stake", "Press Q.", "Your House stake stands in the yard and opens the Ledger."),
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn gb2_the_first_goal_follows_the_guidance_step() {
         let first = |o: GuidanceObjective| derive_goals(&snap(o)).into_iter().find(|g| !g.done).map(|g| g.title);
-        assert_eq!(first(O::OpenInventory).as_deref(), Some("Open your satchel"));
+        assert_eq!(first(O::OpenInventory).as_deref(), Some("Open your inventory"));
         assert_eq!(first(O::PlantHouse).as_deref(), Some("Plant a House stake"));
         assert_eq!(first(O::BindEscort).as_deref(), Some("Take a contract at the Ledger"));
         assert_eq!(first(O::PlantFabricator).as_deref(), Some("Plant the fabricator"));
@@ -350,7 +350,7 @@ mod tests {
         let s = GoalsSnapshot { objective: O::OpenInventory, tree_ready: true, hour_three_held: true, ..Default::default() };
         let goals = derive_goals(&s);
         let titles: Vec<&str> = open(&goals).iter().map(|g| g.title.as_str()).collect();
-        assert_eq!(titles, ["Open your satchel", "Chop your tree for wood", "Defeat the Heartwood Prowler"]);
+        assert_eq!(titles, ["Open your inventory", "Chop your tree for wood", "Defeat the Heartwood Prowler"]);
     }
 
     /// HP9 — HOMELAND-PILOT-1: a Human's homeland step sits right under the hours step; the chain's Prowler step is not listed twice;

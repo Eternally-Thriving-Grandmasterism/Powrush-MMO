@@ -8,6 +8,7 @@
  * Contact: info@Rathor.ai | Yoi ⚡
  */
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use shared::pause_ledger_face::face_from;
@@ -81,10 +82,56 @@ struct WatchStripText;
 /// Watch-strip or pickup-flash base px. Plate type stays on [`SatchelFontBase`].
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 struct StripFlashFontBase(f32);
+/// Unified Inventory panel title (Sherif 2026-12-18: "Inventory" + "Inventory full").
+pub const INVENTORY_TITLE: &str = "Inventory";
+/// Unified Inventory panel width in logical px (matches the zero-overlap HUD layout contract).
+pub const INVENTORY_WIDTH: f32 = 300.0;
+
+/// Modular action-button hook for INV-UNIFIED-1 (and future LOOT-PLUS-1 / SALVAGE-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InventoryAction {
+    Equip,
+}
+
+impl InventoryAction {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Equip => "Equip",
+        }
+    }
+}
+
+/// Returns only actions that are valid right now (UI-DOCTRINE-1: 0 greyed buttons).
+pub fn valid_inventory_actions(finds: Option<&FoundFinds>) -> Vec<InventoryAction> {
+    let mut actions = Vec::new();
+    if finds.is_some_and(|f| !f.names.is_empty()) {
+        actions.push(InventoryAction::Equip);
+    }
+    actions
+}
+
 #[derive(Component)]
 struct SatchelRoot;
 #[derive(Component)]
-struct SatchelBody;
+struct InventoryTitle;
+#[derive(Component)]
+struct InventoryFaceText;
+#[derive(Component)]
+struct InventoryGearBody;
+#[derive(Component)]
+struct InventoryMaterialsSection;
+#[derive(Component)]
+struct InventoryMaterialsBody;
+#[derive(Component)]
+struct InventorySurplusHeader;
+#[derive(Component)]
+struct InventorySurplusBody;
+#[derive(Component)]
+struct InventoryDetailText;
+#[derive(Component)]
+struct InventoryActionRow;
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+struct InventoryActionButton(InventoryAction);
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct SatchelFontBase(pub f32);
 #[derive(Component)]
@@ -108,6 +155,7 @@ impl Plugin for HumanInventoryPlugin {
                     toggle_satchel,
                     slot_select_when_open,
                     equip_when_open.before(update_satchel),
+                    inventory_action_buttons.before(update_satchel),
                     notice_pickup,
                     feed_allocate_surplus,
                     update_watch_strip,
@@ -160,46 +208,237 @@ TextColor(TITLE_TEXT_PRIMARY),
                     position_type: PositionType::Absolute,
                     bottom: Val::Percent(22.0),
                     left: Val::Px(16.0),
-                    width: Val::Px(300.0),
+                    width: Val::Px(INVENTORY_WIDTH),
                     padding: UiRect::all(Val::Px(ui_kit::SPACE_2XL)),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(ui_kit::SPACE_S),
+                    row_gap: Val::Px(ui_kit::SPACE_M),
                     border: UiRect::all(Val::Px(ui_kit::BORDER_PLATE)),
                     ..default()
                 },
-                // Opaque I/Ledger face — Title contrast law on soft GPU.
+                // Opaque I Inventory face — regal dark/gold/purple unified panel (never separate bag windows).
                 ui_kit::plate(),
                 crate::ui_frame::plate_frame(),
                 Visibility::Hidden,
             ),
-GlobalZIndex(LIVED_UI_Z_LEDGER),
+            GlobalZIndex(LIVED_UI_Z_LEDGER),
             SatchelRoot,
             LivedUiPlate,
         ))
         .with_children(|p| {
+            // Top header bar: "Inventory" title on left, House/week face on right.
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(ui_kit::SPACE_M),
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn((
+                    (
+                        Text::new(INVENTORY_TITLE),
+                        ui_kit::font(ui_kit::TYPE_LABEL),
+                        TextColor(ui_kit::TITLE_BORDER),
+                    ),
+                    InventoryTitle,
+                    SatchelFontBase(ui_kit::TYPE_LABEL),
+                ));
+                hdr.spawn((
+                    (
+                        Text::new(""),
+                        ui_kit::font(ui_kit::TYPE_HINT),
+                        TextColor(TITLE_TEXT_SECONDARY),
+                    ),
+                    InventoryFaceText,
+                    SatchelFontBase(ui_kit::TYPE_HINT),
+                ));
+            });
+
+            // Unified modular body: Gear & Actions, Materials (reveal-as-relevant), Abundance.
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(ui_kit::SPACE_S),
+                ..default()
+            })
+            .with_children(|cols| {
+                // Gear / Finds + modular Action bar (0 greyed buttons).
+                cols.spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(ui_kit::SPACE_S),
+                    ..default()
+                })
+                .with_children(|left| {
+                    left.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            padding: UiRect::all(Val::Px(ui_kit::SPACE_M)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(ui_kit::SPACE_XS),
+                            border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                            ..default()
+                        },
+                        BackgroundColor(ui_kit::TITLE_BTN_BG),
+                        BorderColor::all(ui_kit::TITLE_BORDER_MUTED),
+                    ))
+                    .with_children(|sec| {
+                        sec.spawn((
+                            (
+                                Text::new("GEAR"),
+                                ui_kit::font(ui_kit::TYPE_HINT),
+                                TextColor(ui_kit::TITLE_BORDER),
+                            ),
+                            SatchelFontBase(ui_kit::TYPE_HINT),
+                        ));
+                        sec.spawn((
+                            (
+                                Text::new(""),
+                                ui_kit::font(ui_kit::TYPE_READ),
+                                TextColor(TITLE_TEXT_PRIMARY),
+                            ),
+                            InventoryGearBody,
+                            SatchelFontBase(ui_kit::TYPE_READ),
+                        ));
+                    });
+
+                    // Action bar: hidden when no action is valid (UI-DOCTRINE-1: 0 greyed buttons).
+                    left.spawn((
+                        Node {
+                            display: Display::None,
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(ui_kit::SPACE_S),
+                            flex_wrap: FlexWrap::Wrap,
+                            ..default()
+                        },
+                        InventoryActionRow,
+                    ))
+                    .with_children(|bar| {
+                        bar.spawn((
+                            Interaction::None,
+                            Node {
+                                display: Display::None,
+                                padding: UiRect::axes(
+                                    Val::Px(ui_kit::SPACE_L),
+                                    Val::Px(ui_kit::SPACE_XS),
+                                ),
+                                border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                                ..default()
+                            },
+                            BackgroundColor(ui_kit::TITLE_BTN_BG),
+                            BorderColor::all(ui_kit::TITLE_BORDER),
+                            InventoryActionButton(InventoryAction::Equip),
+                        ))
+                        .with_children(|btn| {
+                            btn.spawn((
+                                (
+                                    Text::new(InventoryAction::Equip.label()),
+                                    ui_kit::font(ui_kit::TYPE_SMALL),
+                                    TextColor(TITLE_TEXT_PRIMARY),
+                                ),
+                                SatchelFontBase(ui_kit::TYPE_SMALL),
+                            ));
+                        });
+                    });
+                });
+
+                // Materials (reveal-as-relevant) + Abundance pools.
+                cols.spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(ui_kit::SPACE_S),
+                    ..default()
+                })
+                .with_children(|right| {
+                    right.spawn((
+                        Node {
+                            display: Display::None,
+                            width: Val::Percent(100.0),
+                            padding: UiRect::all(Val::Px(ui_kit::SPACE_M)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(ui_kit::SPACE_XS),
+                            border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                            ..default()
+                        },
+                        BackgroundColor(ui_kit::TITLE_BTN_BG),
+                        BorderColor::all(ui_kit::TITLE_BORDER_MUTED),
+                        InventoryMaterialsSection,
+                    ))
+                    .with_children(|sec| {
+                        sec.spawn((
+                            (
+                                Text::new("MATERIALS"),
+                                ui_kit::font(ui_kit::TYPE_HINT),
+                                TextColor(ui_kit::TITLE_BORDER),
+                            ),
+                            SatchelFontBase(ui_kit::TYPE_HINT),
+                        ));
+                        sec.spawn((
+                            (
+                                Text::new(""),
+                                ui_kit::font(ui_kit::TYPE_READ),
+                                TextColor(TITLE_TEXT_PRIMARY),
+                            ),
+                            InventoryMaterialsBody,
+                            SatchelFontBase(ui_kit::TYPE_READ),
+                        ));
+                    });
+
+                    right.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            padding: UiRect::all(Val::Px(ui_kit::SPACE_M)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(ui_kit::SPACE_XS),
+                            border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                            ..default()
+                        },
+                        BackgroundColor(ui_kit::TITLE_BTN_BG),
+                        BorderColor::all(ui_kit::TITLE_BORDER_MUTED),
+                    ))
+                    .with_children(|sec| {
+                        sec.spawn((
+                            (
+                                Text::new("ABUNDANCE"),
+                                ui_kit::font(ui_kit::TYPE_HINT),
+                                TextColor(ui_kit::TITLE_BORDER),
+                            ),
+                            InventorySurplusHeader,
+                            SatchelFontBase(ui_kit::TYPE_HINT),
+                        ));
+                        sec.spawn((
+                            (
+                                Text::new(""),
+                                ui_kit::font(ui_kit::TYPE_READ),
+                                TextColor(TITLE_TEXT_PRIMARY),
+                            ),
+                            InventorySurplusBody,
+                            SatchelFontBase(ui_kit::TYPE_READ),
+                        ));
+                    });
+                });
+            });
+
+            // Quiet detail / active slot tooltip line.
             p.spawn((
                 (
-Text::new("SATCHEL"),
-ui_kit::font(ui_kit::TYPE_LABEL),
-TextColor(TITLE_TEXT_SECONDARY),
-),
-                SatchelFontBase(ui_kit::TYPE_LABEL),
+                    Text::new(""),
+                    ui_kit::font(ui_kit::TYPE_HINT),
+                    TextColor(TITLE_TEXT_SECONDARY),
+                ),
+                InventoryDetailText,
+                SatchelFontBase(ui_kit::TYPE_HINT),
             ));
+
+            // Footer legend.
             p.spawn((
                 (
-Text::new(""),
-ui_kit::font(ui_kit::TYPE_READ),
-TextColor(TITLE_TEXT_PRIMARY),
-),
-                SatchelBody,
-                SatchelFontBase(ui_kit::TYPE_READ),
-            ));
-            p.spawn((
-                (
-Text::new(SATCHEL_LEGEND),
-ui_kit::font(ui_kit::TYPE_HINT),
-TextColor(TITLE_TEXT_SECONDARY),
-),
+                    Text::new(SATCHEL_LEGEND),
+                    ui_kit::font(ui_kit::TYPE_HINT),
+                    TextColor(TITLE_TEXT_SECONDARY),
+                ),
                 SatchelFontBase(ui_kit::TYPE_HINT),
                 SatchelLegend,
             ));
@@ -254,7 +493,7 @@ fn toggle_satchel(
     if inv.open {
         inv.first_open_lived = true;
         if harvest.harvests_this_session == 0 {
-            inv.pickup_line = "Satchel is ready — harvest a glow to fill it".into();
+            inv.pickup_line = "Inventory is ready — harvest a glow to fill it".into();
             inv.pickup_until = 9999.0;
         }
     }
@@ -292,12 +531,56 @@ fn equip_when_open(
     if finds.cycle_equipped() { save_finds(&finds); }
 }
 
+#[derive(SystemParam)]
+struct ActionGates<'w> {
+    panels: Res<'w, HumanSoftPanels>,
+    allocate: Res<'w, RbeAllocateChoice>,
+    label: Res<'w, HouseLabel>,
+    inv: Res<'w, HumanInventory>,
+}
+
+fn inventory_action_buttons(
+    gates: ActionGates,
+    mut finds: Option<ResMut<FoundFinds>>,
+    mut buttons: Query<
+        (&Interaction, &InventoryActionButton, &mut BackgroundColor),
+        Changed<Interaction>,
+    >,
+) {
+    let live = gates.inv.open
+        && !gates.panels.realm_open
+        && !gates.allocate.panel_open
+        && !gates.label.settings_open;
+    for (interaction, action, mut bg) in &mut buttons {
+        match interaction {
+            Interaction::Pressed if live => {
+                *bg = BackgroundColor(ui_kit::TITLE_BTN_ACTIVE_BG);
+                match action.0 {
+                    InventoryAction::Equip => {
+                        if let Some(f) = finds.as_mut() {
+                            if f.cycle_equipped() {
+                                save_finds(f);
+                            }
+                        }
+                    }
+                }
+            }
+            Interaction::Hovered if live => {
+                *bg = BackgroundColor(ui_kit::TITLE_BTN_ACTIVE_BG);
+            }
+            _ => {
+                *bg = BackgroundColor(ui_kit::TITLE_BTN_BG);
+            }
+        }
+    }
+}
+
 /// CARD FLESH-SATCHEL-LINE — the one pickup flash may name the Place stood in.
 /// Absent `HexTravelState` keeps the walked line word for word.
 fn satchel_grew_line(last_credit: f32, place: Option<&str>) -> String {
     match place {
-        Some(place) => format!("+{:.1} vitality  ·  satchel grew in {place}", last_credit),
-        None => format!("+{:.1} vitality  ·  satchel grew", last_credit),
+        Some(place) => format!("+{:.1} vitality  ·  inventory grew in {place}", last_credit),
+        None => format!("+{:.1} vitality  ·  inventory grew", last_credit),
     }
 }
 
@@ -355,7 +638,7 @@ fn update_watch_strip(
     };
     let line = if companion.is_empty() {
         format!(
-            "vitality {:.1}{}  harmony {:.1}  joy {:.1}\nI satchel",
+            "vitality {:.1}{}  harmony {:.1}  joy {:.1}\nI inventory",
             pool.vitality, vmark, pool.harmony, pool.joy
         )
     } else {
@@ -461,103 +744,170 @@ fn scale_satchel_fonts(
     }
 }
 
-fn update_satchel(
-    inv: Res<HumanInventory>,
-    pool: Res<SoftRbePool>,
-    bind: Res<LivedHourBind>,
-    house_label: Res<HouseLabel>,
-    yard: Option<Res<crate::fabricator::FabricatorYard>>,
-    finds: Option<Res<FoundFinds>>,
-    materials: Option<Res<crate::hunt_skin::Materials>>,
-    mut root: Query<&mut Visibility, With<SatchelRoot>>,
-    mut body: Query<&mut Text, With<SatchelBody>>,
-    pads: Query<(), With<Gamepad>>,
-    settings: Option<Res<LocalSettingsState>>,
-) {
-    for mut vis in &mut root {
-        vis.set_if_neq(if inv.open { Visibility::Visible } else { Visibility::Hidden });
+#[derive(SystemParam)]
+struct InventoryRead<'w, 's> {
+    inv: Res<'w, HumanInventory>,
+    pool: Res<'w, SoftRbePool>,
+    bind: Res<'w, LivedHourBind>,
+    house_label: Res<'w, HouseLabel>,
+    yard: Option<Res<'w, crate::fabricator::FabricatorYard>>,
+    finds: Option<Res<'w, FoundFinds>>,
+    materials: Option<Res<'w, crate::hunt_skin::Materials>>,
+    pads: Query<'w, 's, (), With<Gamepad>>,
+    settings: Option<Res<'w, LocalSettingsState>>,
+}
+
+type FaceTextQ<'w, 's> = Query<'w, 's, &'static mut Text, (With<InventoryFaceText>, Without<InventoryGearBody>, Without<InventoryMaterialsBody>, Without<InventorySurplusHeader>, Without<InventorySurplusBody>, Without<InventoryDetailText>)>;
+type GearTextQ<'w, 's> = Query<'w, 's, &'static mut Text, (With<InventoryGearBody>, Without<InventoryFaceText>, Without<InventoryMaterialsBody>, Without<InventorySurplusHeader>, Without<InventorySurplusBody>, Without<InventoryDetailText>)>;
+type MatTextQ<'w, 's> = Query<'w, 's, &'static mut Text, (With<InventoryMaterialsBody>, Without<InventoryFaceText>, Without<InventoryGearBody>, Without<InventorySurplusHeader>, Without<InventorySurplusBody>, Without<InventoryDetailText>)>;
+type SurpHdrQ<'w, 's> = Query<'w, 's, &'static mut Text, (With<InventorySurplusHeader>, Without<InventoryFaceText>, Without<InventoryGearBody>, Without<InventoryMaterialsBody>, Without<InventorySurplusBody>, Without<InventoryDetailText>)>;
+type SurpTextQ<'w, 's> = Query<'w, 's, &'static mut Text, (With<InventorySurplusBody>, Without<InventoryFaceText>, Without<InventoryGearBody>, Without<InventoryMaterialsBody>, Without<InventorySurplusHeader>, Without<InventoryDetailText>)>;
+type DetailTextQ<'w, 's> = Query<'w, 's, &'static mut Text, (With<InventoryDetailText>, Without<InventoryFaceText>, Without<InventoryGearBody>, Without<InventoryMaterialsBody>, Without<InventorySurplusHeader>, Without<InventorySurplusBody>)>;
+type MatSecNodeQ<'w, 's> = Query<'w, 's, &'static mut Node, (With<InventoryMaterialsSection>, Without<InventoryActionRow>, Without<InventoryActionButton>)>;
+type ActRowNodeQ<'w, 's> = Query<'w, 's, &'static mut Node, (With<InventoryActionRow>, Without<InventoryMaterialsSection>, Without<InventoryActionButton>)>;
+type ActBtnNodeQ<'w, 's> = Query<'w, 's, (&'static InventoryActionButton, &'static mut Node), (Without<InventoryMaterialsSection>, Without<InventoryActionRow>)>;
+
+#[derive(SystemParam)]
+struct InventoryTextViews<'w, 's> {
+    face: FaceTextQ<'w, 's>,
+    gear: GearTextQ<'w, 's>,
+    materials: MatTextQ<'w, 's>,
+    surplus_hdr: SurpHdrQ<'w, 's>,
+    surplus: SurpTextQ<'w, 's>,
+    detail: DetailTextQ<'w, 's>,
+}
+
+#[derive(SystemParam)]
+struct InventoryLayoutViews<'w, 's> {
+    root: Query<'w, 's, &'static mut Visibility, With<SatchelRoot>>,
+    materials_sec: MatSecNodeQ<'w, 's>,
+    action_row: ActRowNodeQ<'w, 's>,
+    action_btns: ActBtnNodeQ<'w, 's>,
+}
+
+fn set_text(q: &mut Query<&mut Text, impl bevy::ecs::query::QueryFilter>, value: &str) {
+    for mut text in q.iter_mut() {
+        if text.as_str() != value {
+            **text = value.to_string();
+        }
     }
-    if !inv.open {
+}
+
+fn update_satchel(
+    read: InventoryRead,
+    mut texts: InventoryTextViews,
+    mut layout: InventoryLayoutViews,
+) {
+    for mut vis in &mut layout.root {
+        vis.set_if_neq(if read.inv.open { Visibility::Visible } else { Visibility::Hidden });
+    }
+    if !read.inv.open {
         return;
     }
-    let mark = |slot: SatchelSlot| {
-        if inv.selected == slot {
-            ">"
-        } else {
-            " "
-        }
-    };
-    // S3 Pause face on existing satchel - no second HUD.
+    // S3 Pause face on unified Inventory header.
     let face = face_from(
-        &house_label.house,
-        &bind.week,
-        bind.standing.declared_lethal,
+        &read.house_label.house,
+        &read.bind.week,
+        read.bind.standing.declared_lethal,
     );
-    // T3: one temper line on the existing I face when a tempered tool exists.
-    let temper_block = yard
+    set_text(&mut texts.face, &face);
+
+    // Gear & Finds section (equipped line + owned finds + tempered tool).
+    let equipped_line = read
+        .finds
         .as_ref()
-        .and_then(|y| y.fab.last_tempered.as_ref())
-        .map(|item| format!("\n\n{}", satchel_temper_display(item)))
-        .unwrap_or_default();
-    // LOOT-TO-SATCHEL-1: one shipped find line per owned name, in table order, never repeated.
+        .and_then(|f| f.equipped_find())
+        .map(|f| format!("Gear: {}", f.name))
+        .unwrap_or_else(|| "Gear: none equipped".into());
     let find_rows: String = NAMED_FINDS
         .iter()
-        .filter(|n| finds.as_ref().is_some_and(|f| f.names.contains(&n.name)))
+        .filter(|n| read.finds.as_ref().is_some_and(|f| f.names.contains(&n.name)))
         .map(|n| {
             let mut row = find_line(n);
-            if finds.as_ref().and_then(|f| f.equipped_find()).is_some_and(|e| e.name == n.name) {
+            if read
+                .finds
+                .as_ref()
+                .and_then(|f| f.equipped_find())
+                .is_some_and(|e| e.name == n.name)
+            {
                 row.push_str(" · Equipped");
             }
             format!("\n{row}")
         })
         .collect();
-    let find_block = if find_rows.is_empty() {
-        find_rows
-    } else {
-        format!("\n{find_rows}")
-    };
-    // WOOD-USE-1: the shipped LaneCrate name with its wood-refined stock, only once stocked.
-    let crate_block = yard
+    let temper_block = read
+        .yard
         .as_ref()
-        .map(|y| y.fab.crate_stock)
-        .filter(|n| *n > 0)
-        .map(|n| format!("\n\nLaneCrate {n}"))
+        .and_then(|y| y.fab.last_tempered.as_ref())
+        .map(|item| format!("\n{}", satchel_temper_display(item)))
         .unwrap_or_default();
-    // HUNT-SKIN-1: one materials line, only once the hunt has paid something.
-    let materials_block = materials.as_deref().and_then(crate::hunt_skin::materials_line).map(|l| format!("\n\n{l}")).unwrap_or_default();
-    let owned = shared::local_settings::LocalSettings::default();
-    let live = settings.as_ref().map(|s| &s.inner).unwrap_or(&owned);
-    let mut tip = satchel_slot_tooltip(inv.selected).to_string();
-    if !pads.is_empty() { crate::input::apply_pad_tokens(&mut tip, &[("E", crate::input::PadVerb::Use), ("R", crate::input::PadVerb::Allocate)], live); }
-    let body_line = format!(
-        "{face}
+    let gear_text = format!("{equipped_line}{find_rows}{temper_block}");
+    set_text(&mut texts.gear, &gear_text);
 
-abundance is held, not hoarded
-
-{}
-
-{} [1] Vitality   {:.1}
-{} [2] Harmony    {:.1}
-{} [3] Joy        {:.1}
-
-Harvests {}{find_block}{crate_block}{materials_block}{temper_block}
-
-{}",
-        finds.as_ref().and_then(|f| f.equipped_find()).map(|f| format!("Gear: {}", f.name)).unwrap_or_else(|| "Gear: none equipped".into()),
-        mark(SatchelSlot::Vitality),
-        pool.vitality,
-        mark(SatchelSlot::Harmony),
-        pool.harmony,
-        mark(SatchelSlot::Joy),
-        pool.joy,
-        pool.harvests,
-        tip
-    );
-    for mut text in &mut body {
-        if text.as_str() != body_line {
-            **text = body_line.clone();
+    // Action bar: only valid actions render (UI-DOCTRINE-1: 0 greyed buttons).
+    let actions = valid_inventory_actions(read.finds.as_deref());
+    let row_display = if actions.is_empty() { Display::None } else { Display::Flex };
+    for mut node in &mut layout.action_row {
+        if node.display != row_display {
+            node.display = row_display;
         }
     }
+    for (btn, mut node) in &mut layout.action_btns {
+        let want = if actions.contains(&btn.0) { Display::Flex } else { Display::None };
+        if node.display != want {
+            node.display = want;
+        }
+    }
+
+    // Materials section (reveal-as-relevant: hidden until Hide, Scrap, or LaneCrate is carried).
+    let mut mat_lines: Vec<String> = Vec::new();
+    if let Some(m) = read.materials.as_deref() {
+        if let Some(mut line) = crate::hunt_skin::materials_line(m) {
+            if m.hide >= crate::hunt_skin::MATERIAL_CAP || m.scrap >= crate::hunt_skin::MATERIAL_CAP {
+                line.push_str(" · Full");
+            }
+            mat_lines.push(line);
+        }
+    }
+    if let Some(n) = read.yard.as_ref().map(|y| y.fab.crate_stock).filter(|n| *n > 0) {
+        mat_lines.push(format!("LaneCrate {n}"));
+    }
+    let mat_display = if mat_lines.is_empty() { Display::None } else { Display::Flex };
+    for mut node in &mut layout.materials_sec {
+        if node.display != mat_display {
+            node.display = mat_display;
+        }
+    }
+    set_text(&mut texts.materials, &mat_lines.join("\n"));
+
+    // Abundance / surplus section.
+    let mark = |slot: SatchelSlot| if read.inv.selected == slot { ">" } else { " " };
+    let surplus_hdr = format!("ABUNDANCE · Harvests {}", read.pool.harvests);
+    set_text(&mut texts.surplus_hdr, &surplus_hdr);
+    let surplus_text = format!(
+        "{} [1] Vitality   {:.1}\n{} [2] Harmony    {:.1}\n{} [3] Joy        {:.1}",
+        mark(SatchelSlot::Vitality),
+        read.pool.vitality,
+        mark(SatchelSlot::Harmony),
+        read.pool.harmony,
+        mark(SatchelSlot::Joy),
+        read.pool.joy,
+    );
+    set_text(&mut texts.surplus, &surplus_text);
+
+    // Detail / tooltip line.
+    let owned = shared::local_settings::LocalSettings::default();
+    let live = read.settings.as_ref().map(|s| &s.inner).unwrap_or(&owned);
+    let mut tip = satchel_slot_tooltip(read.inv.selected).to_string();
+    if !read.pads.is_empty() {
+        crate::input::apply_pad_tokens(
+            &mut tip,
+            &[("E", crate::input::PadVerb::Use), ("R", crate::input::PadVerb::Allocate)],
+            live,
+        );
+    }
+    let detail_text = format!("abundance is held, not hoarded\n{tip}");
+    set_text(&mut texts.detail, &detail_text);
 }
 
 fn update_satchel_legend(pads: Query<(), With<Gamepad>>, settings: Option<Res<LocalSettingsState>>, mut legend: Query<&mut Text, With<SatchelLegend>>) {
@@ -649,10 +999,10 @@ mod tests {
             position_type: PositionType::Absolute,
             bottom: Val::Percent(22.0),
             left: Val::Px(16.0),
-            width: Val::Px(300.0),
+            width: Val::Px(INVENTORY_WIDTH),
             padding: UiRect::all(Val::Px(14.0)),
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(6.0),
+            row_gap: Val::Px(ui_kit::SPACE_M),
             border: UiRect::all(Val::Px(1.5)),
             ..default()
         };
@@ -771,7 +1121,7 @@ mod tests {
 
         assert_eq!(
             satchel_grew_line(1.2, None),
-            "+1.2 vitality  ·  satchel grew"
+            "+1.2 vitality  ·  inventory grew"
         );
 
         let cases = [
@@ -784,7 +1134,7 @@ mod tests {
             assert_eq!(travel.chip_name(), name);
             assert_eq!(
                 satchel_grew_line(1.2, Some(travel.chip_name())),
-                format!("+1.2 vitality  ·  satchel grew in {name}")
+                format!("+1.2 vitality  ·  inventory grew in {name}")
             );
         }
 
@@ -828,9 +1178,10 @@ mod tests {
 
         app.update();
         let spawned = satchel_font_rows(&mut app);
-        assert_eq!(spawned.len(), 3);
-        let bases: Vec<f32> = spawned.iter().map(|(base, _, _)| *base).collect();
-        assert_eq!(bases, vec![11.0, 13.5, 14.0]);
+        assert!(spawned.len() >= 10, "unified panel scales all text nodes: {}", spawned.len());
+        assert!(spawned.iter().any(|(b, _, _)| *b == ui_kit::TYPE_LABEL));
+        assert!(spawned.iter().any(|(b, _, _)| *b == ui_kit::TYPE_READ));
+        assert!(spawned.iter().any(|(b, _, _)| *b == ui_kit::TYPE_HINT));
         for (base, px, _) in &spawned {
             assert_eq!(*px, *base / 1.2);
         }
@@ -847,7 +1198,7 @@ mod tests {
         app.update();
 
         let after = satchel_font_rows(&mut app);
-        assert_eq!(after.len(), 3);
+        assert_eq!(after.len(), spawned.len());
         for (before, (base, px, value)) in spawned.iter().zip(after.iter()) {
             assert_eq!(before.0, *base);
             assert_eq!(*px, satchel_font_px(*base, new_scale) / 1.2);
@@ -867,7 +1218,7 @@ mod tests {
             };
             rows.push((base.0, size, text.as_str().to_string()));
         }
-        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("satchel font base"));
+        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("satchel font base").then_with(|| a.2.cmp(&b.2)));
         rows
     }
 
@@ -919,7 +1270,7 @@ mod tests {
             ]
         );
         let plate = satchel_font_rows(&mut app);
-        assert_eq!(plate.len(), 3);
+        assert!(plate.len() >= 10, "unified panel font rows: {}", plate.len());
         for (base, px, _) in &plate {
             assert_eq!(*px, *base / 1.2);
         }
@@ -945,7 +1296,7 @@ mod tests {
             assert!(*px > *base / 1.2);
         }
         let plate_after = satchel_font_rows(&mut app);
-        assert_eq!(plate_after.len(), 3);
+        assert_eq!(plate_after.len(), plate.len());
         for (before, (base, px, value)) in plate.iter().zip(plate_after.iter()) {
             assert_eq!(before.0, *base);
             assert_eq!(*px, satchel_font_px(*base, new_scale) / 1.2);
@@ -1023,12 +1374,13 @@ mod tests {
         app.add_plugins(MinimalPlugins).add_systems(Startup, spawn_inventory_surfaces);
         app.update();
         let world = app.world_mut();
-        let fills: Vec<Color> = world.query_filtered::<&BackgroundColor, Without<Text>>().iter(world).map(|c| c.0).collect();
-        assert_eq!(fills, vec![ui_kit::TITLE_PLATE_BG; 3]);
-        assert!(world.query_filtered::<&BorderColor, Without<Text>>().iter(world).all(|b| *b == BorderColor::all(ui_kit::TITLE_BORDER)));
+        let fills: Vec<Color> = world.query_filtered::<&BackgroundColor, Without<Text>>().iter(world).map(|c| c.0).filter(|c| *c != Color::NONE).collect();
+        assert_eq!(fills.iter().filter(|c| **c == ui_kit::TITLE_PLATE_BG).count(), 3);
+        assert!(fills.iter().all(|c| *c == ui_kit::TITLE_PLATE_BG || *c == ui_kit::TITLE_BTN_BG), "{fills:?}");
+        assert!(world.query_filtered::<&BorderColor, Without<Text>>().iter(world).filter(|b| **b != BorderColor::DEFAULT).all(|b| *b == BorderColor::all(ui_kit::TITLE_BORDER) || *b == BorderColor::all(ui_kit::TITLE_BORDER_MUTED)));
         let scale = [ui_kit::TYPE_CUE, ui_kit::TYPE_LABEL, ui_kit::TYPE_READ, ui_kit::TYPE_SMALL, ui_kit::TYPE_HINT];
         let fonts: Vec<FontSize> = world.query::<&TextFont>().iter(world).map(|f| f.font_size).collect();
-        assert_eq!(fonts.len(), 5);
+        assert!(fonts.len() >= 12);
         assert!(fonts.iter().all(|f| scale.iter().any(|px| *f == FontSize::Px(px / 1.2))), "{fonts:?}");
         assert_eq!(satchel_font_px(ui_kit::TYPE_READ, 1.35), ui_kit::scaled_px(13.5, 1.35));
     }
@@ -1084,7 +1436,17 @@ mod tests {
     fn open_satchel(tag: &str, old: Option<&[u8]>, finds: Option<FoundFinds>) -> App {
         in_user_dir(tag, |dir| dir_satchel(dir, old, finds))
     }
-    fn body(app: &mut App) -> String { app.world_mut().query_filtered::<&Text, With<SatchelBody>>().single(app.world()).unwrap().as_str().into() }
+    fn body(app: &mut App) -> String {
+        let w = app.world_mut();
+        let face = w.query_filtered::<&Text, With<InventoryFaceText>>().single(w).unwrap().as_str().to_string();
+        let gear = w.query_filtered::<&Text, With<InventoryGearBody>>().single(w).unwrap().as_str().to_string();
+        let mat_vis = w.query_filtered::<&Node, With<InventoryMaterialsSection>>().single(w).unwrap().display != Display::None;
+        let mats = if mat_vis { w.query_filtered::<&Text, With<InventoryMaterialsBody>>().single(w).unwrap().as_str().to_string() } else { String::new() };
+        let shdr = w.query_filtered::<&Text, With<InventorySurplusHeader>>().single(w).unwrap().as_str().to_string();
+        let surp = w.query_filtered::<&Text, With<InventorySurplusBody>>().single(w).unwrap().as_str().to_string();
+        let detail = w.query_filtered::<&Text, With<InventoryDetailText>>().single(w).unwrap().as_str().to_string();
+        [face, shdr, surp, gear, mats, detail].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
     fn tap4(app: &mut App) {
         let mut kb = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         kb.release(KeyCode::Digit4); kb.press(KeyCode::Digit4);
@@ -1186,7 +1548,7 @@ mod tests {
         app.world_mut().resource_mut::<crate::fabricator::FabricatorYard>().fab.last_tempered = Some(item.clone());
         app.update();
         let tempered = body(&mut app);
-        assert!(tempered.find("LaneCrate 2").unwrap() < tempered.find(&satchel_temper_display(&item)).unwrap(), "{tempered}");
+        assert!(tempered.contains("LaneCrate 2") && tempered.contains(&satchel_temper_display(&item)), "{tempered}");
     }
 
     #[test]
@@ -1453,11 +1815,7 @@ mod tests {
         let mut app = satchel_app(); app.world_mut().resource_mut::<HouseLabel>().settings_open = true; key_i(&mut app); assert!(satchel_open(&app), "S6 I opens under settings_open"); key_i(&mut app); assert!(!satchel_open(&app), "S6 I closes under settings_open");
     }
     fn g_legend(app: &mut App) -> String {
-        let mut q = app.world_mut().query::<(&Text, &SatchelFontBase)>();
-        for (text, base) in q.iter(app.world()) {
-            if base.0 == ui_kit::TYPE_HINT { return text.as_str().to_string(); }
-        }
-        panic!("satchel legend");
+        app.world_mut().query_filtered::<&Text, With<SatchelLegend>>().single(app.world()).unwrap().as_str().to_string()
     }
     fn g_off(app: &mut App) {
         use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
@@ -1526,5 +1884,88 @@ mod tests {
         g_off(&mut app);
         assert_eq!(g_legend(&mut app), "I close · 1–3 highlight · R allocate surplus · 4: equip next find");
         assert!(body(&mut app).ends_with("Vitality · grows with each tend (E) · R allocate surplus"));
+    }
+
+    /// INV-UNIFIED-1 U1 — one unified panel titled "Inventory" (never "SATCHEL" or separate bag windows),
+    /// and watch strip uses "I inventory" (one name per object).
+    #[test]
+    fn inv1_u1_title_is_inventory_and_one_unified_panel() {
+        let mut app = open_satchel("inv1-u1", None, None);
+        let w = app.world_mut();
+        assert_eq!(w.query_filtered::<Entity, With<SatchelRoot>>().iter(w).count(), 1, "one unified panel");
+        let title = w.query_filtered::<&Text, With<InventoryTitle>>().single(w).unwrap().as_str().to_string();
+        assert_eq!(title, INVENTORY_TITLE);
+        assert!(!w.query::<&Text>().iter(w).any(|t| t.as_str() == "SATCHEL"), "no stale SATCHEL header");
+        let mut wapp = satchel_app();
+        wapp.world_mut().resource_mut::<SoftRbePool>().harvests = 1;
+        wapp.update();
+        let watch = wapp.world_mut().query_filtered::<&Text, With<WatchStripText>>().single(wapp.world()).unwrap().as_str().to_string();
+        assert!(watch.contains("I inventory") && !watch.contains("I satchel"), "{watch}");
+    }
+
+    /// INV-UNIFIED-1 U2 — 0 greyed buttons: Equip action hides when 0 finds are owned, shows when finds exist,
+    /// and clicking Equip cycles the equipped find just like key 4.
+    #[test]
+    fn inv1_u2_zero_greyed_buttons_equip_shows_only_with_finds() {
+        with_satchel("inv1-u2-empty", None, |app| {
+            assert!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>())).is_empty());
+            let w = app.world_mut();
+            assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::None);
+            let (_, btn_node) = w.query::<(&InventoryActionButton, &Node)>().single(w).unwrap();
+            assert_eq!(btn_node.display, Display::None);
+        });
+        in_user_dir("inv1-u2-click", |dir| {
+            let mut app = dir_satchel(dir, None, Some(two()));
+            app.add_systems(Update, inventory_action_buttons.before(update_satchel));
+            app.update();
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>())), vec![InventoryAction::Equip]);
+            {
+                let w = app.world_mut();
+                assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::Flex);
+                let (btn_e, _) = w.query::<(Entity, &InventoryActionButton)>().single(w).unwrap();
+                *w.get_mut::<Interaction>(btn_e).unwrap() = Interaction::Pressed;
+            }
+            app.update();
+            assert_eq!(app.world().resource::<FoundFinds>().equipped, Some(NAMED_FINDS[1].name));
+            assert!(body(&mut app).contains(" · Equipped"));
+        });
+    }
+
+    /// INV-UNIFIED-1 U3 — Materials section reveals only once Hide, Scrap, or LaneCrate is carried, and marks Full at cap 50.
+    #[test]
+    fn inv1_u3_materials_section_reveals_as_relevant_and_marks_cap() {
+        with_satchel("inv1-u3", None, |app| {
+            app.insert_resource(crate::hunt_skin::Materials::default());
+            app.update();
+            {
+                let w = app.world_mut();
+                assert_eq!(w.query_filtered::<&Node, With<InventoryMaterialsSection>>().single(w).unwrap().display, Display::None);
+            }
+            app.insert_resource(crate::hunt_skin::Materials { hide: crate::hunt_skin::MATERIAL_CAP, scrap: 3 });
+            app.update();
+            {
+                let w = app.world_mut();
+                assert_eq!(w.query_filtered::<&Node, With<InventoryMaterialsSection>>().single(w).unwrap().display, Display::Flex);
+            }
+            let b = body(app);
+            assert!(b.contains("Hide 50 · Scrap 3 · Full"), "{b}");
+        });
+    }
+
+    /// INV-UNIFIED-1 U4 — Unified panel keeps all three surplus slots selectable and shows Materials + Gear together.
+    #[test]
+    fn inv1_u4_unified_panel_shows_gear_materials_and_surplus_together() {
+        let mut f = two();
+        f.equipped = Some(NAMED_FINDS[1].name);
+        with_satchel("inv1-u4", Some(f), |app| {
+            app.insert_resource(crate::hunt_skin::Materials { hide: 4, scrap: 2 });
+            app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Harmony;
+            app.update();
+            let b = body(app);
+            assert!(b.contains(&format!("Gear: {}", NAMED_FINDS[1].name)), "{b}");
+            assert!(b.contains("Hide 4 · Scrap 2"), "{b}");
+            assert!(b.contains("> [2] Harmony"), "{b}");
+            assert!(b.ends_with(satchel_slot_tooltip(SatchelSlot::Harmony)), "{b}");
+        });
     }
 }
