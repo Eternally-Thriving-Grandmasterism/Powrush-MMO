@@ -1718,7 +1718,7 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 26] = [
+        const NOT_TREES: [(&str, usize, &str); 27] = [
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
             ("climate_plane.rs", 4, "the plate ground plane and the plate-edge fence posts and rails"),
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
@@ -1738,6 +1738,7 @@ mod tests {
             ("loot_glow.rs", 2, "the loot disc and pillar"),
             ("mercy_harvest_nodes.rs", 1, "the mercy harvest node sphere"),
             ("ore_vein.rs", 2, "ORE-VEIN-1: the ore vein rock and its crystal cones"),
+            ("forge.rs", 4, "FORGE-1: the Sanctuary Forge anvil base, top, hearth basin, and glowing ember cone"),
             ("sky_backdrop.rs", 2, "the sky dome sphere and the snow cap cone on a mountain peak, not a conifer"),
             ("stone_ground.rs", 1, "the stone ground tile plane"),
             ("waypoint.rs", 1, "the waypoint pillar"),

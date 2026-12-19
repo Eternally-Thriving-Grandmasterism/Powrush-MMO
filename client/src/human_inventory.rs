@@ -102,12 +102,60 @@ impl InventoryAction {
 }
 
 /// Returns only actions that are valid right now (UI-DOCTRINE-1: 0 greyed buttons).
-pub fn valid_inventory_actions(finds: Option<&FoundFinds>) -> Vec<InventoryAction> {
+pub fn valid_inventory_actions(finds: Option<&FoundFinds>, crafted: Option<&crate::forge::CraftedGear>) -> Vec<InventoryAction> {
     let mut actions = Vec::new();
-    if finds.is_some_and(|f| !f.names.is_empty()) {
+    if finds.is_some_and(|f| !f.names.is_empty()) || crafted.is_some_and(|c| !c.items.is_empty()) {
         actions.push(InventoryAction::Equip);
     }
     actions
+}
+
+/// FORGE-1: unified Equip cycle across owned named finds and crafted gear, then empty.
+pub fn cycle_all_equipped(finds: Option<&mut FoundFinds>, crafted: Option<&mut crate::forge::CraftedGear>) -> bool {
+    enum Pick { Find(&'static str), Crafted(String) }
+    let mut pool: Vec<Pick> = Vec::new();
+    if let Some(f) = finds.as_deref() {
+        for n in NAMED_FINDS.iter().map(|n| n.name).filter(|n| f.names.contains(n)) {
+            pool.push(Pick::Find(n));
+        }
+    }
+    if let Some(c) = crafted.as_deref() {
+        for n in c.distinct_names() {
+            pool.push(Pick::Crafted(n.to_string()));
+        }
+    }
+    if pool.is_empty() { return false; }
+    let cur = if let Some(eq) = finds.as_deref().and_then(|f| f.equipped_find()).map(|f| f.name) {
+        pool.iter().position(|p| matches!(p, Pick::Find(n) if *n == eq))
+    } else if let Some(eq) = crafted.as_deref().and_then(|c| c.equipped_name()) {
+        pool.iter().position(|p| matches!(p, Pick::Crafted(n) if n == eq))
+    } else {
+        None
+    };
+    let next = match cur {
+        None => Some(0),
+        Some(i) if i + 1 < pool.len() => Some(i + 1),
+        Some(_) => None,
+    };
+    match next.map(|i| &pool[i]) {
+        Some(Pick::Find(name)) => {
+            if let Some(c) = crafted { c.clear_equipped(); }
+            if let Some(f) = finds { if f.equip_named(name) { save_finds(f); } }
+        }
+        Some(Pick::Crafted(name)) => {
+            if let Some(f) = finds {
+                if f.equipped.is_some() { f.clear_equipped(); save_finds(f); }
+            }
+            if let Some(c) = crafted { c.equip(name); }
+        }
+        None => {
+            if let Some(f) = finds {
+                if f.equipped.is_some() { f.clear_equipped(); save_finds(f); }
+            }
+            if let Some(c) = crafted { c.clear_equipped(); }
+        }
+    }
+    true
 }
 
 #[derive(Component)]
@@ -519,16 +567,14 @@ fn slot_select_when_open(
 
 fn equip_when_open(
     keyboard: Res<ButtonInput<KeyCode>>,
-    panels: Res<HumanSoftPanels>,
-    allocate: Res<RbeAllocateChoice>,
-    label: Res<HouseLabel>,
-    inv: Res<HumanInventory>,
+    gates: ActionGates,
     mut finds: ResMut<FoundFinds>,
+    mut crafted: Option<ResMut<crate::forge::CraftedGear>>,
 ) {
-    if !keyboard.just_pressed(KeyCode::Digit4) || !inv.open || panels.realm_open || allocate.panel_open || label.settings_open {
+    if !keyboard.just_pressed(KeyCode::Digit4) || !gates.inv.open || gates.panels.realm_open || gates.allocate.panel_open || gates.label.settings_open {
         return;
     }
-    if finds.cycle_equipped() { save_finds(&finds); }
+    cycle_all_equipped(Some(&mut finds), crafted.as_deref_mut());
 }
 
 #[derive(SystemParam)]
@@ -542,6 +588,7 @@ struct ActionGates<'w> {
 fn inventory_action_buttons(
     gates: ActionGates,
     mut finds: Option<ResMut<FoundFinds>>,
+    mut crafted: Option<ResMut<crate::forge::CraftedGear>>,
     mut buttons: Query<
         (&Interaction, &InventoryActionButton, &mut BackgroundColor),
         Changed<Interaction>,
@@ -557,11 +604,7 @@ fn inventory_action_buttons(
                 *bg = BackgroundColor(ui_kit::TITLE_BTN_ACTIVE_BG);
                 match action.0 {
                     InventoryAction::Equip => {
-                        if let Some(f) = finds.as_mut() {
-                            if f.cycle_equipped() {
-                                save_finds(f);
-                            }
-                        }
+                        cycle_all_equipped(finds.as_deref_mut(), crafted.as_deref_mut());
                     }
                 }
             }
@@ -752,6 +795,7 @@ struct InventoryRead<'w, 's> {
     house_label: Res<'w, HouseLabel>,
     yard: Option<Res<'w, crate::fabricator::FabricatorYard>>,
     finds: Option<Res<'w, FoundFinds>>,
+    crafted: Option<Res<'w, crate::forge::CraftedGear>>,
     materials: Option<Res<'w, crate::hunt_skin::Materials>>,
     pads: Query<'w, 's, (), With<Gamepad>>,
     settings: Option<Res<'w, LocalSettingsState>>,
@@ -812,40 +856,55 @@ fn update_satchel(
     );
     set_text(&mut texts.face, &face);
 
-    // Gear & Finds section (equipped line + owned finds + tempered tool).
-    let equipped_line = read
+    // Gear & Finds section (equipped line + owned finds + crafted gear + tempered tool).
+    let equipped_name = read
         .finds
         .as_ref()
         .and_then(|f| f.equipped_find())
-        .map(|f| format!("Gear: {}", f.name))
+        .map(|f| f.name)
+        .or_else(|| read.crafted.as_deref().and_then(|c| c.equipped_name()));
+    let equipped_line = equipped_name
+        .map(|name| format!("Gear: {name}"))
         .unwrap_or_else(|| "Gear: none equipped".into());
     let find_rows: String = NAMED_FINDS
         .iter()
         .filter(|n| read.finds.as_ref().is_some_and(|f| f.names.contains(&n.name)))
         .map(|n| {
             let mut row = find_line(n);
-            if read
-                .finds
-                .as_ref()
-                .and_then(|f| f.equipped_find())
-                .is_some_and(|e| e.name == n.name)
-            {
+            if equipped_name == Some(n.name) {
                 row.push_str(" · Equipped");
             }
             format!("\n{row}")
         })
         .collect();
+    let crafted_rows: String = read
+        .crafted
+        .as_deref()
+        .map(|c| {
+            c.distinct_names()
+                .into_iter()
+                .map(|name| {
+                    let count = c.count(name);
+                    let mut row = if count > 1 { format!("{name} ×{count}") } else { name.to_string() };
+                    if equipped_name == Some(name) {
+                        row.push_str(" · Equipped");
+                    }
+                    format!("\n{row}")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let temper_block = read
         .yard
         .as_ref()
         .and_then(|y| y.fab.last_tempered.as_ref())
         .map(|item| format!("\n{}", satchel_temper_display(item)))
         .unwrap_or_default();
-    let gear_text = format!("{equipped_line}{find_rows}{temper_block}");
+    let gear_text = format!("{equipped_line}{find_rows}{crafted_rows}{temper_block}");
     set_text(&mut texts.gear, &gear_text);
 
     // Action bar: only valid actions render (UI-DOCTRINE-1: 0 greyed buttons).
-    let actions = valid_inventory_actions(read.finds.as_deref());
+    let actions = valid_inventory_actions(read.finds.as_deref(), read.crafted.as_deref());
     let row_display = if actions.is_empty() { Display::None } else { Display::Flex };
     for mut node in &mut layout.action_row {
         if node.display != row_display {
@@ -1908,7 +1967,7 @@ mod tests {
     #[test]
     fn inv1_u2_zero_greyed_buttons_equip_shows_only_with_finds() {
         with_satchel("inv1-u2-empty", None, |app| {
-            assert!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>())).is_empty());
+            assert!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None).is_empty());
             let w = app.world_mut();
             assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::None);
             let (_, btn_node) = w.query::<(&InventoryActionButton, &Node)>().single(w).unwrap();
@@ -1918,7 +1977,7 @@ mod tests {
             let mut app = dir_satchel(dir, None, Some(two()));
             app.add_systems(Update, inventory_action_buttons.before(update_satchel));
             app.update();
-            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>())), vec![InventoryAction::Equip]);
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None), vec![InventoryAction::Equip]);
             {
                 let w = app.world_mut();
                 assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::Flex);
@@ -1949,6 +2008,30 @@ mod tests {
             }
             let b = body(app);
             assert!(b.contains("Hide 50 · Scrap 3 · Full"), "{b}");
+        });
+    }
+
+    /// FORGE-1 FG1-I1 — unified Inventory lists Forged Blade in GEAR, shows Equip action without named finds, and cycles Equip cleanly.
+    #[test]
+    fn fg1_i1_crafted_gear_shows_in_inventory_and_equips() {
+        with_satchel("fg1-i1", None, |app| {
+            let mut g = crate::forge::CraftedGear::default();
+            g.add(crate::forge::FORGED_BLADE);
+            app.insert_resource(g);
+            app.update();
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), Some(app.world().resource::<crate::forge::CraftedGear>())), vec![InventoryAction::Equip]);
+            let b = body(app);
+            assert!(b.contains("Forged Blade"), "{b}");
+            assert!(b.contains("Gear: none equipped"), "{b}");
+            let mut finds = app.world_mut().resource_mut::<FoundFinds>().clone();
+            let mut crafted = app.world_mut().resource_mut::<crate::forge::CraftedGear>().clone();
+            assert!(cycle_all_equipped(Some(&mut finds), Some(&mut crafted)));
+            app.insert_resource(finds);
+            app.insert_resource(crafted);
+            app.update();
+            let b2 = body(app);
+            assert!(b2.contains("Gear: Forged Blade"), "{b2}");
+            assert!(b2.contains("Forged Blade · Equipped"), "{b2}");
         });
     }
 

@@ -133,14 +133,14 @@ fn place_veins(
     }
 }
 
-type VeinRow<'w, 's> = Query<'w, 's, (Entity, &'static mut OreVein, &'static mut WorldMark, &'static Transform, &'static Children)>;
-type CrystalQ<'w, 's> = Query<'w, 's, (&'static ChildOf, &'static mut Transform), (With<VeinCrystals>, Without<OreVein>)>;
-type Gains<'w> = (Option<ResMut<'w, Materials>>, Option<ResMut<'w, SkillXp>>);
+pub(crate) type VeinRow<'w, 's> = Query<'w, 's, (Entity, &'static mut OreVein, &'static mut WorldMark, &'static Transform, &'static Children)>;
+pub(crate) type CrystalQ<'w, 's> = Query<'w, 's, (&'static ChildOf, &'static mut Transform), (With<VeinCrystals>, Without<OreVein>)>;
+pub(crate) type Gains<'w> = (Option<ResMut<'w, Materials>>, Option<ResMut<'w, SkillXp>>);
 
 /// Tires and regrows veins, hands E to the nearest ready vein in reach when nothing else owns it (HUNT-SKIN-1's body or scrap
 /// included), mines on a held E, and shows "Ore added" or, at 50 Ore, "Inventory full".
 #[derive(bevy::ecs::system::SystemParam)]
-struct VeinCtx<'w> {
+pub(crate) struct VeinCtx<'w> {
     time: Res<'w, Time>,
     presence: Option<Res<'w, SoftPresence>>,
     input: Option<Res<'w, PlayerInput>>,
@@ -149,7 +149,7 @@ struct VeinCtx<'w> {
     mute: Option<Res<'w, crate::local_settings::MasterMuteGain>>,
 }
 
-fn tend_veins(
+pub(crate) fn tend_veins(
     ctx: VeinCtx,
     mut epi: Option<ResMut<FirstHarvestEpiphany>>,
     (mut materials, mut skills): Gains,
@@ -451,11 +451,11 @@ mod tests {
     #[test]
     fn ov1_s1_mining_counts_toward_total_level() {
         use crate::skill_xp::{total_level, xp_for_level, GATHER, SKILL_NAMES, SKINNING, TEND};
-        assert_eq!(SKILL_NAMES.len(), 7);
+        assert_eq!(SKILL_NAMES.len(), 8);
         assert_eq!([SKILL_NAMES[GATHER], SKILL_NAMES[TEND], SKILL_NAMES[SKINNING], SKILL_NAMES[MINING]], ["Gathering", "Tending", "Skinning", "Mining"]);
         let mut app = vein_app(PlaceId::Sanctuary);
         let before = total_level(&app.world().resource::<SkillXp>().xp);
-        assert_eq!(before, 7);
+        assert_eq!(before, 8);
         let (_, at, _) = veins(&mut app)[2];
         stand(&mut app, at, 2.0);
         app.world_mut().resource_mut::<SkillXp>().xp[MINING] = xp_for_level(2) - XP_PER_MINE;
@@ -464,7 +464,7 @@ mod tests {
         tick(&mut app, MINE_SECS + 0.1);
         let s = app.world().resource::<SkillXp>();
         assert_eq!(crate::skill_xp::level_for_xp(s.xp[MINING]), 2, "the mine crosses Mining level 2");
-        assert_eq!(total_level(&s.xp), total_level(&[0; 7]) + 1);
+        assert_eq!(total_level(&s.xp), total_level(&[0; 8]) + 1);
     }
 
     /// OV1-I1 — the Inventory MATERIALS line lists Ore beside Hide and Scrap.

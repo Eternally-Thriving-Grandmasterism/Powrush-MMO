@@ -94,6 +94,7 @@ pub mod fight_end; // FIGHT-END-1: the defeat beat and the find gem on the groun
 pub mod find_label; // FIND-PICKUP-1: the find gems floating name and E Take
 pub mod hunt_skin; // HUNT-SKIN-1: a Prowler's body to skin for Hide, a Sentry's Scrap to take
 pub mod ore_vein; // ORE-VEIN-1: ore veins to mine for Ore, the Mining skill
+pub mod forge; // FORGE-1: Sanctuary Forge and the Smithing skill
 pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft rising note
 pub mod player_words; // JOURNEY-CLEAN-1: is_player_text, the seed of the plain-words guard
 pub mod reveal; // GOALS-ALWAYS-1: the reveal-ladder table (G11) and its saved rung
@@ -474,6 +475,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(find_label::FindLabelPlugin); // FIND-PICKUP-1
         app.add_plugins(hunt_skin::HuntSkinPlugin); // HUNT-SKIN-1
         app.add_plugins(ore_vein::OreVeinPlugin); // ORE-VEIN-1
+        app.add_plugins(forge::ForgePlugin); // FORGE-1
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
         app.add_plugins(run_ledger::RunLedgerPlugin);
