@@ -1,0 +1,18 @@
+sleep 10
+shot 00-boot
+click 640 281
+sleep 5
+shot 01-after-play
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 3
+key Return
+sleep 20
+shot 02-world
+key i
+sleep 2
+shot 04-inv-reload
+sleep 2

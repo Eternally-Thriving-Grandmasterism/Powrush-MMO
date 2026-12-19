@@ -1,0 +1,36 @@
+sleep 15
+click 640 281
+sleep 6
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 42
+key i
+sleep 1.8
+shot 01-inv-before-combine
+key 5
+sleep 1.6
+shot 02-inv-after-plus1
+key 5
+sleep 1.6
+shot 03-inv-after-plus3
+key i
+sleep 1.0
+hold w 7.6
+sleep 1.0
+key 1
+sleep 0.75
+shot 04a-strike-plus3
+sleep 0.15
+shot 04b-strike-plus3
+sleep 0.15
+shot 04c-strike-plus3
+sleep 0.15
+shot 04d-strike-plus3
+sleep 0.15
+shot 04e-strike-plus3
+sleep 0.15
+shot 04f-strike-plus3
+sleep 0.15
