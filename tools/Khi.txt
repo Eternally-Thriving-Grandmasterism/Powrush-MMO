@@ -1,0 +1,137 @@
+sleep 35
+click 640 281
+sleep 12
+click 640 427
+sleep 3
+click 640 644
+sleep 12
+click 640 281
+sleep 40
+sleep 60
+key m
+sleep 1.5
+shot 00-skills
+key m
+sleep 1
+shot 01-arrive
+hold w 5.0
+sleep 0.4
+hold w 2.0
+sleep 0.4
+hold w 1.0
+sleep 0.4
+shot 00-reach
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.3
+shot k12
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k13
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k14
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k15
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k16
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k17
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k18
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k19
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k20
+sleep 0.4
+sleep 0.4
+shot g1
+sleep 0.6
+shot g2
+hold e 0.2
+sleep 0.8
+shot t1
+sleep 0.4
+shot b0
+hold s 0.8
+sleep 0.6
+shot far
+hold w 0.8
+sleep 0.6
+shot near
+down e
+sleep 0.5
+shot h05
+up e
+sleep 0.8
+shot rel
+down e
+sleep 0.5
+shot h1a
+sleep 0.4
+shot h1b
+sleep 0.6
+up e
+sleep 0.2
+shot added
+sleep 1.2
+shot after
+key i
+sleep 1.5
+shot satchel
+key i
+sleep 1
+key m
+sleep 1.5
+shot skills
+key m
+sleep 1
+shot fin
+escmenu
+click 705 52
+sleep 1.5
+shot 99-hudtab
+click 491 52
+sleep 1.5
+shot 99-comfort
+key Escape
+sleep 3

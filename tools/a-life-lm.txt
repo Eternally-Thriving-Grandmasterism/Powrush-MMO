@@ -1,0 +1,99 @@
+sleep 15
+click 640 281
+sleep 6
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 26
+shot 01-arrive
+hold w 5.0
+sleep 0.4
+hold w 2.0
+sleep 0.4
+hold w 1.0
+sleep 0.4
+shot 00-reach
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.3
+shot k12
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k13
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k14
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k15
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k16
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k17
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k18
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k19
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k20
+sleep 0.4
+sleep 1
+shot L01
+sleep 4
+shot L05
+sleep 5
+shot L10
+sleep 5
+shot L15
+sleep 3
+shot L18
+sleep 1.5
+shot L195
+sleep 1.5
+shot L21
+sleep 2
+shot L23
+sleep 6
+shot L29
+sleep 6
+shot L35

@@ -1,0 +1,6 @@
+head medium classic b-head-medium fresh B.txt
+main medium classic b-main-medium fresh B.txt
+head medium minimal e2-head-medium-minimal fresh B.txt
+main medium minimal e2-main-medium-minimal fresh B.txt
+head low classic b-head-low fresh B.txt
+head high classic b-head-high fresh Bhi.txt

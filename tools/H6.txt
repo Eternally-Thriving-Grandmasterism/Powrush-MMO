@@ -1,0 +1,476 @@
+sleep 15
+click 640 330
+sleep 10
+click 640 427
+sleep 5
+click 640 644
+sleep 15
+click 640 330
+sleep 40
+shot 01-arrive
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+hold s 0.3
+sleep 0.5
+shot 02-reach
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f3
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f7
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f11
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f15
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f19
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f23
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f27
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f31
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f35
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+key 3
+sleep 0.1
+click 640 520
+sleep 0.4
+click 640 520
+sleep 0.4
+key 2
+sleep 0.1
+click 640 520
+sleep 0.4
+shot f39
+sleep 0.5
+shot s0
+sleep 1
+shot s1
+sleep 1.5
+shot s2
+hold e 0.15
+sleep 0.3
+shot e1
+sleep 0.5
+shot e2
+hold e 0.15
+sleep 0.3
+shot e3
+sleep 0.6
+shot e4
+key i
+sleep 1.5
+shot satchel
+key i
+sleep 1
+shot fin
+escmenu
+click 705 52
+sleep 1.5
+shot 99-hudtab
+click 491 52
+sleep 1.5
+shot 99-comfort
+key Escape
+sleep 3

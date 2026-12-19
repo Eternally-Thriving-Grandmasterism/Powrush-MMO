@@ -1,0 +1,170 @@
+sleep 14
+click 640 427
+sleep 2
+click 640 644
+sleep 8
+click 640 281
+sleep 26
+shot 01-arrive
+hold w 5.0
+sleep 0.4
+hold w 2.0
+sleep 0.4
+hold w 1.0
+sleep 0.4
+shot 00-reach
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.3
+shot k12
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k13
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k14
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k15
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k16
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k17
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k18
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k19
+sleep 0.4
+click 640 520
+sleep 0.3
+shot k20
+sleep 0.4
+sleep 0.4
+shot g1
+hold e 0.2
+sleep 0.8
+shot t1
+down e
+sleep 1.6
+up e
+sleep 0.2
+shot added
+sleep 1.0
+shot lvlup
+key i
+sleep 1.5
+shot satchel1
+key i
+sleep 1
+key m
+sleep 1.5
+shot skills1
+key m
+sleep 8
+shot wait
+sleep 6
+shot rise
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+click 640 520
+sleep 0.7
+shot k2
+sleep 0.5
+shot g2
+hold e 0.2
+sleep 0.8
+shot t2
+sleep 0.4
+shot full
+down e
+sleep 1.6
+shot fullhold
+up e
+sleep 0.6
+shot fullafter
+key i
+sleep 1.5
+shot satchel2
+key i
+sleep 1
+shot fin
