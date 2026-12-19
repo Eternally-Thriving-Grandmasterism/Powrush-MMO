@@ -96,6 +96,7 @@ pub mod hunt_skin; // HUNT-SKIN-1: a Prowler's body to skin for Hide, a Sentry's
 pub mod ore_vein; // ORE-VEIN-1: ore veins to mine for Ore, the Mining skill
 pub mod forge;
 pub mod loot_plus; // LOOT-PLUS-1: Conquer Online +1/+2 drops & Temper +N combine
+pub mod combat_vfx; // COMBAT-VFX-WEAPON-1: held weapon, +N glow, slash arc and hit sparks
 pub mod salvage; // SALVAGE-1: Inventory salvage & distinct high-quality double-confirm
 pub mod gear_power; // GEAR-FELT-1: felt combat power from equipped crafted gear and named finds
 pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft rising note
@@ -480,6 +481,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(ore_vein::OreVeinPlugin); // ORE-VEIN-1
         app.add_plugins(forge::ForgePlugin); // FORGE-1
         app.add_plugins(loot_plus::LootPlusPlugin); // LOOT-PLUS-1
+        app.add_plugins(combat_vfx::CombatVfxPlugin); // COMBAT-VFX-WEAPON-1
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
         app.add_plugins(run_ledger::RunLedgerPlugin);
