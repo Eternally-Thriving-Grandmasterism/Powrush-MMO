@@ -1257,6 +1257,7 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || pulse_line == crate::hunt_skin::INVENTORY_FULL // INV-UNIFIED-1: "Inventory full" cap toast
         || crate::forge::pulse_line_is_forge(pulse_line) // FORGE-1: "Forged Blade forged" / "Need 2 Ore, 1 Hide"
         || crate::loot_plus::pulse_line_is_loot_plus(pulse_line) // LOOT-PLUS-1: +1/+2 drop & combine toasts
+        || crate::salvage::pulse_line_is_salvage(pulse_line) // SALVAGE-1: salvage supply toasts
         || crate::depths_landing::is_vein_line(pulse_line) // DEPTHS-PURPOSE-1
         || crate::homeland::pulse_line_is_homeland(pulse_line) // HOMELAND-PILOT-1
         || pulse_line == crate::first_session_guidance::H_TOAST // GOALS-ALWAYS-1: the first H tells how to bring things back

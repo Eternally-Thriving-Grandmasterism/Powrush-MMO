@@ -31,7 +31,7 @@ use shared::local_settings::{GraphicsPreset, LocalSettings, MeshLod, SettingsLoa
 
 use crate::hud_presets::{ActiveHudPreset, HudLayoutCommand, HudPresetId};
 use crate::lived_hour_bind::LivedHourBind;
-use crate::title_screen::{HouseLabel, SettingsHudLayoutBtn, SettingsHudResetBtn};
+use crate::title_screen::{HouseLabel, SettingsHudLayoutBtn, SettingsHudResetBtn, SettingsSalvageConfirmBtn};
 
 /// Bevy resource — same fields as shared LocalSettings.
 #[derive(Resource, Debug, Clone, PartialEq)]
@@ -636,6 +636,16 @@ fn hud_preset_row_clicks(
             Changed<Interaction>,
             With<SettingsHudResetBtn>,
             Without<SettingsHudLayoutBtn>,
+            Without<SettingsSalvageConfirmBtn>,
+        ),
+    >,
+    salvage_confirm: Query<
+        &Interaction,
+        (
+            Changed<Interaction>,
+            With<SettingsSalvageConfirmBtn>,
+            Without<SettingsHudLayoutBtn>,
+            Without<SettingsHudResetBtn>,
         ),
     >,
 ) {
@@ -654,6 +664,12 @@ fn hud_preset_row_clicks(
         if *interaction == Interaction::Pressed {
             settings.inner.reset_hud_preset();
             commands.write(HudLayoutCommand::Reset);
+            changed = true;
+        }
+    }
+    for interaction in &salvage_confirm {
+        if *interaction == Interaction::Pressed {
+            settings.inner.cycle_salvage_double_confirm();
             changed = true;
         }
     }

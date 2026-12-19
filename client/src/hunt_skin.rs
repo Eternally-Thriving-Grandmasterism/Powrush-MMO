@@ -33,6 +33,7 @@ pub const XP_PER_SKIN: u32 = 15;
 /// Plain names first (Sherif's veto): the materials, as the label, the satchel and the added line say them.
 pub const HIDE: &str = "Hide";
 pub const SCRAP: &str = "Scrap";
+pub const BANDAGE: &str = "Bandage";
 /// Seconds the added line shows.
 pub const ADDED_SECS: f64 = 3.0;
 /// Where the body lies: its centre this high over the ground, turned on its side.
@@ -57,18 +58,25 @@ pub fn pulse_line_is_added(line: &str) -> bool { [HIDE, SCRAP, crate::ore_vein::
 
 /// The satchel's materials. Saved (local_session_persist.rs).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Materials { pub hide: u32, pub scrap: u32, pub ore: u32 }
+pub struct Materials { pub hide: u32, pub scrap: u32, pub ore: u32, pub bandages: u32 }
 
 /// The satchel's one materials line ("Hide 3 · Scrap 1"), only once either is held; ORE-VEIN-1 adds " · Ore N" once Ore is held
-/// ("Ore 2" alone when no Hide or Scrap is held).
+/// ("Ore 2" alone when no Hide or Scrap is held); SALVAGE-1 appends " · Bandage N" once Bandages are held.
 pub fn materials_line(m: &Materials) -> Option<String> {
     let ore = crate::ore_vein::ORE;
-    match (m.hide > 0 || m.scrap > 0, m.ore > 0) {
+    let mut base = match (m.hide > 0 || m.scrap > 0, m.ore > 0) {
         (true, false) => Some(format!("{HIDE} {} · {SCRAP} {}", m.hide, m.scrap)),
         (true, true) => Some(format!("{HIDE} {} · {SCRAP} {} · {ore} {}", m.hide, m.scrap, m.ore)),
         (false, true) => Some(format!("{ore} {}", m.ore)),
         (false, false) => None,
+    };
+    if m.bandages > 0 {
+        match &mut base {
+            Some(s) => s.push_str(&format!(" · {BANDAGE} {}", m.bandages)),
+            None => base = Some(format!("{BANDAGE} {}", m.bandages)),
+        }
     }
+    base
 }
 
 /// A save's Hide and Scrap (`None` = an older save: 0), held to MATERIAL_CAP.
@@ -78,7 +86,17 @@ pub fn loaded_materials(hide: Option<u32>, scrap: Option<u32>) -> Materials {
 
 /// ORE-VEIN-1: a save's Hide, Scrap and Ore (`None` = an older save: 0), each held to MATERIAL_CAP.
 pub fn loaded_materials_with_ore(hide: Option<u32>, scrap: Option<u32>, ore: Option<u32>) -> Materials {
-    Materials { hide: hide.unwrap_or(0).min(MATERIAL_CAP), scrap: scrap.unwrap_or(0).min(MATERIAL_CAP), ore: ore.unwrap_or(0).min(MATERIAL_CAP) }
+    loaded_materials_full(hide, scrap, ore, None)
+}
+
+/// SALVAGE-1: a save's Hide, Scrap, Ore and Bandages (`None` = an older save: 0), each held to MATERIAL_CAP.
+pub fn loaded_materials_full(hide: Option<u32>, scrap: Option<u32>, ore: Option<u32>, bandages: Option<u32>) -> Materials {
+    Materials {
+        hide: hide.unwrap_or(0).min(MATERIAL_CAP),
+        scrap: scrap.unwrap_or(0).min(MATERIAL_CAP),
+        ore: ore.unwrap_or(0).min(MATERIAL_CAP),
+        bandages: bandages.unwrap_or(0).min(MATERIAL_CAP),
+    }
 }
 
 /// Adds n up to MATERIAL_CAP; false (nothing added) when it is already full.
@@ -334,7 +352,7 @@ mod tests {
     #[test]
     fn hs1_r1_the_numbers_words_cap_and_hold() {
         assert_eq!((HIDE, SCRAP, added_line(HIDE).as_str(), added_line(SCRAP).as_str()), ("Hide", "Scrap", "Hide added", "Scrap added"));
-        for line in [added_line(HIDE), added_line(SCRAP), skin_line("E"), crate::find_label::take_line("E"), materials_line(&Materials { hide: MATERIAL_CAP, scrap: MATERIAL_CAP, ore: 0 }).unwrap()] {
+        for line in [added_line(HIDE), added_line(SCRAP), skin_line("E"), crate::find_label::take_line("E"), materials_line(&Materials { hide: MATERIAL_CAP, scrap: MATERIAL_CAP, ore: 0, bandages: 0 }).unwrap()] {
             assert!(line.split_whitespace().count() <= 6 && line.chars().count() <= 44, "{line}");
         }
         assert_eq!(skin_line("E"), "Hold E Skin");
@@ -354,9 +372,9 @@ mod tests {
         assert_eq!(skin_step(0.9, false, true, 0.2), (0.0, false), "let go: starts over");
         assert_eq!(skin_step(0.9, true, false, 0.2), (0.0, false), "not E's: starts over");
         assert_eq!(loaded_materials(None, None), Materials::default());
-        assert_eq!(loaded_materials(Some(3), Some(MATERIAL_CAP + 9)), Materials { hide: 3, scrap: MATERIAL_CAP, ore: 0 });
+        assert_eq!(loaded_materials(Some(3), Some(MATERIAL_CAP + 9)), Materials { hide: 3, scrap: MATERIAL_CAP, ore: 0, bandages: 0 });
         assert_eq!(materials_line(&Materials::default()), None);
-        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 0 }).as_deref(), Some("Hide 3 · Scrap 1"));
+        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 0, bandages: 0 }).as_deref(), Some("Hide 3 · Scrap 1"));
         const RISE: f32 = crate::combat_core::PREDATOR_RESPAWN_SECS - crate::combat_core::PREDATOR_TELL_SECS;
         const { assert!(BODY_SECS < RISE) };
         const { assert!(SCRAP_SECS < RISE) };

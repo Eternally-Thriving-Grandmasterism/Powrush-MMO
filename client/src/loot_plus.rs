@@ -431,19 +431,22 @@ mod tests {
         crafted.add(FORGED_BLADE);
         let mut plus = LootPlusState { plus1_drops: 1, ..Default::default() };
 
-        // Owned but unequipped -> Equip only, no Combine
-        assert_eq!(valid_inventory_actions(None, Some(&crafted), Some(&plus)), vec![InventoryAction::Equip]);
+        // Owned but unequipped -> no Combine (Equip + Salvage/Guard valid)
+        let unequipped = valid_inventory_actions(None, Some(&crafted), Some(&plus));
+        assert!(unequipped.contains(&InventoryAction::Equip));
+        assert!(!unequipped.contains(&InventoryAction::Combine));
 
         // Equipped + drop held -> Equip and Combine
         assert!(crafted.equip(FORGED_BLADE));
-        assert_eq!(
-            valid_inventory_actions(None, Some(&crafted), Some(&plus)),
-            vec![InventoryAction::Equip, InventoryAction::Combine]
-        );
+        let equipped = valid_inventory_actions(None, Some(&crafted), Some(&plus));
+        assert!(equipped.contains(&InventoryAction::Equip));
+        assert!(equipped.contains(&InventoryAction::Combine));
 
         // At +9 cap -> Combine hidden
         plus.gear_temper.insert(FORGED_BLADE.to_string(), TEMPER_MAX);
-        assert_eq!(valid_inventory_actions(None, Some(&crafted), Some(&plus)), vec![InventoryAction::Equip]);
+        let capped = valid_inventory_actions(None, Some(&crafted), Some(&plus));
+        assert!(capped.contains(&InventoryAction::Equip));
+        assert!(!capped.contains(&InventoryAction::Combine));
 
         // Clean HUD passes both drop and combine toasts
         assert!(crate::hud_presets::pulse_passes_clean_hide("Plain Blade +1 added"));

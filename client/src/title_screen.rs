@@ -838,6 +838,11 @@ struct SettingsGroveLabel;
 /// HUD tab — cycles the saved layout preset. Not a hotkey.
 #[derive(Component)]
 pub(crate) struct SettingsHudLayoutBtn;
+/// SALVAGE-1: HUD tab — cycles salvage double-confirm threshold (High quality / All +N / Off).
+#[derive(Component)]
+pub(crate) struct SettingsSalvageConfirmBtn;
+#[derive(Component)]
+struct SettingsSalvageConfirmLabel;
 #[derive(Component)]
 pub(crate) struct SettingsHudResetBtn;
 /// Label on the Reset UI row. Not the button marker.
@@ -2400,6 +2405,12 @@ TextColor(TITLE_TEXT_PRIMARY),
                     SettingsHudLayoutBtn,
                     SettingsHudLayoutLabel,
                 );
+                spawn_settings_row(
+                    hud,
+                    "Salvage confirm · High quality",
+                    SettingsSalvageConfirmBtn,
+                    SettingsSalvageConfirmLabel,
+                );
                 spawn_settings_row(hud, "Edit HUD", SettingsHudEditBtn, SettingsHudEditLabel);
                 spawn_settings_row(hud, "Reset UI", SettingsHudResetBtn, SettingsHudResetLabel);
                 spawn_combat_text_hud_section(hud);
@@ -3832,15 +3843,21 @@ fn paint_persona_focus(
 fn refresh_hud_layout_label(
     label: Res<HouseLabel>,
     settings: Res<LocalSettingsState>,
-    mut texts: Query<(&mut Text, &mut TextFont), With<SettingsHudLayoutLabel>>,
+    mut texts: Query<(&mut Text, &mut TextFont), (With<SettingsHudLayoutLabel>, Without<SettingsSalvageConfirmLabel>)>,
+    mut salvage_texts: Query<(&mut Text, &mut TextFont), (With<SettingsSalvageConfirmLabel>, Without<SettingsHudLayoutLabel>)>,
 ) {
     if !label.settings_open {
         return;
     }
     let face = format!("HUD layout · {}", settings.inner.hud_preset_face());
+    let salvage_face = format!("Salvage confirm · {}", settings.inner.salvage_double_confirm_face());
     let font = (15.0 * settings.inner.text_scale).clamp(11.0, 22.0);
     for (mut text, mut font_face) in &mut texts {
         set_btn_section_text(&mut text, &face);
+        set_btn_section_font(&mut font_face, font);
+    }
+    for (mut text, mut font_face) in &mut salvage_texts {
+        set_btn_section_text(&mut text, &salvage_face);
         set_btn_section_font(&mut font_face, font);
     }
 }
