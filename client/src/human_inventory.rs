@@ -863,9 +863,7 @@ fn update_satchel(
         .and_then(|f| f.equipped_find())
         .map(|f| f.name)
         .or_else(|| read.crafted.as_deref().and_then(|c| c.equipped_name()));
-    let equipped_line = equipped_name
-        .map(|name| format!("Gear: {name}"))
-        .unwrap_or_else(|| "Gear: none equipped".into());
+    let equipped_line = crate::gear_power::equipped_gear_line(read.finds.as_deref(), read.crafted.as_deref());
     let find_rows: String = NAMED_FINDS
         .iter()
         .filter(|n| read.finds.as_ref().is_some_and(|f| f.names.contains(&n.name)))
@@ -2049,6 +2047,28 @@ mod tests {
             assert!(b.contains("Hide 4 · Scrap 2"), "{b}");
             assert!(b.contains("> [2] Harmony"), "{b}");
             assert!(b.ends_with(satchel_slot_tooltip(SatchelSlot::Harmony)), "{b}");
+        });
+    }
+
+    /// GEAR-FELT-1 GF1-I1 — unified Inventory GEAR line shows (+N strike) for equipped Forged Blade and named finds.
+    #[test]
+    fn gf1_i1_inventory_gear_line_shows_strike_bonus_live() {
+        let mut g = crate::forge::CraftedGear::default();
+        g.add(crate::forge::FORGED_BLADE);
+        with_satchel("gf1-i1", Some(two()), |app| {
+            app.insert_resource(g);
+            app.update();
+            assert!(body(app).contains("Gear: none equipped"));
+            // Press 4: equips first owned named find (Steady Climate Pick, Kept = +1 strike).
+            tap4(app);
+            let b1 = body(app);
+            assert!(b1.contains(&format!("Gear: {} (+1 strike)", NAMED_FINDS[1].name)), "{b1}");
+            // Press 4 twice more: next owned named find, then Forged Blade (+4 strike).
+            tap4(app);
+            tap4(app);
+            let b3 = body(app);
+            assert!(b3.contains("Gear: Forged Blade (+4 strike)"), "{b3}");
+            assert!(b3.contains("Forged Blade · Equipped"), "{b3}");
         });
     }
 }

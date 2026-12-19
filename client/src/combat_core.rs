@@ -414,12 +414,16 @@ pub fn equipped_strike_bonus(finds: Option<&FoundFinds>) -> u32 {
 }
 /// RUN-LEDGER-LIVE-1 — `land_hit_on` with the stored best row; pays through `premium_paid` (off: unchanged). GEAR-SLOT-1 adds the slot bonus.
 pub fn land_hit_paid(combat: &mut CombatState, skills: &mut SkillXp, reach: bool, tier: DifficultyTier, row: Option<RunRow>, finds: Option<&FoundFinds>) -> (bool, Option<u32>) {
+    land_hit_geared(combat, skills, reach, tier, row, finds, None)
+}
+/// GEAR-FELT-1 — `land_hit_paid` plus crafted gear fight power via `gear_power::active_strike_bonus`.
+pub fn land_hit_geared(combat: &mut CombatState, skills: &mut SkillXp, reach: bool, tier: DifficultyTier, row: Option<RunRow>, finds: Option<&FoundFinds>, crafted: Option<&crate::forge::CraftedGear>) -> (bool, Option<u32>) {
     if !reach || combat.predator_taken >= HEALTH {
         return (false, None);
     }
     let before = combat.predator_taken;
     if before == 0 { combat.hit_xp.new_foe(); } // HIT-XP-1: an untouched Prowler is a new foe life
-    let swing = (HIT + equipped_strike_bonus(finds)) * combat.div();
+    let swing = (HIT + crate::gear_power::active_strike_bonus(finds, crafted)) * combat.div();
     combat.predator_taken = combat.predator_taken.saturating_add(swing).min(HEALTH);
     if skills.combat_day_hits < crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY {
         // HIT-XP-1: the Prowler is hostile and has no regen or leash, so those guards read false here. The hit counts its whole swing
@@ -746,7 +750,7 @@ pub fn combat_fire(
         Option<Res<HumanInventory>>,
         Option<Res<HumanSoftPanels>>,
     ),
-    (buffer, fixed, diff, runs, mut cmd, assets, mute, mut finds, mut body, droid): (
+    (buffer, fixed, diff, runs, mut cmd, assets, mute, mut finds, crafted, mut body, droid): (
         Option<ResMut<StrikeBuffer>>,
         Option<Res<Time<Fixed>>>,
         Option<ResMut<crate::difficulty::AreaDifficulty>>,
@@ -755,6 +759,7 @@ pub fn combat_fire(
         Option<Res<AssetServer>>,
         Option<Res<crate::local_settings::MasterMuteGain>>,
         Option<ResMut<FoundFinds>>,
+        Option<Res<crate::forge::CraftedGear>>,
         Query<&mut Transform, With<crate::human_presence::HumanPresence>>,
         Option<Res<crate::droid::DroidState>>,
     ),
@@ -839,7 +844,7 @@ pub fn combat_fire(
         let day_before = skills.combat_day_hits; // KILL-XP-1: a blow that paid hit XP used one daily paying hit
         combat.pool_div = pool_div_for(tier); // COMBAT-PACE-1: the live strike path only; the pure helpers stay on the full pool
         combat.hit_clock = now; // HIT-XP-1: the minute soft cap reads this
-        let (hit, level) = land_hit_paid(&mut combat, &mut skills, reach, tier, row, finds.as_deref());
+        let (hit, level) = land_hit_geared(&mut combat, &mut skills, reach, tier, row, finds.as_deref(), crafted.as_deref());
         crate::combat_text::hook_after_fire(&mut cmd, travel.current, pred_before / combat.div(), combat.predator_taken / combat.div(), hit, presence.position);
         let down = hit && combat.predator_taken >= HEALTH;
         let hit_xp_after = skills.xp[COMBAT]; // KILL-XP-1: the +XP float keeps the hit's own pay
@@ -2232,7 +2237,7 @@ mod tests {
         let block = &fire[fire.find("if let (true, Some(mut feel)) = (hit, feel)").unwrap()..];
         let block = &block[..block.find("\n        }\n").unwrap()];
         assert!(["predator_taken", "player_taken", "xp", "skills", "land_hit"].iter().all(|w| !block.contains(w)), "the feel block touches no damage or XP");
-        assert!(fire.find("land_hit_paid(").unwrap() < fire.find("if let (true, Some(mut feel))").unwrap(), "the hit is decided before the feel runs");
+        assert!(fire.find("land_hit_geared(").unwrap() < fire.find("if let (true, Some(mut feel))").unwrap(), "the hit is decided before the feel runs");
         let s = shared::local_settings::LocalSettings::peace_defaults();
         let (mut log, mut float) = (crate::combat_text::CombatTextLog::default(), crate::combat_text::CombatTextFloaters::default());
         let ev = crate::combat_text::CombatTextEvent { kind: crate::combat_text::CombatTextKind::Counter, amount: 0, at: Vec3::ZERO, name: PREDATOR_NAME };
