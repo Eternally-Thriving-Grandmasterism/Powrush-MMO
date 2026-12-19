@@ -1,0 +1,9 @@
+sleep 8
+shot 00-boot
+key Return
+sleep 4
+shot 01-after-continue
+sleep 16
+key i
+sleep 1.5
+shot 02-inv-reload

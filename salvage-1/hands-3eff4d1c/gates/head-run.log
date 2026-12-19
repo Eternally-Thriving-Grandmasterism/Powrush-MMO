@@ -1,0 +1,25 @@
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+=== BUILD HEAD ===
+build rc=0
+=== HEAD TESTS ===
+lib rc=0
+ws rc=0
+wson rc=0
+sv1_ordinary_plus1_salvages_in_one_click_and_awards_scrap rc=0
+sv1_high_quality_requires_two_step_distinct_style_confirmation rc=0
+sv1_setting_modes_control_double_confirm_threshold rc=0
+sv1_cap_full_does_not_consume_item_and_toasts_pass_clean_hud rc=0
+sv1_zero_greyed_buttons_gate_and_priority_order rc=0
+sv1_i1_inventory_salvage_and_distinct_double_confirm_ui rc=0
+sv1_bandages_roundtrip_and_old_save_loads_zero rc=0
+shared sv1 rc=101
+sv1 all rc=0
+lp1_ rc=0
+gf1_ rc=0
+fg1_ rc=0
+ov1_ rc=0
+inv1_ rc=0
+=== HEAD CLIPPY + FMT ===
+clippy rc=0
+fmt rc=1
+HEAD GATES DONE

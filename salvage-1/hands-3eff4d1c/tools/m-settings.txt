@@ -1,0 +1,20 @@
+sleep 8
+key 1
+sleep 4
+click 640 427
+sleep 1.5
+click 640 644
+sleep 6
+key 1
+sleep 18
+key Escape
+sleep 2
+click 700 52
+sleep 1.5
+shot 01-settings-hud-high-quality
+click 640 105
+sleep 1.2
+shot 02-settings-hud-cycle1
+click 640 105
+sleep 1.2
+shot 03-settings-hud-cycle2

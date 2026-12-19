@@ -1,0 +1,7 @@
+'Salvaged · ': main=0 head=2
+'HIGH-QUALITY SALVAGE WARNING': main=0 head=1
+'Confirm Salvage': main=0 head=1
+'Guard: ': main=0 head=2
+'salvage_double_confirm': main=0 head=23
+'Bandage': main=0 head=2
+'Inventory full': main=6 head=7

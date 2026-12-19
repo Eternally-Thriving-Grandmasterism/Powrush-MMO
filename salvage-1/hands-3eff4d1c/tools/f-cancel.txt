@@ -1,0 +1,31 @@
+sleep 8
+key 1
+sleep 4
+click 640 427
+sleep 1.5
+click 640 644
+sleep 6
+key 1
+sleep 18
+key i
+sleep 1.5
+shot 01-inv-before
+key 6
+sleep 1.1
+shot 02-after-plus1
+key 6
+sleep 1.2
+shot 03-step1
+key 6
+sleep 1.2
+shot 04-step2
+key 7
+sleep 1.2
+shot 05-after-cancel-key7
+savesnap cancel
+key 6
+sleep 1.2
+shot 06-step1-again
+key Escape
+sleep 1.2
+shot 07-after-cancel-esc

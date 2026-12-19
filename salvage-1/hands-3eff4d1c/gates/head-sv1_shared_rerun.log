@@ -1,0 +1,74 @@
+warning: unused workspace dependency `rand`
+  --> Cargo.toml:29:1
+   |
+29 | rand = "0.8"
+   | ^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `rand`
+warning: unused workspace dependency `serde`
+  --> Cargo.toml:27:1
+   |
+27 | serde = { version = "1", features = ["derive"] }
+   | ^^^^^
+   |
+help: consider removing the workspace dependency `serde`
+warning: unused workspace dependency `serde_json`
+  --> Cargo.toml:28:1
+   |
+28 | serde_json = "1"
+   | ^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `serde_json`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/Eternally-Thriving-Grandmasterism/Powrush-MMO"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: unused field `description` in `workspace.package`
+  --> Cargo.toml:24:1
+   |
+24 | description = "Powrush-MMO: human game in the Ra-Thor constellation. Lived first hour is the product. Lattice stays in Ra-Thor."
+   | ^^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.description`
+warning: workspace (manifest) generated 5 warnings
+   Compiling shared v0.1.0 (/workspace/cook/sv1/shared)
+warning: unused import: `ContributionClass`
+  --> shared/nevc_bridge.rs:11:33
+   |
+11 | use crate::nevc_adapter::{self, ContributionClass, NevcConfig, NevcResult, NevcSample, NevcSummary};
+   |                                 ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> shared/stranger_loop_proof.rs:141:18
+    |
+141 |         let (_c, mut standing, _w) = climate_week_fixture();
+    |                  ----^^^^^^^^
+    |                  |
+    |                  help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> shared/local_settings.rs:1621:13
+     |
+1621 |         let mut s = LocalSettings::peace_defaults();
+     |             ----^
+     |             |
+     |             help: remove this `mut`
+
+warning: `shared` (lib test) generated 3 warnings (run `cargo fix --lib -p shared --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.30s
+     Running unittests lib.rs (/workspace/fd1-target/debug/build/shared/253bb9f9708b9784/out/shared-253bb9f9708b9784)
+
+running 1 test
+test local_settings::tests::sv1_salvage_double_confirm_setting_roundtrips_and_defaults ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1036 filtered out; finished in 0.00s
+

@@ -1,0 +1,114 @@
+{
+  "schema": "powrush_local_session_v1",
+  "vitality": 2.15,
+  "harmony": 1.5,
+  "joy": 0.5,
+  "harvests": 3,
+  "tends": 3,
+  "realm": 0,
+  "first_harvest_lived": true,
+  "whisper_lived": true,
+  "thread_strength": 0.078,
+  "companion_trust": 0.0,
+  "skills": [
+    30,
+    36,
+    0,
+    0
+  ],
+  "combat_xp": 0,
+  "combat_day": 20806,
+  "combat_day_hits": 0,
+  "difficulty": 0,
+  "area_difficulty": [
+    0,
+    0,
+    0
+  ],
+  "area_clears": [
+    1,
+    0,
+    0
+  ],
+  "run_best": [
+    [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ]
+  ],
+  "kit_keys_kept": true,
+  "hide": 1,
+  "scrap": 5,
+  "skinning_xp": 30,
+  "ore": 1,
+  "mining_xp": 30,
+  "smithing_xp": 20,
+  "crafted_gear": null,
+  "equipped_crafted": null,
+  "plus1_drops": 0,
+  "plus2_drops": 0,
+  "gear_temper": null,
+  "bandages": 1
+}

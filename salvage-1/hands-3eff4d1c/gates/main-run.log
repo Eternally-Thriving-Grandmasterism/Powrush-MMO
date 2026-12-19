@@ -1,0 +1,18 @@
+=== BUILD MAIN ===
+build rc=0
+=== MAIN BASELINE ===
+lib rc=0
+ws rc=0
+wson rc=0
+clippy rc=0
+fmt rc=1
+=== BINARY STRINGS ===
+'Salvaged · ': main=0 head=2
+'HIGH-QUALITY SALVAGE WARNING': main=0 head=1
+'Confirm Salvage': main=0 head=1
+'Guard: ': main=0 head=2
+'salvage_double_confirm': main=0 head=23
+'Bandage': main=0 head=2
+'Inventory full': main=6 head=7
+aaf6b072fe80ecd49359e8b545400cdafcb7c6050228ec60e2138225be30c689  /workspace/cook/sv1-bins/head
+872f2313408db05316bd682d2bc3e930297eda7a33c7c0cdd549655b2ebeb28e  /workspace/cook/sv1-bins/main
