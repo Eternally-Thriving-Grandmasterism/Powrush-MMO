@@ -390,7 +390,7 @@ impl GuidanceObjective {
             GuidanceObjective::MoveAround => "WASD walk · Space jump · Shift sprint",
             GuidanceObjective::ApproachGlowingNode => "Walk to a glow",
             GuidanceObjective::HarvestWithInteract => "E tend the glow",
-            GuidanceObjective::OpenInventory => "I open the satchel · see what you tended",
+            GuidanceObjective::OpenInventory => "I open the inventory · see what you tended",
             GuidanceObjective::ShareAbundance => "R share · 1 gives to flow, 2 keeps in reserve",
             GuidanceObjective::StepCharter => "Tab once · the ridge opens",
             GuidanceObjective::PlantHouse => "Q plant a House stake",
@@ -3333,7 +3333,7 @@ mod tests {
             (GuidanceObjective::HarvestWithInteract, "E tend the glow"),
             (
                 GuidanceObjective::OpenInventory,
-                "I open the satchel · see what you tended",
+                "I open the inventory · see what you tended",
             ),
             (
                 GuidanceObjective::ShareAbundance,
@@ -3423,7 +3423,7 @@ mod tests {
         assert!(tended.house_dress_token().is_none());
         assert!(door_line_on_card(&tended).is_none());
         let skipped_card = lived_card_line(&tended, None);
-        assert!(skipped_card.contains("I open the satchel · see what you tended"));
+        assert!(skipped_card.contains("I open the inventory · see what you tended"));
         assert!(skipped_card.contains("H hides"));
         assert!(!skipped_card.contains("Sanctuary yard"));
         assert!(!names_key(&skipped_card, e));
@@ -3462,7 +3462,7 @@ mod tests {
         assert!(!door.contains(PeaceKey::Digit1.display_label()));
         assert_eq!(
             GuidanceObjective::OpenInventory.prompt(),
-            "I open the satchel · see what you tended"
+            "I open the inventory · see what you tended"
         );
         assert!(crate::hour_sacred::four_place_landings_only());
         assert_eq!(HOUSE_PEOPLES.len(), 5);
@@ -3484,7 +3484,7 @@ mod tests {
         );
 
         let card = lived_card_line(&ready, None);
-        assert!(card.contains("I open the satchel · see what you tended"));
+        assert!(card.contains("I open the inventory · see what you tended"));
         assert!(card.contains(&door));
         assert!(card.contains("H hides"));
         assert!(!names_key(&card, e));
@@ -3596,7 +3596,7 @@ mod tests {
         app.update();
         let (_, skipped_paint) = guidance_card_section(&mut app);
         assert!(!skipped_paint.contains("Human Sanctuary yard"));
-        assert!(skipped_paint.contains("I open the satchel · see what you tended"));
+        assert!(skipped_paint.contains("I open the inventory · see what you tended"));
         {
             let mut guidance = app.world_mut().resource_mut::<FirstSessionGuidance>();
             guidance.house_live = true;
@@ -3611,7 +3611,7 @@ mod tests {
         assert!(after.contains("Cydruid Heartwood"));
         assert!(after.contains("Quellorian Threshold"));
         assert!(after.contains("Draek Depths"));
-        assert!(after.contains("I open the satchel · see what you tended"));
+        assert!(after.contains("I open the inventory · see what you tended"));
         {
             let mut guidance = app.world_mut().resource_mut::<FirstSessionGuidance>();
             guidance.people_landing = Some(PeopleLanding::SanctuaryYard);
@@ -3621,7 +3621,7 @@ mod tests {
         assert!(!crossed_paint.contains("Human Sanctuary yard"));
         assert!(!names_key(&crossed_paint, e));
         assert!(!names_key(&crossed_paint, q));
-        assert!(crossed_paint.contains("I open the satchel · see what you tended"));
+        assert!(crossed_paint.contains("I open the inventory · see what you tended"));
     }
 
     /// CARD VP-HUD-GOLD-1 — the guidance strip spawns on the title palette:
@@ -4542,7 +4542,7 @@ mod tests {
     }
     fn pp_rows() -> [(GuidanceObjective, &'static str, &'static str); 10] {
         use GuidanceObjective::*;
-        [(MoveAround, "WASD", " walk · "), (HarvestWithInteract, "E", " tend the glow"), (OpenInventory, "I", " open the satchel"), (ShareAbundance, "R", " share · "), (StepCharter, "Tab", " once · the ridge opens"), (PlantHouse, "Q", " plant a House stake"), (OpenLedger, "L", " opens the Ledger"), (BindEscort, "E", " bind at the Ledger"), (PlantFabricator, "Q", " plant the fabricator"), (FreeExploration, "E", " tend the well")]
+        [(MoveAround, "WASD", " walk · "), (HarvestWithInteract, "E", " tend the glow"), (OpenInventory, "I", " open the inventory"), (ShareAbundance, "R", " share · "), (StepCharter, "Tab", " once · the ridge opens"), (PlantHouse, "Q", " plant a House stake"), (OpenLedger, "L", " opens the Ledger"), (BindEscort, "E", " bind at the Ledger"), (PlantFabricator, "Q", " plant the fabricator"), (FreeExploration, "E", " tend the well")]
     }
     fn pp_show(app: &mut App, obj: &GuidanceObjective) -> String {
         { let mut g = app.world_mut().resource_mut::<FirstSessionGuidance>(); (g.objective, g.active, g.dismissed) = (obj.clone(), true, false); }

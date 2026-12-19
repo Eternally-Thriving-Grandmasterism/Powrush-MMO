@@ -14,7 +14,7 @@ pub const LOADING_LINES: &[&str] = &[
     "Mapping the next Place…",
     "Walk (default WASD), jump (Space), sprint (Shift).",
     "Walk to a glow and tend it (default E).",
-    "Open your satchel (default I).",
+    "Open your inventory (default I).",
     "After a tend, allocate (default R): 1 flow, 2 reserve.",
     "After you allocate, press Tab to take the ridge.",
     "Past the ridge, Q plants your first House stake.",

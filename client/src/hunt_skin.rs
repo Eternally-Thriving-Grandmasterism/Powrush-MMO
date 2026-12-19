@@ -48,6 +48,8 @@ pub const SCRAP_COLOR: [f32; 3] = [0.16, 0.62, 0.96];
 pub const BODY_LIFT: f32 = 0.9;
 pub const SCRAP_LIFT: f32 = 0.5;
 
+/// Cap-full toast (Sherif 2026-12-18: "Inventory" + "Inventory full", 2 words, 14 chars).
+pub const INVENTORY_FULL: &str = "Inventory full";
 /// "Hide added" / "Scrap added" (2 words).
 pub fn added_line(name: &str) -> String { format!("{name} added") }
 /// The added line is a reward moment, so a clean HUD shows it (hud_presets::pulse_passes_clean_hide).
@@ -83,6 +85,8 @@ pub struct ScrapDrop;
 
 /// E belongs to a body or scrap: it has grown in, the player is within the one E reach, there is room for it, and nothing else owns E.
 pub fn hunt_gets_e(dist: f32, age: f32, room: bool, owned_elsewhere: bool) -> bool { age >= DROP_GROW && dist <= TAKE_REACH && room && !owned_elsewhere }
+/// True when a player tries to take a carcass or scrap whose material is already at MATERIAL_CAP.
+pub fn hunt_hits_cap(dist: f32, age: f32, room: bool, owned_elsewhere: bool, tried: bool) -> bool { age >= DROP_GROW && dist <= TAKE_REACH && !room && !owned_elsewhere && tried }
 
 /// One frame of the skin hold: the new progress and whether the skin is done. Letting go, or E not being the body's, starts over.
 pub fn skin_step(progress: f32, held: bool, claimed: bool, dt: f32) -> (f32, bool) {
@@ -199,14 +203,19 @@ fn tend_hunt(
         if hunt_gets_e(dist, mark.age, room, owned) && best.is_none_or(|(_, d)| dist < d) { best = Some((e, dist)); }
     }
     let mut added: Option<&'static str> = None;
+    let mut hit_cap = false;
     let mut level = None;
     for (e, mut mark, mut t, carcass) in &mut rows {
         if cleared.contains(&e) { continue; }
         let claimed = best.is_some_and(|(b, _)| b == e);
         if mark.claimed != claimed { mark.claimed = claimed; }
+        let dist = here.map_or(f32::MAX, |p| t.translation.xz().distance(p));
         let grow = (mark.age / DROP_GROW).clamp(0.0, 1.0);
         match carcass {
             Some(mut c) => {
+                if hunt_hits_cap(dist, mark.age, have.hide < MATERIAL_CAP, owned, held || take) {
+                    hit_cap = true;
+                }
                 let (p, done) = skin_step(c.skin, held, claimed, dt);
                 c.skin = p;
                 if done {
@@ -220,7 +229,11 @@ fn tend_hunt(
                 t.scale.x = 1.0 - 0.4 * (c.skin / SKIN_SECS);
             }
             None => {
-                let walk = here.is_some_and(|p| t.translation.xz().distance(p) <= PICKUP_RADIUS) && mark.age >= DROP_GROW && have.scrap < MATERIAL_CAP;
+                let at_foot = dist <= PICKUP_RADIUS;
+                if hunt_hits_cap(dist, mark.age, have.scrap < MATERIAL_CAP, owned, held || take || at_foot) {
+                    hit_cap = true;
+                }
+                let walk = at_foot && mark.age >= DROP_GROW && have.scrap < MATERIAL_CAP;
                 if claimed && take || walk {
                     if let Some(m) = materials.as_mut() { add_capped(&mut m.scrap, SCRAP_PER_KILL); }
                     added = Some(SCRAP);
@@ -237,6 +250,9 @@ fn tend_hunt(
             crate::combat_core::set_pulse(epi, added_line(name), now + ADDED_SECS);
             play_find(&mut cmd, assets.as_deref(), mute.as_deref());
             if let Some(l) = level { crate::level_up::push_level_up(&mut cmd, SKINNING, l); }
+        } else if hit_cap && (epi.pulse_line != INVENTORY_FULL || now >= epi.pulse_until) {
+            // INV-UNIFIED-1: cap-full toast ("Inventory full") when Hide or Scrap is at MATERIAL_CAP.
+            crate::combat_core::set_pulse(epi, INVENTORY_FULL.to_string(), now + ADDED_SECS);
         }
         let claims = best.is_some() && added.is_none();
         if epi.hunt_claims_e != claims { epi.hunt_claims_e = claims; }
@@ -539,5 +555,55 @@ mod tests {
         { app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear(); app.world_mut().resource_mut::<PlayerInput>().interact = false; }
         tick(&mut app, SKIN_SECS + 0.2);
         assert_eq!((mats(&app).hide, app.world().resource::<CompanionBond>().mounted), (1, false));
+    }
+
+    /// INV-UNIFIED-1 CAP-1 — at Hide == MATERIAL_CAP, holding E in reach of a Prowler body shows "Inventory full",
+    /// passes clean HUD hide, leaves Hide at 50, and keeps the body on the ground.
+    #[test]
+    fn inv1_cap_1_hide_at_cap_shows_inventory_full_and_keeps_body() {
+        assert_eq!(INVENTORY_FULL, "Inventory full");
+        assert!(INVENTORY_FULL.split_whitespace().count() <= 6 && INVENTORY_FULL.chars().count() <= 44);
+        assert!(crate::hud_presets::pulse_passes_clean_hide(INVENTORY_FULL));
+        assert!(hunt_hits_cap(TAKE_REACH, DROP_GROW, false, false, true));
+        assert!(!hunt_hits_cap(TAKE_REACH, DROP_GROW, true, false, true));
+        assert!(!hunt_hits_cap(TAKE_REACH, DROP_GROW, false, true, true));
+        assert!(!hunt_hits_cap(TAKE_REACH, DROP_GROW, false, false, false));
+
+        let mut app = hunt_app(PlaceId::Sanctuary);
+        app.world_mut().resource_mut::<Materials>().hide = MATERIAL_CAP;
+        app.world_mut().resource_mut::<CombatState>().predator_taken = HEALTH;
+        tick(&mut app, 0.5);
+        let (_, at) = mark::<Carcass>(&mut app);
+        stand(&mut app, at, 2.0);
+        hold(&mut app, true);
+        tick(&mut app, 0.1);
+        assert_eq!(pulse(&app), INVENTORY_FULL, "full hide shows Inventory full");
+        assert_eq!((bodies(&mut app), mats(&app).hide), (1, MATERIAL_CAP), "body kept and hide held at cap");
+    }
+
+    /// INV-UNIFIED-1 CAP-2 — at Scrap == MATERIAL_CAP, walking over or pressing E on Sentry scrap shows
+    /// "Inventory full", leaves Scrap at 50, and keeps the scrap on the ground.
+    #[test]
+    fn inv1_cap_2_scrap_at_cap_shows_inventory_full_on_walk_or_e() {
+        let mut app = hunt_app(PlaceId::Heartwood);
+        app.world_mut().resource_mut::<Materials>().scrap = MATERIAL_CAP;
+        app.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+        tick(&mut app, 0.5);
+        let (_, at) = mark::<ScrapDrop>(&mut app);
+        stand(&mut app, at, 0.5);
+        tick(&mut app, 0.05);
+        assert_eq!(pulse(&app), INVENTORY_FULL, "walk-over at scrap cap shows Inventory full");
+        assert_eq!((scraps(&mut app), mats(&app).scrap), (1, MATERIAL_CAP), "scrap kept and held at cap");
+
+        let mut app2 = hunt_app(PlaceId::Heartwood);
+        app2.world_mut().resource_mut::<Materials>().scrap = MATERIAL_CAP;
+        app2.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+        tick(&mut app2, 0.5);
+        let (_, at2) = mark::<ScrapDrop>(&mut app2);
+        stand(&mut app2, at2, 2.0);
+        hold(&mut app2, true);
+        tick(&mut app2, 0.05);
+        assert_eq!(pulse(&app2), INVENTORY_FULL, "E in reach at scrap cap shows Inventory full");
+        assert_eq!((scraps(&mut app2), mats(&app2).scrap), (1, MATERIAL_CAP));
     }
 }
