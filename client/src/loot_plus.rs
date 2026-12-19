@@ -432,19 +432,19 @@ mod tests {
         let mut plus = LootPlusState { plus1_drops: 1, ..Default::default() };
 
         // Owned but unequipped -> no Combine (Equip + Salvage/Guard valid)
-        let unequipped = valid_inventory_actions(None, Some(&crafted), Some(&plus));
+        let unequipped = valid_inventory_actions(None, Some(&crafted), Some(&plus), None, None);
         assert!(unequipped.contains(&InventoryAction::Equip));
         assert!(!unequipped.contains(&InventoryAction::Combine));
 
         // Equipped + drop held -> Equip and Combine
         assert!(crafted.equip(FORGED_BLADE));
-        let equipped = valid_inventory_actions(None, Some(&crafted), Some(&plus));
+        let equipped = valid_inventory_actions(None, Some(&crafted), Some(&plus), None, None);
         assert!(equipped.contains(&InventoryAction::Equip));
         assert!(equipped.contains(&InventoryAction::Combine));
 
         // At +9 cap -> Combine hidden
         plus.gear_temper.insert(FORGED_BLADE.to_string(), TEMPER_MAX);
-        let capped = valid_inventory_actions(None, Some(&crafted), Some(&plus));
+        let capped = valid_inventory_actions(None, Some(&crafted), Some(&plus), None, None);
         assert!(capped.contains(&InventoryAction::Equip));
         assert!(!capped.contains(&InventoryAction::Combine));
 

@@ -220,9 +220,9 @@ pub fn execute_salvage(
     materials: &mut Materials,
 ) -> SalvageOutcome {
     let y = salvage_yield(target);
-    let room_for_scrap = y.scrap > 0 && materials.scrap < MATERIAL_CAP;
-    let room_for_bandage = y.bandages > 0 && materials.bandages < MATERIAL_CAP;
-    if !room_for_scrap && !room_for_bandage {
+    let scrap_overflows = y.scrap > 0 && materials.scrap.saturating_add(y.scrap) > MATERIAL_CAP;
+    let bandage_overflows = y.bandages > 0 && materials.bandages.saturating_add(y.bandages) > MATERIAL_CAP;
+    if scrap_overflows || bandage_overflows {
         return SalvageOutcome::InventoryFull;
     }
 
@@ -365,6 +365,59 @@ pub fn guard_button_label(mode: SalvageConfirmMode) -> String {
     format!("Guard: {}", mode.face())
 }
 
+// --- BANDAGE-USE-1: active Bandage healing (closes combat -> loot -> salvage -> heal loop) ---
+
+/// Health restored by consuming one Bandage (clamped to combat_core::HEALTH = 200).
+pub const BANDAGE_HEAL: u32 = 60;
+
+/// Result of attempting to consume one Bandage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BandageOutcome {
+    Healed { actual: u32, hp_after: u32 },
+    FullHealth,
+    NoBandages,
+}
+
+/// Zero-greyed-buttons gate: Bandage can be used only when carrying >= 1 Bandage AND injured.
+pub fn can_use_bandage(
+    materials: Option<&Materials>,
+    combat: Option<&crate::combat_core::CombatState>,
+) -> bool {
+    materials.is_some_and(|m| m.bandages > 0)
+        && combat.is_some_and(|c| c.player_taken > 0)
+}
+
+/// Consumes 1 Bandage and restores up to BANDAGE_HEAL HP (clamped to max HP).
+pub fn use_bandage(
+    materials: &mut Materials,
+    combat: &mut crate::combat_core::CombatState,
+) -> BandageOutcome {
+    if materials.bandages == 0 {
+        return BandageOutcome::NoBandages;
+    }
+    if combat.player_taken == 0 {
+        return BandageOutcome::FullHealth;
+    }
+    let actual = BANDAGE_HEAL.min(combat.player_taken);
+    combat.player_taken -= actual;
+    materials.bandages -= 1;
+    let hp_after = crate::combat_core::HEALTH.saturating_sub(combat.player_taken);
+    BandageOutcome::Healed { actual, hp_after }
+}
+
+/// Clean-HUD toast fired after using a Bandage ("Bandage used · +60 HP").
+pub fn bandage_used_line(actual: u32) -> String {
+    format!("Bandage used · +{actual} HP")
+}
+
+/// Allows Bandage heal toasts through hud_presets::pulse_passes_clean_hide.
+pub fn pulse_line_is_bandage(line: &str) -> bool {
+    line.strip_prefix("Bandage used · +")
+        .and_then(|rest| rest.strip_suffix(" HP"))
+        .and_then(|n| n.parse::<u32>().ok())
+        .is_some_and(|n| n > 0 && n <= BANDAGE_HEAL)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,5 +552,83 @@ mod tests {
             next_salvage_target(Some(&crafted), Some(&plus)),
             Some(SalvageTarget::Crafted { name: FORGED_BLADE.into(), temper: 0, equipped: true })
         );
+    }
+
+    #[test]
+    fn bu1_bandage_heals_60_clamps_to_max_and_decrements() {
+        let mut mats = Materials { bandages: 2, ..Default::default() };
+        let mut combat = crate::combat_core::CombatState { player_taken: 85, ..Default::default() };
+
+        assert!(can_use_bandage(Some(&mats), Some(&combat)));
+        assert_eq!(
+            use_bandage(&mut mats, &mut combat),
+            BandageOutcome::Healed { actual: 60, hp_after: 175 }
+        );
+        assert_eq!(combat.player_taken, 25);
+        assert_eq!(mats.bandages, 1);
+        assert_eq!(bandage_used_line(60), "Bandage used · +60 HP");
+
+        // Second bandage clamps to max HP (200) and heals only the remaining 25.
+        assert_eq!(
+            use_bandage(&mut mats, &mut combat),
+            BandageOutcome::Healed { actual: 25, hp_after: 200 }
+        );
+        assert_eq!(combat.player_taken, 0);
+        assert_eq!(mats.bandages, 0);
+        assert_eq!(bandage_used_line(25), "Bandage used · +25 HP");
+        assert!(!can_use_bandage(Some(&mats), Some(&combat)));
+    }
+
+    #[test]
+    fn bu1_bandage_gate_requires_injured_and_carried() {
+        let mut full_hp = crate::combat_core::CombatState::default();
+        let mut injured = crate::combat_core::CombatState { player_taken: 15, ..Default::default() };
+        let mut has_b = Materials { bandages: 1, ..Default::default() };
+        let mut no_b = Materials::default();
+
+        assert!(!can_use_bandage(Some(&has_b), Some(&full_hp)));
+        assert!(!can_use_bandage(Some(&no_b), Some(&injured)));
+        assert!(can_use_bandage(Some(&has_b), Some(&injured)));
+
+        assert_eq!(use_bandage(&mut has_b, &mut full_hp), BandageOutcome::FullHealth);
+        assert_eq!(has_b.bandages, 1, "full HP never consumes a bandage");
+        assert_eq!(use_bandage(&mut no_b, &mut injured), BandageOutcome::NoBandages);
+        assert_eq!(injured.player_taken, 15);
+    }
+
+    #[test]
+    fn bu1_bandage_toast_passes_clean_hide_and_rejects_invalid() {
+        assert!(pulse_line_is_bandage("Bandage used · +60 HP"));
+        assert!(pulse_line_is_bandage("Bandage used · +15 HP"));
+        assert!(crate::hud_presets::pulse_passes_clean_hide("Bandage used · +60 HP"));
+        assert!(!pulse_line_is_bandage("Bandage used · +0 HP"));
+        assert!(!pulse_line_is_bandage("Bandage used · +61 HP"));
+        assert!(!pulse_line_is_bandage("Bandage used"));
+    }
+
+    #[test]
+    fn bu1_partial_cap_salvage_returns_inventory_full_without_destroying_gear() {
+        // Scrap == 50, Bandages == 0: salvaging Forged Blade (yields 1 Scrap + 1 Bandage)
+        // must return InventoryFull instead of silently discarding Scrap.
+        let mut crafted = CraftedGear::default();
+        crafted.add(FORGED_BLADE);
+        let mut mats = Materials { scrap: MATERIAL_CAP, bandages: 0, ..Default::default() };
+        let target = SalvageTarget::Crafted { name: FORGED_BLADE.into(), temper: 0, equipped: false };
+        assert_eq!(
+            execute_salvage(&target, Some(&mut crafted), None, &mut mats),
+            SalvageOutcome::InventoryFull
+        );
+        assert_eq!(crafted.count(FORGED_BLADE), 1, "gear must not be destroyed on partial cap");
+        assert_eq!(mats.bandages, 0, "no partial yield granted on InventoryFull");
+
+        // Scrap == 49, Bandages == 0: salvaging Plain Blade +2 (yields 2 Scrap + 1 Bandage)
+        // would overflow Scrap (49 + 2 = 51 > 50) -> InventoryFull.
+        let mut plus = LootPlusState { plus2_drops: 1, ..Default::default() };
+        mats.scrap = MATERIAL_CAP - 1;
+        assert_eq!(
+            execute_salvage(&SalvageTarget::PlusDrop(2), None, Some(&mut plus), &mut mats),
+            SalvageOutcome::InventoryFull
+        );
+        assert_eq!(plus.plus2_drops, 1, "+2 drop must not be destroyed when scrap would overflow");
     }
 }
