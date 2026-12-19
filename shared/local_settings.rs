@@ -453,6 +453,13 @@ pub struct LocalSettings {
     #[serde(default)] pub combat_high_contrast: bool,
     #[serde(default = "combat_layout_default")] pub combat_layout: String,
     #[serde(default)] pub combat_tip_shown: bool,
+    /// CARD SALVAGE-1 (Sherif t3280u). Double-confirm threshold for salvaging:
+    /// "high_quality" (default) | "all_plus" | "off". Missing or unknown → "high_quality".
+    #[serde(
+        default = "default_salvage_double_confirm",
+        deserialize_with = "deserialize_salvage_double_confirm"
+    )]
+    pub salvage_double_confirm: String,
 }
 
 fn default_mouse_look() -> bool {
@@ -563,6 +570,31 @@ fn default_control_preset() -> String {
 fn combat_text_size_default() -> String { "normal".into() }
 fn combat_layout_default() -> String { "default".into() }
 
+fn default_salvage_double_confirm() -> String {
+    "high_quality".into()
+}
+
+/// "high_quality" | "all_plus" | "off". Anything else becomes "high_quality".
+pub fn canonical_salvage_double_confirm(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "all_plus" => "all_plus".into(),
+        "off" => "off".into(),
+        _ => "high_quality".into(),
+    }
+}
+
+fn deserialize_salvage_double_confirm<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let raw = match value {
+        serde_json::Value::String(text) => text,
+        _ => String::new(),
+    };
+    Ok(canonical_salvage_double_confirm(&raw))
+}
+
 /// "classic" | "minimal" | "management". Anything else, including a blank, is classic.
 pub fn canonical_hud_preset(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -634,6 +666,7 @@ impl Default for LocalSettings {
             combat_high_contrast: false,
             combat_layout: combat_layout_default(),
             combat_tip_shown: false,
+            salvage_double_confirm: default_salvage_double_confirm(),
         }
     }
 }
@@ -689,6 +722,7 @@ impl LocalSettings {
         self.normalize_controls();
         self.normalize_hud_preset();
         self.normalize_combat_text();
+        self.normalize_salvage_double_confirm();
     }
 
 
@@ -780,6 +814,30 @@ impl LocalSettings {
             "management" => "Management",
             _ => "Classic",
         }
+    }
+
+    /// Clamp `salvage_double_confirm` to high_quality | all_plus | off.
+    pub fn normalize_salvage_double_confirm(&mut self) {
+        self.salvage_double_confirm = canonical_salvage_double_confirm(&self.salvage_double_confirm);
+    }
+
+    /// Settings row face for salvage double-confirm threshold.
+    pub fn salvage_double_confirm_face(&self) -> &'static str {
+        match self.salvage_double_confirm.as_str() {
+            "all_plus" => "All +N",
+            "off" => "Off",
+            _ => "High quality",
+        }
+    }
+
+    /// High quality → All +N → Off → High quality.
+    pub fn cycle_salvage_double_confirm(&mut self) {
+        self.normalize_salvage_double_confirm();
+        self.salvage_double_confirm = match self.salvage_double_confirm.as_str() {
+            "high_quality" => "all_plus".into(),
+            "all_plus" => "off".into(),
+            _ => "high_quality".into(),
+        };
     }
 
     /// Classic → Minimal → Management → Classic.
@@ -2320,5 +2378,32 @@ mod tests {
                 assert!(s == LocalSettings::default() && defaults(r), "{raw:?}: valid JSON that is not settings loads defaults and says so");
             }
         }
+    }
+
+    /// SALVAGE-1: salvage_double_confirm defaults to high_quality, cycles cleanly,
+    /// roundtrips in powrush_settings.json, and older/malformed saves load high_quality.
+    #[test]
+    fn sv1_salvage_double_confirm_setting_roundtrips_and_defaults() {
+        let mut s = LocalSettings::default();
+        assert_eq!(s.salvage_double_confirm, "high_quality");
+        assert_eq!(s.salvage_double_confirm_face(), "High quality");
+        s.cycle_salvage_double_confirm();
+        assert_eq!(s.salvage_double_confirm, "all_plus");
+        assert_eq!(s.salvage_double_confirm_face(), "All +N");
+        s.cycle_salvage_double_confirm();
+        assert_eq!(s.salvage_double_confirm, "off");
+        assert_eq!(s.salvage_double_confirm_face(), "Off");
+        s.cycle_salvage_double_confirm();
+        assert_eq!(s.salvage_double_confirm, "high_quality");
+
+        let json = serde_json::to_string(&s).unwrap();
+        let back: LocalSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.salvage_double_confirm, "high_quality");
+
+        let old: LocalSettings = serde_json::from_str(r#"{"schema":"powrush_settings_v1"}"#).unwrap();
+        assert_eq!(old.salvage_double_confirm, "high_quality");
+
+        let bad: LocalSettings = serde_json::from_str(r#"{"schema":"powrush_settings_v1","salvage_double_confirm":123}"#).unwrap();
+        assert_eq!(bad.salvage_double_confirm, "high_quality");
     }
 }

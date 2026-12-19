@@ -87,11 +87,13 @@ pub const INVENTORY_TITLE: &str = "Inventory";
 /// Unified Inventory panel width in logical px (matches the zero-overlap HUD layout contract).
 pub const INVENTORY_WIDTH: f32 = 300.0;
 
-/// Modular action-button hook for INV-UNIFIED-1 / LOOT-PLUS-1 (and future SALVAGE-1).
+/// Modular action-button hook for INV-UNIFIED-1 / LOOT-PLUS-1 / SALVAGE-1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InventoryAction {
     Equip,
     Combine,
+    Salvage,
+    SalvageGuard,
 }
 
 impl InventoryAction {
@@ -99,6 +101,8 @@ impl InventoryAction {
         match self {
             Self::Equip => "Equip",
             Self::Combine => "Combine",
+            Self::Salvage => "Salvage",
+            Self::SalvageGuard => "Guard: High quality",
         }
     }
 }
@@ -115,6 +119,10 @@ pub fn valid_inventory_actions(
     }
     if crate::loot_plus::can_combine(finds, crafted, plus) {
         actions.push(InventoryAction::Combine);
+    }
+    if crate::salvage::can_salvage(crafted, plus) {
+        actions.push(InventoryAction::Salvage);
+        actions.push(InventoryAction::SalvageGuard);
     }
     actions
 }
@@ -189,6 +197,20 @@ struct InventoryDetailText;
 struct InventoryActionRow;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 struct InventoryActionButton(InventoryAction);
+#[derive(Component)]
+struct InventorySalvageGuardLabel;
+#[derive(Component)]
+struct InventorySalvageConfirmBox;
+#[derive(Component)]
+struct InventorySalvageConfirmHeader;
+#[derive(Component)]
+struct InventorySalvageConfirmBody;
+#[derive(Component)]
+struct InventorySalvageProceedBtn;
+#[derive(Component)]
+struct InventorySalvageProceedLabel;
+#[derive(Component)]
+struct InventorySalvageCancelBtn;
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct SatchelFontBase(pub f32);
 #[derive(Component)]
@@ -205,6 +227,7 @@ pub struct HumanInventoryPlugin;
 impl Plugin for HumanInventoryPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HumanInventory>()
+            .init_resource::<crate::salvage::SalvageConfirmState>()
             .add_systems(Startup, spawn_inventory_surfaces)
             .add_systems(
                 Update,
@@ -213,11 +236,14 @@ impl Plugin for HumanInventoryPlugin {
                     slot_select_when_open,
                     equip_when_open.before(update_satchel),
                     combine_when_open.before(update_satchel),
+                    salvage_when_open.before(update_satchel),
                     inventory_action_buttons.before(update_satchel),
+                    salvage_confirm_buttons.before(update_satchel),
                     notice_pickup,
                     feed_allocate_surplus,
                     update_watch_strip,
                     update_satchel,
+                    update_salvage_confirm_box.after(update_satchel),
                     update_satchel_legend,
                     update_pickup_flash,
                     scale_satchel_fonts,
@@ -374,7 +400,12 @@ TextColor(TITLE_TEXT_PRIMARY),
                         InventoryActionRow,
                     ))
                     .with_children(|bar| {
-                        for action in [InventoryAction::Equip, InventoryAction::Combine] {
+                        for action in [
+                            InventoryAction::Equip,
+                            InventoryAction::Combine,
+                            InventoryAction::Salvage,
+                            InventoryAction::SalvageGuard,
+                        ] {
                             bar.spawn((
                                 Interaction::None,
                                 Node {
@@ -391,7 +422,7 @@ TextColor(TITLE_TEXT_PRIMARY),
                                 InventoryActionButton(action),
                             ))
                             .with_children(|btn| {
-                                btn.spawn((
+                                let mut label_cmd = btn.spawn((
                                     (
                                         Text::new(action.label()),
                                         ui_kit::font(ui_kit::TYPE_SMALL),
@@ -399,8 +430,103 @@ TextColor(TITLE_TEXT_PRIMARY),
                                     ),
                                     SatchelFontBase(ui_kit::TYPE_SMALL),
                                 ));
+                                if action == InventoryAction::SalvageGuard {
+                                    label_cmd.insert(InventorySalvageGuardLabel);
+                                }
                             });
                         }
+                    });
+
+                    // SALVAGE-1: inline two-step confirmation box (Step 1 regal purple/gold, Step 2 crimson warning).
+                    left.spawn((
+                        Node {
+                            display: Display::None,
+                            width: Val::Percent(100.0),
+                            padding: UiRect::all(Val::Px(ui_kit::SPACE_M)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(ui_kit::SPACE_S),
+                            border: UiRect::all(Val::Px(crate::salvage::STEP1_BORDER_PX)),
+                            ..default()
+                        },
+                        BackgroundColor(crate::salvage::STEP1_BG),
+                        BorderColor::all(crate::salvage::STEP1_BORDER),
+                        InventorySalvageConfirmBox,
+                    ))
+                    .with_children(|cbox| {
+                        cbox.spawn((
+                            Node { display: Display::None, ..default() },
+                            Text::new(crate::salvage::STEP2_HEADER),
+                            ui_kit::font(ui_kit::TYPE_HINT),
+                            TextColor(crate::salvage::STEP2_HEADER_COLOR),
+                            InventorySalvageConfirmHeader,
+                            SatchelFontBase(ui_kit::TYPE_HINT),
+                        ));
+                        cbox.spawn((
+                            (
+                                Text::new(""),
+                                ui_kit::font(ui_kit::TYPE_SMALL),
+                                TextColor(TITLE_TEXT_PRIMARY),
+                            ),
+                            InventorySalvageConfirmBody,
+                            SatchelFontBase(ui_kit::TYPE_SMALL),
+                        ));
+                        cbox.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(ui_kit::SPACE_S),
+                            ..default()
+                        })
+                        .with_children(|crow| {
+                            crow.spawn((
+                                Interaction::None,
+                                Node {
+                                    padding: UiRect::axes(
+                                        Val::Px(ui_kit::SPACE_L),
+                                        Val::Px(ui_kit::SPACE_XS),
+                                    ),
+                                    border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                                    ..default()
+                                },
+                                BackgroundColor(crate::salvage::STEP1_CONFIRM_BG),
+                                BorderColor::all(crate::salvage::STEP1_BORDER),
+                                InventorySalvageProceedBtn,
+                            ))
+                            .with_children(|btn| {
+                                btn.spawn((
+                                    (
+                                        Text::new(crate::salvage::STEP1_CONFIRM_LABEL),
+                                        ui_kit::font(ui_kit::TYPE_SMALL),
+                                        TextColor(TITLE_TEXT_PRIMARY),
+                                    ),
+                                    InventorySalvageProceedLabel,
+                                    SatchelFontBase(ui_kit::TYPE_SMALL),
+                                ));
+                            });
+                            crow.spawn((
+                                Interaction::None,
+                                Node {
+                                    padding: UiRect::axes(
+                                        Val::Px(ui_kit::SPACE_L),
+                                        Val::Px(ui_kit::SPACE_XS),
+                                    ),
+                                    border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                                    ..default()
+                                },
+                                BackgroundColor(ui_kit::TITLE_BTN_BG),
+                                BorderColor::all(ui_kit::TITLE_BORDER_MUTED),
+                                InventorySalvageCancelBtn,
+                            ))
+                            .with_children(|btn| {
+                                btn.spawn((
+                                    (
+                                        Text::new(crate::salvage::CANCEL_LABEL),
+                                        ui_kit::font(ui_kit::TYPE_SMALL),
+                                        TextColor(TITLE_TEXT_SECONDARY),
+                                    ),
+                                    SatchelFontBase(ui_kit::TYPE_SMALL),
+                                ));
+                            });
+                        });
                     });
                 });
 
@@ -605,6 +731,93 @@ struct CombineWrite<'w> {
     plus: Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
 }
 
+#[derive(SystemParam)]
+struct SalvageWrite<'w> {
+    time: Res<'w, Time>,
+    inv: ResMut<'w, HumanInventory>,
+    epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
+    plus: Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
+    crafted: Option<ResMut<'w, crate::forge::CraftedGear>>,
+    materials: Option<ResMut<'w, crate::hunt_skin::Materials>>,
+    confirm: Option<ResMut<'w, crate::salvage::SalvageConfirmState>>,
+    settings: Option<ResMut<'w, LocalSettingsState>>,
+}
+
+fn salvage_mode(settings: Option<&LocalSettingsState>) -> crate::salvage::SalvageConfirmMode {
+    settings.map_or(crate::salvage::SalvageConfirmMode::HighQuality, |s| {
+        crate::salvage::SalvageConfirmMode::from_setting(&s.inner.salvage_double_confirm)
+    })
+}
+
+fn emit_inventory_toast(time: &Time, inv: &mut HumanInventory, epi: Option<&mut FirstHarvestEpiphany>, line: String) {
+    let until = time.elapsed_secs_f64() + crate::hunt_skin::ADDED_SECS;
+    inv.pickup_line = line.clone();
+    inv.pickup_until = until;
+    if let Some(epi) = epi {
+        epi.pulse_line = line;
+        epi.pulse_until = until;
+    }
+}
+
+fn run_salvage_step(sw: &mut SalvageWrite) {
+    let Some(confirm) = sw.confirm.as_deref_mut() else { return };
+    let mode = salvage_mode(sw.settings.as_deref());
+    let target = match &confirm.stage {
+        crate::salvage::SalvagePromptStage::Step1(t)
+        | crate::salvage::SalvagePromptStage::Step2HighQuality(t) => t.clone(),
+        crate::salvage::SalvagePromptStage::Idle => {
+            let Some(t) = crate::salvage::next_salvage_target(sw.crafted.as_deref(), sw.plus.as_deref()) else {
+                return;
+            };
+            t
+        }
+    };
+    if !crate::salvage::target_still_owned(&target, sw.crafted.as_deref(), sw.plus.as_deref()) {
+        confirm.cancel();
+        return;
+    }
+    if let Some(exec_target) = confirm.step_request(target, mode) {
+        let Some(mats) = sw.materials.as_deref_mut() else { return };
+        match crate::salvage::execute_salvage(
+            &exec_target,
+            sw.crafted.as_deref_mut(),
+            sw.plus.as_deref_mut(),
+            mats,
+        ) {
+            crate::salvage::SalvageOutcome::Salvaged(y) => {
+                emit_inventory_toast(&sw.time, &mut sw.inv, sw.epi.as_deref_mut(), crate::salvage::salvaged_line(y));
+            }
+            crate::salvage::SalvageOutcome::InventoryFull => {
+                emit_inventory_toast(&sw.time, &mut sw.inv, sw.epi.as_deref_mut(), crate::hunt_skin::INVENTORY_FULL.to_string());
+            }
+            crate::salvage::SalvageOutcome::NothingToSalvage => {}
+        }
+    }
+}
+
+fn salvage_when_open(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    panels: Res<HumanSoftPanels>,
+    allocate: Res<RbeAllocateChoice>,
+    label: Res<HouseLabel>,
+    mut sw: SalvageWrite,
+) {
+    if !sw.inv.open || panels.realm_open || allocate.panel_open || label.settings_open {
+        return;
+    }
+    if sw.confirm.as_deref().is_some_and(crate::salvage::SalvageConfirmState::is_open)
+        && (keyboard.just_pressed(KeyCode::Digit7) || keyboard.just_pressed(KeyCode::Escape))
+    {
+        if let Some(c) = sw.confirm.as_deref_mut() {
+            c.cancel();
+        }
+        return;
+    }
+    if keyboard.just_pressed(KeyCode::Digit6) {
+        run_salvage_step(&mut sw);
+    }
+}
+
 fn run_combine(
     finds: Option<&FoundFinds>,
     crafted: Option<&crate::forge::CraftedGear>,
@@ -648,14 +861,13 @@ fn inventory_action_buttons(
     allocate: Res<RbeAllocateChoice>,
     label: Res<HouseLabel>,
     mut finds: Option<ResMut<FoundFinds>>,
-    mut crafted: Option<ResMut<crate::forge::CraftedGear>>,
-    mut cw: CombineWrite,
+    mut sw: SalvageWrite,
     mut buttons: Query<
         (&Interaction, &InventoryActionButton, &mut BackgroundColor),
         Changed<Interaction>,
     >,
 ) {
-    let live = cw.inv.open
+    let live = sw.inv.open
         && !panels.realm_open
         && !allocate.panel_open
         && !label.settings_open;
@@ -665,10 +877,35 @@ fn inventory_action_buttons(
                 *bg = BackgroundColor(ui_kit::TITLE_BTN_ACTIVE_BG);
                 match action.0 {
                     InventoryAction::Equip => {
-                        cycle_all_equipped(finds.as_deref_mut(), crafted.as_deref_mut());
+                        if let Some(c) = sw.confirm.as_deref_mut() { c.cancel(); }
+                        cycle_all_equipped(finds.as_deref_mut(), sw.crafted.as_deref_mut());
                     }
                     InventoryAction::Combine => {
-                        run_combine(finds.as_deref(), crafted.as_deref(), &mut cw);
+                        if let Some(c) = sw.confirm.as_deref_mut() { c.cancel(); }
+                        if let Some(plus) = sw.plus.as_deref_mut() {
+                            if let Some((name, level)) = crate::loot_plus::combine_equipped(
+                                finds.as_deref(),
+                                sw.crafted.as_deref(),
+                                plus,
+                            ) {
+                                emit_inventory_toast(
+                                    &sw.time,
+                                    &mut sw.inv,
+                                    sw.epi.as_deref_mut(),
+                                    crate::loot_plus::combined_line(&name, level),
+                                );
+                            }
+                        }
+                    }
+                    InventoryAction::Salvage => {
+                        run_salvage_step(&mut sw);
+                    }
+                    InventoryAction::SalvageGuard => {
+                        if let Some(c) = sw.confirm.as_deref_mut() { c.cancel(); }
+                        if let Some(settings) = sw.settings.as_deref_mut() {
+                            settings.inner.cycle_salvage_double_confirm();
+                            settings.mark_and_persist();
+                        }
                     }
                 }
             }
@@ -678,6 +915,35 @@ fn inventory_action_buttons(
             _ => {
                 *bg = BackgroundColor(ui_kit::TITLE_BTN_BG);
             }
+        }
+    }
+}
+
+fn salvage_confirm_buttons(
+    panels: Res<HumanSoftPanels>,
+    allocate: Res<RbeAllocateChoice>,
+    label: Res<HouseLabel>,
+    mut sw: SalvageWrite,
+    proceed_q: Query<&Interaction, (Changed<Interaction>, With<InventorySalvageProceedBtn>, Without<InventorySalvageCancelBtn>)>,
+    cancel_q: Query<&Interaction, (Changed<Interaction>, With<InventorySalvageCancelBtn>, Without<InventorySalvageProceedBtn>)>,
+) {
+    let live = sw.inv.open
+        && sw.confirm.as_deref().is_some_and(crate::salvage::SalvageConfirmState::is_open)
+        && !panels.realm_open
+        && !allocate.panel_open
+        && !label.settings_open;
+    if !live {
+        return;
+    }
+    for interaction in &cancel_q {
+        if *interaction == Interaction::Pressed {
+            if let Some(c) = sw.confirm.as_deref_mut() { c.cancel(); }
+            return;
+        }
+    }
+    for interaction in &proceed_q {
+        if *interaction == Interaction::Pressed {
+            run_salvage_step(&mut sw);
         }
     }
 }
@@ -1007,7 +1273,7 @@ fn update_satchel(
     let mut mat_lines: Vec<String> = Vec::new();
     if let Some(m) = read.materials.as_deref() {
         if let Some(mut line) = crate::hunt_skin::materials_line(m) {
-            if m.hide >= crate::hunt_skin::MATERIAL_CAP || m.scrap >= crate::hunt_skin::MATERIAL_CAP || m.ore >= crate::hunt_skin::MATERIAL_CAP {
+            if m.hide >= crate::hunt_skin::MATERIAL_CAP || m.scrap >= crate::hunt_skin::MATERIAL_CAP || m.ore >= crate::hunt_skin::MATERIAL_CAP || m.bandages >= crate::hunt_skin::MATERIAL_CAP {
                 line.push_str(" · Full");
             }
             mat_lines.push(line);
@@ -1052,6 +1318,97 @@ fn update_satchel(
     }
     let detail_text = format!("abundance is held, not hoarded\n{tip}");
     set_text(&mut texts.detail, &detail_text);
+}
+
+#[derive(SystemParam)]
+struct SalvageBoxViews<'w, 's> {
+    cbox: Query<'w, 's, (&'static mut Node, &'static mut BackgroundColor, &'static mut BorderColor), (With<InventorySalvageConfirmBox>, Without<InventorySalvageConfirmHeader>, Without<InventorySalvageProceedBtn>)>,
+    header: Query<'w, 's, &'static mut Node, (With<InventorySalvageConfirmHeader>, Without<InventorySalvageConfirmBox>, Without<InventorySalvageProceedBtn>)>,
+    body: Query<'w, 's, &'static mut Text, (With<InventorySalvageConfirmBody>, Without<InventorySalvageProceedLabel>, Without<InventorySalvageGuardLabel>)>,
+    proceed_btn: Query<'w, 's, (&'static mut BackgroundColor, &'static mut BorderColor), (With<InventorySalvageProceedBtn>, Without<InventorySalvageConfirmBox>)>,
+    proceed_lbl: Query<'w, 's, &'static mut Text, (With<InventorySalvageProceedLabel>, Without<InventorySalvageConfirmBody>, Without<InventorySalvageGuardLabel>)>,
+    guard_lbl: Query<'w, 's, &'static mut Text, (With<InventorySalvageGuardLabel>, Without<InventorySalvageConfirmBody>, Without<InventorySalvageProceedLabel>)>,
+}
+
+fn update_salvage_confirm_box(
+    inv: Res<HumanInventory>,
+    crafted: Option<Res<crate::forge::CraftedGear>>,
+    plus: Option<Res<crate::loot_plus::LootPlusState>>,
+    settings: Option<Res<LocalSettingsState>>,
+    mut confirm: ResMut<crate::salvage::SalvageConfirmState>,
+    mut views: SalvageBoxViews,
+) {
+    if !inv.open {
+        if confirm.is_open() {
+            confirm.cancel();
+        }
+        for (mut node, _, _) in &mut views.cbox {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+        }
+        return;
+    }
+
+    // Keep Guard toggle label synced with persisted setting.
+    let guard_text = crate::salvage::guard_button_label(salvage_mode(settings.as_deref()));
+    set_text(&mut views.guard_lbl, &guard_text);
+
+    // Auto-cancel if staged target is no longer owned.
+    let still_valid = match &confirm.stage {
+        crate::salvage::SalvagePromptStage::Idle => true,
+        crate::salvage::SalvagePromptStage::Step1(t)
+        | crate::salvage::SalvagePromptStage::Step2HighQuality(t) => {
+            crate::salvage::target_still_owned(t, crafted.as_deref(), plus.as_deref())
+        }
+    };
+    if !still_valid {
+        confirm.cancel();
+    }
+
+    match &confirm.stage {
+        crate::salvage::SalvagePromptStage::Idle => {
+            for (mut node, _, _) in &mut views.cbox {
+                if node.display != Display::None {
+                    node.display = Display::None;
+                }
+            }
+        }
+        crate::salvage::SalvagePromptStage::Step1(target) => {
+            for (mut node, mut bg, mut border) in &mut views.cbox {
+                node.display = Display::Flex;
+                node.border = UiRect::all(Val::Px(crate::salvage::STEP1_BORDER_PX));
+                *bg = BackgroundColor(crate::salvage::STEP1_BG);
+                *border = BorderColor::all(crate::salvage::STEP1_BORDER);
+            }
+            for mut hnode in &mut views.header {
+                hnode.display = Display::None;
+            }
+            set_text(&mut views.body, &crate::salvage::step1_prompt_line(target));
+            for (mut bg, mut border) in &mut views.proceed_btn {
+                *bg = BackgroundColor(crate::salvage::STEP1_CONFIRM_BG);
+                *border = BorderColor::all(crate::salvage::STEP1_BORDER);
+            }
+            set_text(&mut views.proceed_lbl, crate::salvage::STEP1_CONFIRM_LABEL);
+        }
+        crate::salvage::SalvagePromptStage::Step2HighQuality(target) => {
+            for (mut node, mut bg, mut border) in &mut views.cbox {
+                node.display = Display::Flex;
+                node.border = UiRect::all(Val::Px(crate::salvage::STEP2_BORDER_PX));
+                *bg = BackgroundColor(crate::salvage::STEP2_BG);
+                *border = BorderColor::all(crate::salvage::STEP2_BORDER);
+            }
+            for mut hnode in &mut views.header {
+                hnode.display = Display::Flex;
+            }
+            set_text(&mut views.body, &crate::salvage::step2_prompt_line(target));
+            for (mut bg, mut border) in &mut views.proceed_btn {
+                *bg = BackgroundColor(crate::salvage::STEP2_CONFIRM_BG);
+                *border = BorderColor::all(crate::salvage::STEP2_BORDER);
+            }
+            set_text(&mut views.proceed_lbl, crate::salvage::STEP2_CONFIRM_LABEL);
+        }
+    }
 }
 
 fn update_satchel_legend(pads: Query<(), With<Gamepad>>, settings: Option<Res<LocalSettingsState>>, mut legend: Query<&mut Text, With<SatchelLegend>>) {
@@ -1570,7 +1927,7 @@ mod tests {
         with_satchel("hs1-i1", None, |app| {
             app.insert_resource(crate::hunt_skin::Materials::default()); app.update();
             assert!(!body(app).contains("Hide"), "no materials yet: no line");
-            app.insert_resource(crate::hunt_skin::Materials { hide: 2, scrap: 1, ore: 0 }); app.update();
+            app.insert_resource(crate::hunt_skin::Materials { hide: 2, scrap: 1, ore: 0, bandages: 0 }); app.update();
             assert!(body(app).contains("Hide 2 · Scrap 1"), "{}", body(app));
         });
     }
@@ -2087,7 +2444,7 @@ mod tests {
                 let w = app.world_mut();
                 assert_eq!(w.query_filtered::<&Node, With<InventoryMaterialsSection>>().single(w).unwrap().display, Display::None);
             }
-            app.insert_resource(crate::hunt_skin::Materials { hide: crate::hunt_skin::MATERIAL_CAP, scrap: 3, ore: 0 });
+            app.insert_resource(crate::hunt_skin::Materials { hide: crate::hunt_skin::MATERIAL_CAP, scrap: 3, ore: 0, bandages: 0 });
             app.update();
             {
                 let w = app.world_mut();
@@ -2106,7 +2463,7 @@ mod tests {
             g.add(crate::forge::FORGED_BLADE);
             app.insert_resource(g);
             app.update();
-            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), Some(app.world().resource::<crate::forge::CraftedGear>()), None), vec![InventoryAction::Equip]);
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), Some(app.world().resource::<crate::forge::CraftedGear>()), None), vec![InventoryAction::Equip, InventoryAction::Salvage, InventoryAction::SalvageGuard]);
             let b = body(app);
             assert!(b.contains("Forged Blade"), "{b}");
             assert!(b.contains("Gear: none equipped"), "{b}");
@@ -2128,7 +2485,7 @@ mod tests {
         let mut f = two();
         f.equipped = Some(NAMED_FINDS[1].name);
         with_satchel("inv1-u4", Some(f), |app| {
-            app.insert_resource(crate::hunt_skin::Materials { hide: 4, scrap: 2, ore: 0 });
+            app.insert_resource(crate::hunt_skin::Materials { hide: 4, scrap: 2, ore: 0, bandages: 0 });
             app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Harmony;
             app.update();
             let b = body(app);
@@ -2211,6 +2568,108 @@ mod tests {
                 .map(|(_, n)| n.display)
                 .unwrap();
             assert_eq!(cap_disp, Display::None, "Combine hidden at +9 cap");
+        });
+    }
+
+    /// SALVAGE-1 SV1-I1 — unified Inventory renders Salvage + Guard actions only when salvageable,
+    /// runs 1-click salvage for Plain Blade +1, and runs visually distinct Step 1 -> Step 2 double-confirm
+    /// for high-quality Forged Blade +3, hiding Salvage cleanly once empty (0 greyed buttons).
+    #[test]
+    fn sv1_i1_inventory_salvage_and_distinct_double_confirm_ui() {
+        let mut g = crate::forge::CraftedGear::default();
+        g.add(crate::forge::FORGED_BLADE);
+        g.equip(crate::forge::FORGED_BLADE);
+        let mut plus = crate::loot_plus::LootPlusState { plus1_drops: 1, ..Default::default() };
+        plus.gear_temper.insert(crate::forge::FORGED_BLADE.to_string(), 3);
+        with_satchel("sv1-i1", None, |app| {
+            app.init_resource::<crate::salvage::SalvageConfirmState>()
+                .add_systems(
+                    Update,
+                    (
+                        inventory_action_buttons.before(update_satchel),
+                        salvage_confirm_buttons.before(update_satchel),
+                        update_salvage_confirm_box.after(update_satchel),
+                    ),
+                );
+            app.insert_resource(g);
+            app.insert_resource(plus);
+            app.insert_resource(crate::hunt_skin::Materials::default());
+            app.insert_resource(LocalSettingsState::default());
+            app.update();
+
+            // Salvage button visible when salvageable items exist.
+            let salvage_e = {
+                let w = app.world_mut();
+                let (e, _, node) = w.query::<(Entity, &InventoryActionButton, &Node)>().iter(w)
+                    .find(|(_, a, _)| a.0 == InventoryAction::Salvage).unwrap();
+                assert_eq!(node.display, Display::Flex);
+                e
+            };
+
+            // Click 1: Plain Blade +1 salvages immediately (1-click under HighQuality default).
+            *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::Pressed;
+            app.update();
+            *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::None;
+            app.update();
+            assert_eq!(app.world().resource::<crate::hunt_skin::Materials>().scrap, 1);
+            assert_eq!(app.world().resource::<HumanInventory>().pickup_line, "Salvaged · Scrap 1");
+            assert!(!app.world().resource::<crate::salvage::SalvageConfirmState>().is_open());
+
+            // Click 2: Forged Blade +3 is high-quality -> opens Step 1 (regal purple/gold style).
+            *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::Pressed;
+            app.update();
+            *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::None;
+            app.update();
+            let (s1_disp, s1_bg, s1_border, s1_hdr) = {
+                let w = app.world_mut();
+                let (disp, bg, bc) = {
+                    let (n, bg, bc) = w.query_filtered::<(&Node, &BackgroundColor, &BorderColor), With<InventorySalvageConfirmBox>>().single(w).unwrap();
+                    (n.display, bg.0, *bc)
+                };
+                let hdr = w.query_filtered::<&Node, With<InventorySalvageConfirmHeader>>().single(w).unwrap().display;
+                (disp, bg, bc, hdr)
+            };
+            assert_eq!(s1_disp, Display::Flex);
+            assert_eq!(s1_bg, crate::salvage::STEP1_BG);
+            assert_eq!(s1_border, BorderColor::all(crate::salvage::STEP1_BORDER));
+            assert_eq!(s1_hdr, Display::None, "Step 1 uses standard style without crimson header");
+
+            // Click Proceed -> transitions to Step 2 (visually distinct crimson/ruby warning style).
+            let proceed_e = {
+                let w = app.world_mut();
+                w.query_filtered::<Entity, With<InventorySalvageProceedBtn>>().single(w).unwrap()
+            };
+            *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::Pressed;
+            app.update();
+            *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::None;
+            app.update();
+            let (s2_bg, s2_border, s2_hdr, s2_lbl) = {
+                let w = app.world_mut();
+                let (bg, bc) = {
+                    let (_, bg, bc) = w.query_filtered::<(&Node, &BackgroundColor, &BorderColor), With<InventorySalvageConfirmBox>>().single(w).unwrap();
+                    (bg.0, *bc)
+                };
+                let hdr = w.query_filtered::<&Node, With<InventorySalvageConfirmHeader>>().single(w).unwrap().display;
+                let lbl = w.query_filtered::<&Text, With<InventorySalvageProceedLabel>>().single(w).unwrap().as_str().to_string();
+                (bg, bc, hdr, lbl)
+            };
+            assert_ne!(s2_bg, s1_bg, "Step 2 background differs visually from Step 1");
+            assert_ne!(s2_border, s1_border, "Step 2 border differs visually from Step 1");
+            assert_eq!(s2_hdr, Display::Flex, "Step 2 shows high-quality warning header");
+            assert_eq!(s2_lbl, crate::salvage::STEP2_CONFIRM_LABEL);
+
+            // Click Confirm Salvage -> executes, awards Scrap + Bandage, hides Salvage (0 greyed buttons).
+            *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::Pressed;
+            app.update();
+            *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::None;
+            app.update();
+            let mats = *app.world().resource::<crate::hunt_skin::Materials>();
+            assert_eq!((mats.scrap, mats.bandages), (3, 1));
+            assert_eq!(app.world().resource::<HumanInventory>().pickup_line, "Salvaged · Scrap 2, Bandage 1");
+            let w = app.world_mut();
+            let salvage_after = w.query::<(&InventoryActionButton, &Node)>().iter(w)
+                .find(|(a, _)| a.0 == InventoryAction::Salvage).unwrap().1.display;
+            assert_eq!(salvage_after, Display::None, "Salvage hides when nothing salvageable remains");
         });
     }
 }

@@ -95,7 +95,8 @@ pub mod find_label; // FIND-PICKUP-1: the find gems floating name and E Take
 pub mod hunt_skin; // HUNT-SKIN-1: a Prowler's body to skin for Hide, a Sentry's Scrap to take
 pub mod ore_vein; // ORE-VEIN-1: ore veins to mine for Ore, the Mining skill
 pub mod forge;
-pub mod loot_plus; // FORGE-1: Sanctuary Forge and the Smithing skill
+pub mod loot_plus; // LOOT-PLUS-1: Conquer Online +1/+2 drops & Temper +N combine
+pub mod salvage; // SALVAGE-1: Inventory salvage & distinct high-quality double-confirm
 pub mod gear_power; // GEAR-FELT-1: felt combat power from equipped crafted gear and named finds
 pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft rising note
 pub mod player_words; // JOURNEY-CLEAN-1: is_player_text, the seed of the plain-words guard

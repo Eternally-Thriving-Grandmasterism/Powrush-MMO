@@ -132,6 +132,18 @@ impl CraftedGear {
         self.equipped = None;
     }
 
+    /// Removes one copy of `name`. Clears `equipped` if no copies of it remain.
+    pub fn remove_one(&mut self, name: &str) -> bool {
+        let Some(pos) = self.items.iter().position(|i| i == name) else {
+            return false;
+        };
+        self.items.remove(pos);
+        if self.equipped.as_deref() == Some(name) && !self.items.iter().any(|i| i == name) {
+            self.equipped = None;
+        }
+        true
+    }
+
     /// Reconstruct from persisted fields, dropping an unknown/unowned equipped name.
     pub fn from_save(items: Option<Vec<String>>, equipped: Option<String>) -> Self {
         let items = items.unwrap_or_default();

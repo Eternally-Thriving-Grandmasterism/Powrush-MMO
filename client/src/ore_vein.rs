@@ -471,9 +471,9 @@ mod tests {
     #[test]
     fn ov1_i1_materials_line_lists_ore_beside_hide_and_scrap() {
         use crate::hunt_skin::materials_line;
-        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 2 }).as_deref(), Some("Hide 3 · Scrap 1 · Ore 2"));
-        assert_eq!(materials_line(&Materials { hide: 0, scrap: 0, ore: 2 }).as_deref(), Some("Ore 2"));
-        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 0 }).as_deref(), Some("Hide 3 · Scrap 1"), "no Ore: the old line");
+        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 2, bandages: 0 }).as_deref(), Some("Hide 3 · Scrap 1 · Ore 2"));
+        assert_eq!(materials_line(&Materials { hide: 0, scrap: 0, ore: 2, bandages: 0 }).as_deref(), Some("Ore 2"));
+        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 0, bandages: 0 }).as_deref(), Some("Hide 3 · Scrap 1"), "no Ore: the old line");
         assert_eq!(materials_line(&Materials::default()), None);
         let _ = HIDE;
     }
