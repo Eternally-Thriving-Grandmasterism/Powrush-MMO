@@ -1033,4 +1033,43 @@ mod tests {
         let old_mats = crate::hunt_skin::loaded_materials_full(old.hide, old.scrap, old.ore, old.bandages);
         assert_eq!(old_mats, crate::hunt_skin::Materials { hide: 2, scrap: 4, ore: 1, bandages: 0 });
     }
+
+    /// BANDAGE-USE-1 — using a Bandage mutates Materials, marks LocalSessionPersist dirty,
+    /// and persists the decremented Bandage count into powrush_local_session.json.
+    #[test]
+    fn bu1_bandage_use_marks_dirty_and_persists_decremented_count() {
+        let mut mats = crate::hunt_skin::Materials { bandages: 2, ..Default::default() };
+        let mut combat = crate::combat_core::CombatState { player_taken: 75, ..Default::default() };
+        let out = crate::salvage::use_bandage(&mut mats, &mut combat);
+        assert_eq!(out, crate::salvage::BandageOutcome::Healed { actual: 60, hp_after: 185 });
+        assert_eq!(mats.bandages, 1);
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SoftRbePool>()
+            .init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<PersistentWeb>()
+            .init_resource::<CompanionBond>()
+            .init_resource::<LocalSessionPersist>()
+            .insert_resource(mats)
+            .add_systems(Update, mark_dirty);
+        app.update();
+        app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+        let used = crate::salvage::use_bandage(
+            &mut app.world_mut().resource_mut::<crate::hunt_skin::Materials>(),
+            &mut combat,
+        );
+        assert_eq!(used, crate::salvage::BandageOutcome::Healed { actual: 15, hp_after: 200 });
+        app.update();
+        assert!(app.world().resource::<LocalSessionPersist>().dirty, "consuming a Bandage must mark session dirty");
+
+        let temp = TempSession::new("bu1-bandage");
+        save_blob_at(&temp.path, &SessionBlob {
+            bandages: Some(app.world().resource::<crate::hunt_skin::Materials>().bandages),
+            ..Default::default()
+        });
+        let loaded = load_blob_at(&temp.path).unwrap();
+        assert_eq!(loaded.bandages, Some(0));
+    }
 }

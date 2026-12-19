@@ -94,8 +94,7 @@ struct YouFight<'w, 's> {
 fn you_bar(mut cmd: Commands, time: Res<Time>, mut mem: Local<YouMemory>, fight: YouFight, mut ui: YouUi) {
     let (Some(combat), Some(travel), Some(presence)) = (fight.combat.as_deref(), fight.travel.as_deref(), fight.presence.as_deref()) else { return };
     let now = time.elapsed_secs_f64();
-    if combat.player_taken > mem.taken { mem.hurt_at = Some(now); }
-    if combat.player_taken == 0 && mem.taken > 0 { mem.hurt_at = Some(now); } // a defeat reseat: the refilled bar stays up for the hold
+    if combat.player_taken != mem.taken { mem.hurt_at = Some(now); } // hurt, Bandage heal, or defeat reseat keeps the bar up for the hold
     mem.taken = combat.player_taken;
     let sticks_up = ui.sticks.iter().any(|v| *v == Visibility::Visible);
     let Ok((mut vis, mut node)) = ui.root.single_mut() else {

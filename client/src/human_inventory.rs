@@ -94,6 +94,7 @@ pub enum InventoryAction {
     Combine,
     Salvage,
     SalvageGuard,
+    UseBandage,
 }
 
 impl InventoryAction {
@@ -103,6 +104,7 @@ impl InventoryAction {
             Self::Combine => "Combine",
             Self::Salvage => "Salvage",
             Self::SalvageGuard => "Guard: High quality",
+            Self::UseBandage => "Use Bandage",
         }
     }
 }
@@ -112,6 +114,8 @@ pub fn valid_inventory_actions(
     finds: Option<&FoundFinds>,
     crafted: Option<&crate::forge::CraftedGear>,
     plus: Option<&crate::loot_plus::LootPlusState>,
+    materials: Option<&crate::hunt_skin::Materials>,
+    combat: Option<&crate::combat_core::CombatState>,
 ) -> Vec<InventoryAction> {
     let mut actions = Vec::new();
     if finds.is_some_and(|f| !f.names.is_empty()) || crafted.is_some_and(|c| !c.items.is_empty()) {
@@ -123,6 +127,9 @@ pub fn valid_inventory_actions(
     if crate::salvage::can_salvage(crafted, plus) {
         actions.push(InventoryAction::Salvage);
         actions.push(InventoryAction::SalvageGuard);
+    }
+    if crate::salvage::can_use_bandage(materials, combat) {
+        actions.push(InventoryAction::UseBandage);
     }
     actions
 }
@@ -218,7 +225,10 @@ struct PickupFlashRoot;
 #[derive(Component)]
 struct PickupFlashText;
 
-const SATCHEL_LEGEND: &str = "I close · 1–3 highlight · R allocate surplus · 4: equip next find";
+/// BANDAGE-USE-1: lowered bottom anchor so expanded Step 2 crimson warning never overlaps top-left Now card on 1280x800.
+pub const INVENTORY_BOTTOM: Val = Val::Percent(11.0);
+
+const SATCHEL_LEGEND: &str = "I close · 1–3 highlight · R allocate · 4 equip · 5 combine · 6 salvage · B bandage";
 #[derive(Component)]
 struct SatchelLegend;
 
@@ -237,6 +247,7 @@ impl Plugin for HumanInventoryPlugin {
                     equip_when_open.before(update_satchel),
                     combine_when_open.before(update_satchel),
                     salvage_when_open.before(update_satchel),
+                    bandage_hotkey.before(update_satchel),
                     inventory_action_buttons.before(update_satchel),
                     salvage_confirm_buttons.before(update_satchel),
                     notice_pickup,
@@ -290,7 +301,7 @@ TextColor(TITLE_TEXT_PRIMARY),
             (
                 Node {
                     position_type: PositionType::Absolute,
-                    bottom: Val::Percent(22.0),
+                    bottom: INVENTORY_BOTTOM,
                     left: Val::Px(16.0),
                     width: Val::Px(INVENTORY_WIDTH),
                     padding: UiRect::all(Val::Px(ui_kit::SPACE_2XL)),
@@ -405,6 +416,7 @@ TextColor(TITLE_TEXT_PRIMARY),
                             InventoryAction::Combine,
                             InventoryAction::Salvage,
                             InventoryAction::SalvageGuard,
+                            InventoryAction::UseBandage,
                         ] {
                             bar.spawn((
                                 Interaction::None,
@@ -739,6 +751,7 @@ struct SalvageWrite<'w> {
     plus: Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
     crafted: Option<ResMut<'w, crate::forge::CraftedGear>>,
     materials: Option<ResMut<'w, crate::hunt_skin::Materials>>,
+    combat: Option<ResMut<'w, crate::combat_core::CombatState>>,
     confirm: Option<ResMut<'w, crate::salvage::SalvageConfirmState>>,
     settings: Option<ResMut<'w, LocalSettingsState>>,
 }
@@ -816,6 +829,68 @@ fn salvage_when_open(
     if keyboard.just_pressed(KeyCode::Digit6) {
         run_salvage_step(&mut sw);
     }
+}
+
+fn run_use_bandage(
+    time: &Time,
+    inv: &mut HumanInventory,
+    epi: Option<&mut FirstHarvestEpiphany>,
+    materials: Option<&mut crate::hunt_skin::Materials>,
+    combat: Option<&mut crate::combat_core::CombatState>,
+) -> bool {
+    let (Some(mats), Some(combat)) = (materials, combat) else { return false };
+    match crate::salvage::use_bandage(mats, combat) {
+        crate::salvage::BandageOutcome::Healed { actual, .. } => {
+            emit_inventory_toast(time, inv, epi, crate::salvage::bandage_used_line(actual));
+            true
+        }
+        crate::salvage::BandageOutcome::FullHealth | crate::salvage::BandageOutcome::NoBandages => false,
+    }
+}
+
+#[derive(SystemParam)]
+struct BandageGates<'w> {
+    panels: Res<'w, HumanSoftPanels>,
+    allocate: Res<'w, RbeAllocateChoice>,
+    label: Res<'w, HouseLabel>,
+    door: Option<Res<'w, crate::title_screen::LaunchDoor>>,
+    persona: Option<Res<'w, crate::title_screen::PersonaCreatorState>>,
+    licences: Option<Res<'w, crate::licences_screen::LicencesScreen>>,
+    places: Option<Res<'w, crate::hex_travel::PlacesPlate>>,
+    edit: Option<Res<'w, crate::hud_edit_mode::HudEditMode>>,
+}
+
+/// BANDAGE-USE-1: B hotkey uses a Bandage in-world or with Inventory open (suppressed while typing or in blocking overlays).
+fn bandage_hotkey(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    gates: BandageGates,
+    time: Res<Time>,
+    mut inv: ResMut<HumanInventory>,
+    mut epi: Option<ResMut<FirstHarvestEpiphany>>,
+    mut materials: Option<ResMut<crate::hunt_skin::Materials>>,
+    mut combat: Option<ResMut<crate::combat_core::CombatState>>,
+) {
+    if !keyboard.just_pressed(KeyCode::KeyB) {
+        return;
+    }
+    let live = gates.door.as_deref().is_none_or(|d| *d == crate::title_screen::LaunchDoor::InYard)
+        && !gates.persona.as_deref().is_some_and(|p| p.open)
+        && !gates.panels.realm_open
+        && !gates.allocate.panel_open
+        && !gates.label.settings_open
+        && !gates.licences.as_deref().is_some_and(|l| l.open)
+        && !gates.places.as_deref().is_some_and(|p| p.open)
+        && !gates.edit.as_deref().is_some_and(|e| e.active);
+    if !live {
+        return;
+    }
+    run_use_bandage(
+        &time,
+        &mut inv,
+        epi.as_deref_mut(),
+        materials.as_deref_mut(),
+        combat.as_deref_mut(),
+    );
 }
 
 fn run_combine(
@@ -906,6 +981,16 @@ fn inventory_action_buttons(
                             settings.inner.cycle_salvage_double_confirm();
                             settings.mark_and_persist();
                         }
+                    }
+                    InventoryAction::UseBandage => {
+                        if let Some(c) = sw.confirm.as_deref_mut() { c.cancel(); }
+                        run_use_bandage(
+                            &sw.time,
+                            &mut sw.inv,
+                            sw.epi.as_deref_mut(),
+                            sw.materials.as_deref_mut(),
+                            sw.combat.as_deref_mut(),
+                        );
                     }
                 }
             }
@@ -1128,6 +1213,7 @@ struct InventoryRead<'w, 's> {
     crafted: Option<Res<'w, crate::forge::CraftedGear>>,
     loot_plus: Option<Res<'w, crate::loot_plus::LootPlusState>>,
     materials: Option<Res<'w, crate::hunt_skin::Materials>>,
+    combat: Option<Res<'w, crate::combat_core::CombatState>>,
     pads: Query<'w, 's, (), With<Gamepad>>,
     settings: Option<Res<'w, LocalSettingsState>>,
 }
@@ -1255,7 +1341,13 @@ fn update_satchel(
     set_text(&mut texts.gear, &gear_text);
 
     // Action bar: only valid actions render (UI-DOCTRINE-1: 0 greyed buttons).
-    let actions = valid_inventory_actions(read.finds.as_deref(), read.crafted.as_deref(), plus_ref);
+    let actions = valid_inventory_actions(
+        read.finds.as_deref(),
+        read.crafted.as_deref(),
+        plus_ref,
+        read.materials.as_deref(),
+        read.combat.as_deref(),
+    );
     let row_display = if actions.is_empty() { Display::None } else { Display::Flex };
     for mut node in &mut layout.action_row {
         if node.display != row_display {
@@ -1465,7 +1557,7 @@ mod tests {
     }
 
     /// CARD HUD-ANCHOR-REGISTRY-2B — Watch and Pickup read the registry.
-    /// Satchel stays `bottom: Val::Percent(22.0)` and is not a joiner.
+    /// Satchel uses `INVENTORY_BOTTOM` (`bottom: Val::Percent(11.0)`, lowered in BANDAGE-USE-1) and is not a joiner.
     #[test]
     fn watch_and_pickup_styles_match_coded_places_satchel_stays() {
         let mut app = App::new();
@@ -1498,7 +1590,7 @@ mod tests {
         let satchel = satchel_q.single(app.world()).unwrap().clone();
         let satchel_coded = Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Percent(22.0),
+            bottom: INVENTORY_BOTTOM,
             left: Val::Px(16.0),
             width: Val::Px(INVENTORY_WIDTH),
             padding: UiRect::all(Val::Px(14.0)),
@@ -2125,7 +2217,7 @@ mod tests {
     #[test]
     fn g8_fresh_profile_gear_line_and_hint() {
         let mut app = open_satchel("g8", None, None);
-        assert!(body(&mut app).contains("Gear: none equipped") && { let w = app.world_mut(); w.query::<&Text>().iter(w).any(|t| t.contains("4: equip next find")) });
+        assert!(body(&mut app).contains("Gear: none equipped") && { let w = app.world_mut(); w.query::<&Text>().iter(w).any(|t| t.contains("4 equip")) });
     }
     #[test] fn hud_plate_hp1_1_satchel_carries_sliced_frame() {
         for assets in [false, true] {
@@ -2330,7 +2422,7 @@ mod tests {
         let mut app = satchel_app();
         app.world_mut().resource_mut::<HumanInventory>().open = true;
         app.update();
-        assert_eq!(g_legend(&mut app), "I close · 1–3 highlight · R allocate surplus · 4: equip next find");
+        assert_eq!(g_legend(&mut app), SATCHEL_LEGEND);
         assert!(body(&mut app).ends_with("Vitality · grows with each tend (E) · R allocate surplus"));
         app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Harmony;
         app.update();
@@ -2339,14 +2431,14 @@ mod tests {
         app.update();
         assert!(body(&mut app).ends_with("Joy · held, not hoarded · R allocate surplus"));
     }
-    /// PAD-PROMPTS-2b G4. Real D-pad Down swaps I and R. "1–3 highlight" and "4: equip next find" stay.
+    /// PAD-PROMPTS-2b G4. Real D-pad Down swaps I and R. "1–3 highlight" and "4 equip" stay.
     #[test]
     fn pad_prompts_2b_g4_satchel_legend_dpad() {
         let mut app = satchel_app();
         hold(&mut app, GamepadButton::DPadDown, 1);
         let line = g_legend(&mut app);
-        assert_eq!(line, "D-pad Down close · 1–3 highlight · D-pad Up allocate surplus · 4: equip next find");
-        assert!(line.contains("1–3 highlight") && line.contains("4: equip next find"), "{line}");
+        assert_eq!(line, "D-pad Down close · 1–3 highlight · D-pad Up allocate · 4 equip · 5 combine · 6 salvage · B bandage");
+        assert!(line.contains("1–3 highlight") && line.contains("4 equip") && line.contains("B bandage"), "{line}");
     }
     /// PAD-PROMPTS-2b G5. Tooltip (E) becomes (A) and R becomes D-pad Up. south_use off keeps (E).
     #[test]
@@ -2378,12 +2470,12 @@ mod tests {
         app.update();
         let line = g_legend(&mut app);
         let tip = body(&mut app);
-        assert_eq!(line, "D-pad Down close · 1–3 highlight · D-pad Up allocate surplus · 4: equip next find");
-        assert!(line.contains("1–3 highlight") && line.contains("4: equip next find"), "{line}");
+        assert_eq!(line, "D-pad Down close · 1–3 highlight · D-pad Up allocate · 4 equip · 5 combine · 6 salvage · B bandage");
+        assert!(line.contains("1–3 highlight") && line.contains("4 equip") && line.contains("B bandage"), "{line}");
         assert!(!line.contains("I close") && !line.contains("R allocate") && !line.contains("Upeserve") && !line.contains("Upight"), "{line}");
         assert!(tip.ends_with("Vitality · grows with each tend (A) · D-pad Up allocate surplus") && !tip.contains("(E)") && !tip.contains("R allocate") && !tip.contains("Upeserve") && !tip.contains("Upight"), "{tip}");
         g_off(&mut app);
-        assert_eq!(g_legend(&mut app), "I close · 1–3 highlight · R allocate surplus · 4: equip next find");
+        assert_eq!(g_legend(&mut app), SATCHEL_LEGEND);
         assert!(body(&mut app).ends_with("Vitality · grows with each tend (E) · R allocate surplus"));
     }
 
@@ -2409,7 +2501,7 @@ mod tests {
     #[test]
     fn inv1_u2_zero_greyed_buttons_equip_shows_only_with_finds() {
         with_satchel("inv1-u2-empty", None, |app| {
-            assert!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None, None).is_empty());
+            assert!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None, None, None, None).is_empty());
             let w = app.world_mut();
             assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::None);
             for (_, btn_node) in w.query::<(&InventoryActionButton, &Node)>().iter(w) {
@@ -2420,7 +2512,7 @@ mod tests {
             let mut app = dir_satchel(dir, None, Some(two()));
             app.add_systems(Update, inventory_action_buttons.before(update_satchel));
             app.update();
-            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None, None), vec![InventoryAction::Equip]);
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None, None, None, None), vec![InventoryAction::Equip]);
             {
                 let w = app.world_mut();
                 assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::Flex);
@@ -2463,7 +2555,7 @@ mod tests {
             g.add(crate::forge::FORGED_BLADE);
             app.insert_resource(g);
             app.update();
-            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), Some(app.world().resource::<crate::forge::CraftedGear>()), None), vec![InventoryAction::Equip, InventoryAction::Salvage, InventoryAction::SalvageGuard]);
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), Some(app.world().resource::<crate::forge::CraftedGear>()), None, None, None), vec![InventoryAction::Equip, InventoryAction::Salvage, InventoryAction::SalvageGuard]);
             let b = body(app);
             assert!(b.contains("Forged Blade"), "{b}");
             assert!(b.contains("Gear: none equipped"), "{b}");
@@ -2671,5 +2763,102 @@ mod tests {
                 .find(|(a, _)| a.0 == InventoryAction::Salvage).unwrap().1.display;
             assert_eq!(salvage_after, Display::None, "Salvage hides when nothing salvageable remains");
         });
+    }
+
+    /// BANDAGE-USE-1 — Use Bandage button strictly obeys zero-greyed-buttons (hidden at full HP or 0 bandages)
+    /// and heals +60 HP (clamped to max), decrements Bandages, and fires clean-HUD toast on click.
+    #[test]
+    fn bu1_use_bandage_button_zero_greyed_and_heals_on_click() {
+        let mut app = open_satchel("bu1-btn", None, None);
+        app.init_resource::<FirstHarvestEpiphany>();
+        app.insert_resource(crate::hunt_skin::Materials { bandages: 1, ..Default::default() });
+        app.insert_resource(crate::combat_core::CombatState::default()); // full HP
+        app.add_systems(Update, (bandage_hotkey.before(update_satchel), inventory_action_buttons.before(update_satchel)));
+        app.update();
+
+        let btn_display = |app: &mut App| -> Display {
+            let w = app.world_mut();
+            w.query::<(&InventoryActionButton, &Node)>()
+                .iter(w)
+                .find(|(a, _)| a.0 == InventoryAction::UseBandage)
+                .unwrap()
+                .1
+                .display
+        };
+
+        assert_eq!(InventoryAction::UseBandage.label(), "Use Bandage");
+        // Full HP + 1 bandage -> hidden (0 greyed buttons).
+        assert_eq!(btn_display(&mut app), Display::None);
+
+        // Injured (155 / 200) + 1 bandage -> shown.
+        app.world_mut().resource_mut::<crate::combat_core::CombatState>().player_taken = 45;
+        app.update();
+        assert_eq!(btn_display(&mut app), Display::Flex);
+
+        // Trigger Use Bandage -> heals +45 HP (clamped to 200), decrements bandages to 0, hides button.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyB);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+
+        assert_eq!(app.world().resource::<crate::combat_core::CombatState>().player_taken, 0);
+        assert_eq!(app.world().resource::<crate::hunt_skin::Materials>().bandages, 0);
+        assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "Bandage used · +45 HP");
+        assert_eq!(btn_display(&mut app), Display::None);
+    }
+
+    /// BANDAGE-USE-1 — B hotkey heals both in-world (Inventory closed) and with Inventory open,
+    /// and is suppressed while typing in NameHouse / PersonaCreator or blocking overlays.
+    #[test]
+    fn bu1_hotkey_b_heals_in_world_and_when_inventory_open_and_respects_typing_gates() {
+        let mut app = open_satchel("bu1-key", None, None);
+        app.init_resource::<FirstHarvestEpiphany>();
+        app.insert_resource(crate::hunt_skin::Materials { bandages: 3, ..Default::default() });
+        app.insert_resource(crate::combat_core::CombatState { player_taken: 135, ..Default::default() });
+        app.insert_resource(crate::title_screen::LaunchDoor::InYard);
+        app.insert_resource(crate::title_screen::PersonaCreatorState::default());
+        app.add_systems(Update, bandage_hotkey.before(update_satchel));
+
+        // 1) Suppressed while typing in NameHouse.
+        *app.world_mut().resource_mut::<crate::title_screen::LaunchDoor>() = crate::title_screen::LaunchDoor::NameHouse;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyB);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<crate::combat_core::CombatState>().player_taken, 135);
+        assert_eq!(app.world().resource::<crate::hunt_skin::Materials>().bandages, 3);
+
+        // 2) Suppressed while PersonaCreator is open.
+        *app.world_mut().resource_mut::<crate::title_screen::LaunchDoor>() = crate::title_screen::LaunchDoor::InYard;
+        app.world_mut().resource_mut::<crate::title_screen::PersonaCreatorState>().open = true;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyB);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<crate::combat_core::CombatState>().player_taken, 135);
+
+        // 3) In-world (Inventory closed) -> heals +60 HP (135 -> 75 taken).
+        app.world_mut().resource_mut::<crate::title_screen::PersonaCreatorState>().open = false;
+        app.world_mut().resource_mut::<HumanInventory>().open = false;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyB);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<crate::combat_core::CombatState>().player_taken, 75);
+        assert_eq!(app.world().resource::<crate::hunt_skin::Materials>().bandages, 2);
+        assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, "Bandage used · +60 HP");
+
+        // 4) Inventory open -> heals another +60 HP (75 -> 15 taken).
+        app.world_mut().resource_mut::<HumanInventory>().open = true;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyB);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(app.world().resource::<crate::combat_core::CombatState>().player_taken, 15);
+        assert_eq!(app.world().resource::<crate::hunt_skin::Materials>().bandages, 1);
+    }
+
+    /// BANDAGE-USE-1 — Inventory anchor is lowered to 11% (clearance below Now card) and legend lists live controls.
+    #[test]
+    fn bu1_inventory_anchor_lowered_and_legend_lists_live_controls() {
+        assert_eq!(INVENTORY_BOTTOM, Val::Percent(11.0));
+        for token in ["4 equip", "5 combine", "6 salvage", "B bandage"] {
+            assert!(SATCHEL_LEGEND.contains(token), "legend missing {token}: {SATCHEL_LEGEND}");
+        }
     }
 }

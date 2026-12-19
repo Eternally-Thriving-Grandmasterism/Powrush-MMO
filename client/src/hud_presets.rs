@@ -1258,6 +1258,7 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || crate::forge::pulse_line_is_forge(pulse_line) // FORGE-1: "Forged Blade forged" / "Need 2 Ore, 1 Hide"
         || crate::loot_plus::pulse_line_is_loot_plus(pulse_line) // LOOT-PLUS-1: +1/+2 drop & combine toasts
         || crate::salvage::pulse_line_is_salvage(pulse_line) // SALVAGE-1: salvage supply toasts
+        || crate::salvage::pulse_line_is_bandage(pulse_line) // BANDAGE-USE-1: bandage heal toasts
         || crate::depths_landing::is_vein_line(pulse_line) // DEPTHS-PURPOSE-1
         || crate::homeland::pulse_line_is_homeland(pulse_line) // HOMELAND-PILOT-1
         || pulse_line == crate::first_session_guidance::H_TOAST // GOALS-ALWAYS-1: the first H tells how to bring things back
@@ -3809,7 +3810,7 @@ child_style.clone(),
         );
         hit(
             &|style, z| {
-                style.bottom == Val::Percent(22.0)
+                style.bottom == crate::human_inventory::INVENTORY_BOTTOM
                     && style.left == Val::Px(16.0)
                     && style.width == Val::Px(300.0)
                     && global_z(z.as_ref(), LIVED_UI_Z_LEDGER)
