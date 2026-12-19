@@ -53,20 +53,32 @@ pub const INVENTORY_FULL: &str = "Inventory full";
 /// "Hide added" / "Scrap added" (2 words).
 pub fn added_line(name: &str) -> String { format!("{name} added") }
 /// The added line is a reward moment, so a clean HUD shows it (hud_presets::pulse_passes_clean_hide).
-pub fn pulse_line_is_added(line: &str) -> bool { [HIDE, SCRAP].iter().any(|n| line == added_line(n)) }
+pub fn pulse_line_is_added(line: &str) -> bool { [HIDE, SCRAP, crate::ore_vein::ORE].iter().any(|n| line == added_line(n)) }
 
 /// The satchel's materials. Saved (local_session_persist.rs).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Materials { pub hide: u32, pub scrap: u32 }
+pub struct Materials { pub hide: u32, pub scrap: u32, pub ore: u32 }
 
-/// The satchel's one materials line ("Hide 3 · Scrap 1"), only once either is held.
+/// The satchel's one materials line ("Hide 3 · Scrap 1"), only once either is held; ORE-VEIN-1 adds " · Ore N" once Ore is held
+/// ("Ore 2" alone when no Hide or Scrap is held).
 pub fn materials_line(m: &Materials) -> Option<String> {
-    (m.hide > 0 || m.scrap > 0).then(|| format!("{HIDE} {} · {SCRAP} {}", m.hide, m.scrap))
+    let ore = crate::ore_vein::ORE;
+    match (m.hide > 0 || m.scrap > 0, m.ore > 0) {
+        (true, false) => Some(format!("{HIDE} {} · {SCRAP} {}", m.hide, m.scrap)),
+        (true, true) => Some(format!("{HIDE} {} · {SCRAP} {} · {ore} {}", m.hide, m.scrap, m.ore)),
+        (false, true) => Some(format!("{ore} {}", m.ore)),
+        (false, false) => None,
+    }
 }
 
 /// A save's Hide and Scrap (`None` = an older save: 0), held to MATERIAL_CAP.
 pub fn loaded_materials(hide: Option<u32>, scrap: Option<u32>) -> Materials {
-    Materials { hide: hide.unwrap_or(0).min(MATERIAL_CAP), scrap: scrap.unwrap_or(0).min(MATERIAL_CAP) }
+    loaded_materials_with_ore(hide, scrap, None)
+}
+
+/// ORE-VEIN-1: a save's Hide, Scrap and Ore (`None` = an older save: 0), each held to MATERIAL_CAP.
+pub fn loaded_materials_with_ore(hide: Option<u32>, scrap: Option<u32>, ore: Option<u32>) -> Materials {
+    Materials { hide: hide.unwrap_or(0).min(MATERIAL_CAP), scrap: scrap.unwrap_or(0).min(MATERIAL_CAP), ore: ore.unwrap_or(0).min(MATERIAL_CAP) }
 }
 
 /// Adds n up to MATERIAL_CAP; false (nothing added) when it is already full.
@@ -118,7 +130,7 @@ fn spawn_hunt_drops(
     (travel, presence): Here,
     mut last: Local<(u32, u32)>,
     foe: Query<(&Transform, Option<&Mesh3d>), With<Predator>>,
-    old: Query<(Entity, Has<Carcass>), With<WorldMark>>,
+    old: HuntMarks,
     (meshes, mats): Assets3d,
 ) {
     let Some(travel) = travel else { return };
@@ -166,20 +178,23 @@ fn spawn_hunt_drops(
     }
 }
 
+/// ORE-VEIN-1: ore veins float the same WorldMark but are not hunt drops, so the hunt never ages or clears them.
 type HuntRow<'a> = (Entity, &'a mut WorldMark, &'a mut Transform, Option<&'a mut Carcass>);
+type HuntOnly = Without<crate::ore_vein::OreVein>;
+type HuntMarks<'w, 's> = Query<'w, 's, (Entity, Has<Carcass>), (With<WorldMark>, HuntOnly)>;
 type Gains<'w> = (Option<ResMut<'w, Materials>>, Option<ResMut<'w, SkillXp>>);
 type Sound<'w> = (Option<Res<'w, AssetServer>>, Option<Res<'w, crate::local_settings::MasterMuteGain>>);
 
 /// Ages bodies and scrap, hands E to the nearest one in reach when nothing else owns it, skins on a held E, takes scrap on an E tap
 /// or by walking over it, and clears them when they time out, the Place changes, or the Sentry is back up.
-fn tend_hunt(
+pub(crate) fn tend_hunt(
     (mut cmd, time): (Commands, Res<Time>),
     ((travel, presence), droid): (Here, Option<Res<DroidState>>),
     (input, nearby): (Option<Res<PlayerInput>>, Option<Res<NearbyMercyNode>>),
     mut epi: Option<ResMut<FirstHarvestEpiphany>>,
     (mut materials, mut skills): Gains,
     (assets, mute): Sound,
-    mut rows: Query<HuntRow>,
+    mut rows: Query<HuntRow, HuntOnly>,
 ) {
     let dt = time.delta_secs();
     let now = time.elapsed_secs_f64();
@@ -319,12 +334,12 @@ mod tests {
     #[test]
     fn hs1_r1_the_numbers_words_cap_and_hold() {
         assert_eq!((HIDE, SCRAP, added_line(HIDE).as_str(), added_line(SCRAP).as_str()), ("Hide", "Scrap", "Hide added", "Scrap added"));
-        for line in [added_line(HIDE), added_line(SCRAP), skin_line("E"), crate::find_label::take_line("E"), materials_line(&Materials { hide: MATERIAL_CAP, scrap: MATERIAL_CAP }).unwrap()] {
+        for line in [added_line(HIDE), added_line(SCRAP), skin_line("E"), crate::find_label::take_line("E"), materials_line(&Materials { hide: MATERIAL_CAP, scrap: MATERIAL_CAP, ore: 0 }).unwrap()] {
             assert!(line.split_whitespace().count() <= 6 && line.chars().count() <= 44, "{line}");
         }
         assert_eq!(skin_line("E"), "Hold E Skin");
         assert!(crate::hud_presets::pulse_passes_clean_hide("Hide added") && crate::hud_presets::pulse_passes_clean_hide("Scrap added"), "a clean HUD shows the added line");
-        assert!(pulse_line_is_added("Hide added") && !pulse_line_is_added("Hide") && !pulse_line_is_added("Ore added"));
+        assert!(pulse_line_is_added("Hide added") && !pulse_line_is_added("Hide") && pulse_line_is_added("Ore added") && !pulse_line_is_added("Ore"));
         assert_eq!(crate::skill_xp::SKILL_NAMES[SKINNING], "Skinning");
         assert_eq!(crate::skill_xp::level_up_line(SKINNING, 2), "Skinning · level 2");
         let mut h = MATERIAL_CAP - 1;
@@ -339,9 +354,9 @@ mod tests {
         assert_eq!(skin_step(0.9, false, true, 0.2), (0.0, false), "let go: starts over");
         assert_eq!(skin_step(0.9, true, false, 0.2), (0.0, false), "not E's: starts over");
         assert_eq!(loaded_materials(None, None), Materials::default());
-        assert_eq!(loaded_materials(Some(3), Some(MATERIAL_CAP + 9)), Materials { hide: 3, scrap: MATERIAL_CAP });
+        assert_eq!(loaded_materials(Some(3), Some(MATERIAL_CAP + 9)), Materials { hide: 3, scrap: MATERIAL_CAP, ore: 0 });
         assert_eq!(materials_line(&Materials::default()), None);
-        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1 }).as_deref(), Some("Hide 3 · Scrap 1"));
+        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 0 }).as_deref(), Some("Hide 3 · Scrap 1"));
         const RISE: f32 = crate::combat_core::PREDATOR_RESPAWN_SECS - crate::combat_core::PREDATOR_TELL_SECS;
         const { assert!(BODY_SECS < RISE) };
         const { assert!(SCRAP_SECS < RISE) };

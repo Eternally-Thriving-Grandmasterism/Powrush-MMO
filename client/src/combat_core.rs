@@ -2048,7 +2048,7 @@ mod tests {
         world.insert_resource(SoftPresence::default());
         world.insert_resource(CombatState::default());
         let mut s = SkillXp::default();
-        s.xp = crate::skill_xp::with_skinning(crate::skill_xp::skills_with_combat_on_load(None, Some(5 * crate::skill_xp::XP_CURVE_STEP), 0, 0), None);
+        s.xp = crate::skill_xp::with_mining(crate::skill_xp::with_skinning(crate::skill_xp::skills_with_combat_on_load(None, Some(5 * crate::skill_xp::XP_CURVE_STEP), 0, 0), None), None);
         assert!(s.xp[COMBAT] > 0);
         world.insert_resource(s);
         world.insert_resource(FirstHarvestEpiphany::default());

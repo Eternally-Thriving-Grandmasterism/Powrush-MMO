@@ -63,6 +63,9 @@ struct SessionBlob {
     #[serde(default)] hide: Option<u32>,
     #[serde(default)] scrap: Option<u32>,
     #[serde(default)] skinning_xp: Option<u32>,
+    /// ORE-VEIN-1. The Inventory's Ore and Mining XP; `None` (an older save) loads as 0.
+    #[serde(default)] ore: Option<u32>,
+    #[serde(default)] mining_xp: Option<u32>,
 }
 
 impl Default for SessionBlob {
@@ -87,6 +90,7 @@ impl Default for SessionBlob {
             run_best: None,
             kit_keys_kept: None,
             hide: None, scrap: None, skinning_xp: None,
+            ore: None, mining_xp: None,
         }
     }
 }
@@ -132,9 +136,9 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 13] = [
+const LENIENT_KEYS: [&str; 15] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
-    "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp",
+    "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
 ];
 
 /// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
@@ -248,10 +252,10 @@ fn load_local_session(
     if let Some(mut diff) = diff { *diff = AreaDifficulty::from_save(blob.difficulty, blob.area_difficulty, blob.area_clears); }
     if let (Some(mut l), Some(best)) = (ledger, blob.run_best) { l.best = best; }
     if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
-    if let Some(mut m) = materials { *m = crate::hunt_skin::loaded_materials(blob.hide, blob.scrap); }
+    if let Some(mut m) = materials { *m = crate::hunt_skin::loaded_materials_with_ore(blob.hide, blob.scrap, blob.ore); }
     if let Some(mut skills) = skills {
-        skills.xp = crate::skill_xp::with_skinning(
-            skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends), blob.skinning_xp);
+        skills.xp = crate::skill_xp::with_mining(crate::skill_xp::with_skinning(
+            skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends), blob.skinning_xp), blob.mining_xp);
         (skills.combat_day, skills.combat_day_hits) = (blob.combat_day.unwrap_or(0), blob.combat_day_hits.unwrap_or(0));
     }
     info!(
@@ -323,7 +327,9 @@ fn save_local_session(
         kit_keys_kept: kit.as_ref().map(|k| k.keys_kept),
         hide: materials.as_ref().map(|m| m.hide),
         scrap: materials.as_ref().map(|m| m.scrap),
+        ore: materials.as_ref().map(|m| m.ore),
         skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
+        mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
     };
     persist.dirty = false;
     let Ok(json) = serde_json::to_string_pretty(&blob) else { return };
@@ -425,6 +431,30 @@ mod tests {
         assert!((back.companion_trust - 0.62).abs() < 0.01);
     }
 
+    /// ORE-VEIN-1 OV1-P1 — ore and Mining xp round-trip; a HUNT-SKIN-1 save (hide, scrap, skinning_xp, no ore) and an older save
+    /// without them load Ore 0 and Mining 0, and keep their Hide, Scrap and Skinning.
+    #[test]
+    fn ov1_p1_ore_and_mining_round_trip_and_older_saves_load_zero() {
+        let temp = TempSession::new("ov1-rt");
+        let b = SessionBlob { skills: Some([1, 2, 3, 4]), hide: Some(7), scrap: Some(2), skinning_xp: Some(45), ore: Some(5), mining_xp: Some(60), ..Default::default() };
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!((a.ore, a.mining_xp, a.hide, a.scrap), (Some(5), Some(60), Some(7), Some(2)));
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(a.hide, a.scrap, a.ore), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 5 });
+        let six = crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp);
+        assert_eq!(crate::skill_xp::with_mining(six, a.mining_xp)[crate::skill_xp::MINING], 60);
+        let mut json = serde_json::to_value(&a).unwrap();
+        for k in ["ore", "mining_xp"] { json.as_object_mut().unwrap().remove(k); }
+        let hs: SessionBlob = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(hs.hide, hs.scrap, hs.ore), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 0 }, "HUNT-SKIN-1 save: Ore 0, Hide and Scrap kept");
+        let six = crate::skill_xp::with_skinning(skills_with_combat_on_load(hs.skills, hs.combat_xp, 0, 0), hs.skinning_xp);
+        assert_eq!((six[crate::skill_xp::SKINNING], crate::skill_xp::with_mining(six, hs.mining_xp)[crate::skill_xp::MINING]), (45, 0));
+        for k in ["hide", "scrap", "skinning_xp"] { json.as_object_mut().unwrap().remove(k); }
+        let old: SessionBlob = serde_json::from_value(json).unwrap();
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(old.hide, old.scrap, old.ore), crate::hunt_skin::Materials::default(), "older save: no materials");
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(None, None, Some(crate::hunt_skin::MATERIAL_CAP + 3)).ore, crate::hunt_skin::MATERIAL_CAP, "held to the cap");
+    }
+
     /// HUNT-SKIN-1 HS1-P1 — hide, scrap and Skinning xp round-trip; an older save without them loads zeros.
     #[test]
     fn hs1_p1_materials_and_skinning_round_trip_and_older_saves_load_zero() {
@@ -433,7 +463,7 @@ mod tests {
         save_blob_at(&temp.path, &b);
         let a = load_blob_at(&temp.path).unwrap();
         assert_eq!((a.hide, a.scrap, a.skinning_xp), (Some(7), Some(2), Some(45)));
-        assert_eq!(crate::hunt_skin::loaded_materials(a.hide, a.scrap), crate::hunt_skin::Materials { hide: 7, scrap: 2 });
+        assert_eq!(crate::hunt_skin::loaded_materials(a.hide, a.scrap), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 0 });
         assert_eq!(crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp)[crate::skill_xp::SKINNING], 45);
         let mut json = serde_json::to_value(&a).unwrap();
         for k in ["hide", "scrap", "skinning_xp"] { json.as_object_mut().unwrap().remove(k); }
@@ -886,7 +916,7 @@ mod tests {
         app.update();
         let w = app.world();
         assert_eq!((w.resource::<SoftRbePool>().harvests, w.resource::<SoftRbePool>().tends, w.resource::<CompanionBond>().trust), (9, 4, 0.75));
-        assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0, 0], "skills kept, the bad combat_xp loads as 0 (and no Skinning yet)");
+        assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0, 0, 0], "skills kept, the bad combat_xp loads as 0 (and no Skinning yet)");
         assert_eq!(*w.resource::<AreaDifficulty>(), AreaDifficulty::from_save(None, Some([1, 2, 3]), Some([4, 5, 6])), "the bad default tier is Sheltered; area marks and clears kept");
     }
 }

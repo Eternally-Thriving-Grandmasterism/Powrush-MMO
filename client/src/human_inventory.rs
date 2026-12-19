@@ -863,7 +863,7 @@ fn update_satchel(
     let mut mat_lines: Vec<String> = Vec::new();
     if let Some(m) = read.materials.as_deref() {
         if let Some(mut line) = crate::hunt_skin::materials_line(m) {
-            if m.hide >= crate::hunt_skin::MATERIAL_CAP || m.scrap >= crate::hunt_skin::MATERIAL_CAP {
+            if m.hide >= crate::hunt_skin::MATERIAL_CAP || m.scrap >= crate::hunt_skin::MATERIAL_CAP || m.ore >= crate::hunt_skin::MATERIAL_CAP {
                 line.push_str(" · Full");
             }
             mat_lines.push(line);
@@ -1426,7 +1426,7 @@ mod tests {
         with_satchel("hs1-i1", None, |app| {
             app.insert_resource(crate::hunt_skin::Materials::default()); app.update();
             assert!(!body(app).contains("Hide"), "no materials yet: no line");
-            app.insert_resource(crate::hunt_skin::Materials { hide: 2, scrap: 1 }); app.update();
+            app.insert_resource(crate::hunt_skin::Materials { hide: 2, scrap: 1, ore: 0 }); app.update();
             assert!(body(app).contains("Hide 2 · Scrap 1"), "{}", body(app));
         });
     }
@@ -1941,7 +1941,7 @@ mod tests {
                 let w = app.world_mut();
                 assert_eq!(w.query_filtered::<&Node, With<InventoryMaterialsSection>>().single(w).unwrap().display, Display::None);
             }
-            app.insert_resource(crate::hunt_skin::Materials { hide: crate::hunt_skin::MATERIAL_CAP, scrap: 3 });
+            app.insert_resource(crate::hunt_skin::Materials { hide: crate::hunt_skin::MATERIAL_CAP, scrap: 3, ore: 0 });
             app.update();
             {
                 let w = app.world_mut();
@@ -1958,7 +1958,7 @@ mod tests {
         let mut f = two();
         f.equipped = Some(NAMED_FINDS[1].name);
         with_satchel("inv1-u4", Some(f), |app| {
-            app.insert_resource(crate::hunt_skin::Materials { hide: 4, scrap: 2 });
+            app.insert_resource(crate::hunt_skin::Materials { hide: 4, scrap: 2, ore: 0 });
             app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Harmony;
             app.update();
             let b = body(app);
