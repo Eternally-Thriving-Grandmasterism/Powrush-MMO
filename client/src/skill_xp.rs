@@ -19,18 +19,20 @@ pub const LEVEL_CAP: u32 = 50; // playtest placeholder
 pub const XP_CAP: u32 = XP_CURVE_STEP * (LEVEL_CAP - 1) * LEVEL_CAP / 2;
 
 /// Player-facing names, one per skill. Internal ids: Gather, Tend, Walk, Sprint.
-pub const SKILL_NAMES: [&str; 5] = ["Gathering", "Tending", "Walking", "Sprinting", "Combat"];
+pub const SKILL_NAMES: [&str; 6] = ["Gathering", "Tending", "Walking", "Sprinting", "Combat", "Skinning"];
 pub const GATHER: usize = 0;
 pub const TEND: usize = 1;
 pub const WALK: usize = 2;
 pub const SPRINT: usize = 3;
 /// COMBAT-CORE-1: landed hits only (`combat_core.rs`).
 pub const COMBAT: usize = 4;
+/// HUNT-SKIN-1: one skin of a fallen Prowler (`hunt_skin.rs`).
+pub const SKINNING: usize = 5;
 
 #[derive(Resource, Debug, Default)]
 pub struct SkillXp {
-    pub xp: [u32; 5],
-    metres: [f32; 5],
+    pub xp: [u32; 6],
+    metres: [f32; 6],
     /// COMBAT-XP-PACE-1 — UTC day key of `combat_day_hits`. Saved because every paying hit
     /// rewrites the pulse on `FirstHarvestEpiphany` (combat_core :658-660), which `mark_dirty` watches.
     pub combat_day: u32,
@@ -96,6 +98,12 @@ pub fn skills_with_combat_on_load(
 pub const COMBAT_PAYING_HITS_PER_DAY: u32 = 38; // COMBAT-PACE-1: 20 -> 38, about three 13-hit Sheltered kills' worth of landed hits
 
 /// COMBAT-XP-PACE-1 — UTC day key: `epoch_secs / 86400`.
+/// HUNT-SKIN-1: the five older skills plus Skinning (`None` = a save from before it, which loads as 0).
+pub fn with_skinning(five: [u32; 5], skinning: Option<u32>) -> [u32; 6] {
+    let [a, b, c, d, e] = five;
+    [a, b, c, d, e, skinning.unwrap_or(0).min(XP_CAP)]
+}
+
 pub fn day_key(epoch_secs: u64) -> u32 {
     (epoch_secs / 86_400).min(u64::from(u32::MAX)) as u32
 }
@@ -302,7 +310,7 @@ mod tests {
     fn total_level_zero_cap_and_saturating() {
         let count = SKILL_NAMES.len() as u32;
         assert_eq!(total_level(&[0; SKILL_NAMES.len()]), count * level_for_xp(0));
-        assert_eq!(total_level(&[0; SKILL_NAMES.len()]), 5);
+        assert_eq!(total_level(&[0; SKILL_NAMES.len()]), 6);
         assert_eq!(total_level(&[XP_CAP; SKILL_NAMES.len()]), TOTAL_CAP);
         assert_eq!(total_level(&[u32::MAX; SKILL_NAMES.len()]), TOTAL_CAP);
         assert_eq!(total_level(&vec![u32::MAX; 200]), TOTAL_CAP);
@@ -311,7 +319,7 @@ mod tests {
     #[test]
     fn panel_last_line_is_total_at_zero_xp() {
         let lines = with_total_line(vec!["SKILLS".into()], &[0; SKILL_NAMES.len()]);
-        assert_eq!(lines.last().map(String::as_str), Some("Total · Lv 5"));
+        assert_eq!(lines.last().map(String::as_str), Some("Total · Lv 6"));
     }
 
     #[test]
@@ -481,7 +489,7 @@ mod tests {
     fn sx_tape(q: Query<Ref<Text>, With<SkillsPanelText>>, mut t: ResMut<SxTape>) { t.0.extend(q.iter().map(|x| (x.as_str().to_string(), x.is_changed()))); }
     #[test]
     fn skillxp_text_neq_1_sx1_idle_and_sub_level_gain_leave_panel_unmarked_level_up_marks_once() {
-        let (b0, b1) = ("SKILLS\nGathering · Lv 1\nTending · Lv 1\nWalking · Lv 1\nSprinting · Lv 1\nCombat · Lv 1\nTotal · Lv 5", "SKILLS\nGathering · Lv 2\nTending · Lv 1\nWalking · Lv 1\nSprinting · Lv 1\nCombat · Lv 1\nTotal · Lv 6");
+        let (b0, b1) = ("SKILLS\nGathering · Lv 1\nTending · Lv 1\nWalking · Lv 1\nSprinting · Lv 1\nCombat · Lv 1\nSkinning · Lv 1\nTotal · Lv 6", "SKILLS\nGathering · Lv 2\nTending · Lv 1\nWalking · Lv 1\nSprinting · Lv 1\nCombat · Lv 1\nSkinning · Lv 1\nTotal · Lv 7");
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, SkillXpPlugin)).insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO)).init_resource::<FirstHarvestEpiphany>().init_resource::<SxTape>().add_systems(Last, sx_tape);
         app.world_mut().spawn((Text::new(""), SkillsPanelText));

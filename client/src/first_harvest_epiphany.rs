@@ -119,6 +119,10 @@ pub struct FirstHarvestEpiphany {
     pub find_claims_e: bool,
     /// FIND-PICKUP-1: the E tap that takes the gem, set here and spent by fight_end the next frame.
     pub find_take: bool,
+    /// HUNT-SKIN-1 — E belongs to a fallen body or a Sentry's scrap this frame (hunt_skin.rs writes it before this system runs).
+    pub hunt_claims_e: bool,
+    /// HUNT-SKIN-1 — an E tap on the claimed scrap, spent by hunt_skin.rs next frame.
+    pub hunt_take: bool,
     /// At the Heartwood Wards posts. E tends session dress; do not harvest.
     pub wards_near: bool,
     /// At the Depths Peace node. E restores that hex file; do not harvest.
@@ -156,6 +160,8 @@ impl Default for FirstHarvestEpiphany {
             threshold_near: false,
             find_claims_e: false,
             find_take: false,
+            hunt_claims_e: false,
+            hunt_take: false,
             wards_near: false,
             depths_near: false,
             plaque_near: false,
@@ -730,8 +736,9 @@ pub(crate) fn handle_interact_harvest(
 
     // FIND-PICKUP-1: with a find gem in reach and no glow in reach, E takes the gem (fight_end picks it up next frame). The press is spent
     // here: no glow-take or tend fires, and a key still held after the pickup stays inert until it is let go (holding and tended are set).
-    if state.find_claims_e && !nearby.in_range {
-        if e_press || pad_tap { state.find_take = true; }
+    // HUNT-SKIN-1: a body or scrap that owns E takes the press the same way (a body is skinned by the hold, in hunt_skin.rs).
+    if (state.find_claims_e || state.hunt_claims_e) && !nearby.in_range {
+        if e_press || pad_tap { if state.find_claims_e { state.find_take = true; } else { state.hunt_take = true; } }
         if e_down { hold.holding = true; hold.tended = true; hold.started = now; }
         if e_up { hold.holding = false; hold.tended = false; }
         return;
@@ -1774,6 +1781,27 @@ mod tests {
         app.world_mut().resource_mut::<FirstHarvestEpiphany>().find_claims_e = true;
         set_use_level(&mut app, true, true); advance_secs(&mut app, 0.05); release(&mut app);
         assert_eq!((session_counts(&app).0, app.world().resource::<FirstHarvestEpiphany>().find_take), (1, false), "glow in reach: E takes the glow, not the gem");
+    }
+
+    /// HUNT-SKIN-1 HS1-E1 — with a body or scrap claiming E (no gem, no glow in reach), a press is the hunt's take (hunt_take), never the
+    /// gem's (find_take) and never a glow-take or tend; with a glow in reach the glow keeps E and the claim does nothing.
+    #[test]
+    fn hs1_e1_e_on_a_body_or_scrap_is_the_hunts_and_a_glow_keeps_its_take() {
+        let release = |app: &mut App| { set_use_level(app, false, false); advance_secs(app, 0.05); };
+        let mut app = player_input_tend_app();
+        { let mut n = app.world_mut().resource_mut::<NearbyMercyNode>(); n.in_range = false; n.nodes_exist = false; }
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().hunt_claims_e = true;
+        set_use_level(&mut app, true, true); advance_secs(&mut app, 0.05); set_use_level(&mut app, false, true); advance_secs(&mut app, 0.1);
+        let e = app.world().resource::<FirstHarvestEpiphany>();
+        assert_eq!((e.hunt_take, e.find_take), (true, false), "the press is the hunt's take, not the gem's");
+        assert_eq!(session_counts(&app), (0, 0), "no glow-take or tend");
+        release(&mut app);
+        assert_eq!(session_counts(&app), (0, 0), "letting go after the take does not tend");
+        // A glow in reach beats a stale hunt claim.
+        let mut app = player_input_tend_app();
+        app.world_mut().resource_mut::<FirstHarvestEpiphany>().hunt_claims_e = true;
+        set_use_level(&mut app, true, true); advance_secs(&mut app, 0.05); release(&mut app);
+        assert_eq!((session_counts(&app).0, app.world().resource::<FirstHarvestEpiphany>().hunt_take), (1, false), "glow in reach: E takes the glow");
     }
 
     fn world_care_prompt_vis(app: &mut App) -> Visibility {

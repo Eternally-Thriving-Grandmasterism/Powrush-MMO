@@ -203,7 +203,7 @@ fn spawn_loot_drop(
 
 /// Ages each gem: it grows in, hovers, bobs and turns; walking over it picks it up and fades the glow; it goes with the glow
 /// (time, a different Place, the predator back up).
-fn tend_loot_drop(
+pub(crate) fn tend_loot_drop(
     mut cmd: Commands,
     time: Res<Time>,
     (travel, combat, presence): FightRes,

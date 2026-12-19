@@ -59,6 +59,10 @@ struct SessionBlob {
     #[serde(default, deserialize_with = "crate::run_ledger::lenient")] run_best: Option<crate::run_ledger::RunBestSave>,
     /// LEVEL-3-GOAL-1. Keys 2 and 3 kept open below Level 3 (grandfather rule); None, a save from before the card, keeps them.
     #[serde(default)] kit_keys_kept: Option<bool>,
+    /// HUNT-SKIN-1. The satchel's Hide and Scrap, and Skinning XP; `None` (an older save) loads as 0.
+    #[serde(default)] hide: Option<u32>,
+    #[serde(default)] scrap: Option<u32>,
+    #[serde(default)] skinning_xp: Option<u32>,
 }
 
 impl Default for SessionBlob {
@@ -82,6 +86,7 @@ impl Default for SessionBlob {
             difficulty: None, area_difficulty: None, area_clears: None,
             run_best: None,
             kit_keys_kept: None,
+            hide: None, scrap: None, skinning_xp: None,
         }
     }
 }
@@ -127,9 +132,9 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 10] = [
+const LENIENT_KEYS: [&str; 13] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
-    "difficulty", "area_difficulty", "area_clears", "kit_keys_kept",
+    "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp",
 ];
 
 /// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
@@ -214,6 +219,7 @@ fn load_local_session(
     diff: Option<ResMut<AreaDifficulty>>,
     ledger: Option<ResMut<RunLedger>>,
     kit: Option<ResMut<crate::class_kits::KitState>>,
+    materials: Option<ResMut<crate::hunt_skin::Materials>>,
 ) {
     if persist.loaded {
         return;
@@ -242,9 +248,10 @@ fn load_local_session(
     if let Some(mut diff) = diff { *diff = AreaDifficulty::from_save(blob.difficulty, blob.area_difficulty, blob.area_clears); }
     if let (Some(mut l), Some(best)) = (ledger, blob.run_best) { l.best = best; }
     if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
+    if let Some(mut m) = materials { *m = crate::hunt_skin::loaded_materials(blob.hide, blob.scrap); }
     if let Some(mut skills) = skills {
-        skills.xp =
-            skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends);
+        skills.xp = crate::skill_xp::with_skinning(
+            skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends), blob.skinning_xp);
         (skills.combat_day, skills.combat_day_hits) = (blob.combat_day.unwrap_or(0), blob.combat_day_hits.unwrap_or(0));
     }
     info!(
@@ -264,6 +271,7 @@ fn mark_dirty(
     bond: Res<CompanionBond>,
     mut persist: ResMut<LocalSessionPersist>,
     ledger: Option<Res<RunLedger>>,
+    materials: Option<Res<crate::hunt_skin::Materials>>,
 ) {
     if pool.is_changed()
         || realm.is_changed()
@@ -271,6 +279,7 @@ fn mark_dirty(
         || web.is_changed()
         || bond.is_changed()
         || ledger.as_ref().is_some_and(|l| l.is_changed())
+        || materials.as_ref().is_some_and(|m| m.is_changed())
     {
         persist.dirty = true;
     }
@@ -287,6 +296,7 @@ fn save_local_session(
     diff: Option<Res<AreaDifficulty>>,
     ledger: Option<Res<RunLedger>>,
     kit: Option<Res<crate::class_kits::KitState>>,
+    materials: Option<Res<crate::hunt_skin::Materials>>,
 ) {
     if !persist.dirty {
         return;
@@ -311,6 +321,9 @@ fn save_local_session(
         difficulty: saved.map(|s| s.0), area_difficulty: saved.map(|s| s.1), area_clears: saved.map(|s| s.2),
         run_best: ledger.as_ref().map(|l| l.best),
         kit_keys_kept: kit.as_ref().map(|k| k.keys_kept),
+        hide: materials.as_ref().map(|m| m.hide),
+        scrap: materials.as_ref().map(|m| m.scrap),
+        skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
     };
     persist.dirty = false;
     let Ok(json) = serde_json::to_string_pretty(&blob) else { return };
@@ -410,6 +423,23 @@ mod tests {
         let json = serde_json::to_string(&blob).unwrap();
         let back: SessionBlob = serde_json::from_str(&json).unwrap();
         assert!((back.companion_trust - 0.62).abs() < 0.01);
+    }
+
+    /// HUNT-SKIN-1 HS1-P1 — hide, scrap and Skinning xp round-trip; an older save without them loads zeros.
+    #[test]
+    fn hs1_p1_materials_and_skinning_round_trip_and_older_saves_load_zero() {
+        let temp = TempSession::new("hs1-rt");
+        let b = SessionBlob { skills: Some([1, 2, 3, 4]), hide: Some(7), scrap: Some(2), skinning_xp: Some(45), ..Default::default() };
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!((a.hide, a.scrap, a.skinning_xp), (Some(7), Some(2), Some(45)));
+        assert_eq!(crate::hunt_skin::loaded_materials(a.hide, a.scrap), crate::hunt_skin::Materials { hide: 7, scrap: 2 });
+        assert_eq!(crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp)[crate::skill_xp::SKINNING], 45);
+        let mut json = serde_json::to_value(&a).unwrap();
+        for k in ["hide", "scrap", "skinning_xp"] { json.as_object_mut().unwrap().remove(k); }
+        let old: SessionBlob = serde_json::from_value(json).unwrap();
+        assert_eq!(crate::hunt_skin::loaded_materials(old.hide, old.scrap), crate::hunt_skin::Materials::default(), "older save: no materials");
+        assert_eq!(crate::skill_xp::with_skinning(skills_with_combat_on_load(old.skills, old.combat_xp, 0, 0), old.skinning_xp)[crate::skill_xp::SKINNING], 0);
     }
 
     struct TempSession {
@@ -708,6 +738,47 @@ mod tests {
         drop(env);
     }
 
+    /// HUNT-SKIN-1 HS1-P2 — on a real load and save: a session with hide, scrap and skinning xp loads them into the live resources, and
+    /// the next save writes them back (a change to the materials dirties the save); a session without them loads zeros.
+    #[test]
+    fn hs1_p2_a_loaded_session_restores_the_materials_and_the_next_save_writes_them() {
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-hs1-p2-{}", std::process::id()));
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        for (field, want) in [(",\"hide\":4,\"scrap\":2,\"skinning_xp\":30", (4, 2, 30)), ("", (0, 0, 0))] {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let live = dir.join("powrush_local_session.json");
+            fs::write(&live, format!("{{{SS_CORE}{field}}}")).unwrap();
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, LocalSessionPersistPlugin))
+                .init_resource::<SoftRbePool>().init_resource::<SoftPlayerRealm>()
+                .init_resource::<FirstHarvestEpiphany>().init_resource::<HumanInventory>()
+                .init_resource::<PersistentWeb>().init_resource::<CompanionBond>()
+                .init_resource::<SkillXp>().init_resource::<crate::hunt_skin::Materials>();
+            crate::test_env::single_thread(&mut app);
+            app.update();
+            app.update();
+            let m = *app.world().resource::<crate::hunt_skin::Materials>();
+            assert_eq!((m.hide, m.scrap, app.world().resource::<SkillXp>().xp[crate::skill_xp::SKINNING]), want, "{field}");
+            app.world_mut().resource_mut::<crate::hunt_skin::Materials>().hide = 9;
+            app.update();
+            app.update();
+            let saved: serde_json::Value = serde_json::from_slice(&fs::read(&live).unwrap()).unwrap();
+            assert_eq!((saved["hide"].as_u64(), saved["scrap"].as_u64(), saved["skinning_xp"].as_u64()), (Some(9), Some(u64::from(want.1)), Some(u64::from(want.2))), "{field}");
+        }
+        drop(env);
+    }
+
     /// SESSION-LENIENT-1 (SS1): one bad optional value loads as absent; every other field is kept.
     #[test]
     fn ss1_one_bad_optional_field_keeps_the_rest_of_the_session() {
@@ -815,7 +886,7 @@ mod tests {
         app.update();
         let w = app.world();
         assert_eq!((w.resource::<SoftRbePool>().harvests, w.resource::<SoftRbePool>().tends, w.resource::<CompanionBond>().trust), (9, 4, 0.75));
-        assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0], "skills kept, the bad combat_xp loads as 0");
+        assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0, 0], "skills kept, the bad combat_xp loads as 0 (and no Skinning yet)");
         assert_eq!(*w.resource::<AreaDifficulty>(), AreaDifficulty::from_save(None, Some([1, 2, 3]), Some([4, 5, 6])), "the bad default tier is Sheltered; area marks and clears kept");
     }
 }

@@ -92,6 +92,7 @@ pub mod hit_xp; // HIT-XP-1: damage-scaled hit XP with anti-farm caps
 pub mod level_up; // HIT-XP-1: the level-up chime, golden column and toast
 pub mod fight_end; // FIGHT-END-1: the defeat beat and the find gem on the ground
 pub mod find_label; // FIND-PICKUP-1: the find gems floating name and E Take
+pub mod hunt_skin; // HUNT-SKIN-1: a Prowler's body to skin for Hide, a Sentry's Scrap to take
 pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft rising note
 pub mod player_words; // JOURNEY-CLEAN-1: is_player_text, the seed of the plain-words guard
 pub mod reveal; // GOALS-ALWAYS-1: the reveal-ladder table (G11) and its saved rung
@@ -470,6 +471,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(loot_glow::LootGlowPlugin);
         app.add_plugins(fight_end::FightEndPlugin); // FIGHT-END-1
         app.add_plugins(find_label::FindLabelPlugin); // FIND-PICKUP-1
+        app.add_plugins(hunt_skin::HuntSkinPlugin); // HUNT-SKIN-1
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
         app.add_plugins(run_ledger::RunLedgerPlugin);

@@ -143,7 +143,8 @@ pub(crate) fn try_mount(
         return;
     }
     // FIND-PICKUP-1: a find gem that owns E takes this press; the deer neither mounts nor drops off.
-    if epi.is_some_and(|e| e.find_claims_e) {
+    // HUNT-SKIN-1: so does a body or scrap that owns E.
+    if epi.is_some_and(|e| e.find_claims_e || e.hunt_claims_e) {
         return;
     }
     let press = !crate::title_screen::keys_captured(ctx.0.as_deref(), ctx.1.as_deref(), ctx.2.as_deref(), ctx.3.as_deref()) && (keyboard.just_pressed(soft_play_bindings::INTERACT) || input.interact);
