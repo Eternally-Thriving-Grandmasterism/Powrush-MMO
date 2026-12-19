@@ -60,23 +60,14 @@ pub fn pulse_line_is_added(line: &str) -> bool { [HIDE, SCRAP, crate::ore_vein::
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Materials { pub hide: u32, pub scrap: u32, pub ore: u32, pub bandages: u32 }
 
-/// The satchel's one materials line ("Hide 3 · Scrap 1"), only once either is held; ORE-VEIN-1 adds " · Ore N" once Ore is held
-/// ("Ore 2" alone when no Hide or Scrap is held); SALVAGE-1 appends " · Bandage N" once Bandages are held.
+/// The unified Inventory MATERIALS line: only shows non-zero materials ("Hide 3 · Scrap 1 · Ore 2 · Bandage 1").
 pub fn materials_line(m: &Materials) -> Option<String> {
-    let ore = crate::ore_vein::ORE;
-    let mut base = match (m.hide > 0 || m.scrap > 0, m.ore > 0) {
-        (true, false) => Some(format!("{HIDE} {} · {SCRAP} {}", m.hide, m.scrap)),
-        (true, true) => Some(format!("{HIDE} {} · {SCRAP} {} · {ore} {}", m.hide, m.scrap, m.ore)),
-        (false, true) => Some(format!("{ore} {}", m.ore)),
-        (false, false) => None,
-    };
-    if m.bandages > 0 {
-        match &mut base {
-            Some(s) => s.push_str(&format!(" · {BANDAGE} {}", m.bandages)),
-            None => base = Some(format!("{BANDAGE} {}", m.bandages)),
-        }
-    }
-    base
+    let mut parts: Vec<String> = Vec::new();
+    if m.hide > 0 { parts.push(format!("{HIDE} {}", m.hide)); }
+    if m.scrap > 0 { parts.push(format!("{SCRAP} {}", m.scrap)); }
+    if m.ore > 0 { parts.push(format!("{} {}", crate::ore_vein::ORE, m.ore)); }
+    if m.bandages > 0 { parts.push(format!("{BANDAGE} {}", m.bandages)); }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// A save's Hide and Scrap (`None` = an older save: 0), held to MATERIAL_CAP.
@@ -638,5 +629,13 @@ mod tests {
         tick(&mut app2, 0.05);
         assert_eq!(pulse(&app2), INVENTORY_FULL, "E in reach at scrap cap shows Inventory full");
         assert_eq!((scraps(&mut app2), mats(&app2).scrap), (1, MATERIAL_CAP));
+    }
+
+    #[test]
+    fn bu1_materials_line_hides_zero_scrap_and_hide() {
+        assert_eq!(materials_line(&Materials { hide: 1, scrap: 0, ore: 0, bandages: 0 }).as_deref(), Some("Hide 1"));
+        assert_eq!(materials_line(&Materials { hide: 0, scrap: 2, ore: 0, bandages: 0 }).as_deref(), Some("Scrap 2"));
+        assert_eq!(materials_line(&Materials { hide: 1, scrap: 0, ore: 2, bandages: 1 }).as_deref(), Some("Hide 1 · Ore 2 · Bandage 1"));
+        assert_eq!(materials_line(&Materials { hide: 1, scrap: 2, ore: 3, bandages: 4 }).as_deref(), Some("Hide 1 · Scrap 2 · Ore 3 · Bandage 4"));
     }
 }
