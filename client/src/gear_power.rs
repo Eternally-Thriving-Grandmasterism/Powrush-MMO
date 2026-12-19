@@ -7,6 +7,7 @@
 use crate::combat_core::{equipped_strike_bonus, HIT};
 use crate::forge::{CraftedGear, FORGED_BLADE};
 use crate::loot_drops::FoundFinds;
+use crate::loot_plus::{equipped_gear_name, gear_display_name, temper_strike_bonus, LootPlusState};
 
 /// Base strike bonus for a Forged Blade (+4 on top of base HIT 8 = 12 per strike, +50% strike power).
 /// Leaves clean headroom for LOOT-PLUS-1 (+1..+9 Temper scaling). Playtest-tunable; Sherif may veto.
@@ -32,11 +33,24 @@ pub fn crafted_strike_bonus(crafted: Option<&CraftedGear>) -> u32 {
 /// Unified active strike bonus from the single equipped slot (named find OR crafted gear, mutually exclusive).
 /// Returns 0 when nothing is equipped so base class-kit strike damage stays untouched.
 pub fn active_strike_bonus(finds: Option<&FoundFinds>, crafted: Option<&CraftedGear>) -> u32 {
-    if finds.and_then(FoundFinds::equipped_find).is_some() {
+    active_strike_bonus_with_plus(finds, crafted, None)
+}
+
+/// LOOT-PLUS-1 — unified active strike bonus including the equipped piece's Temper +N level (0..=9).
+pub fn active_strike_bonus_with_plus(
+    finds: Option<&FoundFinds>,
+    crafted: Option<&CraftedGear>,
+    plus: Option<&LootPlusState>,
+) -> u32 {
+    let base = if finds.and_then(FoundFinds::equipped_find).is_some() {
         equipped_strike_bonus(finds)
     } else {
         crafted_strike_bonus(crafted)
-    }
+    };
+    let temper = equipped_gear_name(finds, crafted)
+        .map(|name| temper_strike_bonus(plus.map_or(0, |p| p.temper_of(name))))
+        .unwrap_or(0);
+    base + temper
 }
 
 /// Total per-hit strike power (base HIT + active equipped gear bonus).
@@ -44,21 +58,37 @@ pub fn strike_power(finds: Option<&FoundFinds>, crafted: Option<&CraftedGear>) -
     HIT + active_strike_bonus(finds, crafted)
 }
 
+/// Total per-hit strike power including Temper +N.
+pub fn strike_power_with_plus(
+    finds: Option<&FoundFinds>,
+    crafted: Option<&CraftedGear>,
+    plus: Option<&LootPlusState>,
+) -> u32 {
+    HIT + active_strike_bonus_with_plus(finds, crafted, plus)
+}
+
 /// Legible GEAR header line for unified Inventory (I).
 /// Examples: "Gear: none equipped", "Gear: Forged Blade (+4 strike)", "Gear: Steady Climate Pick (+1 strike)".
 pub fn equipped_gear_line(finds: Option<&FoundFinds>, crafted: Option<&CraftedGear>) -> String {
-    let equipped_name = finds
-        .and_then(FoundFinds::equipped_find)
-        .map(|f| f.name)
-        .or_else(|| crafted.and_then(CraftedGear::equipped_name));
-    let Some(name) = equipped_name else {
+    equipped_gear_line_with_plus(finds, crafted, None)
+}
+
+/// LOOT-PLUS-1 — GEAR header line showing Temper +N on the equipped gear name and total strike bonus.
+/// Examples: "Gear: Forged Blade +1 (+5 strike)", "Gear: Steady Climate Pick +2 (+3 strike)".
+pub fn equipped_gear_line_with_plus(
+    finds: Option<&FoundFinds>,
+    crafted: Option<&CraftedGear>,
+    plus: Option<&LootPlusState>,
+) -> String {
+    let Some(name) = equipped_gear_name(finds, crafted) else {
         return "Gear: none equipped".into();
     };
-    let bonus = active_strike_bonus(finds, crafted);
+    let shown = gear_display_name(name, plus.map_or(0, |p| p.temper_of(name)));
+    let bonus = active_strike_bonus_with_plus(finds, crafted, plus);
     if bonus > 0 {
-        format!("Gear: {name} (+{bonus} strike)")
+        format!("Gear: {shown} (+{bonus} strike)")
     } else {
-        format!("Gear: {name}")
+        format!("Gear: {shown}")
     }
 }
 
@@ -86,7 +116,7 @@ mod tests {
         assert_eq!(equipped_gear_line(None, None), "Gear: none equipped");
 
         let (mut c, mut s) = (CombatState::default(), SkillXp::default());
-        assert!(land_hit_geared(&mut c, &mut s, true, DifficultyTier::Sheltered, None, None, None).0);
+        assert!(land_hit_geared(&mut c, &mut s, true, DifficultyTier::Sheltered, None, (None, None, None)).0);
         assert_eq!(c.predator_taken, HIT);
 
         let (mut d, mut last) = (DroidState::default(), 0);
@@ -108,7 +138,7 @@ mod tests {
         // Full 200-HP Prowler: 12/hit -> 17 hits vs 25 unequipped.
         let (mut c, mut s, mut hits) = (CombatState::default(), SkillXp::default(), 0u32);
         while c.predator_taken < HEALTH {
-            assert!(land_hit_geared(&mut c, &mut s, true, DifficultyTier::Sworn, None, None, Some(&gear)).0);
+            assert!(land_hit_geared(&mut c, &mut s, true, DifficultyTier::Sworn, None, (None, Some(&gear), None)).0);
             hits += 1;
         }
         assert_eq!(hits, HEALTH.div_ceil(HIT + FORGED_BLADE_STRIKE_BONUS));
@@ -116,7 +146,7 @@ mod tests {
         // Sheltered Sanctuary Prowler (shown pool 100): 12/hit -> 88 / 100 after 1 hit, 9 hits to down vs 13 unequipped.
         let mut sc = CombatState { pool_div: pool_div_for(DifficultyTier::Sheltered), ..Default::default() };
         let mut ss = SkillXp::default();
-        assert!(land_hit_geared(&mut sc, &mut ss, true, DifficultyTier::Sheltered, None, None, Some(&gear)).0);
+        assert!(land_hit_geared(&mut sc, &mut ss, true, DifficultyTier::Sheltered, None, (None, Some(&gear), None)).0);
         assert_eq!(sc.shown_pool(), (88, 100));
 
         // Heartwood Threshold Sentry: 12/hit -> 188 / 200 after 1 hit, 17 hits to down vs 25 unequipped.
@@ -145,7 +175,7 @@ mod tests {
             );
             assert!(equipped_gear_line(Some(&f), None).len() <= 44);
             let (mut c, mut s) = (CombatState::default(), SkillXp::default());
-            assert!(land_hit_geared(&mut c, &mut s, true, DifficultyTier::Sheltered, None, Some(&f), None).0);
+            assert!(land_hit_geared(&mut c, &mut s, true, DifficultyTier::Sheltered, None, (Some(&f), None, None)).0);
             assert_eq!(c.predator_taken, HIT + want_bonus);
         }
     }

@@ -414,16 +414,23 @@ pub fn equipped_strike_bonus(finds: Option<&FoundFinds>) -> u32 {
 }
 /// RUN-LEDGER-LIVE-1 — `land_hit_on` with the stored best row; pays through `premium_paid` (off: unchanged). GEAR-SLOT-1 adds the slot bonus.
 pub fn land_hit_paid(combat: &mut CombatState, skills: &mut SkillXp, reach: bool, tier: DifficultyTier, row: Option<RunRow>, finds: Option<&FoundFinds>) -> (bool, Option<u32>) {
-    land_hit_geared(combat, skills, reach, tier, row, finds, None)
+    land_hit_geared(combat, skills, reach, tier, row, (finds, None, None))
 }
-/// GEAR-FELT-1 — `land_hit_paid` plus crafted gear fight power via `gear_power::active_strike_bonus`.
-pub fn land_hit_geared(combat: &mut CombatState, skills: &mut SkillXp, reach: bool, tier: DifficultyTier, row: Option<RunRow>, finds: Option<&FoundFinds>, crafted: Option<&crate::forge::CraftedGear>) -> (bool, Option<u32>) {
+/// GEAR-FELT-1 + LOOT-PLUS-1 — `land_hit_paid` plus crafted gear and Temper +N fight power.
+pub fn land_hit_geared(
+    combat: &mut CombatState,
+    skills: &mut SkillXp,
+    reach: bool,
+    tier: DifficultyTier,
+    row: Option<RunRow>,
+    gear: (Option<&FoundFinds>, Option<&crate::forge::CraftedGear>, Option<&crate::loot_plus::LootPlusState>),
+) -> (bool, Option<u32>) {
     if !reach || combat.predator_taken >= HEALTH {
         return (false, None);
     }
     let before = combat.predator_taken;
     if before == 0 { combat.hit_xp.new_foe(); } // HIT-XP-1: an untouched Prowler is a new foe life
-    let swing = (HIT + crate::gear_power::active_strike_bonus(finds, crafted)) * combat.div();
+    let swing = (HIT + crate::gear_power::active_strike_bonus_with_plus(gear.0, gear.1, gear.2)) * combat.div();
     combat.predator_taken = combat.predator_taken.saturating_add(swing).min(HEALTH);
     if skills.combat_day_hits < crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY {
         // HIT-XP-1: the Prowler is hostile and has no regen or leash, so those guards read false here. The hit counts its whole swing
@@ -743,12 +750,13 @@ pub fn combat_fire(
     mut combat: ResMut<CombatState>,
     skills: Option<ResMut<SkillXp>>,
     input: Option<Res<PlayerInput>>,
-    (allocate, voice, ledger, satchel, realm): (
+    (allocate, voice, ledger, satchel, realm, loot_plus): (
         Option<Res<RbeAllocateChoice>>,
         Option<Res<VoiceYard>>,
         Option<Res<LedgerYard>>,
         Option<Res<HumanInventory>>,
         Option<Res<HumanSoftPanels>>,
+        Option<Res<crate::loot_plus::LootPlusState>>,
     ),
     (buffer, fixed, diff, runs, mut cmd, assets, mute, mut finds, crafted, mut body, droid): (
         Option<ResMut<StrikeBuffer>>,
@@ -844,7 +852,7 @@ pub fn combat_fire(
         let day_before = skills.combat_day_hits; // KILL-XP-1: a blow that paid hit XP used one daily paying hit
         combat.pool_div = pool_div_for(tier); // COMBAT-PACE-1: the live strike path only; the pure helpers stay on the full pool
         combat.hit_clock = now; // HIT-XP-1: the minute soft cap reads this
-        let (hit, level) = land_hit_geared(&mut combat, &mut skills, reach, tier, row, finds.as_deref(), crafted.as_deref());
+        let (hit, level) = land_hit_geared(&mut combat, &mut skills, reach, tier, row, (finds.as_deref(), crafted.as_deref(), loot_plus.as_deref()));
         crate::combat_text::hook_after_fire(&mut cmd, travel.current, pred_before / combat.div(), combat.predator_taken / combat.div(), hit, presence.position);
         let down = hit && combat.predator_taken >= HEALTH;
         let hit_xp_after = skills.xp[COMBAT]; // KILL-XP-1: the +XP float keeps the hit's own pay
