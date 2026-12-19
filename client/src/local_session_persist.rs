@@ -66,6 +66,10 @@ struct SessionBlob {
     /// ORE-VEIN-1. The Inventory's Ore and Mining XP; `None` (an older save) loads as 0.
     #[serde(default)] ore: Option<u32>,
     #[serde(default)] mining_xp: Option<u32>,
+    /// FORGE-1. Smithing XP and crafted gear; `None` (an older save) loads as 0 / empty.
+    #[serde(default)] smithing_xp: Option<u32>,
+    #[serde(default)] crafted_gear: Option<Vec<String>>,
+    #[serde(default)] equipped_crafted: Option<String>,
 }
 
 impl Default for SessionBlob {
@@ -91,6 +95,7 @@ impl Default for SessionBlob {
             kit_keys_kept: None,
             hide: None, scrap: None, skinning_xp: None,
             ore: None, mining_xp: None,
+            smithing_xp: None, crafted_gear: None, equipped_crafted: None,
         }
     }
 }
@@ -136,9 +141,10 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 15] = [
+const LENIENT_KEYS: [&str; 18] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
+    "smithing_xp", "crafted_gear", "equipped_crafted",
 ];
 
 /// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
@@ -223,7 +229,7 @@ fn load_local_session(
     diff: Option<ResMut<AreaDifficulty>>,
     ledger: Option<ResMut<RunLedger>>,
     kit: Option<ResMut<crate::class_kits::KitState>>,
-    materials: Option<ResMut<crate::hunt_skin::Materials>>,
+    (materials, crafted): (Option<ResMut<crate::hunt_skin::Materials>>, Option<ResMut<crate::forge::CraftedGear>>),
 ) {
     if persist.loaded {
         return;
@@ -253,9 +259,10 @@ fn load_local_session(
     if let (Some(mut l), Some(best)) = (ledger, blob.run_best) { l.best = best; }
     if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
     if let Some(mut m) = materials { *m = crate::hunt_skin::loaded_materials_with_ore(blob.hide, blob.scrap, blob.ore); }
+    if let Some(mut g) = crafted { *g = crate::forge::CraftedGear::from_save(blob.crafted_gear, blob.equipped_crafted); }
     if let Some(mut skills) = skills {
-        skills.xp = crate::skill_xp::with_mining(crate::skill_xp::with_skinning(
-            skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends), blob.skinning_xp), blob.mining_xp);
+        skills.xp = crate::skill_xp::with_smithing(crate::skill_xp::with_mining(crate::skill_xp::with_skinning(
+            skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends), blob.skinning_xp), blob.mining_xp), blob.smithing_xp);
         (skills.combat_day, skills.combat_day_hits) = (blob.combat_day.unwrap_or(0), blob.combat_day_hits.unwrap_or(0));
     }
     info!(
@@ -275,7 +282,7 @@ fn mark_dirty(
     bond: Res<CompanionBond>,
     mut persist: ResMut<LocalSessionPersist>,
     ledger: Option<Res<RunLedger>>,
-    materials: Option<Res<crate::hunt_skin::Materials>>,
+    (materials, crafted): (Option<Res<crate::hunt_skin::Materials>>, Option<Res<crate::forge::CraftedGear>>),
 ) {
     if pool.is_changed()
         || realm.is_changed()
@@ -284,6 +291,7 @@ fn mark_dirty(
         || bond.is_changed()
         || ledger.as_ref().is_some_and(|l| l.is_changed())
         || materials.as_ref().is_some_and(|m| m.is_changed())
+        || crafted.as_ref().is_some_and(|c| c.is_changed())
     {
         persist.dirty = true;
     }
@@ -300,7 +308,7 @@ fn save_local_session(
     diff: Option<Res<AreaDifficulty>>,
     ledger: Option<Res<RunLedger>>,
     kit: Option<Res<crate::class_kits::KitState>>,
-    materials: Option<Res<crate::hunt_skin::Materials>>,
+    (materials, crafted): (Option<Res<crate::hunt_skin::Materials>>, Option<Res<crate::forge::CraftedGear>>),
 ) {
     if !persist.dirty {
         return;
@@ -330,6 +338,9 @@ fn save_local_session(
         ore: materials.as_ref().map(|m| m.ore),
         skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
         mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
+        smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),
+        crafted_gear: crafted.as_ref().filter(|c| !c.items.is_empty()).map(|c| c.items.clone()),
+        equipped_crafted: crafted.as_ref().and_then(|c| c.equipped_name().map(str::to_string)),
     };
     persist.dirty = false;
     let Ok(json) = serde_json::to_string_pretty(&blob) else { return };
@@ -429,6 +440,34 @@ mod tests {
         let json = serde_json::to_string(&blob).unwrap();
         let back: SessionBlob = serde_json::from_str(&json).unwrap();
         assert!((back.companion_trust - 0.62).abs() < 0.01);
+    }
+
+    /// FORGE-1 FG1-P1 — Smithing xp and crafted gear round-trip; an ORE-VEIN-1 save without them loads 0 XP and no crafted gear.
+    #[test]
+    fn fg1_p1_smithing_and_crafted_gear_round_trip_and_older_saves_load_zero() {
+        let temp = TempSession::new("fg1-rt");
+        let b = SessionBlob {
+            skills: Some([1, 2, 3, 4]),
+            hide: Some(2),
+            ore: Some(3),
+            mining_xp: Some(30),
+            smithing_xp: Some(40),
+            crafted_gear: Some(vec![crate::forge::FORGED_BLADE.into()]),
+            equipped_crafted: Some(crate::forge::FORGED_BLADE.into()),
+            ..Default::default()
+        };
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!((a.smithing_xp, a.crafted_gear.as_deref(), a.equipped_crafted.as_deref()), (Some(40), Some(&[crate::forge::FORGED_BLADE.to_string()][..]), Some(crate::forge::FORGED_BLADE)));
+        let g = crate::forge::CraftedGear::from_save(a.crafted_gear.clone(), a.equipped_crafted.clone());
+        assert_eq!(g.equipped_name(), Some(crate::forge::FORGED_BLADE));
+        let seven = crate::skill_xp::with_mining(crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp), a.mining_xp);
+        assert_eq!(crate::skill_xp::with_smithing(seven, a.smithing_xp)[crate::skill_xp::SMITHING], 40);
+        let mut json = serde_json::to_value(&a).unwrap();
+        for k in ["smithing_xp", "crafted_gear", "equipped_crafted"] { json.as_object_mut().unwrap().remove(k); }
+        let old: SessionBlob = serde_json::from_value(json).unwrap();
+        assert_eq!(crate::forge::CraftedGear::from_save(old.crafted_gear, old.equipped_crafted), crate::forge::CraftedGear::default());
+        assert_eq!(crate::skill_xp::with_smithing(seven, old.smithing_xp)[crate::skill_xp::SMITHING], 0);
     }
 
     /// ORE-VEIN-1 OV1-P1 — ore and Mining xp round-trip; a HUNT-SKIN-1 save (hide, scrap, skinning_xp, no ore) and an older save
@@ -916,7 +955,7 @@ mod tests {
         app.update();
         let w = app.world();
         assert_eq!((w.resource::<SoftRbePool>().harvests, w.resource::<SoftRbePool>().tends, w.resource::<CompanionBond>().trust), (9, 4, 0.75));
-        assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0, 0, 0], "skills kept, the bad combat_xp loads as 0 (and no Skinning yet)");
+        assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0, 0, 0, 0], "skills kept, the bad combat_xp loads as 0 (and no Skinning yet)");
         assert_eq!(*w.resource::<AreaDifficulty>(), AreaDifficulty::from_save(None, Some([1, 2, 3]), Some([4, 5, 6])), "the bad default tier is Sheltered; area marks and clears kept");
     }
 }

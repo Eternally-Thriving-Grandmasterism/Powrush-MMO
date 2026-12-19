@@ -180,7 +180,7 @@ fn spawn_hunt_drops(
 
 /// ORE-VEIN-1: ore veins float the same WorldMark but are not hunt drops, so the hunt never ages or clears them.
 type HuntRow<'a> = (Entity, &'a mut WorldMark, &'a mut Transform, Option<&'a mut Carcass>);
-type HuntOnly = Without<crate::ore_vein::OreVein>;
+type HuntOnly = (Without<crate::ore_vein::OreVein>, Without<crate::forge::ForgeAnvil>);
 type HuntMarks<'w, 's> = Query<'w, 's, (Entity, Has<Carcass>), (With<WorldMark>, HuntOnly)>;
 type Gains<'w> = (Option<ResMut<'w, Materials>>, Option<ResMut<'w, SkillXp>>);
 type Sound<'w> = (Option<Res<'w, AssetServer>>, Option<Res<'w, crate::local_settings::MasterMuteGain>>);
