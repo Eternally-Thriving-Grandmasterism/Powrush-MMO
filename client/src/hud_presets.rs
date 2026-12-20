@@ -1263,6 +1263,7 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || crate::homeland::pulse_line_is_homeland(pulse_line) // HOMELAND-PILOT-1
         || pulse_line == crate::first_session_guidance::H_TOAST // GOALS-ALWAYS-1: the first H tells how to bring things back
         || crate::starting_quests::pulse_line_is_quest(pulse_line) // QUEST-SANCTUARY-1: "Quest accepted: <Title>" / "Quest complete: <Title>"
+        || crate::worker_droid::pulse_line_is_worker_droid(pulse_line) // WORKER-DROID-1: Mining Droid craft/deploy/deposit/pause toasts
 }
 
 pub fn lived_classic_coded_joiner_overlap(

@@ -966,7 +966,7 @@ fn interact_quest_giver(
 }
 
 #[derive(SystemParam)]
-struct RewardTargets<'w> {
+pub(crate) struct RewardTargets<'w> {
     materials: Option<ResMut<'w, Materials>>,
     crafted: Option<ResMut<'w, CraftedGear>>,
     skills: Option<ResMut<'w, SkillXp>>,
@@ -977,7 +977,7 @@ struct RewardTargets<'w> {
 }
 
 #[derive(SystemParam)]
-struct DialogueUi<'w, 's> {
+pub(crate) struct DialogueUi<'w, 's> {
     roots: Query<'w, 's, &'static mut Visibility, With<QuestDialogueRoot>>,
     fields: Query<'w, 's, (&'static QuestDialogueField, &'static mut Text)>,
     primary_clicks: Query<'w, 's, (), (Added<Pressed>, With<QuestDialoguePrimaryBtn>)>,
@@ -1113,7 +1113,7 @@ fn spawn_quest_dialogue_ui(mut cmd: Commands) {
     });
 }
 
-fn drive_quest_dialogue(
+pub(crate) fn drive_quest_dialogue(
     mut cmd: Commands,
     mut state: ResMut<StartingQuestState>,
     mut keyboard: Option<ResMut<ButtonInput<KeyCode>>>,
@@ -1206,6 +1206,11 @@ fn drive_quest_dialogue(
     let primary_clicked = !ui.primary_clicks.is_empty();
     if !e_pressed && !primary_clicked {
         return;
+    }
+    // Core HOLD 7886434949: consume the Enter press the dialogue acted on, so a later system in the
+    // same Update frame (the Worker Droids craft panel) can never act on the same press.
+    if let Some(k) = keyboard.as_deref_mut() {
+        k.clear_just_pressed(KeyCode::Enter);
     }
 
     let now = rewards.time.as_deref().map_or(0.0, |t| t.elapsed_secs_f64());
