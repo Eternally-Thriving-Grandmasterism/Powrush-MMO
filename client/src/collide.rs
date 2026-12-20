@@ -419,9 +419,9 @@ mod tests {
         app.world_mut().resource_mut::<Messages<Rq>>().drain().map(|q| match q { Rq::Add { intensity: Gi { strong_motor, weak_motor }, duration, .. } => assert_eq!((strong_motor, weak_motor, duration.as_millis()), (0.12, 0.28, 90)), Rq::Stop { .. } => panic!("contact never stops a pad") }).count()
     }
     fn cr_walk(app: &mut App, dir: Vec2, ticks: usize) -> usize { (0..ticks).map(|_| { let p = app.world().resource::<crate::human_presence::SoftPresence>().position; cr_to(app, p + Vec3::new(dir.x, 0.0, dir.y).normalize() * 0.06) }).sum() }
-    /// (place, realm, start, walk dir): Heartwood ward post, yard trunk (-5.2, -2.4), yard rock (7.0, 0.4), all real spots.
+    /// (place, realm, start, walk dir): Heartwood ward post, yard trunk (-4.4, -1.4), yard rock (7.0, 0.4), all real spots.
     const CR_POST: (Option<PlaceId>, Option<u8>, Vec3, Vec2) = (Some(PlaceId::Heartwood), Some(2), Vec3::new(8.0, 0.9, 5.5), Vec2::NEG_Y);
-    const CR_SOLIDS: [(Option<PlaceId>, Option<u8>, Vec3, Vec2); 3] = [CR_POST, (None, Some(0), Vec3::new(-5.2, 0.9, -0.9), Vec2::NEG_Y), (None, Some(1), Vec3::new(7.0, 0.9, -1.4), Vec2::Y)];
+    const CR_SOLIDS: [(Option<PlaceId>, Option<u8>, Vec3, Vec2); 3] = [CR_POST, (None, Some(0), Vec3::new(-4.4, 0.9, 0.1), Vec2::NEG_Y), (None, Some(1), Vec3::new(7.0, 0.9, -1.4), Vec2::Y)];
     fn cr_run(case: (Option<PlaceId>, Option<u8>, Vec3, Vec2), feel: Option<LocalSettings>, pad: bool, ticks: usize) -> (App, usize) {
         let mut app = cr_app(case.0, case.1, feel, pad); cr_seat(&mut app, case.2); let n = cr_walk(&mut app, case.3, ticks); (app, n)
     }

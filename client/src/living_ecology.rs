@@ -212,9 +212,9 @@ impl Plugin for LivingEcologyPlugin {
 
 /// CARD PT-COLLIDE-1 — the five yard tree spots. Spawn and trunk push-out both read this.
 pub const YARD_TREE_SPOTS: [Vec3; 5] = [
-    Vec3::new(-5.2, 1.2, -2.4),
+    Vec3::new(-4.4, 1.2, -1.3),
     Vec3::new(-6.4, 1.2, 2.8),
-    Vec3::new(5.8, 1.2, -4.1),
+    Vec3::new(3.0, 1.2, -7.8),
     Vec3::new(6.6, 1.2, 3.2),
     Vec3::new(-3.8, 1.2, 6.0),
 ];
@@ -394,18 +394,19 @@ fn spawn_ecology(
         } else {
             YARD_TIER_RISE.into_iter().zip(crate::vegetation::TIER_SCALE).take(crate::vegetation::CANOPY_TIERS as usize).map(|(rise, scale)| (0, 0.0, rise, 0.0, scale)).collect()
         };
-        for (which, dx, rise, dz, scale) in crown {
+        for (tier_idx, (which, dx, rise, dz, scale)) in crown.into_iter().enumerate() {
             let (leaf, authored) = if which == 0 {
                 (spruce_leaf.clone(), crate::vegetation::part_authored(crate::vegetation::VegPart::Canopy))
             } else {
                 (round_leaf.clone(), crate::vegetation::part_authored(crate::vegetation::VegPart::Round))
             };
+            let twist = if which == 0 { 0.72 } else { 1.15 };
             commands.spawn((
                 (
                     Mesh3d(crown_meshes[which].clone()),
                     MeshMaterial3d(leaf),
                     Transform::from_translation(ground + Vec3::new(dx, YARD_CROWN_BASE + rise, dz))
-                        .with_rotation(yaw)
+                        .with_rotation(yaw * Quat::from_rotation_y(tier_idx as f32 * twist))
                         .with_scale(Vec3::splat(YARD_TREE_SCALE * scale)),
                 ),
                 EcologyProp { kind: PropKind::Tree },
