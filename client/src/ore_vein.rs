@@ -46,22 +46,6 @@ pub fn vein_spots(place: PlaceId) -> &'static [[f32; 2]] {
     }
 }
 
-/// The rock: a deep royal indigo, so the vein reads as stone without mud or brown.
-pub const ROCK_COLOR: [f32; 3] = [0.30, 0.24, 0.62];
-/// The ore crystals: bright regal gold, metallic.
-pub const ORE_COLOR: [f32; 3] = [1.0, 0.80, 0.22];
-/// A teal crystal among the gold, so the vein sparkles from afar.
-pub const ORE_TEAL: [f32; 3] = [0.12, 0.86, 0.80];
-
-pub fn rock_material() -> StandardMaterial {
-    let [r, g, b] = ROCK_COLOR;
-    StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.7, ..default() }
-}
-pub fn ore_material(c: [f32; 3]) -> StandardMaterial {
-    let [r, g, b] = c;
-    StandardMaterial { base_color: Color::srgb(r, g, b), emissive: LinearRgba::rgb(r * 0.55, g * 0.55, b * 0.55), metallic: 0.8, perceptual_roughness: 0.25, ..default() }
-}
-
 /// An ore vein: mine is how long E has been held on it; tired counts down the seconds until it regrows (0 = ready).
 #[derive(Component, Debug, Default)]
 pub struct OreVein { pub mine: f32, pub tired: f32 }
@@ -107,11 +91,7 @@ fn place_veins(
     placed.0 = Some(place);
     for e in &old { cmd.entity(e).despawn(); }
     let (Some(mut meshes), Some(mut mats)) = (meshes, mats) else { return };
-    let rock = meshes.add(Cuboid::new(1.3, 0.55, 1.0));
-    let crystal = meshes.add(Cone { radius: 0.2, height: 0.95 });
-    let rock_mat = mats.add(rock_material());
-    let gold = mats.add(ore_material(ORE_COLOR));
-    let teal = mats.add(ore_material(ORE_TEAL));
+    let kit = crate::world_props::VeinKit::build(&mut meshes, &mut mats);
     for [x, z] in vein_spots(place) {
         cmd.spawn((
             OreVein::default(),
@@ -121,15 +101,7 @@ fn place_veins(
             Transform::from_xyz(*x, 0.0, *z),
             Visibility::Visible,
         ))
-        .with_children(|c| {
-            c.spawn((Mesh3d(rock.clone()), MeshMaterial3d(rock_mat.clone()), Transform::from_xyz(0.0, 0.27, 0.0), crate::human_presence::CamSeeThrough));
-            c.spawn((VeinCrystals, Transform::from_xyz(0.0, 0.5, 0.0), Visibility::Inherited, crate::human_presence::CamSeeThrough))
-                .with_children(|k| {
-                    k.spawn((Mesh3d(crystal.clone()), MeshMaterial3d(gold.clone()), Transform::from_xyz(0.0, 0.45, 0.0), crate::human_presence::CamSeeThrough));
-                    k.spawn((Mesh3d(crystal.clone()), MeshMaterial3d(teal.clone()), Transform::from_xyz(0.3, 0.32, 0.12).with_rotation(Quat::from_rotation_z(-0.35)).with_scale(Vec3::splat(0.75)), crate::human_presence::CamSeeThrough));
-                    k.spawn((Mesh3d(crystal.clone()), MeshMaterial3d(gold.clone()), Transform::from_xyz(-0.28, 0.3, -0.1).with_rotation(Quat::from_rotation_z(0.4)).with_scale(Vec3::splat(0.65)), crate::human_presence::CamSeeThrough));
-                });
-        });
+        .with_children(|c| crate::world_props::spawn_vein(c, &kit));
     }
 }
 
@@ -324,11 +296,11 @@ mod tests {
                 let mats = app.world().resource::<Assets<StandardMaterial>>();
                 handles.iter().map(|h| { let c = mats.get(h).unwrap().base_color.to_srgba(); [c.red, c.green, c.blue] }).collect()
             };
-            assert_eq!(colours.len(), 12, "three veins: one rock and three crystals each");
+            assert_eq!(colours.len(), 3 * 18, "three veins: pad, rim, five rocks, six seams and five crystals each");
             for c in &colours {
                 assert!(!crate::climate_plane::is_brown_beige_family(Color::srgb(c[0], c[1], c[2])), "never brown or beige: {c:?}");
             }
-            assert!(colours.iter().any(|c| (c[0] - ORE_COLOR[0]).abs() < 1e-4 && (c[2] - ORE_COLOR[2]).abs() < 1e-4), "gold ore crystals");
+            assert!(colours.iter().any(|c| (c[0] - crate::world_props::SEAM_GOLD[0]).abs() < 1e-4 && (c[2] - crate::world_props::SEAM_GOLD[2]).abs() < 1e-4), "gold ore crystals");
         }
         let mut app = vein_app(PlaceId::Depths);
         assert_eq!(veins(&mut app).len(), 0, "Depths keeps its own tended lantern veins");
