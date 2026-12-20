@@ -746,6 +746,20 @@ pub(crate) fn action_bar_prompts_showing(
     (care_strip, care_prompt)
 }
 
+/// SANCTUARY-GUIDE-SYNC-1: while Sanctuary's starting questline is open and no glow is in reach,
+/// hide the legacy bottom-right "Walk to a glow" prompt so it never contradicts Warden Vance's
+/// active quest tracker. When a glow IS in reach, the tend prompt still shows cleanly.
+pub(crate) fn sanctuary_quest_hides_care_prompt(
+    quests: Option<&crate::starting_quests::StartingQuestState>,
+    travel: Option<&crate::hex_travel::HexTravelState>,
+    nearby: Option<&NearbyMercyNode>,
+) -> bool {
+    let in_sanctuary = travel.is_none_or(|t| t.current == shared::hex_travel::PlaceId::Sanctuary);
+    let quest_open = quests.is_some_and(|q| q.sanctuary_chain_open());
+    let glow_in_reach = nearby.is_some_and(|n| n.in_range);
+    in_sanctuary && quest_open && !glow_in_reach
+}
+
 /// R2 (design §2.3). True when `occupant` hides because a higher-priority
 /// occupant on the same anchor is showing. Lower class number wins, then
 /// lower rank. The caller changes visibility only.

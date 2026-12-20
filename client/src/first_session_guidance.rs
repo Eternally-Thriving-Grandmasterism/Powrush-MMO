@@ -1074,6 +1074,10 @@ pub(crate) fn update_guidance_visibility(
     time: Res<Time>,
     sign: Option<Res<Signpost>>,
     mut query: Query<&mut Visibility, With<FirstSessionGuidanceStrip>>,
+    sanctuary: (
+        Option<Res<crate::starting_quests::StartingQuestState>>,
+        Option<Res<HexTravelState>>,
+    ),
 ) {
     let hidden_by_bind = bind.map(|b| b.guidance_hidden).unwrap_or(false);
     let in_yard = *door == LaunchDoor::InYard;
@@ -1092,10 +1096,25 @@ pub(crate) fn update_guidance_visibility(
     // Does not write `dismissed` or `guidance_hidden`. Persists nothing.
     let hidden_at_glow = nearby.as_ref().is_some_and(|node| node.in_range);
     let signpost_up = sign.as_deref().is_some_and(signpost_showing);
+    // SANCTUARY-GUIDE-SYNC-1 r3 (Core HOLD 7889663803): this strip is the second bottom-right "Walk to a glow"
+    // surface (ApproachGlowingNode, or HarvestWithInteract while out of reach). Hide it while Sanctuary's
+    // starting questline is open and no glow is in reach; other lines (WASD walk, ...) stay.
+    let says_walk_to_glow = guidance.objective == GuidanceObjective::ApproachGlowingNode
+        || (guidance.objective == GuidanceObjective::HarvestWithInteract
+            && guidance.nodes_required() > 0
+            && !nearby.as_ref().is_some_and(|node| node.in_range));
+    let sanctuary_hides = !signpost_up
+        && says_walk_to_glow
+        && crate::hud_anchor_registry::sanctuary_quest_hides_care_prompt(
+            sanctuary.0.as_deref(),
+            sanctuary.1.as_deref(),
+            nearby.as_deref(),
+        );
     let show = in_yard
         && (signpost_up || (guidance.active && !guidance.dismissed))
         && !hidden_by_bind
         && !hidden_at_glow
+        && !sanctuary_hides
         && !r2_yields_to(
             &ACTION_BAR,
             ID_GUIDANCE,
@@ -4783,5 +4802,86 @@ mod tests {
         }
         assert_eq!(over, ["Walk the Coalition road to the gate", "Finish the first hours to open the way out"], "only these two titles drop the cue");
         assert_eq!(crate::abundance_journey_echo::goal_line("Tend a glow", false), "Tend a glow");
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 r3 (Core HOLD 7889663803) - the guidance strip is the second bottom-right
+    /// "Walk to a glow" surface. Runs the real strip (spawn_guidance_strip + update_guidance_visibility +
+    /// update_guidance_text) with StartingQuestState: in Sanctuary with the chain open and no glow in reach the
+    /// strip is Hidden for both "Walk to a glow" forms; a glow in reach keeps the tend prompt; all quests
+    /// complete, outside Sanctuary, or another strip line (WASD walk) keep normal visibility.
+    #[test]
+    fn sgs1_hides_guidance_strip_walk_to_glow_during_sanctuary_quest() {
+        use crate::hex_travel::HexTravelState;
+        use crate::starting_quests::{QuestPhase, StartingQuestState};
+        use shared::hex_travel::PlaceId;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(LaunchDoor::InYard)
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<HexTravelState>()
+            .init_resource::<NearbyMercyNode>()
+            .init_resource::<StartingQuestState>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .add_systems(Startup, spawn_guidance_strip)
+            .add_systems(Update, (update_guidance_visibility, update_guidance_text));
+        let strip = |app: &mut App| *app.world_mut().query_filtered::<&Visibility, With<FirstSessionGuidanceStrip>>().single(app.world()).unwrap();
+        let text = |app: &mut App| app.world_mut().query_filtered::<&Text, With<FirstSessionGuidanceText>>().single(app.world()).unwrap().as_str().to_string();
+        app.world_mut().resource_mut::<NearbyMercyNode>().nodes_exist = true;
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        // A glow stands far from the player, so the strip's HarvestWithInteract line reads "Walk to a glow".
+        app.world_mut().spawn((MercyHarvestNode { name: "glow", climate_id: 0, vitality: 1.0, harvests: 0, pulse: 0.0 }, Transform::from_xyz(40.0, 0.0, 0.0)));
+
+        // Pre-accept, objective ApproachGlowingNode: "Walk to a glow".
+        app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::ApproachGlowingNode;
+        app.update();
+        assert!(text(&mut app).starts_with("Walk to a glow"), "{}", text(&mut app));
+        assert_eq!(strip(&mut app), Visibility::Hidden, "chain open, out of reach: the strip's Walk to a glow is hidden");
+
+        // Quest 1 active, objective HarvestWithInteract while far: "Walk to a glow · n/3 · H hides" (Core frames b, g).
+        app.world_mut().resource_mut::<StartingQuestState>().phase = QuestPhase::Active;
+        {
+            let mut g = app.world_mut().resource_mut::<FirstSessionGuidance>();
+            g.objective = GuidanceObjective::HarvestWithInteract;
+            g.nodes_present = 3;
+            g.nodes_tended = 1;
+        }
+        app.update();
+        assert!(text(&mut app).starts_with("Walk to a glow"), "{}", text(&mut app));
+        assert_eq!(strip(&mut app), Visibility::Hidden, "HarvestWithInteract out of reach says Walk to a glow: hidden");
+
+        // Glow in reach: the tend prompt shows on the care prompt; the strip keeps its at-glow rule.
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true;
+        app.update();
+        assert_eq!(strip(&mut app), Visibility::Hidden, "at the glow the strip steps aside for the tend prompt");
+        let line = crate::first_harvest_epiphany::world_care_prompt_line(true, true, true);
+        assert_ne!(line, "Walk to a glow", "in reach the care prompt is the tend prompt: {line}");
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+
+        // Other strip lines stay: WASD walk (MoveAround) is not hidden by the questline.
+        app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::MoveAround;
+        app.update();
+        assert!(!text(&mut app).starts_with("Walk to a glow"), "{}", text(&mut app));
+        assert_eq!(strip(&mut app), Visibility::Visible, "WASD walk stays visible");
+
+        // Outside Sanctuary: normal visibility.
+        app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::HarvestWithInteract;
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+        app.update();
+        // Normal = what the strip does with no questline at all (it may yield to the care prompt).
+        let outside_active = strip(&mut app);
+        app.world_mut().resource_mut::<StartingQuestState>().phase = QuestPhase::AllCompleted;
+        app.update();
+        assert_eq!(outside_active, strip(&mut app), "outside Sanctuary the strip keeps its normal visibility");
+        app.world_mut().resource_mut::<StartingQuestState>().phase = QuestPhase::Active;
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+
+        // All Sanctuary quests complete: normal visibility restored.
+        app.world_mut().resource_mut::<StartingQuestState>().phase = QuestPhase::AllCompleted;
+        app.update();
+        assert!(text(&mut app).starts_with("Walk to a glow"), "{}", text(&mut app));
+        let done = strip(&mut app);
+        app.world_mut().remove_resource::<StartingQuestState>();
+        app.update();
+        assert_eq!(done, strip(&mut app), "all quests complete: the strip keeps its normal visibility");
     }
 }
