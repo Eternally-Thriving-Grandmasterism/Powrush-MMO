@@ -61,33 +61,6 @@ pub fn pulse_line_is_forge(line: &str) -> bool {
     line == forged_line(FORGED_BLADE) || line == need_materials_line()
 }
 
-/// Regal dark slate-indigo anvil base (never brown, beige, or mud).
-pub const ANVIL_BASE_COLOR: [f32; 3] = [0.18, 0.16, 0.30];
-/// Brighter cool slate-iron anvil face.
-pub const ANVIL_TOP_COLOR: [f32; 3] = [0.28, 0.26, 0.46];
-/// Hearth basin stone in deep royal indigo.
-pub const HEARTH_STONE_COLOR: [f32; 3] = [0.22, 0.18, 0.38];
-/// Glowing warm orange hearth coals.
-pub const HEARTH_COAL_COLOR: [f32; 3] = [1.0, 0.48, 0.10];
-/// Warm regal gold ember flame.
-pub const HEARTH_GOLD_COLOR: [f32; 3] = [1.0, 0.82, 0.22];
-
-pub fn anvil_material(c: [f32; 3], metallic: f32, roughness: f32) -> StandardMaterial {
-    let [r, g, b] = c;
-    StandardMaterial { base_color: Color::srgb(r, g, b), metallic, perceptual_roughness: roughness, ..default() }
-}
-
-pub fn hearth_material(c: [f32; 3]) -> StandardMaterial {
-    let [r, g, b] = c;
-    StandardMaterial {
-        base_color: Color::srgb(r, g, b),
-        emissive: LinearRgba::rgb(r * 1.15, g * 0.85, b * 0.35),
-        metallic: 0.2,
-        perceptual_roughness: 0.3,
-        ..default()
-    }
-}
-
 /// Owned crafted gear items and the currently equipped crafted piece (mutually exclusive with FoundFinds::equipped).
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
 pub struct CraftedGear {
@@ -213,16 +186,7 @@ fn place_forge(
     let Some([x, z]) = forge_spot(place) else { return };
     let (Some(mut meshes), Some(mut mats)) = (meshes, mats) else { return };
 
-    let anvil_base = meshes.add(Cuboid::new(0.95, 0.55, 0.60));
-    let anvil_top = meshes.add(Cuboid::new(1.30, 0.24, 0.52));
-    let hearth_basin = meshes.add(Cuboid::new(1.05, 0.42, 0.90));
-    let coal_ember = meshes.add(Cone { radius: 0.26, height: 0.48 });
-
-    let base_mat = mats.add(anvil_material(ANVIL_BASE_COLOR, 0.85, 0.35));
-    let top_mat = mats.add(anvil_material(ANVIL_TOP_COLOR, 0.90, 0.24));
-    let stone_mat = mats.add(anvil_material(HEARTH_STONE_COLOR, 0.55, 0.50));
-    let coal_mat = mats.add(hearth_material(HEARTH_COAL_COLOR));
-    let gold_mat = mats.add(hearth_material(HEARTH_GOLD_COLOR));
+    let kit = crate::world_props::ForgeKit::build(&mut meshes, &mut mats);
 
     cmd.spawn((
         ForgeAnvil::default(),
@@ -232,20 +196,7 @@ fn place_forge(
         Transform::from_xyz(x, 0.0, z),
         Visibility::Visible,
     ))
-    .with_children(|c| {
-        // Dark slate-iron anvil pedestal and horned top block on the right side
-        c.spawn((Mesh3d(anvil_base), MeshMaterial3d(base_mat), Transform::from_xyz(0.45, 0.28, 0.0), crate::human_presence::CamSeeThrough));
-        c.spawn((Mesh3d(anvil_top), MeshMaterial3d(top_mat), Transform::from_xyz(0.45, 0.66, 0.0), crate::human_presence::CamSeeThrough));
-        // Deep royal-indigo hearth basin on the left side
-        c.spawn((Mesh3d(hearth_basin), MeshMaterial3d(stone_mat), Transform::from_xyz(-0.52, 0.21, 0.0), crate::human_presence::CamSeeThrough));
-        // Glowing warm orange/gold coal & ember cluster
-        c.spawn((ForgeHearth, Transform::from_xyz(-0.52, 0.42, 0.0), Visibility::Inherited, crate::human_presence::CamSeeThrough))
-            .with_children(|h| {
-                h.spawn((Mesh3d(coal_ember.clone()), MeshMaterial3d(coal_mat.clone()), Transform::from_xyz(0.0, 0.22, 0.0), crate::human_presence::CamSeeThrough));
-                h.spawn((Mesh3d(coal_ember.clone()), MeshMaterial3d(gold_mat), Transform::from_xyz(0.18, 0.18, 0.12).with_rotation(Quat::from_rotation_z(-0.28)).with_scale(Vec3::splat(0.75)), crate::human_presence::CamSeeThrough));
-                h.spawn((Mesh3d(coal_ember), MeshMaterial3d(coal_mat), Transform::from_xyz(-0.18, 0.16, -0.10).with_rotation(Quat::from_rotation_z(0.32)).with_scale(Vec3::splat(0.70)), crate::human_presence::CamSeeThrough));
-            });
-    });
+    .with_children(|c| crate::world_props::spawn_forge(c, &kit));
 }
 
 #[derive(bevy::ecs::system::SystemParam)]

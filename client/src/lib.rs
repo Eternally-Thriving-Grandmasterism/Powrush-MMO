@@ -95,6 +95,7 @@ pub mod find_label; // FIND-PICKUP-1: the find gems floating name and E Take
 pub mod hunt_skin; // HUNT-SKIN-1: a Prowler's body to skin for Hide, a Sentry's Scrap to take
 pub mod ore_vein; // ORE-VEIN-1: ore veins to mine for Ore, the Mining skill
 pub mod forge;
+pub mod world_props; // WORLD-PROPS-GROUND-1: stylized Forge, Ore Vein and courtyard trim pads
 pub mod loot_plus; // LOOT-PLUS-1: Conquer Online +1/+2 drops & Temper +N combine
 pub mod combat_vfx; // COMBAT-VFX-WEAPON-1: held weapon, +N glow, slash arc and hit sparks
 pub mod salvage; // SALVAGE-1: Inventory salvage & distinct high-quality double-confirm
