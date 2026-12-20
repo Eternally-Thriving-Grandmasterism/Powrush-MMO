@@ -87,6 +87,8 @@ fn by_name(name: &str) -> Option<Result<Policy, String>> {
     if name.starts_with("Homeland") { return Some(Ok(Policy::NoCollide)); }
     // QUEST-SANCTUARY-1: Sanctuary quest-giver NPC and floating !/? marker are look-only NoCollide.
     if name.starts_with("QuestGiver") { return Some(Ok(Policy::NoCollide)); }
+    // WORLD-PROPS-POLISH-1: static Sanctuary glow shrine pedestals are look-only NoCollide.
+    if name.starts_with("GlowShrine:") { return Some(Ok(Policy::NoCollide)); }
     // HIT-XP-1: the level-up column and sparks are look-only light around the player.
     if name.starts_with("LevelUp") { return Some(Ok(Policy::NoCollide)); }
     if name == "ThresholdPeaceNode" { return Some(Ok(Policy::Trigger(THRESHOLD_SHELF_USE_RADIUS))); }

@@ -296,7 +296,7 @@ mod tests {
                 let mats = app.world().resource::<Assets<StandardMaterial>>();
                 handles.iter().map(|h| { let c = mats.get(h).unwrap().base_color.to_srgba(); [c.red, c.green, c.blue] }).collect()
             };
-            assert_eq!(colours.len(), 3 * 18, "three veins: pad, rim, five rocks, six seams and five crystals each");
+            assert_eq!(colours.len(), 3 * 23, "three veins: four anchor rubble, five rocks, six seams and eight crystal shards each");
             for c in &colours {
                 assert!(!crate::climate_plane::is_brown_beige_family(Color::srgb(c[0], c[1], c[2])), "never brown or beige: {c:?}");
             }

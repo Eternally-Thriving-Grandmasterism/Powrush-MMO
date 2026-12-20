@@ -324,32 +324,41 @@ fn spawn_mercy_nodes(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut nearby: ResMut<NearbyMercyNode>,
 ) {
-    let mesh = meshes.add(Sphere::new(0.48));
+    let mesh = meshes.add(crate::prop_shapes::faceted_gem_mesh(0.38, 0.62));
+    let shrine_kit = crate::world_props::GlowShrineKit::build(&mut meshes, &mut materials);
     let placements: [(&'static str, u32, Vec3, Color); 3] = [
         (
             "Sanctuary ember",
             1,
-            Vec3::new(3.6, 0.55, 0.0),
+            Vec3::new(3.6, 0.92, 0.0),
             // world: Sanctuary ember node material (mesh colour + emissive), not UI.
             Color::srgb(0.35, 0.95, 0.62),
         ),
         (
             "Verdant well",
             2,
-            Vec3::new(-2.4, 0.55, 3.1),
+            Vec3::new(-2.4, 0.92, 3.1),
             // world: Verdant well node material (mesh colour + emissive), not UI.
             Color::srgb(0.45, 0.88, 0.95),
         ),
         (
             "Horizon seed",
             3,
-            Vec3::new(1.2, 0.55, -3.4),
+            Vec3::new(1.2, 0.92, -3.4),
             // world: Horizon seed node material (mesh colour + emissive), not UI.
             Color::srgb(0.95, 0.86, 0.42),
         ),
     ];
 
     for (name, climate_id, pos, color) in placements {
+        commands
+            .spawn((
+                crate::world_props::GlowShrinePedestal,
+                Transform::from_xyz(pos.x, 0.0, pos.z),
+                Visibility::Visible,
+                Name::new(format!("GlowShrine:{name}")),
+            ))
+            .with_children(|c| crate::world_props::spawn_glow_shrine(c, &shrine_kit));
         let emissive = LinearRgba::from(color).with_alpha(1.0) * 2.4;
         commands
             .spawn((

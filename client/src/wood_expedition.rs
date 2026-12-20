@@ -2035,10 +2035,10 @@ pub(crate) mod tests {
         assert!(
             ecology.contains("crate::prop_shapes::deer_mesh(DEER_STAND_Y)")
                 && ecology.contains("YARD_CRYSTAL_R: f32 = 0.16") && ecology.contains("Cylinder::new(YARD_CRYSTAL_R, 3.6)")
-                && mercy.contains("Sphere::new(0.48)")
+                && mercy.contains("faceted_gem_mesh(0.38, 0.62)")
         );
         assert!(
-            mercy.contains("Vec3::new(3.6, 0.55, 0.0)")
+            mercy.contains("Vec3::new(3.6, 0.92, 0.0)")
                 && include_str!("main.rs").contains(
                     "Transform::from_xyz(0.0, 8.0, 14.0).looking_at(Vec3::ZERO, Vec3::Y)"
                 )
