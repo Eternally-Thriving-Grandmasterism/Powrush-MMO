@@ -915,8 +915,9 @@ fn sync_peoples_and_giver(
         silver: marker_silver,
     });
 
-    let pedestal = meshes.add(Cylinder::new(0.68, 0.05));
-    let rim = meshes.add(Cylinder::new(0.74, 0.025));
+    let pedestal = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(0.72, 0.06, 0.02));
+    let rim = meshes.add(crate::prop_shapes::octagonal_ring_mesh(0.68, 0.80, 0.04));
+    let dais_kit = crate::world_props::VanceDaisKit::build(meshes, mats);
     let lower_robe = meshes.add(Cylinder::new(0.32, 0.72));
     let torso = meshes.add(Cuboid::new(0.52, 0.62, 0.30));
     let cape = meshes.add(Cuboid::new(0.46, 0.96, 0.08));
@@ -933,17 +934,18 @@ fn sync_peoples_and_giver(
     let dot_mesh = meshes.add(Sphere::new(0.085));
 
     cmd.entity(root).with_children(|p| {
+        crate::world_props::spawn_vance_dais(p, &dais_kit);
         p.spawn((
             Name::new("QuestGiverRim"),
             Mesh3d(rim),
             MeshMaterial3d(m_gold.clone()),
-            Transform::from_xyz(0.0, 0.015, 0.0),
+            Transform::from_xyz(0.0, 0.045, 0.0),
         ));
         p.spawn((
             Name::new("QuestGiverPedestal"),
             Mesh3d(pedestal),
             MeshMaterial3d(m_pedestal),
-            Transform::from_xyz(0.0, 0.035, 0.0),
+            Transform::from_xyz(0.0, 0.045, 0.0),
         ));
         p.spawn((
             Name::new("QuestGiverRobe"),

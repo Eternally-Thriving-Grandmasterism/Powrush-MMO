@@ -70,6 +70,147 @@ fn fit_reach(mesh: &mut Mesh, r: f32) {
     mesh.compute_flat_normals();
 }
 
+/// Builds a flat-shaded non-indexed mesh from a triangle position/UV list.
+fn flat_soup(pos: Vec<[f32; 3]>, uv: Vec<[f32; 2]>) -> Mesh {
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    mesh.compute_flat_normals();
+    mesh
+}
+
+fn push_tri(pos: &mut Vec<[f32; 3]>, uv: &mut Vec<[f32; 2]>, a: Vec3, b: Vec3, c: Vec3) {
+    if (b - a).cross(c - a).length_squared() < 1.0e-12 {
+        return;
+    }
+    pos.push(a.to_array());
+    pos.push(b.to_array());
+    pos.push(c.to_array());
+    uv.push([0.0, 0.0]);
+    uv.push([1.0, 0.0]);
+    uv.push([0.5, 1.0]);
+}
+
+/// Un-twisted architectural n-gon lathe from bottom to top; rings of radius 0 close the cap cleanly.
+fn prism_lathe(profile: &[(f32, f32)], sides: u32) -> Mesh {
+    let mut pos = Vec::new();
+    let mut uv = Vec::new();
+    let tau = std::f32::consts::TAU;
+    let pt = |r: f32, y: f32, i: u32| -> Vec3 {
+        if r <= 0.0 {
+            Vec3::new(0.0, y, 0.0)
+        } else {
+            let a = (i % sides) as f32 / sides as f32 * tau;
+            Vec3::new(r * a.cos(), y, r * a.sin())
+        }
+    };
+    for seg in profile.windows(2) {
+        let (r0, y0) = seg[0];
+        let (r1, y1) = seg[1];
+        for i in 0..sides {
+            let (b0, b1) = (pt(r0, y0, i), pt(r0, y0, i + 1));
+            let (t0, t1) = (pt(r1, y1, i), pt(r1, y1, i + 1));
+            if r0 <= 0.0 {
+                push_tri(&mut pos, &mut uv, b0, t0, t1);
+            } else if r1 <= 0.0 {
+                push_tri(&mut pos, &mut uv, b0, t0, b1);
+            } else {
+                push_tri(&mut pos, &mut uv, b0, t0, b1);
+                push_tri(&mut pos, &mut uv, t0, t1, b1);
+            }
+        }
+    }
+    flat_soup(pos, uv)
+}
+
+/// WORLD-PROPS-POLISH-1: sculpted 8-sided chamfered stone plinth sitting on y = 0..height.
+pub fn octagonal_plinth_mesh(radius: f32, height: f32, bevel: f32) -> Mesh {
+    let b = bevel.min(height * 0.45).min(radius * 0.25).max(0.005);
+    prism_lathe(
+        &[
+            (0.0, 0.0),
+            (radius, 0.0),
+            (radius, height - b),
+            (radius - b, height),
+            (0.0, height),
+        ],
+        8,
+    )
+}
+
+/// WORLD-PROPS-POLISH-1: crisp 8-sided hollow stone/gold trim ring spanning y = 0..height.
+pub fn octagonal_ring_mesh(inner_r: f32, outer_r: f32, height: f32) -> Mesh {
+    prism_lathe(
+        &[
+            (inner_r, 0.0),
+            (outer_r, 0.0),
+            (outer_r, height),
+            (inner_r, height),
+            (inner_r, 0.0),
+        ],
+        8,
+    )
+}
+
+/// WORLD-PROPS-POLISH-1: 6-sided faceted mineral crystal shard rising from y = 0 to y = height.
+pub fn crystal_shard_mesh(radius: f32, height: f32) -> Mesh {
+    prism_lathe(
+        &[
+            (0.0, 0.0),
+            (radius * 0.82, 0.0),
+            (radius, height * 0.24),
+            (radius * 0.78, height * 0.72),
+            (0.0, height),
+        ],
+        6,
+    )
+}
+
+/// WORLD-PROPS-POLISH-1: double-terminated 8-sided floating crystal gem centred on y = 0.
+pub fn faceted_gem_mesh(radius: f32, height: f32) -> Mesh {
+    let h = height * 0.5;
+    prism_lathe(
+        &[
+            (0.0, -h),
+            (radius * 0.74, -h * 0.46),
+            (radius, 0.0),
+            (radius * 0.74, h * 0.46),
+            (0.0, h),
+        ],
+        8,
+    )
+}
+
+/// WORLD-PROPS-POLISH-1: double-sided heraldic swallowtail banner hanging from y = 0 to y = -height.
+pub fn banner_cloth_mesh(width: f32, height: f32, notch: f32) -> Mesh {
+    let mut pos = Vec::new();
+    let mut uv = Vec::new();
+    let hw = width * 0.5;
+    let mid_y = -height * 0.52;
+    let notch_y = -height + notch.min(height * 0.45);
+    let tl = Vec3::new(-hw, 0.0, 0.0);
+    let tr = Vec3::new(hw, 0.0, 0.0);
+    let ml = Vec3::new(-hw * 0.96, mid_y, 0.045);
+    let mr = Vec3::new(hw * 0.96, mid_y, 0.045);
+    let bl = Vec3::new(-hw * 0.90, -height, -0.025);
+    let br = Vec3::new(hw * 0.90, -height, -0.025);
+    let nc = Vec3::new(0.0, notch_y, 0.015);
+    for (a, b, c) in [
+        (tl, ml, mr),
+        (tl, mr, tr),
+        (ml, bl, nc),
+        (ml, nc, mr),
+        (mr, nc, br),
+    ] {
+        push_tri(&mut pos, &mut uv, a, b, c);
+        push_tri(&mut pos, &mut uv, a, c, b);
+    }
+    flat_soup(pos, uv)
+}
+
 /// The yaw that faces a body along the ground step from before to after, or None when it barely moved (it keeps its facing).
 pub fn face_motion(before: Vec3, after: Vec3) -> Option<Quat> {
     let d = Vec2::new(after.x - before.x, after.z - before.z);
@@ -107,6 +248,24 @@ mod tests {
             assert!(m.attribute(Mesh::ATTRIBUTE_NORMAL).is_some(), "{name} has flat normals");
             let tris = pts(&m).len() / 3;
             assert!(tris >= 12 && tris <= budget, "{name}: {tris} triangles");
+            assert_eq!(pts(&m), pts(&again), "{name} is deterministic");
+        }
+    }
+
+    /// WORLD-PROPS-POLISH-1: new sculpted Sanctuary prop meshes are non-indexed flat soups, deterministic, and within budget.
+    #[test]
+    fn wpp1_sculpted_prop_meshes_are_flat_soups_and_deterministic() {
+        for (name, m, again, budget) in [
+            ("plinth", octagonal_plinth_mesh(1.8, 0.14, 0.04), octagonal_plinth_mesh(1.8, 0.14, 0.04), 80),
+            ("ring", octagonal_ring_mesh(1.6, 1.85, 0.08), octagonal_ring_mesh(1.6, 1.85, 0.08), 80),
+            ("shard", crystal_shard_mesh(0.14, 0.64), crystal_shard_mesh(0.14, 0.64), 60),
+            ("gem", faceted_gem_mesh(0.38, 0.62), faceted_gem_mesh(0.38, 0.62), 80),
+            ("banner", banner_cloth_mesh(0.56, 1.05, 0.24), banner_cloth_mesh(0.56, 1.05, 0.24), 20),
+        ] {
+            assert!(m.indices().is_none(), "{name} is not an indexed primitive");
+            assert!(m.attribute(Mesh::ATTRIBUTE_NORMAL).is_some(), "{name} has flat normals");
+            let tris = pts(&m).len() / 3;
+            assert!(tris >= 10 && tris <= budget, "{name}: {tris} triangles");
             assert_eq!(pts(&m), pts(&again), "{name} is deterministic");
         }
     }
