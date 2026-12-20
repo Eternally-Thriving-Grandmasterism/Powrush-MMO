@@ -56,16 +56,20 @@ pub const MARSHAL_COBALT: [f32; 3] = [0.12, 0.34, 0.88];
 pub const MARSHAL_PURPLE: [f32; 3] = [0.42, 0.16, 0.72];
 pub const MARSHAL_GOLD: [f32; 3] = [1.0, 0.82, 0.20];
 pub const MARSHAL_CHAMPAGNE: [f32; 3] = [0.96, 0.90, 0.78];
+pub const MARSHAL_STEEL: [f32; 3] = [0.68, 0.75, 0.88];
+pub const MARSHAL_RUBY: [f32; 3] = [0.92, 0.14, 0.34];
 pub const MARKER_GOLD: [f32; 3] = [1.0, 0.84, 0.12];
 pub const MARKER_SILVER: [f32; 3] = [0.78, 0.84, 0.95];
 pub const PEDESTAL_INDIGO: [f32; 3] = [0.16, 0.17, 0.36];
 
 /// Every colour this module paints on 3D meshes, for the vivid palette guard.
-pub const PALETTE: [[f32; 3]; 7] = [
+pub const PALETTE: [[f32; 3]; 9] = [
     MARSHAL_COBALT,
     MARSHAL_PURPLE,
     MARSHAL_GOLD,
     MARSHAL_CHAMPAGNE,
+    MARSHAL_STEEL,
+    MARSHAL_RUBY,
     MARKER_GOLD,
     MARKER_SILVER,
     PEDESTAL_INDIGO,
@@ -904,10 +908,18 @@ fn sync_peoples_and_giver(
     };
 
     let m_pedestal = mat_lit(mats, PEDESTAL_INDIGO, 0.2, 0.7);
-    let m_cobalt = mat_lit(mats, MARSHAL_COBALT, 0.25, 0.55);
-    let m_purple = mat_lit(mats, MARSHAL_PURPLE, 0.15, 0.65);
-    let m_gold = mat_lit(mats, MARSHAL_GOLD, 0.75, 0.28);
-    let m_champagne = mat_lit(mats, MARSHAL_CHAMPAGNE, 0.1, 0.55);
+    let m_cobalt = mat_lit(mats, MARSHAL_COBALT, 0.30, 0.48);
+    let m_purple = mat_lit(mats, MARSHAL_PURPLE, 0.16, 0.60);
+    let m_gold = mat_lit(mats, MARSHAL_GOLD, 0.82, 0.24);
+    let m_champagne = mat_lit(mats, MARSHAL_CHAMPAGNE, 0.10, 0.52);
+    let m_steel = mat_lit(mats, MARSHAL_STEEL, 0.86, 0.24);
+    let m_ruby = mats.add(StandardMaterial {
+        base_color: Color::srgb(MARSHAL_RUBY[0], MARSHAL_RUBY[1], MARSHAL_RUBY[2]),
+        emissive: LinearRgba::new(MARSHAL_RUBY[0] * 1.1, MARSHAL_RUBY[1] * 1.1, MARSHAL_RUBY[2] * 1.1, 1.0),
+        metallic: 0.40,
+        perceptual_roughness: 0.20,
+        ..default()
+    });
     let marker_gold = mat_unlit(mats, MARKER_GOLD);
     let marker_silver = mat_unlit(mats, MARKER_SILVER);
     cmd.insert_resource(QuestMarkerMats {
@@ -918,20 +930,25 @@ fn sync_peoples_and_giver(
     let pedestal = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(0.72, 0.06, 0.02));
     let rim = meshes.add(crate::prop_shapes::octagonal_ring_mesh(0.68, 0.80, 0.04));
     let dais_kit = crate::world_props::VanceDaisKit::build(meshes, mats);
-    let lower_robe = meshes.add(Cylinder::new(0.32, 0.72));
-    let torso = meshes.add(Cuboid::new(0.52, 0.62, 0.30));
-    let cape = meshes.add(Cuboid::new(0.46, 0.96, 0.08));
-    let pauldron = meshes.add(Sphere::new(0.16));
-    let belt = meshes.add(Cuboid::new(0.55, 0.10, 0.33));
-    let head = meshes.add(Sphere::new(0.20));
-    let crest = meshes.add(Cuboid::new(0.08, 0.18, 0.26));
+    let boot = meshes.add(crate::character_shapes::marshal_boot_mesh(0.44));
+    let coat_skirt = meshes.add(crate::character_shapes::marshal_coat_skirt_mesh(0.62));
+    let coat_hem = meshes.add(crate::prop_shapes::octagonal_ring_mesh(0.30, 0.37, 0.05));
+    let cuirass = meshes.add(crate::character_shapes::marshal_cuirass_mesh(0.62));
+    let belt = meshes.add(crate::character_shapes::marshal_belt_mesh(0.25, 0.19, 0.11));
+    let buckle = meshes.add(crate::prop_shapes::faceted_gem_mesh(0.065, 0.11));
+    let pauldron_left = meshes.add(crate::character_shapes::marshal_pauldron_mesh(-1.0));
+    let pauldron_right = meshes.add(crate::character_shapes::marshal_pauldron_mesh(1.0));
+    let arm = meshes.add(crate::character_shapes::marshal_arm_mesh(0.52));
+    let cape = meshes.add(crate::character_shapes::marshal_cape_mesh(0.56, 1.08));
+    let head = meshes.add(crate::character_shapes::marshal_head_mesh());
+    let helm = meshes.add(crate::character_shapes::marshal_helm_mesh());
+    let plume = meshes.add(crate::character_shapes::marshal_plume_mesh());
+    let staff = meshes.add(crate::character_shapes::marshal_staff_mesh(1.88));
+    let staff_gem = meshes.add(crate::prop_shapes::faceted_gem_mesh(0.11, 0.26));
 
-    let exclaim_bar = meshes.add(Cuboid::new(0.13, 0.44, 0.13));
-    let q_top = meshes.add(Cuboid::new(0.34, 0.11, 0.11));
-    let q_right = meshes.add(Cuboid::new(0.11, 0.24, 0.11));
-    let q_mid = meshes.add(Cuboid::new(0.22, 0.11, 0.11));
-    let q_stem = meshes.add(Cuboid::new(0.11, 0.16, 0.11));
-    let dot_mesh = meshes.add(Sphere::new(0.085));
+    let exclaim_bar = meshes.add(crate::character_shapes::quest_exclaim_mesh());
+    let question_hook = meshes.add(crate::character_shapes::quest_question_mesh());
+    let dot_mesh = meshes.add(crate::prop_shapes::faceted_gem_mesh(0.095, 0.18));
 
     cmd.entity(root).with_children(|p| {
         crate::world_props::spawn_vance_dais(p, &dais_kit);
@@ -947,55 +964,115 @@ fn sync_peoples_and_giver(
             MeshMaterial3d(m_pedestal),
             Transform::from_xyz(0.0, 0.045, 0.0),
         ));
+        // Armored Marshal greaves grounded squarely on top of the central pedestal (y = 0.105).
+        for side in [-1.0_f32, 1.0] {
+            p.spawn((
+                Name::new("QuestGiverBoot"),
+                Mesh3d(boot.clone()),
+                MeshMaterial3d(m_steel.clone()),
+                Transform::from_xyz(side * 0.14, 0.105, 0.0),
+            ));
+        }
+        // Flared Sanctuary Marshal greatcoat skirt + gold hem trim.
         p.spawn((
             Name::new("QuestGiverRobe"),
-            Mesh3d(lower_robe),
+            Mesh3d(coat_skirt),
             MeshMaterial3d(m_cobalt.clone()),
-            Transform::from_xyz(0.0, 0.40, 0.0),
+            Transform::from_xyz(0.0, 0.26, 0.0),
         ));
+        p.spawn((
+            Name::new("QuestGiverCoatHem"),
+            Mesh3d(coat_hem),
+            MeshMaterial3d(m_gold.clone()),
+            Transform::from_xyz(0.0, 0.26, 0.0),
+        ));
+        // Heroic V-tapered Marshal cuirass & belted waist with ruby heraldic buckle.
         p.spawn((
             Name::new("QuestGiverTorso"),
-            Mesh3d(torso),
-            MeshMaterial3d(m_cobalt),
-            Transform::from_xyz(0.0, 1.05, 0.0),
-        ));
-        p.spawn((
-            Name::new("QuestGiverCape"),
-            Mesh3d(cape),
-            MeshMaterial3d(m_purple),
-            Transform::from_xyz(0.0, 0.86, -0.19),
+            Mesh3d(cuirass),
+            MeshMaterial3d(m_cobalt.clone()),
+            Transform::from_xyz(0.0, 0.84, 0.0),
         ));
         p.spawn((
             Name::new("QuestGiverBelt"),
             Mesh3d(belt),
             MeshMaterial3d(m_gold.clone()),
-            Transform::from_xyz(0.0, 0.76, 0.0),
+            Transform::from_xyz(0.0, 0.82, 0.0),
         ));
+        p.spawn((
+            Name::new("QuestGiverBeltBuckle"),
+            Mesh3d(buckle),
+            MeshMaterial3d(m_ruby.clone()),
+            Transform::from_xyz(0.0, 0.875, 0.19),
+        ));
+        // Sculpted winged gold pauldrons and armored arms/gauntlets.
         for side in [-1.0_f32, 1.0] {
             p.spawn((
                 Name::new("QuestGiverPauldron"),
-                Mesh3d(pauldron.clone()),
+                Mesh3d(if side < 0.0 { pauldron_left.clone() } else { pauldron_right.clone() }),
                 MeshMaterial3d(m_gold.clone()),
-                Transform::from_xyz(side * 0.34, 1.30, 0.0),
+                // Positive unit scale on both shoulders: the left mesh is mirrored with outward winding.
+                Transform::from_xyz(side * 0.34, 1.35, 0.0),
             ));
         }
+        p.spawn((
+            Name::new("QuestGiverArmLeft"),
+            Mesh3d(arm.clone()),
+            MeshMaterial3d(m_steel.clone()),
+            Transform::from_xyz(-0.34, 1.29, 0.02)
+                .with_rotation(Quat::from_rotation_z(-0.18) * Quat::from_rotation_x(0.10)),
+        ));
+        p.spawn((
+            Name::new("QuestGiverArmRight"),
+            Mesh3d(arm),
+            MeshMaterial3d(m_steel.clone()),
+            Transform::from_xyz(0.34, 1.29, 0.05)
+                .with_rotation(Quat::from_rotation_z(0.24) * Quat::from_rotation_x(-0.34)),
+        ));
+        // Billowing royal-purple Marshal cloak draped cleanly behind the shoulders.
+        p.spawn((
+            Name::new("QuestGiverCape"),
+            Mesh3d(cape),
+            MeshMaterial3d(m_purple.clone()),
+            Transform::from_xyz(0.0, 1.39, -0.17),
+        ));
+        // Sculpted Marshal head, open-face crested visor helm, and swept royal plume.
         p.spawn((
             Name::new("QuestGiverHead"),
             Mesh3d(head),
             MeshMaterial3d(m_champagne),
+            Transform::from_xyz(0.0, 1.44, 0.0),
+        ));
+        p.spawn((
+            Name::new("QuestGiverHelm"),
+            Mesh3d(helm),
+            MeshMaterial3d(m_cobalt),
             Transform::from_xyz(0.0, 1.56, 0.0),
         ));
         p.spawn((
             Name::new("QuestGiverCrest"),
-            Mesh3d(crest),
-            MeshMaterial3d(m_gold),
-            Transform::from_xyz(0.0, 1.74, 0.0),
+            Mesh3d(plume),
+            MeshMaterial3d(m_gold.clone()),
+            Transform::from_xyz(0.0, 1.77, -0.02),
+        ));
+        // Sanctuary Marshal Standard-Staff planted cleanly on the right of the dais.
+        p.spawn((
+            Name::new("QuestGiverStaff"),
+            Mesh3d(staff),
+            MeshMaterial3d(m_steel),
+            Transform::from_xyz(0.46, 0.105, 0.16),
+        ));
+        p.spawn((
+            Name::new("QuestGiverStaffFinial"),
+            Mesh3d(staff_gem),
+            MeshMaterial3d(m_ruby),
+            Transform::from_xyz(0.46, 2.02, 0.16),
         ));
 
         p.spawn((
             Name::new("QuestGiverMarkerRoot"),
-            QuestMarkerRoot { base_y: 2.15 },
-            Transform::from_xyz(0.0, 2.15, 0.0),
+            QuestMarkerRoot { base_y: 2.24 },
+            Transform::from_xyz(0.0, 2.24, 0.0),
             Visibility::Visible,
         ))
         .with_children(|m| {
@@ -1004,39 +1081,15 @@ fn sync_peoples_and_giver(
                 QuestMarkerPart::Exclaim,
                 Mesh3d(exclaim_bar),
                 MeshMaterial3d(marker_gold.clone()),
-                Transform::from_xyz(0.0, 0.34, 0.0),
+                Transform::from_xyz(0.0, 0.0, 0.0),
                 Visibility::Visible,
             ));
             m.spawn((
-                Name::new("QuestGiverQTop"),
+                Name::new("QuestGiverQuestionHook"),
                 QuestMarkerPart::Question,
-                Mesh3d(q_top),
+                Mesh3d(question_hook),
                 MeshMaterial3d(marker_gold.clone()),
-                Transform::from_xyz(0.0, 0.54, 0.0),
-                Visibility::Hidden,
-            ));
-            m.spawn((
-                Name::new("QuestGiverQRight"),
-                QuestMarkerPart::Question,
-                Mesh3d(q_right),
-                MeshMaterial3d(marker_gold.clone()),
-                Transform::from_xyz(0.12, 0.41, 0.0),
-                Visibility::Hidden,
-            ));
-            m.spawn((
-                Name::new("QuestGiverQMid"),
-                QuestMarkerPart::Question,
-                Mesh3d(q_mid),
-                MeshMaterial3d(marker_gold.clone()),
-                Transform::from_xyz(0.04, 0.31, 0.0),
-                Visibility::Hidden,
-            ));
-            m.spawn((
-                Name::new("QuestGiverQStem"),
-                QuestMarkerPart::Question,
-                Mesh3d(q_stem),
-                MeshMaterial3d(marker_gold.clone()),
-                Transform::from_xyz(0.0, 0.21, 0.0),
+                Transform::from_xyz(0.0, 0.0, 0.0),
                 Visibility::Hidden,
             ));
             m.spawn((
@@ -1832,5 +1885,83 @@ mod tests {
         st.accept_current(2, None, None, None, None, None).unwrap();
         st.sync_progress(3, None, None, None, None, None);
         assert_eq!(st.progress, 1);
+    }
+
+    /// CL1-V1: Warden Vance spawns with his full sculpted Marshal silhouette (greaves, coat,
+    /// cuirass, winged pauldrons, cape, helm, plume, staff) grounded on the dais and clear of
+    /// the Sanctuary Marshal Banner Standard and overhead !/? quest marker.
+    #[test]
+    fn cl1_warden_vance_sculpted_marshal_silhouette_and_clearance() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<HexTravelState>()
+            .init_resource::<SoftPresence>()
+            .init_resource::<PlayerInput>()
+            .init_resource::<Materials>()
+            .init_resource::<CraftedGear>()
+            .init_resource::<SkillXp>()
+            .add_plugins(StartingQuestsPlugin);
+        crate::test_env::single_thread(&mut app);
+        app.update();
+
+        let world = app.world();
+        let names: Vec<String> = world
+            .iter_entities()
+            .filter_map(|e| e.get::<Name>().map(|n| n.as_str().to_string()))
+            .collect();
+        for want in [
+            "QuestGiverBoot",
+            "QuestGiverRobe",
+            "QuestGiverCoatHem",
+            "QuestGiverTorso",
+            "QuestGiverBelt",
+            "QuestGiverBeltBuckle",
+            "QuestGiverPauldron",
+            "QuestGiverArmLeft",
+            "QuestGiverArmRight",
+            "QuestGiverCape",
+            "QuestGiverHead",
+            "QuestGiverHelm",
+            "QuestGiverCrest",
+            "QuestGiverStaff",
+            "QuestGiverStaffFinial",
+            "QuestGiverExclaimBar",
+            "QuestGiverQuestionHook",
+            "QuestGiverMarkerDot",
+        ] {
+            assert!(names.iter().any(|n| n == want), "missing Warden Vance part: {want}");
+        }
+
+        // Staff stays cleanly clear of the back-left Marshal Banner Standard (-0.82, -0.56).
+        let staff_tf = world
+            .iter_entities()
+            .find(|e| e.get::<Name>().is_some_and(|n| n.as_str() == "QuestGiverStaff"))
+            .and_then(|e| e.get::<Transform>())
+            .expect("staff transform");
+        assert!(
+            staff_tf.translation.xz().distance(Vec2::new(-0.82, -0.56)) > 1.2,
+            "staff must not clip Marshal banner"
+        );
+        // CL1 r2 (Clerk 7896921242): both pauldrons spawn with positive scale (no mirrored winding).
+        let pauldrons: Vec<(&Transform, &Mesh3d)> = world
+            .iter_entities()
+            .filter(|e| e.get::<Name>().is_some_and(|n| n.as_str() == "QuestGiverPauldron"))
+            .filter_map(|e| Some((e.get::<Transform>()?, e.get::<Mesh3d>()?)))
+            .collect();
+        assert_eq!(pauldrons.len(), 2, "two Marshal pauldrons");
+        for (tf, _) in &pauldrons {
+            assert!(tf.scale.cmpgt(Vec3::ZERO).all(), "pauldron scale must be positive: {:?}", tf.scale);
+        }
+        assert_ne!(pauldrons[0].1 .0.id(), pauldrons[1].1 .0.id(), "left and right pauldrons use their own mirrored mesh");
+        // Marker sits cleanly above the helm plume (top ~2.01) and staff finial.
+        let marker_tf = world
+            .iter_entities()
+            .find(|e| e.get::<Name>().is_some_and(|n| n.as_str() == "QuestGiverMarkerRoot"))
+            .and_then(|e| e.get::<Transform>())
+            .expect("marker transform");
+        assert!(marker_tf.translation.y >= 2.15, "marker clears Marshal plume");
     }
 }

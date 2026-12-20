@@ -706,16 +706,18 @@ fn ensure_worker_droid_mesh(
         ..default()
     });
 
-    let core_mesh = meshes.add(Sphere::new(0.36));
-    let dome_mesh = meshes.add(Cylinder::new(0.30, 0.14));
-    let trim_mesh = meshes.add(Torus::new(0.045, 0.40));
-    let optic_mesh = meshes.add(Sphere::new(0.13));
-    let bezel_mesh = meshes.add(Torus::new(0.025, 0.15));
-    let arm_mesh = meshes.add(Cuboid::new(0.10, 0.09, 0.34));
-    let tip_mesh = meshes.add(Cone::new(0.08, 0.18));
-    let hover_mesh = meshes.add(Torus::new(0.035, 0.26));
-    let beam_mesh = meshes.add(Cylinder::new(0.045, 1.0));
-    let spark_mesh = meshes.add(Sphere::new(0.065));
+    let hull_mesh = meshes.add(crate::character_shapes::droid_hull_mesh());
+    let canopy_mesh = meshes.add(crate::character_shapes::droid_canopy_mesh());
+    let trim_mesh = meshes.add(crate::prop_shapes::octagonal_ring_mesh(0.35, 0.43, 0.06));
+    let nacelle_mesh = meshes.add(crate::character_shapes::droid_nacelle_mesh());
+    let visor_mesh = meshes.add(crate::character_shapes::droid_visor_mesh());
+    let bezel_mesh = meshes.add(crate::prop_shapes::octagonal_ring_mesh(0.12, 0.17, 0.05));
+    let arm_mesh = meshes.add(crate::character_shapes::droid_arm_mesh());
+    let nozzle_mesh = meshes.add(crate::character_shapes::droid_drill_nozzle_mesh());
+    let hover_mesh = meshes.add(crate::prop_shapes::octagonal_ring_mesh(0.20, 0.28, 0.05));
+    let core_glow_mesh = meshes.add(crate::prop_shapes::faceted_gem_mesh(0.12, 0.18));
+    let beam_mesh = meshes.add(crate::character_shapes::droid_beam_mesh());
+    let spark_mesh = meshes.add(crate::prop_shapes::faceted_gem_mesh(0.07, 0.14));
 
     let dock = forge_dock_pos();
     cmd.spawn((
@@ -726,43 +728,69 @@ fn ensure_worker_droid_mesh(
         Visibility::Hidden,
     ))
     .with_children(|c| {
-        c.spawn((Mesh3d(core_mesh), MeshMaterial3d(chassis_mat.clone())));
         c.spawn((
-            Mesh3d(dome_mesh),
-            MeshMaterial3d(slate_mat.clone()),
-            Transform::from_xyz(0.0, 0.28, 0.0),
+            Name::new("MiningDroidHull"),
+            Mesh3d(hull_mesh),
+            MeshMaterial3d(chassis_mat.clone()),
         ));
         c.spawn((
+            Name::new("MiningDroidCanopy"),
+            Mesh3d(canopy_mesh),
+            MeshMaterial3d(slate_mat.clone()),
+            Transform::from_xyz(0.0, 0.24, 0.0),
+        ));
+        c.spawn((
+            Name::new("MiningDroidTrimRing"),
             Mesh3d(trim_mesh),
             MeshMaterial3d(gold_mat.clone()),
-            Transform::from_xyz(0.0, 0.04, 0.0),
+            Transform::from_xyz(0.0, 0.01, 0.0),
         ));
+        for side in [-1.0_f32, 1.0] {
+            c.spawn((
+                Name::new("MiningDroidNacelle"),
+                Mesh3d(nacelle_mesh.clone()),
+                MeshMaterial3d(slate_mat.clone()),
+                Transform::from_xyz(side * 0.42, -0.02, -0.02),
+            ));
+        }
         c.spawn((
-            Mesh3d(optic_mesh),
+            Name::new("MiningDroidVisor"),
+            Mesh3d(visor_mesh),
             MeshMaterial3d(cyan_mat.clone()),
-            Transform::from_xyz(0.0, 0.08, 0.32),
+            Transform::from_xyz(0.0, 0.07, 0.34)
+                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
         ));
         c.spawn((
+            Name::new("MiningDroidVisorBezel"),
             Mesh3d(bezel_mesh),
             MeshMaterial3d(gold_mat.clone()),
-            Transform::from_xyz(0.0, 0.08, 0.31)
+            Transform::from_xyz(0.0, 0.07, 0.33)
                 .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
         ));
         c.spawn((
+            Name::new("MiningDroidArm"),
             Mesh3d(arm_mesh),
             MeshMaterial3d(slate_mat),
-            Transform::from_xyz(0.24, -0.06, 0.26),
+            Transform::from_xyz(0.28, -0.07, 0.14),
         ));
         c.spawn((
-            Mesh3d(tip_mesh),
+            Name::new("MiningDroidNozzle"),
+            Mesh3d(nozzle_mesh),
             MeshMaterial3d(gold_mat),
-            Transform::from_xyz(0.24, -0.06, 0.48)
+            Transform::from_xyz(0.28, -0.07, 0.46)
                 .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
         ));
         c.spawn((
+            Name::new("MiningDroidHoverRing"),
             Mesh3d(hover_mesh),
-            MeshMaterial3d(cyan_mat),
+            MeshMaterial3d(cyan_mat.clone()),
             Transform::from_xyz(0.0, -0.34, 0.0),
+        ));
+        c.spawn((
+            Name::new("MiningDroidThrusterCore"),
+            Mesh3d(core_glow_mesh),
+            MeshMaterial3d(cyan_mat),
+            Transform::from_xyz(0.0, -0.32, 0.0),
         ));
         c.spawn((
             DroidBeamMesh,
@@ -1703,5 +1731,47 @@ mod tests {
         assert!(app.world().resource::<WorkerDroidState>().owned, "next-frame Enter crafts the droid");
         let m = app.world().resource::<Materials>();
         assert_eq!((m.ore, m.scrap), (0, 0), "exact recipe cost consumed");
+    }
+
+    /// CL1-D1: Mining Worker Droid spawns with its sculpted armored mechanical hull,
+    /// sensor canopy, twin stabilizer nacelles, hexagonal visor, emitter arm/nozzle,
+    /// hover repulsor ring, beam and diamond sparks.
+    #[test]
+    fn cl1_mining_droid_sculpted_mechanical_chassis_spawns_cleanly() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Materials>()
+            .init_resource::<SoftPresence>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<SkillXp>()
+            .add_plugins(WorkerDroidPlugin);
+        crate::test_env::single_thread(&mut app);
+        app.update();
+
+        let world = app.world();
+        let names: Vec<String> = world
+            .iter_entities()
+            .filter_map(|e| e.get::<Name>().map(|n| n.as_str().to_string()))
+            .collect();
+        for want in [
+            "MiningWorkerDroid",
+            "MiningDroidHull",
+            "MiningDroidCanopy",
+            "MiningDroidTrimRing",
+            "MiningDroidNacelle",
+            "MiningDroidVisor",
+            "MiningDroidVisorBezel",
+            "MiningDroidArm",
+            "MiningDroidNozzle",
+            "MiningDroidHoverRing",
+            "MiningDroidThrusterCore",
+        ] {
+            assert!(names.iter().any(|n| n == want), "missing Mining Droid part: {want}");
+        }
+        let nacelle_count = names.iter().filter(|n| n.as_str() == "MiningDroidNacelle").count();
+        assert_eq!(nacelle_count, 2, "twin stabilizer nacelles");
     }
 }

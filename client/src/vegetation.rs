@@ -1928,7 +1928,7 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 28] = [
+        const NOT_TREES: [(&str, usize, &str); 29] = [
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
             ("climate_plane.rs", 4, "the plate ground plane and the plate-edge fence posts and rails"),
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
@@ -1951,8 +1951,9 @@ mod tests {
             ("stone_ground.rs", 1, "the stone ground tile plane"),
             ("waypoint.rs", 1, "the waypoint pillar"),
             ("world_props.rs", 13, "WORLD-PROPS-POLISH-1: Forge pillars/arch/anvil/hammer, Ore Vein seams, and Vance banner crossbar/emblem (plinths, rings, embers, shards, shrines and pennant are sculpted meshes), not trees"),
-            ("starting_quests.rs", 13, "QUEST-SANCTUARY-1 + WORLD-PROPS-POLISH-1: Sanctuary quest-giver NPC silhouette and floating 3D !/? marker (pedestal and rim are sculpted octagonal meshes), not trees"),
-            ("worker_droid.rs", 10, "WORKER-DROID-1: Coalition/Cydruid Mining Droid hover chassis, optic, emitter, beam and sparks, not trees"),
+            ("starting_quests.rs", 0, "none: CHARACTER-LOOK-1 replaced Warden Vance and the 3D !/? marker with sculpted flat-shaded meshes"),
+            ("worker_droid.rs", 0, "none: CHARACTER-LOOK-1 replaced the Mining Worker Droid chassis, nacelles, visor, beam and sparks with sculpted meshes"),
+            ("character_shapes.rs", 0, "none: CHARACTER-LOOK-1 sculpted Warden Vance and Mining Droid meshes are flat-shaded soups"),
             ("wood_expedition.rs", 2, "the carried bark chip (an item in hand) and the import for it, not a tree"),
             ("vegetation.rs", 0, "none: the field trees, tufts and shrubs are shaped meshes"),
             ("prop_shapes.rs", 0, "none: the deer, the rock and the stepping stone are shaped meshes"),
