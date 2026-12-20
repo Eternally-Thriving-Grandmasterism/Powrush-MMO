@@ -1,0 +1,1548 @@
+//! QUEST-SANCTUARY-1 — Reusable per-peoples starting-zone quest system and
+//! Sanctuary Prime's playable 3-quest opening chain (Sherif Dec 19, 2026
+//! rulings t3328u-t3331u).
+//!
+//! Each of the five canon playable peoples from docs/PLAYABLE_RACES.md has its
+//! own StartingZoneDef slot (like Classic/TBC WoW racial starting zones,
+//! leveled up for Powrush-MMO). Sanctuary's 3-quest opening chain is fully
+//! playable and wired to real Sanctuary loops (glow tending, Ore Vein mining +
+//! Forge smithing, and Reach-edge combat), with a named quest-giver NPC
+//! (Warden Vance), floating 3D !/? overhead marker, regal Quest Dialogue card,
+//! and live HUD quest tracker replacing the bare Walk to a glow / Tend three
+//! glows stubs.
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use bevy::ui::Pressed;
+use bevy::ui_widgets::Button;
+use shared::hex_travel::PlaceId;
+
+use crate::combat_core::{play_find, set_pulse, CombatState, HEALTH};
+use crate::droid::DroidState;
+use crate::fight_end::DROP_GROW;
+use crate::find_label::{MarkVerb, WorldMark};
+use crate::first_harvest_epiphany::FirstHarvestEpiphany;
+use crate::first_session_guidance::FirstSessionGuidance;
+use crate::forge::{CraftedGear, FORGED_BLADE};
+use crate::hex_travel::HexTravelState;
+use crate::human_presence::SoftPresence;
+use crate::hunt_skin::{add_capped, Materials};
+use crate::input::PlayerInput;
+use crate::level_up::push_level_up;
+use crate::local_settings::MasterMuteGain;
+use crate::mercy_harvest_nodes::NearbyMercyNode;
+use crate::player_lineage::{Lineage, PlayerLineage};
+use crate::skill_xp::{SkillXp, COMBAT, MINING, SMITHING, TEND};
+use crate::title_screen::LaunchDoor;
+use crate::ui_above_world::{LivedUiPlate, LIVED_UI_Z_LEDGER};
+use crate::ui_kit;
+
+/// Sanctuary courtyard spot (x, z) for Warden Vance: right in front-left of
+/// spawn (0, 0), completely clear of the Forge, all three Ore Veins, all three
+/// Sanctuary glows, the Homeland beacon, and yard trees.
+pub const QUEST_GIVER_SPOT: [f32; 2] = [-1.6, -2.2];
+/// Ground talk reach (m) for E Talk at the quest-giver.
+pub const QUEST_TALK_REACH: f32 = 3.2;
+/// WorldMark height (m) above the quest-giver's base.
+pub const QUEST_MARK_LIFT: f32 = 3.15;
+/// Toast duration (s) for quest accept / complete pulses.
+const QUEST_PULSE_SECS: f64 = 4.0;
+/// Dialogue card width (logical px), centered cleanly with zero HUD overlap.
+pub const DIALOGUE_WIDTH_PX: f32 = 520.0;
+
+// ---- Vivid regal palette (gold, cobalt, royal purple, champagne, silver-blue; zero green/brown/beige) ----
+pub const MARSHAL_COBALT: [f32; 3] = [0.12, 0.34, 0.88];
+pub const MARSHAL_PURPLE: [f32; 3] = [0.42, 0.16, 0.72];
+pub const MARSHAL_GOLD: [f32; 3] = [1.0, 0.82, 0.20];
+pub const MARSHAL_CHAMPAGNE: [f32; 3] = [0.96, 0.90, 0.78];
+pub const MARKER_GOLD: [f32; 3] = [1.0, 0.84, 0.12];
+pub const MARKER_SILVER: [f32; 3] = [0.78, 0.84, 0.95];
+pub const PEDESTAL_INDIGO: [f32; 3] = [0.16, 0.17, 0.36];
+
+/// Every colour this module paints on 3D meshes, for the vivid palette guard.
+pub const PALETTE: [[f32; 3]; 7] = [
+    MARSHAL_COBALT,
+    MARSHAL_PURPLE,
+    MARSHAL_GOLD,
+    MARSHAL_CHAMPAGNE,
+    MARKER_GOLD,
+    MARKER_SILVER,
+    PEDESTAL_INDIGO,
+];
+
+/// The five canon playable peoples from docs/PLAYABLE_RACES.md.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum PeoplesId {
+    #[default]
+    Human,
+    Cydruid,
+    Quellorian,
+    Draek,
+    Ambrosian,
+}
+
+impl PeoplesId {
+    pub const ALL: [Self; 5] = [
+        Self::Human,
+        Self::Cydruid,
+        Self::Quellorian,
+        Self::Draek,
+        Self::Ambrosian,
+    ];
+
+    pub fn from_lineage(lineage: Lineage) -> Self {
+        match lineage {
+            Lineage::Human => Self::Human,
+            Lineage::Cydruid => Self::Cydruid,
+            Lineage::Quellorian => Self::Quellorian,
+            Lineage::Draek => Self::Draek,
+            Lineage::Ambrosian => Self::Ambrosian,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Human => "Human",
+            Self::Cydruid => "Cydruid",
+            Self::Quellorian => "Quellorian",
+            Self::Draek => "Draek",
+            Self::Ambrosian => "Ambrosian",
+        }
+    }
+}
+
+/// Real gameplay objective kinds wired directly to existing client loops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestObjectiveKind {
+    /// Tend 3 Sanctuary glows (FirstSessionGuidance::harvests_completed).
+    TendSanctuaryLights,
+    /// Mine 1 ore at an Ore Vein AND forge 1 blade at the Sanctuary Forge.
+    MineAndForge,
+    /// Defeat a foe at the Reach edge (Sanctuary/Heartwood foe or Threshold Sentry).
+    DefeatReachFoe,
+    /// Placeholder slot for upcoming per-peoples starting zones.
+    FutureZoneHook,
+}
+
+/// Real reward payout applied on quest completion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuestReward {
+    pub skill_index: usize,
+    pub skill_xp: u32,
+    pub bandages: u32,
+    pub ore: u32,
+    pub scrap: u32,
+    pub grant_forged_blade: bool,
+    pub summary: &'static str,
+}
+
+/// One quest step in a playable peoples' starting-zone chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuestDef {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub lore: &'static str,
+    pub turn_in_lore: &'static str,
+    pub objective_label: &'static str,
+    pub objective: QuestObjectiveKind,
+    pub target: u32,
+    pub reward: QuestReward,
+}
+
+/// Reusable per-peoples starting-zone definition (one per canon playable people).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartingZoneDef {
+    pub peoples: PeoplesId,
+    pub place: PlaceId,
+    pub zone_name: &'static str,
+    pub homeland_banner: &'static str,
+    pub giver_name: &'static str,
+    pub giver_title: &'static str,
+    pub playable_now: bool,
+    pub quests: &'static [QuestDef],
+}
+
+/// Sanctuary Prime's 3-quest opening chain.
+pub const SANCTUARY_QUESTS: &[QuestDef] = &[
+    QuestDef {
+        id: "sanctuary_lights",
+        title: "Lights of Sanctuary",
+        lore: "Welcome to Sanctuary Prime, traveler. The Coalition dome holds only while our courtyard glows stay bright. Tend three courtyard glows so the Reach stays warm.",
+        turn_in_lore: "Well tended. Feel how the courtyard steadies? Take these field bandages and keep your stride.",
+        objective_label: "Tend Sanctuary glows",
+        objective: QuestObjectiveKind::TendSanctuaryLights,
+        target: 3,
+        reward: QuestReward {
+            skill_index: TEND,
+            skill_xp: 30,
+            bandages: 2,
+            ore: 0,
+            scrap: 0,
+            grant_forged_blade: false,
+            summary: "+30 Tending XP · 2 Bandages",
+        },
+    },
+    QuestDef {
+        id: "ore_and_steel",
+        title: "Ore and Steel",
+        lore: "Light keeps the dome standing, but steel keeps the road open. Mine ore from a courtyard Ore Vein and hammer a blade at the Sanctuary Forge.",
+        turn_in_lore: "Clean edge and solid temper. Here is extra ore and scrap to keep your kit sharp.",
+        objective_label: "Mine ore and forge a blade",
+        objective: QuestObjectiveKind::MineAndForge,
+        target: 2,
+        reward: QuestReward {
+            skill_index: SMITHING,
+            skill_xp: 40,
+            bandages: 0,
+            ore: 2,
+            scrap: 2,
+            grant_forged_blade: false,
+            summary: "+40 Smithing XP · 2 Ore · 2 Scrap",
+        },
+    },
+    QuestDef {
+        id: "edge_of_the_reach",
+        title: "Edge of the Reach",
+        lore: "Hostiles prowl just beyond the Sanctuary gate. Test your steel against a foe at the Reach edge or a Threshold Sentry, then report back.",
+        turn_in_lore: "You held the line. Sanctuary Prime stands stronger with you in the Reach — the frontier is yours.",
+        objective_label: "Defeat a foe at the Reach edge",
+        objective: QuestObjectiveKind::DefeatReachFoe,
+        target: 1,
+        reward: QuestReward {
+            skill_index: COMBAT,
+            skill_xp: 60,
+            bandages: 2,
+            ore: 0,
+            scrap: 0,
+            grant_forged_blade: true,
+            summary: "+60 Combat XP · Forged Blade · 2 Bandages",
+        },
+    },
+];
+
+const CYDRUID_PREVIEW: &[QuestDef] = &[QuestDef {
+    id: "heartwood_calibration",
+    title: "Heartwood Calibration",
+    lore: "Conclave frames tune best where living canopy meets steel. Attune your chassis at the Verdant Heartwood relays.",
+    turn_in_lore: "Calibration locked. Your frame hums in phase with Heartwood.",
+    objective_label: "Attune Heartwood relays",
+    objective: QuestObjectiveKind::FutureZoneHook,
+    target: 1,
+    reward: QuestReward {
+        skill_index: TEND,
+        skill_xp: 30,
+        bandages: 1,
+        ore: 0,
+        scrap: 0,
+        grant_forged_blade: false,
+        summary: "+30 Tending XP · 1 Bandage",
+    },
+}];
+
+const QUELLORIAN_PREVIEW: &[QuestDef] = &[QuestDef {
+    id: "harmonic_alignment",
+    title: "Harmonic Alignment",
+    lore: "Through harmony, we transcend. Align the Crystal Spires prism at the Threshold overlook.",
+    turn_in_lore: "The Spire sings clear. Walk in dawn light.",
+    objective_label: "Align the Crystal Spires prism",
+    objective: QuestObjectiveKind::FutureZoneHook,
+    target: 1,
+    reward: QuestReward {
+        skill_index: TEND,
+        skill_xp: 30,
+        bandages: 1,
+        ore: 0,
+        scrap: 0,
+        grant_forged_blade: false,
+        summary: "+30 Tending XP · 1 Bandage",
+    },
+}];
+
+const DRAEK_PREVIEW: &[QuestDef] = &[QuestDef {
+    id: "iron_muster",
+    title: "Iron Muster",
+    lore: "Weakness is recycled. Report to the Abyssal Depths relay and claim your Dominion issue.",
+    turn_in_lore: "Order confirmed. Advance into the Depths.",
+    objective_label: "Claim Dominion relay issue",
+    objective: QuestObjectiveKind::FutureZoneHook,
+    target: 1,
+    reward: QuestReward {
+        skill_index: COMBAT,
+        skill_xp: 30,
+        bandages: 0,
+        ore: 1,
+        scrap: 1,
+        grant_forged_blade: false,
+        summary: "+30 Combat XP · 1 Ore · 1 Scrap",
+    },
+}];
+
+/// Registry of all five canon playable peoples' starting zones.
+pub const STARTING_ZONES: [StartingZoneDef; 5] = [
+    StartingZoneDef {
+        peoples: PeoplesId::Human,
+        place: PlaceId::Sanctuary,
+        zone_name: "Sanctuary Prime",
+        homeland_banner: "Coalition Reach · Sanctuary Prime",
+        giver_name: "Warden Vance",
+        giver_title: "Sanctuary Marshal",
+        playable_now: true,
+        quests: SANCTUARY_QUESTS,
+    },
+    StartingZoneDef {
+        peoples: PeoplesId::Ambrosian,
+        place: PlaceId::Sanctuary,
+        zone_name: "Sanctuary Prime",
+        homeland_banner: "Harmonic Well · Sanctuary Prime",
+        giver_name: "Warden Vance",
+        giver_title: "Sanctuary Marshal",
+        playable_now: true,
+        quests: SANCTUARY_QUESTS,
+    },
+    StartingZoneDef {
+        peoples: PeoplesId::Cydruid,
+        place: PlaceId::Heartwood,
+        zone_name: "Verdant Heartwood",
+        homeland_banner: "Cydruid Conclave · Verdant Heartwood",
+        giver_name: "Artificer Kael",
+        giver_title: "Conclave Machinist",
+        playable_now: false,
+        quests: CYDRUID_PREVIEW,
+    },
+    StartingZoneDef {
+        peoples: PeoplesId::Quellorian,
+        place: PlaceId::Sanctuary,
+        zone_name: "Crystal Spires",
+        homeland_banner: "Aetherion Luminari · Crystal Spires",
+        giver_name: "Aether-Seer Solen",
+        giver_title: "Resonance Guide",
+        playable_now: false,
+        quests: QUELLORIAN_PREVIEW,
+    },
+    StartingZoneDef {
+        peoples: PeoplesId::Draek,
+        place: PlaceId::Depths,
+        zone_name: "Abyssal Depths",
+        homeland_banner: "Draek Dominion · Abyssal Depths",
+        giver_name: "Overseer Vex",
+        giver_title: "Dominion Tactician",
+        playable_now: false,
+        quests: DRAEK_PREVIEW,
+    },
+];
+
+/// Look up the starting-zone definition for a playable people.
+pub fn starting_zone_for(peoples: PeoplesId) -> &'static StartingZoneDef {
+    match peoples {
+        PeoplesId::Human => &STARTING_ZONES[0],
+        PeoplesId::Ambrosian => &STARTING_ZONES[1],
+        PeoplesId::Cydruid => &STARTING_ZONES[2],
+        PeoplesId::Quellorian => &STARTING_ZONES[3],
+        PeoplesId::Draek => &STARTING_ZONES[4],
+    }
+}
+
+/// Lifecycle state of the current quest in the active starting-zone chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum QuestPhase {
+    /// Overhead golden ! — quest is ready to accept from the quest-giver.
+    #[default]
+    Available,
+    /// Overhead silver ? — quest accepted and in progress.
+    Active,
+    /// Overhead golden ? — objective complete, ready to turn in.
+    ReadyToTurnIn,
+    /// All quests in this starting-zone chain have been completed.
+    AllCompleted,
+}
+
+/// Live client resource tracking the player's starting-zone questline.
+#[derive(Resource, Debug, Clone)]
+pub struct StartingQuestState {
+    pub peoples: PeoplesId,
+    pub quest_index: usize,
+    pub phase: QuestPhase,
+    pub progress: u32,
+    pub dialogue_open: bool,
+    /// While the dialogue is open, and until E is let go after it closes, the
+    /// dialogue owns E so the harvest handler cannot overwrite the quest toast
+    /// with "Step closer to ..." or tend a glow on the same press.
+    pub hold_e_until_release: bool,
+    pub baseline_ore: u32,
+    pub baseline_mining_xp: u32,
+    pub baseline_crafted: usize,
+    pub baseline_smithing_xp: u32,
+    pub foe_defeated_in_quest: bool,
+    pub completed_ids: Vec<&'static str>,
+}
+
+impl Default for StartingQuestState {
+    fn default() -> Self {
+        Self {
+            peoples: PeoplesId::Human,
+            quest_index: 0,
+            phase: QuestPhase::Available,
+            progress: 0,
+            dialogue_open: false,
+            hold_e_until_release: false,
+            baseline_ore: 0,
+            baseline_mining_xp: 0,
+            baseline_crafted: 0,
+            baseline_smithing_xp: 0,
+            foe_defeated_in_quest: false,
+            completed_ids: Vec::new(),
+        }
+    }
+}
+
+impl StartingQuestState {
+    /// Active starting-zone definition for the Sanctuary playable chain.
+    pub fn sanctuary_zone(&self) -> &'static StartingZoneDef {
+        let z = starting_zone_for(self.peoples);
+        if z.place == PlaceId::Sanctuary && z.playable_now {
+            z
+        } else {
+            starting_zone_for(PeoplesId::Human)
+        }
+    }
+
+    pub fn current_quest(&self) -> Option<&'static QuestDef> {
+        if self.phase == QuestPhase::AllCompleted {
+            return None;
+        }
+        self.sanctuary_zone().quests.get(self.quest_index)
+    }
+
+    /// True while Sanctuary's starting chain still drives the HUD tracker.
+    pub fn sanctuary_chain_open(&self) -> bool {
+        self.phase != QuestPhase::AllCompleted
+    }
+
+    /// Live HUD quest tracker line replacing the bare Tend three glows stub.
+    pub fn hud_tracker_line(&self, place: PlaceId) -> Option<String> {
+        if place != PlaceId::Sanctuary || !self.sanctuary_chain_open() {
+            return None;
+        }
+        let zone = self.sanctuary_zone();
+        let q = self.current_quest()?;
+        match self.phase {
+            QuestPhase::Available => Some(format!("Talk to {} (!)", zone.giver_name)),
+            QuestPhase::Active => Some(format!("{} ({}/{})", q.title, self.progress.min(q.target), q.target)),
+            QuestPhase::ReadyToTurnIn => Some(format!("Return to {} (?)", zone.giver_name)),
+            QuestPhase::AllCompleted => None,
+        }
+    }
+
+    /// Accept the currently available quest, snapshotting baselines for delta tracking.
+    pub fn accept_current(
+        &mut self,
+        materials: Option<&Materials>,
+        crafted: Option<&CraftedGear>,
+        skills: Option<&SkillXp>,
+    ) -> Option<&'static QuestDef> {
+        if self.phase != QuestPhase::Available {
+            return None;
+        }
+        let q = self.current_quest()?;
+        self.phase = QuestPhase::Active;
+        self.progress = 0;
+        self.foe_defeated_in_quest = false;
+        self.baseline_ore = materials.map_or(0, |m| m.ore);
+        self.baseline_mining_xp = skills.map_or(0, |s| s.xp[MINING]);
+        self.baseline_crafted = crafted.map_or(0, |g| g.count(FORGED_BLADE));
+        self.baseline_smithing_xp = skills.map_or(0, |s| s.xp[SMITHING]);
+        Some(q)
+    }
+
+    /// Update live objective progress from real gameplay resources.
+    pub fn sync_progress(
+        &mut self,
+        tends: u32,
+        materials: Option<&Materials>,
+        crafted: Option<&CraftedGear>,
+        skills: Option<&SkillXp>,
+        combat: Option<&CombatState>,
+        droid: Option<&DroidState>,
+    ) {
+        if !matches!(self.phase, QuestPhase::Active | QuestPhase::ReadyToTurnIn) {
+            return;
+        }
+        let Some(q) = self.current_quest() else {
+            return;
+        };
+        let next = match q.objective {
+            QuestObjectiveKind::TendSanctuaryLights => tends.min(q.target),
+            QuestObjectiveKind::MineAndForge => {
+                let ore_now = materials.map_or(0, |m| m.ore);
+                let mining_now = skills.map_or(0, |s| s.xp[MINING]);
+                let crafted_now = crafted.map_or(0, |g| g.count(FORGED_BLADE));
+                let smithing_now = skills.map_or(0, |s| s.xp[SMITHING]);
+                let mined = ore_now > self.baseline_ore || mining_now > self.baseline_mining_xp || ore_now >= 1;
+                let forged = crafted_now > self.baseline_crafted || smithing_now > self.baseline_smithing_xp || crafted_now >= 1;
+                u32::from(mined) + u32::from(forged)
+            }
+            QuestObjectiveKind::DefeatReachFoe => {
+                let pred_down = combat.is_some_and(|c| c.predator_taken >= HEALTH);
+                let droid_down = droid.is_some_and(|d| d.taken >= HEALTH);
+                if pred_down || droid_down {
+                    self.foe_defeated_in_quest = true;
+                }
+                u32::from(self.foe_defeated_in_quest)
+            }
+            QuestObjectiveKind::FutureZoneHook => 0,
+        };
+        self.progress = next.min(q.target);
+        if self.progress >= q.target {
+            self.phase = QuestPhase::ReadyToTurnIn;
+        } else {
+            self.phase = QuestPhase::Active;
+        }
+    }
+
+    /// Complete the ready quest, apply its real rewards, and advance to the next step.
+    pub fn complete_current(
+        &mut self,
+        materials: Option<&mut Materials>,
+        crafted: Option<&mut CraftedGear>,
+        skills: Option<&mut SkillXp>,
+    ) -> Option<(&'static QuestDef, Option<(usize, u32)>)> {
+        if self.phase != QuestPhase::ReadyToTurnIn {
+            return None;
+        }
+        let q = self.current_quest()?;
+        let reward = q.reward;
+        let leveled = skills
+            .and_then(|s| s.gain(reward.skill_index, reward.skill_xp))
+            .map(|lvl| (reward.skill_index, lvl));
+        if let Some(m) = materials {
+            if reward.bandages > 0 {
+                add_capped(&mut m.bandages, reward.bandages);
+            }
+            if reward.ore > 0 {
+                add_capped(&mut m.ore, reward.ore);
+            }
+            if reward.scrap > 0 {
+                add_capped(&mut m.scrap, reward.scrap);
+            }
+        }
+        if reward.grant_forged_blade {
+            if let Some(g) = crafted {
+                g.add(FORGED_BLADE);
+            }
+        }
+        self.completed_ids.push(q.id);
+        self.quest_index += 1;
+        self.progress = 0;
+        self.foe_defeated_in_quest = false;
+        if self.quest_index >= self.sanctuary_zone().quests.len() {
+            self.phase = QuestPhase::AllCompleted;
+        } else {
+            self.phase = QuestPhase::Available;
+        }
+        Some((q, leveled))
+    }
+}
+
+
+/// Core RETURN 7882525173: the quest accept and complete toasts. The clean-yard
+/// HUD hides the Pulse on Classic and Minimal unless the line is registered.
+pub const QUEST_ACCEPTED_PREFIX: &str = "Quest accepted: ";
+pub const QUEST_COMPLETE_PREFIX: &str = "Quest complete: ";
+
+pub fn pulse_line_is_quest(line: &str) -> bool {
+    line.starts_with(QUEST_ACCEPTED_PREFIX) || line.starts_with(QUEST_COMPLETE_PREFIX)
+}
+
+pub fn quest_accepted_line(title: &str) -> String {
+    format!("{QUEST_ACCEPTED_PREFIX}{title}")
+}
+
+pub fn quest_complete_line(title: &str) -> String {
+    format!("{QUEST_COMPLETE_PREFIX}{title}")
+}
+
+/// Pure E-ownership check for the quest-giver NPC.
+pub fn giver_gets_e(dist: f32, owned_elsewhere: bool) -> bool {
+    dist <= QUEST_TALK_REACH && !owned_elsewhere
+}
+
+/// Pure check: vivid regal colour (not brown/beige/olive/green).
+pub fn is_vivid_regal(rgb: [f32; 3]) -> bool {
+    let [r, g, b] = rgb;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let green_dominant = g > r + 0.08 && g > b + 0.08;
+    let muddy_brown = r > g && g > b && (r - b) < 0.35 && max < 0.65 && min > 0.12;
+    !green_dominant && !muddy_brown && max >= 0.25
+}
+
+// ---- ECS Components ----
+
+/// Marker on the spawned Sanctuary quest-giver NPC root.
+#[derive(Component, Debug)]
+pub struct QuestGiver;
+
+/// Marker on the floating overhead marker root (bobs gently above the NPC).
+#[derive(Component, Debug)]
+struct QuestMarkerRoot {
+    base_y: f32,
+}
+
+/// Sub-part of the overhead ! / ? quest marker.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum QuestMarkerPart {
+    Exclaim,
+    Question,
+    Dot,
+}
+
+/// Cached handles for switching the overhead marker between radiant gold and cool silver.
+#[derive(Resource, Debug, Clone)]
+struct QuestMarkerMats {
+    gold: Handle<StandardMaterial>,
+    silver: Handle<StandardMaterial>,
+}
+
+// ---- Dialogue Modal UI Components ----
+
+#[derive(Component, Debug)]
+pub struct QuestDialogueRoot;
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum QuestDialogueField {
+    Banner,
+    Title,
+    Speaker,
+    Lore,
+    Objective,
+    Reward,
+    PrimaryLabel,
+}
+
+#[derive(Component, Debug)]
+struct QuestDialoguePrimaryBtn;
+
+#[derive(Component, Debug)]
+struct QuestDialogueCloseBtn;
+
+pub struct StartingQuestsPlugin;
+
+impl Plugin for StartingQuestsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<StartingQuestState>()
+            .add_systems(Startup, spawn_quest_dialogue_ui)
+            .add_systems(
+                Update,
+                (
+                    sync_peoples_and_giver,
+                    sync_quest_progress,
+                    interact_quest_giver,
+                    drive_quest_dialogue,
+                    animate_quest_marker,
+                )
+                    .chain()
+                    // Core RETURN 7882525173 ordering check: run after tend_hunt, which
+                    // rewrites hunt_claims_e every frame, and before the harvest handler
+                    // reads it, the same order Ore Vein and Forge use.
+                    .after(crate::hunt_skin::tend_hunt)
+                    .before(crate::first_harvest_epiphany::handle_interact_harvest),
+            );
+    }
+}
+
+fn mat_lit(
+    mats: &mut Assets<StandardMaterial>,
+    rgb: [f32; 3],
+    metallic: f32,
+    roughness: f32,
+) -> Handle<StandardMaterial> {
+    mats.add(StandardMaterial {
+        base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
+        metallic,
+        perceptual_roughness: roughness,
+        ..default()
+    })
+}
+
+fn mat_unlit(mats: &mut Assets<StandardMaterial>, rgb: [f32; 3]) -> Handle<StandardMaterial> {
+    mats.add(StandardMaterial {
+        base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
+        emissive: LinearRgba::rgb(rgb[0] * 1.4, rgb[1] * 1.4, rgb[2] * 1.4),
+        unlit: true,
+        ..default()
+    })
+}
+
+fn sync_peoples_and_giver(
+    mut cmd: Commands,
+    mut state: ResMut<StartingQuestState>,
+    lineage: Option<Res<PlayerLineage>>,
+    travel: Option<Res<HexTravelState>>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut mats: Option<ResMut<Assets<StandardMaterial>>>,
+    existing: Query<(Entity, &WorldMark), With<QuestGiver>>,
+) {
+    if let Some(l) = lineage {
+        state.peoples = PeoplesId::from_lineage(l.current);
+    }
+    let place = travel.map_or(PlaceId::Sanctuary, |t| t.current);
+    let want_here = place == PlaceId::Sanctuary;
+
+    if !want_here {
+        for (e, _) in &existing {
+            cmd.entity(e).despawn();
+        }
+        state.dialogue_open = false;
+        return;
+    }
+
+    if existing.iter().next().is_some() {
+        return;
+    }
+
+    let zone = state.sanctuary_zone();
+    let [gx, gz] = QUEST_GIVER_SPOT;
+    let gy = crate::terrain::terrace_height(gx, gz);
+
+    let root = cmd
+        .spawn((
+            Name::new("QuestGiver"),
+            QuestGiver,
+            Transform::from_xyz(gx, gy, gz),
+            Visibility::Visible,
+            WorldMark {
+                place: PlaceId::Sanctuary,
+                age: DROP_GROW,
+                name: zone.giver_name,
+                verb: MarkVerb::Talk,
+                lift: QUEST_MARK_LIFT,
+                claimed: false,
+            },
+        ))
+        .id();
+
+    let (Some(meshes), Some(mats)) = (meshes.as_deref_mut(), mats.as_deref_mut()) else {
+        return;
+    };
+
+    let m_pedestal = mat_lit(mats, PEDESTAL_INDIGO, 0.2, 0.7);
+    let m_cobalt = mat_lit(mats, MARSHAL_COBALT, 0.25, 0.55);
+    let m_purple = mat_lit(mats, MARSHAL_PURPLE, 0.15, 0.65);
+    let m_gold = mat_lit(mats, MARSHAL_GOLD, 0.75, 0.28);
+    let m_champagne = mat_lit(mats, MARSHAL_CHAMPAGNE, 0.1, 0.55);
+    let marker_gold = mat_unlit(mats, MARKER_GOLD);
+    let marker_silver = mat_unlit(mats, MARKER_SILVER);
+    cmd.insert_resource(QuestMarkerMats {
+        gold: marker_gold.clone(),
+        silver: marker_silver,
+    });
+
+    let pedestal = meshes.add(Cylinder::new(0.68, 0.05));
+    let rim = meshes.add(Cylinder::new(0.74, 0.025));
+    let lower_robe = meshes.add(Cylinder::new(0.32, 0.72));
+    let torso = meshes.add(Cuboid::new(0.52, 0.62, 0.30));
+    let cape = meshes.add(Cuboid::new(0.46, 0.96, 0.08));
+    let pauldron = meshes.add(Sphere::new(0.16));
+    let belt = meshes.add(Cuboid::new(0.55, 0.10, 0.33));
+    let head = meshes.add(Sphere::new(0.20));
+    let crest = meshes.add(Cuboid::new(0.08, 0.18, 0.26));
+
+    let exclaim_bar = meshes.add(Cuboid::new(0.13, 0.44, 0.13));
+    let q_top = meshes.add(Cuboid::new(0.34, 0.11, 0.11));
+    let q_right = meshes.add(Cuboid::new(0.11, 0.24, 0.11));
+    let q_mid = meshes.add(Cuboid::new(0.22, 0.11, 0.11));
+    let q_stem = meshes.add(Cuboid::new(0.11, 0.16, 0.11));
+    let dot_mesh = meshes.add(Sphere::new(0.085));
+
+    cmd.entity(root).with_children(|p| {
+        p.spawn((
+            Name::new("QuestGiverRim"),
+            Mesh3d(rim),
+            MeshMaterial3d(m_gold.clone()),
+            Transform::from_xyz(0.0, 0.015, 0.0),
+        ));
+        p.spawn((
+            Name::new("QuestGiverPedestal"),
+            Mesh3d(pedestal),
+            MeshMaterial3d(m_pedestal),
+            Transform::from_xyz(0.0, 0.035, 0.0),
+        ));
+        p.spawn((
+            Name::new("QuestGiverRobe"),
+            Mesh3d(lower_robe),
+            MeshMaterial3d(m_cobalt.clone()),
+            Transform::from_xyz(0.0, 0.40, 0.0),
+        ));
+        p.spawn((
+            Name::new("QuestGiverTorso"),
+            Mesh3d(torso),
+            MeshMaterial3d(m_cobalt),
+            Transform::from_xyz(0.0, 1.05, 0.0),
+        ));
+        p.spawn((
+            Name::new("QuestGiverCape"),
+            Mesh3d(cape),
+            MeshMaterial3d(m_purple),
+            Transform::from_xyz(0.0, 0.86, -0.19),
+        ));
+        p.spawn((
+            Name::new("QuestGiverBelt"),
+            Mesh3d(belt),
+            MeshMaterial3d(m_gold.clone()),
+            Transform::from_xyz(0.0, 0.76, 0.0),
+        ));
+        for side in [-1.0_f32, 1.0] {
+            p.spawn((
+                Name::new("QuestGiverPauldron"),
+                Mesh3d(pauldron.clone()),
+                MeshMaterial3d(m_gold.clone()),
+                Transform::from_xyz(side * 0.34, 1.30, 0.0),
+            ));
+        }
+        p.spawn((
+            Name::new("QuestGiverHead"),
+            Mesh3d(head),
+            MeshMaterial3d(m_champagne),
+            Transform::from_xyz(0.0, 1.56, 0.0),
+        ));
+        p.spawn((
+            Name::new("QuestGiverCrest"),
+            Mesh3d(crest),
+            MeshMaterial3d(m_gold),
+            Transform::from_xyz(0.0, 1.74, 0.0),
+        ));
+
+        p.spawn((
+            Name::new("QuestGiverMarkerRoot"),
+            QuestMarkerRoot { base_y: 2.15 },
+            Transform::from_xyz(0.0, 2.15, 0.0),
+            Visibility::Visible,
+        ))
+        .with_children(|m| {
+            m.spawn((
+                Name::new("QuestGiverExclaimBar"),
+                QuestMarkerPart::Exclaim,
+                Mesh3d(exclaim_bar),
+                MeshMaterial3d(marker_gold.clone()),
+                Transform::from_xyz(0.0, 0.34, 0.0),
+                Visibility::Visible,
+            ));
+            m.spawn((
+                Name::new("QuestGiverQTop"),
+                QuestMarkerPart::Question,
+                Mesh3d(q_top),
+                MeshMaterial3d(marker_gold.clone()),
+                Transform::from_xyz(0.0, 0.54, 0.0),
+                Visibility::Hidden,
+            ));
+            m.spawn((
+                Name::new("QuestGiverQRight"),
+                QuestMarkerPart::Question,
+                Mesh3d(q_right),
+                MeshMaterial3d(marker_gold.clone()),
+                Transform::from_xyz(0.12, 0.41, 0.0),
+                Visibility::Hidden,
+            ));
+            m.spawn((
+                Name::new("QuestGiverQMid"),
+                QuestMarkerPart::Question,
+                Mesh3d(q_mid),
+                MeshMaterial3d(marker_gold.clone()),
+                Transform::from_xyz(0.04, 0.31, 0.0),
+                Visibility::Hidden,
+            ));
+            m.spawn((
+                Name::new("QuestGiverQStem"),
+                QuestMarkerPart::Question,
+                Mesh3d(q_stem),
+                MeshMaterial3d(marker_gold.clone()),
+                Transform::from_xyz(0.0, 0.21, 0.0),
+                Visibility::Hidden,
+            ));
+            m.spawn((
+                Name::new("QuestGiverMarkerDot"),
+                QuestMarkerPart::Dot,
+                Mesh3d(dot_mesh),
+                MeshMaterial3d(marker_gold),
+                Transform::from_xyz(0.0, 0.0, 0.0),
+                Visibility::Visible,
+            ));
+        });
+    });
+}
+
+#[derive(SystemParam)]
+struct ProgressSources<'w> {
+    guidance: Option<Res<'w, FirstSessionGuidance>>,
+    materials: Option<Res<'w, Materials>>,
+    crafted: Option<Res<'w, CraftedGear>>,
+    skills: Option<Res<'w, SkillXp>>,
+    combat: Option<Res<'w, CombatState>>,
+    droid: Option<Res<'w, DroidState>>,
+}
+
+fn sync_quest_progress(mut state: ResMut<StartingQuestState>, src: ProgressSources) {
+    let tends = src.guidance.as_deref().map_or(0, |g| g.harvests_completed);
+    state.sync_progress(
+        tends,
+        src.materials.as_deref(),
+        src.crafted.as_deref(),
+        src.skills.as_deref(),
+        src.combat.as_deref(),
+        src.droid.as_deref(),
+    );
+}
+
+#[derive(SystemParam)]
+struct InteractCtx<'w> {
+    door: Option<Res<'w, LaunchDoor>>,
+    presence: Option<Res<'w, SoftPresence>>,
+    input: Option<Res<'w, PlayerInput>>,
+    nearby: Option<Res<'w, NearbyMercyNode>>,
+    epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
+}
+
+fn interact_quest_giver(
+    mut state: ResMut<StartingQuestState>,
+    mut ctx: InteractCtx,
+    mut givers: Query<(&mut WorldMark, &Transform), With<QuestGiver>>,
+) {
+    let in_yard = ctx.door.as_deref().copied().unwrap_or(LaunchDoor::InYard) == LaunchDoor::InYard;
+    if !in_yard {
+        state.dialogue_open = false;
+        return;
+    }
+
+    let here = ctx.presence.as_deref().map(|p| p.position.xz());
+    let owned = ctx.nearby.as_deref().is_some_and(|n| n.in_range)
+        || ctx
+            .epi
+            .as_deref()
+            .is_some_and(|e| e.use_owned_elsewhere() || e.find_claims_e || e.hunt_claims_e);
+    let pressed = ctx.input.as_deref().is_some_and(|i| i.interact);
+    let held = ctx.input.as_deref().is_some_and(|i| i.interact_held || i.interact);
+
+    // The open dialogue owns E, and keeps it until E is released after the
+    // dialogue closes, so the accept/complete press and its release never
+    // reach the harvest handler (which would write "Step closer to ..." over
+    // the quest toast, or tend a glow in reach).
+    if state.dialogue_open {
+        state.hold_e_until_release = true;
+    } else if !held {
+        state.hold_e_until_release = false;
+    }
+    if state.dialogue_open || state.hold_e_until_release {
+        if let Some(epi) = ctx.epi.as_deref_mut() {
+            epi.hunt_claims_e = true;
+        }
+        for (mut mark, _) in &mut givers {
+            if mark.claimed {
+                mark.claimed = false;
+            }
+        }
+        return;
+    }
+
+    let mut claimed_any = false;
+    for (mut mark, tf) in &mut givers {
+        let dist = here.map_or(f32::MAX, |p| tf.translation.xz().distance(p));
+        let claimed = giver_gets_e(dist, owned) && !state.dialogue_open;
+        if mark.claimed != claimed {
+            mark.claimed = claimed;
+        }
+        if claimed {
+            claimed_any = true;
+            if pressed {
+                state.dialogue_open = true;
+            }
+        }
+    }
+
+    if claimed_any {
+        if let Some(epi) = ctx.epi.as_deref_mut() {
+            epi.hunt_claims_e = true;
+        }
+    }
+}
+
+#[derive(SystemParam)]
+struct RewardTargets<'w> {
+    materials: Option<ResMut<'w, Materials>>,
+    crafted: Option<ResMut<'w, CraftedGear>>,
+    skills: Option<ResMut<'w, SkillXp>>,
+    epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
+    time: Option<Res<'w, Time>>,
+    assets: Option<Res<'w, AssetServer>>,
+    mute: Option<Res<'w, MasterMuteGain>>,
+}
+
+#[derive(SystemParam)]
+struct DialogueUi<'w, 's> {
+    roots: Query<'w, 's, &'static mut Visibility, With<QuestDialogueRoot>>,
+    fields: Query<'w, 's, (&'static QuestDialogueField, &'static mut Text)>,
+    primary_clicks: Query<'w, 's, (), (Added<Pressed>, With<QuestDialoguePrimaryBtn>)>,
+    close_clicks: Query<'w, 's, (), (Added<Pressed>, With<QuestDialogueCloseBtn>)>,
+}
+
+fn spawn_quest_dialogue_ui(mut cmd: Commands) {
+    cmd.spawn((
+        (
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(110.0),
+                left: Val::Percent(50.0),
+                margin: UiRect::left(Val::Px(-DIALOGUE_WIDTH_PX * 0.5)),
+                width: Val::Px(DIALOGUE_WIDTH_PX),
+                max_width: Val::Percent(92.0),
+                padding: UiRect::all(Val::Px(ui_kit::SPACE_2XL)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(ui_kit::SPACE_M),
+                border: UiRect::all(Val::Px(ui_kit::BORDER_PLATE)),
+                ..default()
+            },
+            ui_kit::plate(),
+            crate::ui_frame::plate_frame(),
+            Visibility::Hidden,
+        ),
+        GlobalZIndex(LIVED_UI_Z_LEDGER),
+        QuestDialogueRoot,
+        LivedUiPlate,
+    ))
+    .with_children(|p| {
+        p.spawn((
+            Text::new("Coalition Reach · Sanctuary Prime"),
+            ui_kit::font(ui_kit::TYPE_HINT),
+            TextColor(ui_kit::TITLE_TEXT_SECONDARY),
+            QuestDialogueField::Banner,
+        ));
+        p.spawn((
+            Text::new("Lights of Sanctuary"),
+            ui_kit::font(ui_kit::TYPE_CUE),
+            TextColor(ui_kit::TITLE_BORDER),
+            QuestDialogueField::Title,
+        ));
+        p.spawn((
+            Text::new("Warden Vance · Sanctuary Marshal"),
+            ui_kit::font(ui_kit::TYPE_CAPTION),
+            TextColor(ui_kit::TITLE_TEXT_SECONDARY),
+            QuestDialogueField::Speaker,
+        ));
+        p.spawn((
+            Text::new(""),
+            ui_kit::font(ui_kit::TYPE_READ),
+            TextColor(ui_kit::TITLE_TEXT_PRIMARY),
+            QuestDialogueField::Lore,
+        ));
+
+        p.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                padding: UiRect::all(Val::Px(ui_kit::SPACE_M)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(ui_kit::SPACE_XS),
+                border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                ..default()
+            },
+            BackgroundColor(ui_kit::TITLE_BTN_BG),
+            BorderColor::all(ui_kit::TITLE_BORDER_MUTED),
+        ))
+        .with_children(|box_node| {
+            box_node.spawn((
+                Text::new("Objective: Tend Sanctuary glows (0/3)"),
+                ui_kit::font(ui_kit::TYPE_SMALL),
+                TextColor(ui_kit::TITLE_TEXT_PRIMARY),
+                QuestDialogueField::Objective,
+            ));
+            box_node.spawn((
+                Text::new("Rewards: +30 Tending XP · 2 Bandages"),
+                ui_kit::font(ui_kit::TYPE_SMALL),
+                TextColor(ui_kit::TITLE_BORDER),
+                QuestDialogueField::Reward,
+            ));
+        });
+
+        p.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(ui_kit::SPACE_M),
+            margin: UiRect::top(Val::Px(ui_kit::SPACE_XS)),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Button,
+                Node {
+                    padding: UiRect::axes(Val::Px(ui_kit::SPACE_2XL), Val::Px(ui_kit::SPACE_M)),
+                    border: UiRect::all(Val::Px(ui_kit::BORDER_PLATE)),
+                    ..default()
+                },
+                BackgroundColor(ui_kit::TITLE_BTN_ACTIVE_BG),
+                BorderColor::all(ui_kit::TITLE_BORDER),
+                QuestDialoguePrimaryBtn,
+            ))
+            .with_children(|btn| {
+                btn.spawn((
+                    Text::new("[E] Accept Quest"),
+                    ui_kit::font(ui_kit::TYPE_LABEL),
+                    TextColor(ui_kit::TITLE_BTN_FG),
+                    QuestDialogueField::PrimaryLabel,
+                ));
+            });
+
+            row.spawn((
+                Button,
+                Node {
+                    padding: UiRect::axes(Val::Px(ui_kit::SPACE_XL), Val::Px(ui_kit::SPACE_M)),
+                    border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                    ..default()
+                },
+                BackgroundColor(ui_kit::TITLE_BTN_BG),
+                BorderColor::all(ui_kit::TITLE_BORDER_MUTED),
+                QuestDialogueCloseBtn,
+            ))
+            .with_children(|btn| {
+                btn.spawn((
+                    Text::new("[Esc] Close"),
+                    ui_kit::font(ui_kit::TYPE_LABEL),
+                    TextColor(ui_kit::TITLE_TEXT_SECONDARY),
+                ));
+            });
+        });
+    });
+}
+
+fn drive_quest_dialogue(
+    mut cmd: Commands,
+    mut state: ResMut<StartingQuestState>,
+    mut keyboard: Option<ResMut<ButtonInput<KeyCode>>>,
+    mut ui: DialogueUi,
+    mut rewards: RewardTargets,
+    mut just_opened: Local<bool>,
+) {
+    let open = state.dialogue_open;
+    for mut vis in &mut ui.roots {
+        vis.set_if_neq(if open {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        });
+    }
+    if !open {
+        *just_opened = false;
+        return;
+    }
+
+    let zone = state.sanctuary_zone();
+    let (title, lore, objective, reward, btn_copy) = if let Some(q) = state.current_quest() {
+        let lore_copy = if state.phase == QuestPhase::ReadyToTurnIn {
+            q.turn_in_lore
+        } else {
+            q.lore
+        };
+        let btn = match state.phase {
+            QuestPhase::Available => "[E] Accept Quest",
+            QuestPhase::ReadyToTurnIn => "[E] Complete Quest",
+            QuestPhase::Active | QuestPhase::AllCompleted => "[E] Continue",
+        };
+        (
+            q.title.to_string(),
+            lore_copy.to_string(),
+            format!(
+                "Objective: {} ({}/{})",
+                q.objective_label,
+                state.progress.min(q.target),
+                q.target
+            ),
+            format!("Rewards: {}", q.reward.summary),
+            btn.to_string(),
+        )
+    } else {
+        (
+            "Sanctuary Prime Secured".to_string(),
+            "You have completed the Sanctuary Prime opening chain. The courtyard glows, the Forge burns, and the Reach road is open ahead of you.".to_string(),
+            "Objective: Explore Coalition Reach & Heartwood".to_string(),
+            "All 3 Sanctuary opening quests completed".to_string(),
+            "[E] Continue".to_string(),
+        )
+    };
+    let speaker = format!("{} · {}", zone.giver_name, zone.giver_title);
+    for (field, mut t) in &mut ui.fields {
+        match field {
+            QuestDialogueField::Banner => t.0 = zone.homeland_banner.to_string(),
+            QuestDialogueField::Title => t.0 = title.clone(),
+            QuestDialogueField::Speaker => t.0 = speaker.clone(),
+            QuestDialogueField::Lore => t.0 = lore.clone(),
+            QuestDialogueField::Objective => t.0 = objective.clone(),
+            QuestDialogueField::Reward => t.0 = reward.clone(),
+            QuestDialogueField::PrimaryLabel => t.0 = btn_copy.clone(),
+        }
+    }
+
+    if !*just_opened {
+        *just_opened = true;
+        return;
+    }
+
+    let esc_pressed = keyboard
+        .as_deref()
+        .is_some_and(|k| k.just_pressed(KeyCode::Escape));
+    let close_clicked = !ui.close_clicks.is_empty();
+    if esc_pressed || close_clicked {
+        if esc_pressed {
+            if let Some(k) = keyboard.as_deref_mut() {
+                k.clear_just_pressed(KeyCode::Escape);
+            }
+        }
+        state.dialogue_open = false;
+        *just_opened = false;
+        return;
+    }
+
+    let e_pressed = keyboard
+        .as_deref()
+        .is_some_and(|k| k.just_pressed(KeyCode::KeyE) || k.just_pressed(KeyCode::Enter));
+    let primary_clicked = !ui.primary_clicks.is_empty();
+    if !e_pressed && !primary_clicked {
+        return;
+    }
+
+    let now = rewards.time.as_deref().map_or(0.0, |t| t.elapsed_secs_f64());
+    match state.phase {
+        QuestPhase::Available => {
+            if let Some(q) = state.accept_current(
+                rewards.materials.as_deref(),
+                rewards.crafted.as_deref(),
+                rewards.skills.as_deref(),
+            ) {
+                if let Some(epi) = rewards.epi.as_mut() {
+                    set_pulse(epi, quest_accepted_line(q.title), now + QUEST_PULSE_SECS);
+                }
+                play_find(&mut cmd, rewards.assets.as_deref(), rewards.mute.as_deref());
+            }
+            state.dialogue_open = false;
+            *just_opened = false;
+        }
+        QuestPhase::ReadyToTurnIn => {
+            if let Some((q, leveled)) = state.complete_current(
+                rewards.materials.as_deref_mut(),
+                rewards.crafted.as_deref_mut(),
+                rewards.skills.as_deref_mut(),
+            ) {
+                if let Some(epi) = rewards.epi.as_mut() {
+                    set_pulse(epi, quest_complete_line(q.title), now + QUEST_PULSE_SECS);
+                }
+                play_find(&mut cmd, rewards.assets.as_deref(), rewards.mute.as_deref());
+                if let Some((skill_idx, lvl)) = leveled {
+                    push_level_up(&mut cmd, skill_idx, lvl);
+                }
+            }
+            state.dialogue_open = false;
+            *just_opened = false;
+        }
+        QuestPhase::Active | QuestPhase::AllCompleted => {
+            state.dialogue_open = false;
+            *just_opened = false;
+        }
+    }
+}
+
+fn animate_quest_marker(
+    state: Res<StartingQuestState>,
+    time: Option<Res<Time>>,
+    mats: Option<Res<QuestMarkerMats>>,
+    mut roots: Query<(&QuestMarkerRoot, &mut Transform, &mut Visibility), Without<QuestMarkerPart>>,
+    mut parts: Query<(&QuestMarkerPart, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>), Without<QuestMarkerRoot>>,
+) {
+    let t = time.as_deref().map_or(0.0, |tm| tm.elapsed_secs());
+    let bob = (t * 2.6).sin() * 0.08;
+    let show_root = state.phase != QuestPhase::AllCompleted;
+
+    for (mr, mut tf, mut vis) in &mut roots {
+        tf.translation.y = mr.base_y + bob;
+        tf.rotation = Quat::from_rotation_y(t * 0.9);
+        vis.set_if_neq(if show_root {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        });
+    }
+
+    let show_exclaim = state.phase == QuestPhase::Available;
+    let show_question = matches!(state.phase, QuestPhase::Active | QuestPhase::ReadyToTurnIn);
+    let mat_handle = mats.as_deref().map(|m| {
+        if state.phase == QuestPhase::Active {
+            m.silver.clone()
+        } else {
+            m.gold.clone()
+        }
+    });
+
+    for (part, mut vis, mut mat) in &mut parts {
+        match part {
+            QuestMarkerPart::Exclaim => {
+                vis.set_if_neq(if show_exclaim { Visibility::Visible } else { Visibility::Hidden });
+            }
+            QuestMarkerPart::Question => {
+                vis.set_if_neq(if show_question { Visibility::Visible } else { Visibility::Hidden });
+            }
+            QuestMarkerPart::Dot => {}
+        }
+        if let Some(h) = &mat_handle {
+            if mat.0 != *h {
+                mat.0 = h.clone();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::SANCTUARY_FORGE_SPOT;
+    use crate::homeland::BEACON_SPOT;
+    use crate::ore_vein::SANCTUARY_VEINS;
+
+    #[test]
+    fn qs1_registry_covers_all_five_canon_peoples_and_sanctuary_chain() {
+        assert_eq!(STARTING_ZONES.len(), 5);
+        for p in PeoplesId::ALL {
+            let z = starting_zone_for(p);
+            assert_eq!(z.peoples, p);
+            assert!(!z.zone_name.is_empty());
+            assert!(!z.giver_name.is_empty());
+            assert!(!z.quests.is_empty());
+        }
+        let human = starting_zone_for(PeoplesId::Human);
+        assert!(human.playable_now);
+        assert_eq!(human.place, PlaceId::Sanctuary);
+        assert_eq!(human.quests.len(), 3);
+        assert_eq!(human.quests[0].id, "sanctuary_lights");
+        assert_eq!(human.quests[1].id, "ore_and_steel");
+        assert_eq!(human.quests[2].id, "edge_of_the_reach");
+        assert_eq!(PeoplesId::from_lineage(Lineage::Cydruid), PeoplesId::Cydruid);
+        assert_eq!(PeoplesId::from_lineage(Lineage::Quellorian), PeoplesId::Quellorian);
+        assert_eq!(PeoplesId::from_lineage(Lineage::Draek), PeoplesId::Draek);
+        assert_eq!(PeoplesId::from_lineage(Lineage::Ambrosian), PeoplesId::Ambrosian);
+    }
+
+    #[test]
+    fn qs1_full_three_quest_lifecycle_and_real_reward_payouts() {
+        let mut st = StartingQuestState::default();
+        let mut materials = Materials::default();
+        let mut crafted = CraftedGear::default();
+        let mut skills = SkillXp::default();
+        let mut combat = CombatState::default();
+        let droid = DroidState::default();
+
+        assert_eq!(st.phase, QuestPhase::Available);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Sanctuary).as_deref(),
+            Some("Talk to Warden Vance (!)")
+        );
+
+        let q1 = st
+            .accept_current(Some(&materials), Some(&crafted), Some(&skills))
+            .expect("accept q1");
+        assert_eq!(q1.id, "sanctuary_lights");
+        assert_eq!(st.phase, QuestPhase::Active);
+
+        st.sync_progress(1, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Sanctuary).as_deref(),
+            Some("Lights of Sanctuary (1/3)")
+        );
+        st.sync_progress(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!(st.phase, QuestPhase::ReadyToTurnIn);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Sanctuary).as_deref(),
+            Some("Return to Warden Vance (?)")
+        );
+
+        let (done1, _) = st
+            .complete_current(Some(&mut materials), Some(&mut crafted), Some(&mut skills))
+            .expect("complete q1");
+        assert_eq!(done1.id, "sanctuary_lights");
+        assert_eq!(skills.xp[TEND], 30);
+        assert_eq!(materials.bandages, 2);
+        assert_eq!(st.phase, QuestPhase::Available);
+        assert_eq!(st.current_quest().unwrap().id, "ore_and_steel");
+
+        st.accept_current(Some(&materials), Some(&crafted), Some(&skills))
+            .expect("accept q2");
+        materials.ore += 1;
+        st.sync_progress(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!(st.progress, 1);
+        assert_eq!(st.phase, QuestPhase::Active);
+        crafted.add(FORGED_BLADE);
+        st.sync_progress(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!(st.progress, 2);
+        assert_eq!(st.phase, QuestPhase::ReadyToTurnIn);
+
+        st.complete_current(Some(&mut materials), Some(&mut crafted), Some(&mut skills))
+            .expect("complete q2");
+        assert_eq!(skills.xp[SMITHING], 40);
+        assert_eq!(materials.ore, 3);
+        assert_eq!(materials.scrap, 2);
+        assert_eq!(st.current_quest().unwrap().id, "edge_of_the_reach");
+
+        st.accept_current(Some(&materials), Some(&crafted), Some(&skills))
+            .expect("accept q3");
+        combat.predator_taken = HEALTH;
+        st.sync_progress(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!(st.phase, QuestPhase::ReadyToTurnIn);
+        st.complete_current(Some(&mut materials), Some(&mut crafted), Some(&mut skills))
+            .expect("complete q3");
+        assert_eq!(skills.xp[COMBAT], 60);
+        assert_eq!(crafted.count(FORGED_BLADE), 2);
+        assert_eq!(materials.bandages, 4);
+        assert_eq!(st.phase, QuestPhase::AllCompleted);
+        assert_eq!(st.completed_ids, vec!["sanctuary_lights", "ore_and_steel", "edge_of_the_reach"]);
+        assert_eq!(st.hud_tracker_line(PlaceId::Sanctuary), None);
+    }
+
+    #[test]
+    fn qs1_quest_giver_clear_of_pads_glows_and_spawn() {
+        let g = Vec2::from_array(QUEST_GIVER_SPOT);
+        assert!(g.distance(Vec2::ZERO) >= 2.0, "clear of spawn (0, 0)");
+        assert!(
+            g.distance(Vec2::from_array(SANCTUARY_FORGE_SPOT)) >= 4.0,
+            "clear of Sanctuary Forge pad"
+        );
+        for v in SANCTUARY_VEINS {
+            assert!(
+                g.distance(Vec2::from_array(v)) >= 3.0,
+                "clear of Sanctuary Ore Vein {v:?}"
+            );
+        }
+        assert!(
+            g.distance(Vec2::from_array(BEACON_SPOT)) >= 5.0,
+            "clear of Homeland Beacon"
+        );
+        for glow in [[3.6_f32, 0.0], [-2.4, 3.1], [1.2, -3.4]] {
+            assert!(
+                g.distance(Vec2::from_array(glow)) >= 2.8,
+                "clear of Sanctuary glow {glow:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn qs1_palette_is_vivid_regal_with_no_green_brown_or_beige() {
+        for rgb in PALETTE {
+            assert!(is_vivid_regal(rgb), "non-regal or forbidden hue: {rgb:?}");
+        }
+    }
+
+    #[test]
+    fn qs1_dialogue_modal_opens_accepts_and_closes_cleanly() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<HexTravelState>()
+            .init_resource::<SoftPresence>()
+            .init_resource::<PlayerInput>()
+            .init_resource::<Materials>()
+            .init_resource::<CraftedGear>()
+            .init_resource::<SkillXp>()
+            .add_plugins(StartingQuestsPlugin);
+
+        app.update();
+        assert!(!app.world().resource::<StartingQuestState>().dialogue_open);
+
+        app.world_mut().resource_mut::<SoftPresence>().position =
+            Vec3::new(QUEST_GIVER_SPOT[0], 0.0, QUEST_GIVER_SPOT[1] + 1.5);
+        app.world_mut().resource_mut::<PlayerInput>().interact = true;
+        app.update();
+        assert!(app.world().resource::<StartingQuestState>().dialogue_open);
+
+        app.world_mut().resource_mut::<PlayerInput>().interact = false;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyE);
+        app.update();
+        let st = app.world().resource::<StartingQuestState>();
+        assert!(!st.dialogue_open, "modal closes after accepting");
+        assert_eq!(st.phase, QuestPhase::Active);
+        assert_eq!(st.current_quest().unwrap().id, "sanctuary_lights");
+    }
+
+    #[test]
+    fn qs1_hud_tracker_replaces_bare_stub_and_updates_live() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(LaunchDoor::InYard)
+            .init_resource::<HexTravelState>()
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<crate::first_session_guidance::GoalLine>()
+            .init_resource::<StartingQuestState>()
+            .add_systems(
+                Update,
+                (
+                    sync_quest_progress,
+                    crate::first_session_guidance::update_goal_line,
+                )
+                    .chain(),
+            );
+
+        app.update();
+        assert_eq!(
+            app.world().resource::<crate::first_session_guidance::GoalLine>().0,
+            "Talk to Warden Vance (!)",
+            "replaces bare Tend three glows stub at start"
+        );
+
+        app.world_mut()
+            .resource_mut::<StartingQuestState>()
+            .accept_current(None, None, None);
+        app.world_mut()
+            .resource_mut::<FirstSessionGuidance>()
+            .harvests_completed = 2;
+        app.update();
+        assert_eq!(
+            app.world().resource::<crate::first_session_guidance::GoalLine>().0,
+            "Lights of Sanctuary (2/3) · J Goals"
+        );
+
+        app.world_mut()
+            .resource_mut::<FirstSessionGuidance>()
+            .harvests_completed = 3;
+        app.update();
+        assert_eq!(
+            app.world().resource::<crate::first_session_guidance::GoalLine>().0,
+            "Return to Warden Vance (?) · J Goals"
+        );
+    }
+
+    #[test]
+    fn qs1_quest_toasts_pass_clean_hide_on_classic_and_minimal() {
+        for line in [
+            quest_accepted_line("Lights of Sanctuary"),
+            quest_complete_line("Lights of Sanctuary"),
+            quest_accepted_line("Ore and Steel"),
+            quest_complete_line("Edge of the Reach"),
+        ] {
+            assert!(pulse_line_is_quest(&line), "{line}");
+            assert!(
+                crate::hud_presets::pulse_passes_clean_hide(&line),
+                "quest toast hidden by the clean-yard Pulse: {line}"
+            );
+        }
+        assert!(!pulse_line_is_quest("Quest accepted:"));
+        assert!(!crate::hud_presets::pulse_passes_clean_hide("Walk to a glow"));
+    }
+
+    #[test]
+    fn qs1_giver_claims_e_after_tend_hunt_and_before_harvest() {
+        let src = include_str!("starting_quests.rs");
+        let build = src.split("impl Plugin for StartingQuestsPlugin").nth(1).unwrap();
+        let build = build.split("fn mat_lit").next().unwrap();
+        let hunt = build.find(".after(crate::hunt_skin::tend_hunt)").expect("ordered after tend_hunt");
+        let harvest = build
+            .find(".before(crate::first_harvest_epiphany::handle_interact_harvest)")
+            .expect("ordered before handle_interact_harvest");
+        assert!(build.contains("interact_quest_giver"), "the ordered chain includes the giver's E claim");
+        assert!(hunt < harvest, "tend_hunt first, then the giver, then the harvest handler");
+    }
+}

@@ -85,6 +85,8 @@ fn by_name(name: &str) -> Option<Result<Policy, String>> {
     if name == "HomelandBeaconBase" { return Some(Ok(Policy::Solid(crate::homeland::BEACON_SOLID_R))); }
     if name.starts_with("HomelandGatePylon") { return Some(Ok(Policy::Solid(crate::homeland::PYLON_SOLID_R))); }
     if name.starts_with("Homeland") { return Some(Ok(Policy::NoCollide)); }
+    // QUEST-SANCTUARY-1: Sanctuary quest-giver NPC and floating !/? marker are look-only NoCollide.
+    if name.starts_with("QuestGiver") { return Some(Ok(Policy::NoCollide)); }
     // HIT-XP-1: the level-up column and sparks are look-only light around the player.
     if name.starts_with("LevelUp") { return Some(Ok(Policy::NoCollide)); }
     if name == "ThresholdPeaceNode" { return Some(Ok(Policy::Trigger(THRESHOLD_SHELF_USE_RADIUS))); }
@@ -431,7 +433,7 @@ fn mesh3d_site_count_guard() {
         site!("mercy_harvest_nodes.rs", 1), site!("sky_backdrop.rs", 6), site!("stone_ground.rs", 1),
         site!("vegetation.rs", 4), site!("water.rs", 3),
         site!("wood_expedition.rs", 1), site!("yard_regrowth.rs", 0), site!("class_kits.rs", 1), site!("homeland.rs", 1), site!("level_up.rs", 2), site!("fight_end.rs", 4), site!("hunt_skin.rs", 2), site!("ore_vein.rs", 1), site!("forge.rs", 0),
-        site!("tend_feel.rs", 2), site!("combat_vfx.rs", 9), site!("world_props.rs", 1),
+        site!("tend_feel.rs", 2), site!("combat_vfx.rs", 9), site!("world_props.rs", 1), site!("starting_quests.rs", 15),
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();
