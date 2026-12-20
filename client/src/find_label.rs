@@ -42,6 +42,15 @@ pub fn mine_line(key: &str) -> String { format!("Hold {key} {MINE_WORD}") }
 /// FORGE-1 — the verb for the Sanctuary Forge ("E Forge": 2 words, 7 characters).
 pub const FORGE_WORD: &str = "Forge";
 pub fn forge_line(key: &str) -> String { format!("{key} {FORGE_WORD}") }
+/// SANCTUARY-GUIDE-SYNC-1: Forge world prompt appends "V Worker Droids" while the Mining Droid
+/// is not yet owned, so first-time players standing at the Forge discover the panel naturally.
+pub fn forge_world_line(key: &str, droid_owned: bool) -> String {
+    if droid_owned {
+        forge_line(key)
+    } else {
+        format!("{key} {FORGE_WORD} · V Worker Droids")
+    }
+}
 /// QUEST-SANCTUARY-1 — the verb for a quest-giver NPC ("E Talk": 2 words, 6 characters).
 pub const TALK_WORD: &str = "Talk";
 pub fn talk_line(key: &str) -> String { format!("{key} {TALK_WORD}") }
@@ -104,6 +113,7 @@ struct LabelWorld<'w> {
     nearby: Option<Res<'w, NearbyMercyNode>>,
     settings: Option<Res<'w, LocalSettingsState>>,
     epi: Option<Res<'w, crate::first_harvest_epiphany::FirstHarvestEpiphany>>,
+    worker_droid: Option<Res<'w, crate::worker_droid::WorkerDroidState>>,
     /// A panel or screen that has the keys (title door, house name, licences, Places plate): E does not reach the world, so no "E Take".
     captured: KeyCapture<'w>,
 }
@@ -136,7 +146,16 @@ fn find_label(mut cmd: Commands, world: LabelWorld, view: LabelView, mut out: La
         .map(|(m, g)| (m, g.translation(), Vec2::new(g.translation().x - p.x, g.translation().z - p.z).length()))
         .filter(|(_, _, dist)| *dist <= NAME_RANGE)
         .min_by(|a, b| a.2.total_cmp(&b.2))
-        .map(|(m, at, _)| (m.name, at + Vec3::Y * m.lift, m.claimed, mark_line(m.verb, key)));
+        .map(|(m, at, _)| {
+            let line = match m.verb {
+                MarkVerb::Forge => match world.worker_droid.as_deref() {
+                    Some(wd) => forge_world_line(key, wd.owned),
+                    None => forge_line(key),
+                },
+                _ => mark_line(m.verb, key),
+            };
+            (m.name, at + Vec3::Y * m.lift, m.claimed, line)
+        });
     let target = near_mark(true).or_else(|| if gem_show.name {
         gem.map(|(d, at, _)| (d.name, at + Vec3::Y * LABEL_LIFT, gem_show.take, take_line(key)))
     } else {

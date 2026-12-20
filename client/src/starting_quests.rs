@@ -356,6 +356,17 @@ pub enum QuestPhase {
     AllCompleted,
 }
 
+/// SANCTUARY-GUIDE-SYNC-1: serializable snapshot of Sanctuary questline progress.
+#[derive(Debug, Clone, Default)]
+pub struct SanctuaryQuestSave {
+    pub quest_index: Option<usize>,
+    pub phase: Option<u8>,
+    pub progress: Option<u32>,
+    pub completed: Option<Vec<String>>,
+    pub mined: Option<bool>,
+    pub forged: Option<bool>,
+}
+
 /// Live client resource tracking the player's starting-zone questline.
 #[derive(Resource, Debug, Clone)]
 pub struct StartingQuestState {
@@ -368,10 +379,16 @@ pub struct StartingQuestState {
     /// dialogue owns E so the harvest handler cannot overwrite the quest toast
     /// with "Step closer to ..." or tend a glow on the same press.
     pub hold_e_until_release: bool,
+    pub baseline_tends: u32,
+    pub carried_tends: u32,
     pub baseline_ore: u32,
     pub baseline_mining_xp: u32,
     pub baseline_crafted: usize,
     pub baseline_smithing_xp: u32,
+    pub mined_in_quest: bool,
+    pub forged_in_quest: bool,
+    pub baseline_pred_down: bool,
+    pub baseline_droid_down: bool,
     pub foe_defeated_in_quest: bool,
     pub completed_ids: Vec<&'static str>,
 }
@@ -385,10 +402,16 @@ impl Default for StartingQuestState {
             progress: 0,
             dialogue_open: false,
             hold_e_until_release: false,
+            baseline_tends: 0,
+            carried_tends: 0,
             baseline_ore: 0,
             baseline_mining_xp: 0,
             baseline_crafted: 0,
             baseline_smithing_xp: 0,
+            mined_in_quest: false,
+            forged_in_quest: false,
+            baseline_pred_down: false,
+            baseline_droid_down: false,
             foe_defeated_in_quest: false,
             completed_ids: Vec::new(),
         }
@@ -436,9 +459,12 @@ impl StartingQuestState {
     /// Accept the currently available quest, snapshotting baselines for delta tracking.
     pub fn accept_current(
         &mut self,
+        tends: u32,
         materials: Option<&Materials>,
         crafted: Option<&CraftedGear>,
         skills: Option<&SkillXp>,
+        combat: Option<&CombatState>,
+        droid: Option<&DroidState>,
     ) -> Option<&'static QuestDef> {
         if self.phase != QuestPhase::Available {
             return None;
@@ -446,7 +472,13 @@ impl StartingQuestState {
         let q = self.current_quest()?;
         self.phase = QuestPhase::Active;
         self.progress = 0;
+        self.baseline_tends = tends;
+        self.carried_tends = 0;
+        self.mined_in_quest = false;
+        self.forged_in_quest = false;
         self.foe_defeated_in_quest = false;
+        self.baseline_pred_down = combat.is_some_and(|c| c.predator_taken >= HEALTH);
+        self.baseline_droid_down = droid.is_some_and(|d| d.taken >= HEALTH);
         self.baseline_ore = materials.map_or(0, |m| m.ore);
         self.baseline_mining_xp = skills.map_or(0, |s| s.xp[MINING]);
         self.baseline_crafted = crafted.map_or(0, |g| g.count(FORGED_BLADE));
@@ -471,20 +503,33 @@ impl StartingQuestState {
             return;
         };
         let next = match q.objective {
-            QuestObjectiveKind::TendSanctuaryLights => tends.min(q.target),
+            QuestObjectiveKind::TendSanctuaryLights => self
+                .carried_tends
+                .saturating_add(tends.saturating_sub(self.baseline_tends))
+                .min(q.target),
             QuestObjectiveKind::MineAndForge => {
                 let ore_now = materials.map_or(0, |m| m.ore);
                 let mining_now = skills.map_or(0, |s| s.xp[MINING]);
                 let crafted_now = crafted.map_or(0, |g| g.count(FORGED_BLADE));
                 let smithing_now = skills.map_or(0, |s| s.xp[SMITHING]);
-                let mined = ore_now > self.baseline_ore || mining_now > self.baseline_mining_xp || ore_now >= 1;
-                let forged = crafted_now > self.baseline_crafted || smithing_now > self.baseline_smithing_xp || crafted_now >= 1;
-                u32::from(mined) + u32::from(forged)
+                if ore_now > self.baseline_ore || mining_now > self.baseline_mining_xp {
+                    self.mined_in_quest = true;
+                }
+                if crafted_now > self.baseline_crafted || smithing_now > self.baseline_smithing_xp {
+                    self.forged_in_quest = true;
+                }
+                u32::from(self.mined_in_quest) + u32::from(self.forged_in_quest)
             }
             QuestObjectiveKind::DefeatReachFoe => {
                 let pred_down = combat.is_some_and(|c| c.predator_taken >= HEALTH);
                 let droid_down = droid.is_some_and(|d| d.taken >= HEALTH);
-                if pred_down || droid_down {
+                if !pred_down {
+                    self.baseline_pred_down = false;
+                }
+                if !droid_down {
+                    self.baseline_droid_down = false;
+                }
+                if (pred_down && !self.baseline_pred_down) || (droid_down && !self.baseline_droid_down) {
                     self.foe_defeated_in_quest = true;
                 }
                 u32::from(self.foe_defeated_in_quest)
@@ -533,6 +578,11 @@ impl StartingQuestState {
         self.completed_ids.push(q.id);
         self.quest_index += 1;
         self.progress = 0;
+        self.carried_tends = 0;
+        self.mined_in_quest = false;
+        self.forged_in_quest = false;
+        self.baseline_pred_down = false;
+        self.baseline_droid_down = false;
         self.foe_defeated_in_quest = false;
         if self.quest_index >= self.sanctuary_zone().quests.len() {
             self.phase = QuestPhase::AllCompleted;
@@ -540,6 +590,83 @@ impl StartingQuestState {
             self.phase = QuestPhase::Available;
         }
         Some((q, leveled))
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1: compact save snapshot for local_session_persist.
+    pub fn to_save(&self) -> SanctuaryQuestSave {
+        let phase = match self.phase {
+            QuestPhase::Available => 0,
+            QuestPhase::Active => 1,
+            QuestPhase::ReadyToTurnIn => 2,
+            QuestPhase::AllCompleted => 3,
+        };
+        SanctuaryQuestSave {
+            quest_index: Some(self.quest_index),
+            phase: Some(phase),
+            progress: Some(self.progress),
+            completed: Some(self.completed_ids.iter().map(|s| (*s).to_string()).collect()),
+            mined: Some(self.mined_in_quest),
+            forged: Some(self.forged_in_quest),
+        }
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1: restore Sanctuary quest state from a local session save.
+    /// Unknown/absent fields default cleanly to a fresh Available quest 0.
+    pub fn from_save(
+        saved: SanctuaryQuestSave,
+        materials: Option<&Materials>,
+        crafted: Option<&CraftedGear>,
+        skills: Option<&SkillXp>,
+    ) -> Self {
+        let SanctuaryQuestSave { quest_index, phase: phase_u8, progress, completed, mined, forged } = saved;
+        let mut st = Self::default();
+        let quests = st.sanctuary_zone().quests;
+        let len = quests.len();
+        if let Some(ids) = completed {
+            for raw in ids {
+                if let Some(def) = quests.iter().find(|q| q.id == raw) {
+                    if !st.completed_ids.contains(&def.id) {
+                        st.completed_ids.push(def.id);
+                    }
+                }
+            }
+        }
+        let idx = quest_index.unwrap_or(st.completed_ids.len()).min(len);
+        st.quest_index = idx;
+        st.phase = if idx >= len {
+            QuestPhase::AllCompleted
+        } else {
+            match phase_u8 {
+                Some(1) => QuestPhase::Active,
+                Some(2) => QuestPhase::ReadyToTurnIn,
+                Some(3) => QuestPhase::AllCompleted,
+                _ => QuestPhase::Available,
+            }
+        };
+        if let Some(q) = st.current_quest() {
+            let prog = progress.unwrap_or(0).min(q.target);
+            st.progress = prog;
+            st.baseline_ore = materials.map_or(0, |m| m.ore);
+            st.baseline_mining_xp = skills.map_or(0, |s| s.xp[MINING]);
+            st.baseline_crafted = crafted.map_or(0, |g| g.count(FORGED_BLADE));
+            st.baseline_smithing_xp = skills.map_or(0, |s| s.xp[SMITHING]);
+            match q.objective {
+                QuestObjectiveKind::TendSanctuaryLights => {
+                    if matches!(st.phase, QuestPhase::Active | QuestPhase::ReadyToTurnIn) {
+                        st.carried_tends = prog;
+                    }
+                }
+                QuestObjectiveKind::MineAndForge => {
+                    st.mined_in_quest = mined.unwrap_or(prog >= 1);
+                    st.forged_in_quest = forged.unwrap_or(prog >= 2);
+                }
+                QuestObjectiveKind::DefeatReachFoe => {
+                    st.foe_defeated_in_quest = prog >= 1 || st.phase == QuestPhase::ReadyToTurnIn;
+                }
+                QuestObjectiveKind::FutureZoneHook => {}
+            }
+        }
+        st
     }
 }
 
@@ -971,6 +1098,9 @@ pub(crate) struct RewardTargets<'w> {
     crafted: Option<ResMut<'w, CraftedGear>>,
     skills: Option<ResMut<'w, SkillXp>>,
     epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
+    guidance: Option<Res<'w, FirstSessionGuidance>>,
+    combat: Option<Res<'w, CombatState>>,
+    droid: Option<Res<'w, DroidState>>,
     time: Option<Res<'w, Time>>,
     assets: Option<Res<'w, AssetServer>>,
     mute: Option<Res<'w, MasterMuteGain>>,
@@ -1216,10 +1346,14 @@ pub(crate) fn drive_quest_dialogue(
     let now = rewards.time.as_deref().map_or(0.0, |t| t.elapsed_secs_f64());
     match state.phase {
         QuestPhase::Available => {
+            let tends_now = rewards.guidance.as_deref().map_or(0, |g| g.harvests_completed);
             if let Some(q) = state.accept_current(
+                tends_now,
                 rewards.materials.as_deref(),
                 rewards.crafted.as_deref(),
                 rewards.skills.as_deref(),
+                rewards.combat.as_deref(),
+                rewards.droid.as_deref(),
             ) {
                 if let Some(epi) = rewards.epi.as_mut() {
                     set_pulse(epi, quest_accepted_line(q.title), now + QUEST_PULSE_SECS);
@@ -1348,7 +1482,7 @@ mod tests {
         );
 
         let q1 = st
-            .accept_current(Some(&materials), Some(&crafted), Some(&skills))
+            .accept_current(0, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid))
             .expect("accept q1");
         assert_eq!(q1.id, "sanctuary_lights");
         assert_eq!(st.phase, QuestPhase::Active);
@@ -1374,7 +1508,7 @@ mod tests {
         assert_eq!(st.phase, QuestPhase::Available);
         assert_eq!(st.current_quest().unwrap().id, "ore_and_steel");
 
-        st.accept_current(Some(&materials), Some(&crafted), Some(&skills))
+        st.accept_current(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid))
             .expect("accept q2");
         materials.ore += 1;
         st.sync_progress(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
@@ -1392,7 +1526,7 @@ mod tests {
         assert_eq!(materials.scrap, 2);
         assert_eq!(st.current_quest().unwrap().id, "edge_of_the_reach");
 
-        st.accept_current(Some(&materials), Some(&crafted), Some(&skills))
+        st.accept_current(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid))
             .expect("accept q3");
         combat.predator_taken = HEALTH;
         st.sync_progress(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
@@ -1500,7 +1634,7 @@ mod tests {
 
         app.world_mut()
             .resource_mut::<StartingQuestState>()
-            .accept_current(None, None, None);
+            .accept_current(0, None, None, None, None, None);
         app.world_mut()
             .resource_mut::<FirstSessionGuidance>()
             .harvests_completed = 2;
@@ -1549,5 +1683,53 @@ mod tests {
             .expect("ordered before handle_interact_harvest");
         assert!(build.contains("interact_quest_giver"), "the ordered chain includes the giver's E claim");
         assert!(hunt < harvest, "tend_hunt first, then the giver, then the harvest handler");
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 — work performed BEFORE accepting Quest 1 / 2 / 3 must not advance
+    /// the quest; only post-accept work advances and completes each quest.
+    #[test]
+    fn sgs1_quest_counts_only_post_accept_progress() {
+        let mut st = StartingQuestState::default();
+        let mut materials = Materials { ore: 4, hide: 2, scrap: 2, bandages: 0 };
+        let mut crafted = CraftedGear::default();
+        crafted.add(FORGED_BLADE);
+        let mut skills = SkillXp::default();
+        skills.xp[MINING] = 20;
+        skills.xp[SMITHING] = 20;
+        let mut combat = CombatState { predator_taken: HEALTH, ..Default::default() };
+        let droid = DroidState::default();
+
+        // Pre-accept tends (5) must NOT credit Quest 1.
+        st.accept_current(5, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid)).unwrap();
+        st.sync_progress(5, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (0, QuestPhase::Active), "pre-accept tends must not count");
+        st.sync_progress(7, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (2, QuestPhase::Active));
+        st.sync_progress(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (3, QuestPhase::ReadyToTurnIn));
+        st.complete_current(Some(&mut materials), Some(&mut crafted), Some(&mut skills)).unwrap();
+
+        // Pre-accept Ore, Forged Blade, and XP must NOT credit Quest 2.
+        st.accept_current(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid)).unwrap();
+        st.sync_progress(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (0, QuestPhase::Active), "pre-accept ore/blade must not count");
+        materials.ore += 1;
+        st.sync_progress(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (1, QuestPhase::Active));
+        crafted.add(FORGED_BLADE);
+        st.sync_progress(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (2, QuestPhase::ReadyToTurnIn));
+        st.complete_current(Some(&mut materials), Some(&mut crafted), Some(&mut skills)).unwrap();
+
+        // Already-down predator at acceptance must NOT credit Quest 3 until a foe is freshly defeated.
+        st.accept_current(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid)).unwrap();
+        st.sync_progress(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (0, QuestPhase::Active), "already-down foe must not credit Quest 3");
+        combat.predator_taken = 0;
+        st.sync_progress(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (0, QuestPhase::Active));
+        combat.predator_taken = HEALTH;
+        st.sync_progress(8, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
+        assert_eq!((st.progress, st.phase), (1, QuestPhase::ReadyToTurnIn));
     }
 }
