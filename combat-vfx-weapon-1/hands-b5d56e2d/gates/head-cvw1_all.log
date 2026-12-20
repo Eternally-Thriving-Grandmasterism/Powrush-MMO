@@ -1,0 +1,3424 @@
+warning: unused workspace dependency `rand`
+  --> Cargo.toml:29:1
+   |
+29 | rand = "0.8"
+   | ^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `rand`
+warning: unused workspace dependency `serde`
+  --> Cargo.toml:27:1
+   |
+27 | serde = { version = "1", features = ["derive"] }
+   | ^^^^^
+   |
+help: consider removing the workspace dependency `serde`
+warning: unused workspace dependency `serde_json`
+  --> Cargo.toml:28:1
+   |
+28 | serde_json = "1"
+   | ^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `serde_json`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/Eternally-Thriving-Grandmasterism/Powrush-MMO"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: unused field `description` in `workspace.package`
+  --> Cargo.toml:24:1
+   |
+24 | description = "Powrush-MMO: human game in the Ra-Thor constellation. Lived first hour is the product. Lattice stays in Ra-Thor."
+   | ^^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.description`
+warning: workspace (manifest) generated 5 warnings
+warning: unused imports: `Envelope`, `HelloBody`, `PROTOCOL_REV`, `ShardKind`, `WellFace`, `reject_declare_lethal_before_book`, and `reject_take_on_tired`
+  --> shared/hex_join.rs:10:34
+   |
+10 |     reject_copy_without_consent, reject_declare_lethal_before_book, reject_rev_mismatch,
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+11 |     reject_take_on_tired, BookFlags, Envelope, HelloBody, Presence, RejectCode, ShardKind,
+   |     ^^^^^^^^^^^^^^^^^^^^             ^^^^^^^^  ^^^^^^^^^                        ^^^^^^^^^
+12 |     Snapshot, SnapshotClimate, WellFace, PROTOCOL_ID, PROTOCOL_REV,
+   |                                ^^^^^^^^               ^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `HexFlag`
+ --> shared/stranger_loop_proof.rs:9:37
+  |
+9 | use crate::space_law::{CharterKind, HexFlag};
+  |                                     ^^^^^^^
+
+warning: unused import: `ContributionClass`
+  --> shared/nevc_bridge.rs:11:33
+   |
+11 | use crate::nevc_adapter::{self, ContributionClass, NevcConfig, NevcResult, NevcSample, NevcSummary};
+   |                                 ^^^^^^^^^^^^^^^^^
+
+warning: `shared` (lib) generated 3 warnings (run `cargo fix --lib -p shared` to apply 3 suggestions)
+warning: unused imports: `HOUSE_PATH` and `HOUSE_SEALS`
+   --> client/src/title_screen.rs:134:66
+    |
+134 |     continue_cue_when_persist, local_persist_present, HouseName, HOUSE_PATH, HOUSE_SEALS,
+    |                                                                  ^^^^^^^^^^  ^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PERSONA_PATH`
+   --> client/src/title_screen.rs:143:69
+    |
+143 |     GIVEN_NAME_MAX, ONLINE_PICKER_ENABLED, PERSONA_CREATOR_ENABLED, PERSONA_PATH,
+    |                                                                     ^^^^^^^^^^^^
+
+warning: unused import: `SETTINGS_PATH`
+   --> client/src/title_screen.rs:174:59
+    |
+174 |     refuse_online_socket_toggle, LocalSettings, PeaceKey, SETTINGS_PATH,
+    |                                                           ^^^^^^^^^^^^^
+
+warning: unused import: `places_row_label`
+  --> client/src/hex_travel.rs:47:41
+   |
+47 |     house_week_footer, places_eligible, places_row_label, read_current_named, read_hex_named,
+   |                                         ^^^^^^^^^^^^^^^^
+
+warning: unused import: `shared::pause_ledger_face::NOT_YOUR_CHARTER`
+  --> client/src/hex_travel.rs:50:5
+   |
+50 | use shared::pause_ledger_face::NOT_YOUR_CHARTER;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `ONLINE_STUB_LABEL` and `online_row_is_honest_disabled`
+  --> client/src/hex_travel.rs:51:33
+   |
+51 | use shared::title_house_proof::{online_row_is_honest_disabled, ONLINE_STUB_LABEL};
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `HEX_ADMITS_HARM_OFF`
+  --> client/src/ledger_bind.rs:18:57
+   |
+18 |     house_week_line, ledger_sash_body, lethal_sign_row, HEX_ADMITS_HARM_OFF,
+   |                                                         ^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `HOUSE_PEOPLE_TINT`
+   --> client/src/first_session_guidance.rs:127:66
+    |
+127 | use shared::persona::{house_dress_token, is_peace_default_dress, HOUSE_PEOPLE_TINT};
+    |                                                                  ^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `ONLINE_STUB_LABEL` and `online_row_is_honest_disabled`
+  --> client/src/net_mode.rs:19:33
+   |
+19 | use shared::title_house_proof::{online_row_is_honest_disabled, ONLINE_STUB_LABEL};
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `GuidanceObjective`
+  --> client/src/living_practice_loop.rs:21:45
+   |
+21 |     signpost_showing, FirstSessionGuidance, GuidanceObjective, Signpost,
+   |                                             ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `FRAC_1_SQRT_2`
+   --> client/src/human_presence.rs:107:24
+    |
+107 | use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
+    |                        ^^^^^^^^^^^^^
+
+warning: unused import: `crate::collide::push_out_of_trunks`
+    --> client/src/human_presence.rs:1638:16
+     |
+1638 | pub(crate) use crate::collide::push_out_of_trunks;
+     |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `AllocatePath`
+  --> client/src/foundation_lattice.rs:15:34
+   |
+15 | use crate::rbe_allocate_choice::{AllocatePath, RbeAllocateChoice};
+   |                                  ^^^^^^^^^^^^
+
+warning: unused import: `JourneyKind`
+  --> client/src/resonance_flavors.rs:11:59
+   |
+11 | use crate::abundance_journey_echo::{AbundanceJourneyEcho, JourneyKind};
+   |                                                           ^^^^^^^^^^^
+
+warning: unused import: `crate::soft_play_bindings`
+  --> client/src/resonance_flavors.rs:14:5
+   |
+14 | use crate::soft_play_bindings;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:251:21
+    |
+251 |     pressed: Query<&Interaction, (Changed<Interaction>, With<SettingsHudEditBtn>)>,
+    |                     ^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:251:43
+    |
+251 |     pressed: Query<&Interaction, (Changed<Interaction>, With<SettingsHudEditBtn>)>,
+    |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:264:44
+    |
+264 |         .any(|interaction| *interaction == Interaction::Pressed)
+    |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:288:19
+    |
+288 |     saves: Query<&Interaction, (Changed<Interaction>, With<HudEditSaveBtn>)>,
+    |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:288:41
+    |
+288 |     saves: Query<&Interaction, (Changed<Interaction>, With<HudEditSaveBtn>)>,
+    |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:289:21
+    |
+289 |     cancels: Query<&Interaction, (Changed<Interaction>, With<HudEditCancelBtn>)>,
+    |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:289:43
+    |
+289 |     cancels: Query<&Interaction, (Changed<Interaction>, With<HudEditCancelBtn>)>,
+    |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:290:20
+    |
+290 |     resets: Query<&Interaction, (Changed<Interaction>, With<HudEditResetBtn>)>,
+    |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:290:42
+    |
+290 |     resets: Query<&Interaction, (Changed<Interaction>, With<HudEditResetBtn>)>,
+    |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:291:20
+    |
+291 |     hides: Query<(&Interaction, &HudEditHide), Changed<Interaction>>,
+    |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:291:56
+    |
+291 |     hides: Query<(&Interaction, &HudEditHide), Changed<Interaction>>,
+    |                                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:292:24
+    |
+292 |     hide_held: Query<(&Interaction, &HudEditHide)>,
+    |                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:293:20
+    |
+293 |     grips: Query<(&Interaction, &HudEditGrip)>,
+    |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:294:21
+    |
+294 |     frames: Query<(&Interaction, &HudEditFrame)>,
+    |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:312:44
+    |
+312 |         .any(|interaction| *interaction == Interaction::Pressed)
+    |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:319:44
+    |
+319 |         .any(|interaction| *interaction == Interaction::Pressed)
+    |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:324:28
+    |
+324 |         if *interaction != Interaction::Pressed {
+    |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:339:44
+    |
+339 |         .any(|interaction| *interaction == Interaction::Pressed)
+    |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:351:21
+    |
+351 |     grips: &Query<(&Interaction, &HudEditGrip)>,
+    |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:352:22
+    |
+352 |     frames: &Query<(&Interaction, &HudEditFrame)>,
+    |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:353:21
+    |
+353 |     hides: &Query<(&Interaction, &HudEditHide)>,
+    |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:395:51
+    |
+395 |         .find(|(interaction, _)| **interaction == Interaction::Pressed)
+    |                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:401:26
+    |
+401 |         **interaction == Interaction::Pressed
+    |                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:403:61
+    |
+403 |                 hide.id == frame.id && *hide_interaction == Interaction::Pressed
+    |                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:438:35
+    |
+438 | fn pressed_frame(frames: &Query<(&Interaction, &HudEditFrame)>, id: &str) -> bool {
+    |                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:441:71
+    |
+441 |         .any(|(interaction, frame)| frame.id == id && *interaction == Interaction::Pressed)
+    |                                                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:444:33
+    |
+444 | fn pressed_grip(grips: &Query<(&Interaction, &HudEditGrip)>, id: &str) -> bool {
+    |                                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:447:69
+    |
+447 |         .any(|(interaction, grip)| grip.id == id && *interaction == Interaction::Pressed)
+    |                                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:579:43
+    |
+579 |                 bevy::ui_widgets::Button, Interaction::default(),
+    |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:612:47
+    |
+612 |                     bevy::ui_widgets::Button, Interaction::default(),
+    |                                               ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:631:55
+    |
+631 | ...                   bevy::ui_widgets::Button, Interaction::default(),
+    |                                                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hud_edit_mode.rs:695:43
+    |
+695 |                 bevy::ui_widgets::Button, Interaction::default(),
+    |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:1958:20
+     |
+1958 |     clicks: Query<&Interaction, (Changed<Interaction>, With<ComfortGraphicsBannerDismissBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:1958:42
+     |
+1958 |     clicks: Query<&Interaction, (Changed<Interaction>, With<ComfortGraphicsBannerDismissBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:1961:18
+     |
+1961 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:2081:21
+     |
+2081 |     clicks: Query<(&Interaction, &ChildOf), (Changed<Interaction>, With<SettingsNoticeDismissBtn>)>,
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:2081:54
+     |
+2081 |     clicks: Query<(&Interaction, &ChildOf), (Changed<Interaction>, With<SettingsNoticeDismissBtn>)>,
+     |                                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:2085:18
+     |
+2085 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:2577:51
+     |
+2577 |                         bevy::ui_widgets::Button, Interaction::default(),
+     |                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:2615:39
+     |
+2615 |             bevy::ui_widgets::Button, Interaction::default(),
+     |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:2648:39
+     |
+2648 |             bevy::ui_widgets::Button, Interaction::default(),
+     |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3058:18
+     |
+3058 |     play: Query<&Interaction, (Changed<Interaction>, With<TitlePlayBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3058:40
+     |
+3058 |     play: Query<&Interaction, (Changed<Interaction>, With<TitlePlayBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3059:18
+     |
+3059 |     cont: Query<&Interaction, (Changed<Interaction>, With<TitleContinueBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3059:40
+     |
+3059 |     cont: Query<&Interaction, (Changed<Interaction>, With<TitleContinueBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3060:22
+     |
+3060 |     settings: Query<&Interaction, (Changed<Interaction>, With<TitleSettingsBtn>)>,
+     |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3060:44
+     |
+3060 |     settings: Query<&Interaction, (Changed<Interaction>, With<TitleSettingsBtn>)>,
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3061:25
+     |
+3061 |     persona_btn: Query<&Interaction, (Changed<Interaction>, With<TitlePersonaBtn>)>,
+     |                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3061:47
+     |
+3061 |     persona_btn: Query<&Interaction, (Changed<Interaction>, With<TitlePersonaBtn>)>,
+     |                                               ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3075:18
+     |
+3075 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3092:18
+     |
+3092 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3113:18
+     |
+3113 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3119:18
+     |
+3119 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3449:20
+     |
+3449 |     resume: Query<&Interaction, (Changed<Interaction>, With<PauseResumeBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3449:42
+     |
+3449 |     resume: Query<&Interaction, (Changed<Interaction>, With<PauseResumeBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3450:19
+     |
+3450 |     title: Query<&Interaction, (Changed<Interaction>, With<PauseTitleBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3450:41
+     |
+3450 |     title: Query<&Interaction, (Changed<Interaction>, With<PauseTitleBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3451:18
+     |
+3451 |     quit: Query<&Interaction, (Changed<Interaction>, With<PauseQuitBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3451:40
+     |
+3451 |     quit: Query<&Interaction, (Changed<Interaction>, With<PauseQuitBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3457:18
+     |
+3457 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3466:18
+     |
+3466 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3475:18
+     |
+3475 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3573:39
+     |
+3573 |             bevy::ui_widgets::Button, Interaction::default(),
+     |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3626:16
+     |
+3626 |     q: Query<(&Interaction, &PauseTabBtn), Changed<Interaction>>,
+     |                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3626:52
+     |
+3626 |     q: Query<(&Interaction, &PauseTabBtn), Changed<Interaction>>,
+     |                                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3632:28
+     |
+3632 |         if *interaction == Interaction::Pressed {
+     |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:3889:13
+     |
+3889 |             Interaction::default(),
+     |             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4511:20
+     |
+4511 |     binds: Query<(&Interaction, &SettingsPeaceBindBtn), Changed<Interaction>>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4511:65
+     |
+4511 |     binds: Query<(&Interaction, &SettingsPeaceBindBtn), Changed<Interaction>>,
+     |                                                                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4512:19
+     |
+4512 |     reset: Query<&Interaction, (Changed<Interaction>, With<SettingsPeaceResetBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4512:41
+     |
+4512 |     reset: Query<&Interaction, (Changed<Interaction>, With<SettingsPeaceResetBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4520:28
+     |
+4520 |         if *interaction == Interaction::Pressed {
+     |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4527:28
+     |
+4527 |         if *interaction == Interaction::Pressed {
+     |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4769:18
+     |
+4769 |     look: Query<&Interaction, (Changed<Interaction>, With<SettingsLookBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4769:40
+     |
+4769 |     look: Query<&Interaction, (Changed<Interaction>, With<SettingsLookBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4770:23
+     |
+4770 |     look_down: Query<&Interaction, (Changed<Interaction>, With<SettingsLookDownBtn>)>,
+     |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4770:45
+     |
+4770 |     look_down: Query<&Interaction, (Changed<Interaction>, With<SettingsLookDownBtn>)>,
+     |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4771:18
+     |
+4771 |     mute: Query<&Interaction, (Changed<Interaction>, With<SettingsMuteBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4771:40
+     |
+4771 |     mute: Query<&Interaction, (Changed<Interaction>, With<SettingsMuteBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4772:20
+     |
+4772 |     invert: Query<&Interaction, (Changed<Interaction>, With<SettingsInvertBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4772:42
+     |
+4772 |     invert: Query<&Interaction, (Changed<Interaction>, With<SettingsInvertBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4773:24
+     |
+4773 |     mouse_look: Query<&Interaction, (Changed<Interaction>, With<SettingsMouseLookBtn>)>,
+     |                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4773:46
+     |
+4773 |     mouse_look: Query<&Interaction, (Changed<Interaction>, With<SettingsMouseLookBtn>)>,
+     |                                              ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4774:18
+     |
+4774 |     hide: Query<&Interaction, (Changed<Interaction>, With<SettingsHideSlabsBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4774:40
+     |
+4774 |     hide: Query<&Interaction, (Changed<Interaction>, With<SettingsHideSlabsBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4775:20
+     |
+4775 |     bright: Query<&Interaction, (Changed<Interaction>, With<SettingsBrightnessBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4775:42
+     |
+4775 |     bright: Query<&Interaction, (Changed<Interaction>, With<SettingsBrightnessBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4776:19
+     |
+4776 |     scale: Query<&Interaction, (Changed<Interaction>, With<SettingsTextScaleBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4776:41
+     |
+4776 |     scale: Query<&Interaction, (Changed<Interaction>, With<SettingsTextScaleBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4777:19
+     |
+4777 |     grove: Query<&Interaction, (Changed<Interaction>, With<SettingsGroveBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4777:41
+     |
+4777 |     grove: Query<&Interaction, (Changed<Interaction>, With<SettingsGroveBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4778:17
+     |
+4778 |     lan: Query<&Interaction, (Changed<Interaction>, With<SettingsLanBtn>)>,
+     |                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4778:39
+     |
+4778 |     lan: Query<&Interaction, (Changed<Interaction>, With<SettingsLanBtn>)>,
+     |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4779:20
+     |
+4779 |     sticks: Query<&Interaction, (Changed<Interaction>, With<SettingsSticksBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4779:42
+     |
+4779 |     sticks: Query<&Interaction, (Changed<Interaction>, With<SettingsSticksBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4780:21
+     |
+4780 |     tap_use: Query<&Interaction, (Changed<Interaction>, With<SettingsTapUseBtn>)>,
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4780:43
+     |
+4780 |     tap_use: Query<&Interaction, (Changed<Interaction>, With<SettingsTapUseBtn>)>,
+     |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4781:20
+     |
+4781 |     sprint: Query<&Interaction, (Changed<Interaction>, With<SettingsSprintBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4781:42
+     |
+4781 |     sprint: Query<&Interaction, (Changed<Interaction>, With<SettingsSprintBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4782:20
+     |
+4782 |     online: Query<&Interaction, (Changed<Interaction>, With<SettingsOnlineStubBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4782:42
+     |
+4782 |     online: Query<&Interaction, (Changed<Interaction>, With<SettingsOnlineStubBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4789:18
+     |
+4789 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4796:18
+     |
+4796 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4802:18
+     |
+4802 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4809:18
+     |
+4809 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4815:18
+     |
+4815 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4822:18
+     |
+4822 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4828:18
+     |
+4828 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4834:18
+     |
+4834 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4840:18
+     |
+4840 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4847:18
+     |
+4847 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4854:18
+     |
+4854 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4860:18
+     |
+4860 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4866:18
+     |
+4866 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4872:18
+     |
+4872 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4890:16
+     |
+4890 |         Query<&Interaction, (Changed<Interaction>, With<SettingsCombatFloatingBtn>)>,
+     |                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4890:38
+     |
+4890 |         Query<&Interaction, (Changed<Interaction>, With<SettingsCombatFloatingBtn>)>,
+     |                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4891:16
+     |
+4891 |         Query<&Interaction, (Changed<Interaction>, With<SettingsCombatLogBtn>)>,
+     |                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4891:38
+     |
+4891 |         Query<&Interaction, (Changed<Interaction>, With<SettingsCombatLogBtn>)>,
+     |                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4892:17
+     |
+4892 |         Query<(&Interaction, &SettingsCombatPresetBtn), Changed<Interaction>>,
+     |                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4892:65
+     |
+4892 |         Query<(&Interaction, &SettingsCombatPresetBtn), Changed<Interaction>>,
+     |                                                                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4898:45
+     |
+4898 |     for i in presses.p0().iter() { if *i == Interaction::Pressed { settings.inner.combat_floating_on = !settings.inner.combat_floa...
+     |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4899:45
+     |
+4899 |     for i in presses.p1().iter() { if *i == Interaction::Pressed { settings.inner.combat_log_on = !settings.inner.combat_log_on; c...
+     |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4900:55
+     |
+4900 |     for (i, preset) in presses.p2().iter() { if *i == Interaction::Pressed { apply_combat_text_starter_preset(&mut settings.inner,...
+     |                                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4909:20
+     |
+4909 |     preset: Query<&Interaction, (Changed<Interaction>, With<SettingsControlPresetBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4909:42
+     |
+4909 |     preset: Query<&Interaction, (Changed<Interaction>, With<SettingsControlPresetBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4916:18
+     |
+4916 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4929:22
+     |
+4929 |     graphics: Query<&Interaction, (Changed<Interaction>, With<SettingsGraphicsBtn>)>,
+     |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4929:44
+     |
+4929 |     graphics: Query<&Interaction, (Changed<Interaction>, With<SettingsGraphicsBtn>)>,
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4931:10
+     |
+4931 |         &Interaction,
+     |          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4933:21
+     |
+4933 |             Changed<Interaction>,
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4939:10
+     |
+4939 |         &Interaction,
+     |          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4941:21
+     |
+4941 |             Changed<Interaction>,
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4948:10
+     |
+4948 |         &Interaction,
+     |          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4950:21
+     |
+4950 |             Changed<Interaction>,
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4963:18
+     |
+4963 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4970:18
+     |
+4970 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4976:18
+     |
+4976 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:4982:18
+     |
+4982 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5028:20
+     |
+5028 |     lethal: Query<&Interaction, (Changed<Interaction>, With<SettingsLethalBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5028:42
+     |
+5028 |     lethal: Query<&Interaction, (Changed<Interaction>, With<SettingsLethalBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5041:18
+     |
+5041 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5386:21
+     |
+5386 |     confirm: Query<&Interaction, (Changed<Interaction>, With<NameConfirmBtn>)>,
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5386:43
+     |
+5386 |     confirm: Query<&Interaction, (Changed<Interaction>, With<NameConfirmBtn>)>,
+     |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5387:18
+     |
+5387 |     skip: Query<&Interaction, (Changed<Interaction>, With<NameSkipBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5387:40
+     |
+5387 |     skip: Query<&Interaction, (Changed<Interaction>, With<NameSkipBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5397:18
+     |
+5397 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5402:18
+     |
+5402 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5535:18
+     |
+5535 |     well: Query<&Interaction, (Changed<Interaction>, With<DressSealWellBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5535:40
+     |
+5535 |     well: Query<&Interaction, (Changed<Interaction>, With<DressSealWellBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5536:19
+     |
+5536 |     grove: Query<&Interaction, (Changed<Interaction>, With<DressSealGroveBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5536:41
+     |
+5536 |     grove: Query<&Interaction, (Changed<Interaction>, With<DressSealGroveBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5537:19
+     |
+5537 |     ember: Query<&Interaction, (Changed<Interaction>, With<DressSealEmberBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5537:41
+     |
+5537 |     ember: Query<&Interaction, (Changed<Interaction>, With<DressSealEmberBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5538:22
+     |
+5538 |     heritage: Query<&Interaction, (Changed<Interaction>, With<DressHeritageBtn>)>,
+     |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5538:44
+     |
+5538 |     heritage: Query<&Interaction, (Changed<Interaction>, With<DressHeritageBtn>)>,
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5539:20
+     |
+5539 |     rename: Query<&Interaction, (Changed<Interaction>, With<DressRenameBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5539:42
+     |
+5539 |     rename: Query<&Interaction, (Changed<Interaction>, With<DressRenameBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5540:21
+     |
+5540 |     confirm: Query<&Interaction, (Changed<Interaction>, With<DressConfirmBtn>)>,
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5540:43
+     |
+5540 |     confirm: Query<&Interaction, (Changed<Interaction>, With<DressConfirmBtn>)>,
+     |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5541:18
+     |
+5541 |     skip: Query<&Interaction, (Changed<Interaction>, With<DressSkipBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5541:40
+     |
+5541 |     skip: Query<&Interaction, (Changed<Interaction>, With<DressSkipBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5547:18
+     |
+5547 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5552:18
+     |
+5552 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5557:18
+     |
+5557 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5562:18
+     |
+5562 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5567:18
+     |
+5567 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5588:18
+     |
+5588 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5593:18
+     |
+5593 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5799:20
+     |
+5799 |     module: Query<&Interaction, (Changed<Interaction>, With<PersonaModuleBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5799:42
+     |
+5799 |     module: Query<&Interaction, (Changed<Interaction>, With<PersonaModuleBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5800:20
+     |
+5800 |     people: Query<&Interaction, (Changed<Interaction>, With<PersonaPeopleBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5800:42
+     |
+5800 |     people: Query<&Interaction, (Changed<Interaction>, With<PersonaPeopleBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5801:19
+     |
+5801 |     pheno: Query<&Interaction, (Changed<Interaction>, With<PersonaPhenotypeBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5801:41
+     |
+5801 |     pheno: Query<&Interaction, (Changed<Interaction>, With<PersonaPhenotypeBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5802:19
+     |
+5802 |     share: Query<&Interaction, (Changed<Interaction>, With<PersonaStoryShareBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5802:41
+     |
+5802 |     share: Query<&Interaction, (Changed<Interaction>, With<PersonaStoryShareBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5803:19
+     |
+5803 |     class: Query<&Interaction, (Changed<Interaction>, With<PersonaClassBtn>)>,
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5803:41
+     |
+5803 |     class: Query<&Interaction, (Changed<Interaction>, With<PersonaClassBtn>)>,
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5804:22
+     |
+5804 |     gear_cut: Query<&Interaction, (Changed<Interaction>, With<PersonaGearCutBtn>)>,
+     |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5804:44
+     |
+5804 |     gear_cut: Query<&Interaction, (Changed<Interaction>, With<PersonaGearCutBtn>)>,
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5805:20
+     |
+5805 |     picker: Query<&Interaction, (Changed<Interaction>, With<PersonaOnlinePickerBtn>)>,
+     |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5805:42
+     |
+5805 |     picker: Query<&Interaction, (Changed<Interaction>, With<PersonaOnlinePickerBtn>)>,
+     |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5806:18
+     |
+5806 |     next: Query<&Interaction, (Changed<Interaction>, With<PersonaNextBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5806:40
+     |
+5806 |     next: Query<&Interaction, (Changed<Interaction>, With<PersonaNextBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5807:18
+     |
+5807 |     back: Query<&Interaction, (Changed<Interaction>, With<PersonaBackBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5807:40
+     |
+5807 |     back: Query<&Interaction, (Changed<Interaction>, With<PersonaBackBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5808:18
+     |
+5808 |     keep: Query<&Interaction, (Changed<Interaction>, With<PersonaKeepDraftBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5808:40
+     |
+5808 |     keep: Query<&Interaction, (Changed<Interaction>, With<PersonaKeepDraftBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5809:24
+     |
+5809 |     commit_btn: Query<&Interaction, (Changed<Interaction>, With<PersonaCommitBtn>)>,
+     |                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5809:46
+     |
+5809 |     commit_btn: Query<&Interaction, (Changed<Interaction>, With<PersonaCommitBtn>)>,
+     |                                              ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5810:18
+     |
+5810 |     hide: Query<&Interaction, (Changed<Interaction>, With<PersonaHideGuidanceBtn>)>,
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5810:40
+     |
+5810 |     hide: Query<&Interaction, (Changed<Interaction>, With<PersonaHideGuidanceBtn>)>,
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5817:18
+     |
+5817 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5822:18
+     |
+5822 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5827:18
+     |
+5827 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5832:18
+     |
+5832 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5838:18
+     |
+5838 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5844:18
+     |
+5844 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5849:18
+     |
+5849 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5865:18
+     |
+5865 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5878:18
+     |
+5878 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5883:18
+     |
+5883 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5888:18
+     |
+5888 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:5893:18
+     |
+5893 |         if *i == Interaction::Pressed {
+     |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+  --> client/src/age_gate.rs:96:77
+   |
+96 |     keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, clicks: Query<(&Interaction, &AgeBtn), Changed<Interaction>>, mut exit: ...
+   |                                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+  --> client/src/age_gate.rs:96:108
+   |
+96 |     keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, clicks: Query<(&Interaction, &AgeBtn), Changed<Interaction>>, mut exit: ...
+   |                                                                                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/age_gate.rs:100:60
+    |
+100 |     let pressed = clicks.iter().find_map(|(i, btn)| (*i == Interaction::Pressed).then_some(*btn));
+    |                                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/licences_screen.rs:123:19
+    |
+123 |     entry: Query<&Interaction, (Changed<Interaction>, With<LicencesOpenBtn>)>,
+    |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/licences_screen.rs:123:41
+    |
+123 |     entry: Query<&Interaction, (Changed<Interaction>, With<LicencesOpenBtn>)>,
+    |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/licences_screen.rs:124:18
+    |
+124 |     nav: Query<(&Interaction, &NavBtn), Changed<Interaction>>,
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/licences_screen.rs:124:49
+    |
+124 |     nav: Query<(&Interaction, &NavBtn), Changed<Interaction>>,
+    |                                                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/licences_screen.rs:129:39
+    |
+129 |         if entry.iter().any(|i| *i == Interaction::Pressed) {
+    |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/licences_screen.rs:136:56
+    |
+136 |     let clicked = |want| nav.iter().any(|(i, n)| *i == Interaction::Pressed && *n == want);
+    |                                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:518:39
+    |
+518 |             bevy::ui_widgets::Button, Interaction::default(),
+    |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:614:20
+    |
+614 |     clicks: Query<&Interaction, (Changed<Interaction>, With<PausePlacesBtn>)>,
+    |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:614:42
+    |
+614 |     clicks: Query<&Interaction, (Changed<Interaction>, With<PausePlacesBtn>)>,
+    |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:627:18
+    |
+627 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:642:23
+    |
+642 |     sanctuary: Query<&Interaction, (Changed<Interaction>, With<PlacesSanctuaryBtn>)>,
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:642:45
+    |
+642 |     sanctuary: Query<&Interaction, (Changed<Interaction>, With<PlacesSanctuaryBtn>)>,
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:643:23
+    |
+643 |     heartwood: Query<&Interaction, (Changed<Interaction>, With<PlacesHeartwoodBtn>)>,
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:643:45
+    |
+643 |     heartwood: Query<&Interaction, (Changed<Interaction>, With<PlacesHeartwoodBtn>)>,
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:644:23
+    |
+644 |     threshold: Query<&Interaction, (Changed<Interaction>, With<PlacesThresholdBtn>)>,
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:644:45
+    |
+644 |     threshold: Query<&Interaction, (Changed<Interaction>, With<PlacesThresholdBtn>)>,
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:645:20
+    |
+645 |     depths: Query<&Interaction, (Changed<Interaction>, With<PlacesDepthsBtn>)>,
+    |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:645:42
+    |
+645 |     depths: Query<&Interaction, (Changed<Interaction>, With<PlacesDepthsBtn>)>,
+    |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:646:21
+    |
+646 |     confirm: Query<&Interaction, (Changed<Interaction>, With<PlacesConfirmBtn>)>,
+    |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:646:43
+    |
+646 |     confirm: Query<&Interaction, (Changed<Interaction>, With<PlacesConfirmBtn>)>,
+    |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:647:18
+    |
+647 |     back: Query<&Interaction, (Changed<Interaction>, With<PlacesBackBtn>)>,
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:647:40
+    |
+647 |     back: Query<&Interaction, (Changed<Interaction>, With<PlacesBackBtn>)>,
+    |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:653:18
+    |
+653 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:664:18
+    |
+664 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:670:18
+    |
+670 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:676:18
+    |
+676 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:682:18
+    |
+682 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:688:18
+    |
+688 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:797:28
+    |
+797 |     (clicks, btn): (Query<&Interaction, (Changed<Interaction>, With<DifficultyRowBtn>)>, Query<&Children, With<DifficultyRowBtn>>),
+    |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:797:50
+    |
+797 |     (clicks, btn): (Query<&Interaction, (Changed<Interaction>, With<DifficultyRowBtn>)>, Query<&Children, With<DifficultyRowBtn>>),
+    |                                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/hex_travel.rs:803:44
+    |
+803 |     if live && clicks.iter().any(|i| *i == Interaction::Pressed) {
+    |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:632:20
+    |
+632 |     layout: Query<&Interaction, (Changed<Interaction>, With<SettingsHudLayoutBtn>)>,
+    |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:632:42
+    |
+632 |     layout: Query<&Interaction, (Changed<Interaction>, With<SettingsHudLayoutBtn>)>,
+    |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:634:10
+    |
+634 |         &Interaction,
+    |          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:636:21
+    |
+636 |             Changed<Interaction>,
+    |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:643:10
+    |
+643 |         &Interaction,
+    |          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:645:21
+    |
+645 |             Changed<Interaction>,
+    |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:657:28
+    |
+657 |         if *interaction == Interaction::Pressed {
+    |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:664:28
+    |
+664 |         if *interaction == Interaction::Pressed {
+    |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/local_settings.rs:671:28
+    |
+671 |         if *interaction == Interaction::Pressed {
+    |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:107:17
+    |
+107 |                 Interaction::default(),
+    |                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:180:39
+    |
+180 |             bevy::ui_widgets::Button, Interaction::default(),
+    |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:272:19
+    |
+272 |     use_q: Query<&Interaction, (Changed<Interaction>, With<TouchUseBtn>)>,
+    |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:272:41
+    |
+272 |     use_q: Query<&Interaction, (Changed<Interaction>, With<TouchUseBtn>)>,
+    |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:273:21
+    |
+273 |     pause_q: Query<&Interaction, (Changed<Interaction>, With<TouchPauseBtn>)>,
+    |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:273:43
+    |
+273 |     pause_q: Query<&Interaction, (Changed<Interaction>, With<TouchPauseBtn>)>,
+    |                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:274:17
+    |
+274 |     q_q: Query<&Interaction, (Changed<Interaction>, With<TouchQBtn>)>,
+    |                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:274:39
+    |
+274 |     q_q: Query<&Interaction, (Changed<Interaction>, With<TouchQBtn>)>,
+    |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:275:17
+    |
+275 |     l_q: Query<&Interaction, (Changed<Interaction>, With<TouchLBtn>)>,
+    |                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:275:39
+    |
+275 |     l_q: Query<&Interaction, (Changed<Interaction>, With<TouchLBtn>)>,
+    |                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:278:18
+    |
+278 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:284:18
+    |
+284 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:299:18
+    |
+299 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:304:18
+    |
+304 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:312:20
+    |
+312 |     zones: Query<(&Interaction, &ComputedNode, &bevy::ui::UiGlobalTransform), With<TouchStickZone>>,
+    |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:338:28
+    |
+338 |         if *interaction == Interaction::Pressed {
+    |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:348:32
+    |
+348 |             if *interaction != Interaction::None || zone_touch.is_some() {
+    |                                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:104:22
+    |
+104 |     presses: Query<(&Interaction, Option<&BackgroundColor>), (Changed<Interaction>, With<Button>, Without<NoUiClick>)>,
+    |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:104:71
+    |
+104 |     presses: Query<(&Interaction, Option<&BackgroundColor>), (Changed<Interaction>, With<Button>, Without<NoUiClick>)>,
+    |                                                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:107:25
+    |
+107 |         *interaction == Interaction::Pressed
+    |                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/human_inventory.rs:422:33
+    |
+422 | ...                   Interaction::None,
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/human_inventory.rs:493:33
+    |
+493 | ...                   Interaction::None,
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/human_inventory.rs:518:33
+    |
+518 | ...                   Interaction::None,
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/human_inventory.rs:941:11
+    |
+941 |         (&Interaction, &InventoryActionButton, &mut BackgroundColor),
+    |           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/human_inventory.rs:942:17
+    |
+942 |         Changed<Interaction>,
+    |                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/human_inventory.rs:951:13
+    |
+951 |             Interaction::Pressed if live => {
+    |             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/human_inventory.rs:997:13
+    |
+997 |             Interaction::Hovered if live => {
+    |             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:1012:23
+     |
+1012 |     proceed_q: Query<&Interaction, (Changed<Interaction>, With<InventorySalvageProceedBtn>, Without<InventorySalvageCancelBtn>)>,
+     |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:1012:45
+     |
+1012 |     proceed_q: Query<&Interaction, (Changed<Interaction>, With<InventorySalvageProceedBtn>, Without<InventorySalvageCancelBtn>)>,
+     |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:1013:22
+     |
+1013 |     cancel_q: Query<&Interaction, (Changed<Interaction>, With<InventorySalvageCancelBtn>, Without<InventorySalvageProceedBtn>)>,
+     |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:1013:44
+     |
+1013 |     cancel_q: Query<&Interaction, (Changed<Interaction>, With<InventorySalvageCancelBtn>, Without<InventorySalvageProceedBtn>)>,
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:1024:28
+     |
+1024 |         if *interaction == Interaction::Pressed {
+     |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:1030:28
+     |
+1030 |         if *interaction == Interaction::Pressed {
+     |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/rbe_allocate_choice.rs:269:51
+    |
+269 |                         bevy::ui_widgets::Button, Interaction::default(),
+    |                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/rbe_allocate_choice.rs:290:51
+    |
+290 |                         bevy::ui_widgets::Button, Interaction::default(),
+    |                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/rbe_allocate_choice.rs:504:20
+    |
+504 |     flow_q: Query<&Interaction, (Changed<Interaction>, With<AllocateFlowButton>)>,
+    |                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/rbe_allocate_choice.rs:504:42
+    |
+504 |     flow_q: Query<&Interaction, (Changed<Interaction>, With<AllocateFlowButton>)>,
+    |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/rbe_allocate_choice.rs:505:23
+    |
+505 |     reserve_q: Query<&Interaction, (Changed<Interaction>, With<AllocateReserveButton>)>,
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/rbe_allocate_choice.rs:505:45
+    |
+505 |     reserve_q: Query<&Interaction, (Changed<Interaction>, With<AllocateReserveButton>)>,
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/rbe_allocate_choice.rs:537:22
+    |
+537 |         if *inter == Interaction::Pressed {
+    |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/rbe_allocate_choice.rs:553:22
+    |
+553 |         if *inter == Interaction::Pressed {
+    |                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/combat_core.rs:745:16
+    |
+745 |     ui: Query<&Interaction>,
+    |                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/combat_core.rs:825:74
+    |
+825 |     let allowed = fire_allowed(grab, plate_open, ui.iter().any(|i| *i != Interaction::None), prompts);
+    |                                                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/ui_kit.rs:113:38
+    |
+113 | pub fn button(bg: Color) -> (Button, Interaction, BorderColor, BackgroundColor) {
+    |                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/ui_kit.rs:114:14
+    |
+114 |     (Button, Interaction::default(), BorderColor::all(TITLE_BORDER), BackgroundColor(bg))
+    |              ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:101:47
+    |
+101 |     mut rows: Query<(Entity, &LaunchRow, &mut Interaction)>,
+    |                                               ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:105:18
+    |
+105 |         if *i == Interaction::Pressed {
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:106:18
+    |
+106 |             *i = Interaction::None;
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:129:18
+    |
+129 |             *i = Interaction::Pressed;
+    |                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:138:19
+    |
+138 |     rows: Query<(&Interaction, &LaunchRow), Changed<Interaction>>,
+    |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:138:53
+    |
+138 |     rows: Query<(&Interaction, &LaunchRow), Changed<Interaction>>,
+    |                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:147:48
+    |
+147 |     match rows.iter().find_map(|(i, r)| (*i == Interaction::Pressed).then_some(*r)) {
+    |                                                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:182:35
+    |
+182 |     mut rows: Query<(&LaunchRow, &Interaction, &mut ImageNode), With<LaunchRow>>,
+    |                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:185:73
+    |
+185 |         let on = row.enabled(label.persist_present) && (*interaction != Interaction::None || (*row == focus.0 && !pads.is_empty()));
+    |                                                                         ^^^^^^^^^^^
+
+warning: variable does not need to be mutable
+  --> client/src/player_lineage.rs:98:5
+   |
+98 |     mut inv_line: Option<ResMut<crate::human_inventory::HumanInventory>>,
+   |     ----^^^^^^^^
+   |     |
+   |     help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: type `BarkBit` is more private than the item `project_wood`
+    --> client/src/wood_expedition.rs:1253:1
+     |
+1253 | / pub(crate) fn project_wood(
+1254 | |     mut commands: Commands,
+1255 | |     hub: Res<WoodHub>,
+1256 | |     mut view: ResMut<WoodView>,
+...    |
+1263 | |     bark: Query<Entity, With<BarkBit>>,
+1264 | | ) {
+     | |_^ function `project_wood` is reachable at visibility `pub(crate)`
+     |
+note: but type `BarkBit` is only usable at visibility `pub(self)`
+    --> client/src/wood_expedition.rs:690:1
+     |
+ 690 | struct BarkBit;
+     | ^^^^^^^^^^^^^^
+     = note: `#[warn(private_interfaces)]` on by default
+
+warning: type `ClimateLook` is more private than the item `ground_tint_for`
+   --> client/src/climate_plane.rs:336:1
+    |
+336 | pub(crate) fn ground_tint_for(look: &ClimateLook) -> Color {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ function `ground_tint_for` is reachable at visibility `pub(crate)`
+    |
+note: but type `ClimateLook` is only usable at visibility `pub(self)`
+   --> client/src/climate_plane.rs:421:1
+    |
+421 | struct ClimateLook {
+    | ^^^^^^^^^^^^^^^^^^
+
+warning: function `welcome_line_at` is never used
+  --> client/src/hour_two_resume.rs:51:4
+   |
+51 | fn welcome_line_at(
+   |    ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `COMFORT_SETTINGS_ROWS` is never used
+    --> client/src/title_screen.rs:2187:7
+     |
+2187 | const COMFORT_SETTINGS_ROWS: u32 = 14;
+     |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `CONTROLS_SETTINGS_ROWS` is never used
+    --> client/src/title_screen.rs:2196:7
+     |
+2196 | const CONTROLS_SETTINGS_ROWS: u32 = 16;
+     |       ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `HUD_SETTINGS_ROWS` is never used
+    --> client/src/title_screen.rs:2198:7
+     |
+2198 | const HUD_SETTINGS_ROWS: u32 = 6;
+     |       ^^^^^^^^^^^^^^^^^
+
+warning: function `title_glyph_advance_px` is never used
+    --> client/src/title_screen.rs:2874:4
+     |
+2874 | fn title_glyph_advance_px(logical_px: f32) -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `title_plate_inner_width_px` is never used
+    --> client/src/title_screen.rs:2878:4
+     |
+2878 | fn title_plate_inner_width_px() -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `title_btn_text_width_px` is never used
+    --> client/src/title_screen.rs:2882:4
+     |
+2882 | fn title_btn_text_width_px() -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `title_line_box_px` is never used
+    --> client/src/title_screen.rs:2886:4
+     |
+2886 | fn title_line_box_px(logical_px: f32) -> f32 {
+     |    ^^^^^^^^^^^^^^^^^
+
+warning: function `title_soft_wrap_lines` is never used
+    --> client/src/title_screen.rs:2892:4
+     |
+2892 | fn title_soft_wrap_lines(label: &str, logical_px: f32, width_px: f32) -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `title_flush_word` is never used
+    --> client/src/title_screen.rs:2910:4
+     |
+2910 | fn title_flush_word(
+     |    ^^^^^^^^^^^^^^^^
+
+warning: function `title_label_fits_one_line` is never used
+    --> client/src/title_screen.rs:2930:4
+     |
+2930 | fn title_label_fits_one_line(label: &str, logical_px: f32, width_px: f32) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `title_plate_buttons_fit_one_line` is never used
+    --> client/src/title_screen.rs:2935:4
+     |
+2935 | fn title_plate_buttons_fit_one_line(text_scale: f32) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `title_plate_height_px` is never used
+    --> client/src/title_screen.rs:2955:4
+     |
+2955 | fn title_plate_height_px(text_scale: f32) -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `title_plate_safe_height_px` is never used
+    --> client/src/title_screen.rs:2979:4
+     |
+2979 | fn title_plate_safe_height_px() -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `settings_stub_is_showing` is never used
+    --> client/src/title_screen.rs:3296:15
+     |
+3296 | pub(crate) fn settings_stub_is_showing(world: &mut bevy::prelude::World) -> bool {
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `pause_plate_chrome_px` is never used
+    --> client/src/title_screen.rs:4031:4
+     |
+4031 | fn pause_plate_chrome_px() -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `comfort_pause_plate_height_px` is never used
+    --> client/src/title_screen.rs:4040:4
+     |
+4040 | fn comfort_pause_plate_height_px(text_scale: f32) -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `controls_pause_plate_height_px` is never used
+    --> client/src/title_screen.rs:4060:4
+     |
+4060 | fn controls_pause_plate_height_px(text_scale: f32) -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `hud_pause_plate_height_px` is never used
+    --> client/src/title_screen.rs:4068:4
+     |
+4068 | fn hud_pause_plate_height_px(text_scale: f32) -> f32 {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `name_rite_gate_open` is never used
+    --> client/src/title_screen.rs:5198:4
+     |
+5198 | fn name_rite_gate_open(on_name_house: bool, hour1_persist: bool, resolved: bool, seed: u64) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^
+
+warning: function `name_rite_offer_sentence` is never used
+    --> client/src/title_screen.rs:5222:4
+     |
+5222 | fn name_rite_offer_sentence(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PropMeshSwapped` is never constructed
+  --> client/src/gltf_integration.rs:35:40
+   |
+35 | #[derive(Component)] pub(crate) struct PropMeshSwapped;
+   |                                        ^^^^^^^^^^^^^^^
+
+warning: constant `PROP_STONE_XF` is never used
+  --> client/src/gltf_integration.rs:37:7
+   |
+37 | const PROP_STONE_XF: (Vec3, Vec3) = (Vec3::new(0.726, 1.23, 0.837), Vec3::new(0., -0.04, 0.));
+   |       ^^^^^^^^^^^^^
+
+warning: constant `PROP_TRUNK_R` is never used
+  --> client/src/gltf_integration.rs:38:7
+   |
+38 | const PROP_TRUNK_R: f32 = 0.22;
+   |       ^^^^^^^^^^^^
+
+warning: constant `PROP_TRUNK_HEIGHT` is never used
+  --> client/src/gltf_integration.rs:39:7
+   |
+39 | const PROP_TRUNK_HEIGHT: f32 = 2.4;
+   |       ^^^^^^^^^^^^^^^^^
+
+warning: struct `PropMeshBakeCache` is never constructed
+  --> client/src/gltf_integration.rs:40:48
+   |
+40 | #[derive(Resource, Default)] pub(crate) struct PropMeshBakeCache { pub baked: [Option<Handle<Mesh>>; 6], pub tree_sxz: f32, pub tree...
+   |                                                ^^^^^^^^^^^^^^^^^
+
+warning: function `prop_ix_bounds` is never used
+  --> client/src/gltf_integration.rs:43:4
+   |
+43 | fn prop_ix_bounds(src: &Mesh) -> (f32, f32, f32) {
+   |    ^^^^^^^^^^^^^^
+
+warning: function `prop_ix_unique` is never used
+  --> client/src/gltf_integration.rs:50:4
+   |
+50 | fn prop_ix_unique(src: &Mesh) -> Vec<usize> {
+   |    ^^^^^^^^^^^^^^
+
+warning: function `bake_dress` is never used
+  --> client/src/gltf_integration.rs:56:4
+   |
+56 | fn bake_dress(src: &Mesh, fit: PropMeshFit) -> Mesh {
+   |    ^^^^^^^^^^
+
+warning: function `bake_prop_mesh` is never used
+  --> client/src/gltf_integration.rs:67:4
+   |
+67 | fn bake_prop_mesh(src: &Mesh, fit: PropMeshFit, tree_sxz: f32, _tree_sy: f32) -> (Mesh, f32, f32) {
+   |    ^^^^^^^^^^^^^^
+
+warning: function `swap_prop_meshes` is never used
+  --> client/src/gltf_integration.rs:84:15
+   |
+84 | pub(crate) fn swap_prop_meshes(
+   |               ^^^^^^^^^^^^^^^^
+
+warning: function `door_confirm_cue` is never used
+   --> client/src/hex_travel.rs:162:4
+    |
+162 | fn door_confirm_cue(room: PlacesRoom) -> String {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `select_dest` is never used
+   --> client/src/hex_travel.rs:774:4
+    |
+774 | fn select_dest(plate: &mut PlacesPlate, current: PlaceId, dest: PlaceId) {
+    |    ^^^^^^^^^^^
+
+warning: function `with_house_week` is never used
+   --> client/src/ledger_bind.rs:368:4
+    |
+368 | fn with_house_week(face: &str, bill: &HouseWeekBill) -> String {
+    |    ^^^^^^^^^^^^^^^
+
+warning: variant `Hide` is never constructed
+   --> client/src/input.rs:493:118
+    |
+493 | pub(crate) enum PadVerb { Move, Jump, Sprint, Use, Satchel, Allocate, Flow, Reserve, Chart, SheetQ, Ledger, Embassy, Hide }
+    |                 ------- variant in this enum                                                                         ^^^^
+    |
+    = note: `PadVerb` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: function `lived_card_line` is never used
+    --> client/src/first_session_guidance.rs:1009:4
+     |
+1009 | fn lived_card_line(guidance: &FirstSessionGuidance, place: Option<&str>) -> String {
+     |    ^^^^^^^^^^^^^^^
+
+warning: methods `is_booted` and `memory_unit` are never used
+   --> client/src/wood_expedition.rs:557:19
+    |
+435 | impl WoodHub {
+    | ------------ methods in this implementation
+...
+557 |     pub(crate) fn is_booted(&self) -> bool {
+    |                   ^^^^^^^^^
+...
+560 |     pub(crate) fn memory_unit(&self) -> Option<u8> {
+    |                   ^^^^^^^^^^^
+
+warning: constant `OUT_TOL` is never used
+   --> client/src/wood_expedition.rs:632:7
+    |
+632 | const OUT_TOL: f32 = 1.0e-3;
+    |       ^^^^^^^
+
+warning: associated function `bare` is never used
+   --> client/src/wood_expedition.rs:988:8
+    |
+987 | impl<'a> DoorSrc<'a> {
+    | -------------------- associated function in this implementation
+988 |     fn bare() -> Self {
+    |        ^^^^
+
+warning: struct `PropMesh` is never constructed
+  --> client/src/gltf_integration.rs:34:46
+   |
+34 | #[derive(Component, Clone, Copy)] pub struct PropMesh { pub rel: &'static str, pub primitive: usize, pub fit: PropMeshFit }
+   |                                              ^^^^^^^^
+
+warning: enum `PropMeshFit` is never used
+  --> client/src/gltf_integration.rs:36:63
+   |
+36 | #[repr(usize)] #[derive(Clone, Copy, PartialEq, Eq)] pub enum PropMeshFit { Trunk, Canopy, Stone, Log, Rib, Post }
+   |                                                               ^^^^^^^^^^^
+
+warning: function `prop_mesh_glb_active` is never used
+  --> client/src/gltf_integration.rs:41:8
+   |
+41 | pub fn prop_mesh_glb_active(p: GraphicsPreset) -> bool { !matches!(p, GraphicsPreset::Mobile | GraphicsPreset::Low) }
+   |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `lod_feel_label` is never used
+   --> client/src/gltf_integration.rs:145:8
+    |
+145 | pub fn lod_feel_label(lod: MeshLod) -> &'static str {
+    |        ^^^^^^^^^^^^^^
+
+warning: enum `GltfCategory` is never used
+   --> client/src/gltf_integration.rs:162:10
+    |
+162 | pub enum GltfCategory {
+    |          ^^^^^^^^^^^^
+
+warning: function `lived_place_dress_detail_scale` is never used
+   --> client/src/gltf_integration.rs:188:8
+    |
+188 | pub fn lived_place_dress_detail_scale(plan: &MeshLodPlan) -> f32 {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `place_dress_uses_authored_glb` is never used
+   --> client/src/gltf_integration.rs:195:8
+    |
+195 | pub fn place_dress_uses_authored_glb(plan: &MeshLodPlan) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `bevy_asset_base` is never used
+   --> client/src/gltf_integration.rs:220:8
+    |
+220 | pub fn bevy_asset_base() -> std::path::PathBuf {
+    |        ^^^^^^^^^^^^^^^
+
+warning: function `asset_file_present` is never used
+   --> client/src/gltf_integration.rs:224:8
+    |
+224 | pub fn asset_file_present(rel: &str) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^
+
+warning: function `practice_traveler_capsule` is never used
+   --> client/src/gltf_integration.rs:235:8
+    |
+235 | pub fn practice_traveler_capsule(mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, pos: Vec3) -> (Mesh3d, MeshMaterial3d<StandardM...
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `lived_persona_dress_active` is never used
+   --> client/src/gltf_integration.rs:260:8
+    |
+260 | pub fn lived_persona_dress_active(plan: &MeshLodPlan) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `lived_presence_uses_authored_glb` is never used
+   --> client/src/gltf_integration.rs:266:8
+    |
+266 | pub fn lived_presence_uses_authored_glb(plan: &MeshLodPlan) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `push_out_of_trunks` is never used
+  --> client/src/collide.rs:11:15
+   |
+11 | pub(crate) fn push_out_of_trunks(pos: &mut Vec3, trunks: impl IntoIterator<Item = (Vec2, f32)>) {
+   |               ^^^^^^^^^^^^^^^^^^
+
+warning: function `trunk_on_plate` is never used
+   --> client/src/vegetation.rs:802:15
+    |
+802 | pub(crate) fn trunk_on_plate(x: f32, z: f32, scale: f32) -> bool {
+    |               ^^^^^^^^^^^^^^
+
+warning: function `is_valley_sky` is never used
+    --> client/src/climate_plane.rs:2218:4
+     |
+2218 | fn is_valley_sky(c: Color) -> bool {
+     |    ^^^^^^^^^^^^^
+
+warning: function `is_valley_haze` is never used
+    --> client/src/climate_plane.rs:2224:4
+     |
+2224 | fn is_valley_haze(c: Color) -> bool {
+     |    ^^^^^^^^^^^^^^
+
+warning: function `is_amber_lamp` is never used
+    --> client/src/climate_plane.rs:2273:4
+     |
+2273 | fn is_amber_lamp(c: Color) -> bool {
+     |    ^^^^^^^^^^^^^
+
+warning: function `is_tend_seam` is never used
+    --> client/src/climate_plane.rs:2293:4
+     |
+2293 | fn is_tend_seam(c: Color) -> bool {
+     |    ^^^^^^^^^^^^
+
+warning: function `is_teal_peace` is never used
+    --> client/src/climate_plane.rs:2326:4
+     |
+2326 | fn is_teal_peace(c: Color) -> bool {
+     |    ^^^^^^^^^^^^^
+
+warning: variants `Trunk` and `Canopy` are never constructed
+  --> client/src/gltf_integration.rs:36:77
+   |
+36 | #[repr(usize)] #[derive(Clone, Copy, PartialEq, Eq)] pub enum PropMeshFit { Trunk, Canopy, Stone, Log, Rib, Post }
+   |                                                               -----------   ^^^^^  ^^^^^^
+   |                                                               |
+   |                                                               variants in this enum
+   |
+   = note: `PropMeshFit` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `use_optional_glb` is never used
+   --> client/src/gltf_integration.rs:151:8
+    |
+151 | pub fn use_optional_glb(plan: &MeshLodPlan, asset_present: bool) -> bool {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `persona_commit_dress_active` is never used
+   --> client/src/gltf_integration.rs:156:8
+    |
+156 | pub fn persona_commit_dress_active(plan: &MeshLodPlan, asset_present: bool) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `lived_presence_detail_scale` is never used
+   --> client/src/gltf_integration.rs:181:8
+    |
+181 | pub fn lived_presence_detail_scale(plan: &MeshLodPlan) -> f32 {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `optional_ual1_standard_glb_present` is never used
+   --> client/src/gltf_integration.rs:242:8
+    |
+242 | pub fn optional_ual1_standard_glb_present() -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `face_is_not_class` is never used
+   --> client/src/gltf_integration.rs:271:8
+    |
+271 | pub fn face_is_not_class() -> bool {
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: function `practices_after_house` is never used
+   --> client/src/gltf_integration.rs:276:8
+    |
+276 | pub fn practices_after_house() -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `race_lobby_closed` is never used
+   --> client/src/gltf_integration.rs:281:8
+    |
+281 | pub fn race_lobby_closed() -> bool {
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `powrush-client` (lib) generated 401 warnings (15 duplicates) (run `cargo fix --lib -p powrush-client` to apply 16 suggestions)
+warning: unnecessary parentheses around closure body
+   --> client/src/local_sovereign_session.rs:608:63
+    |
+608 |         let modal = |places: bool, persona: bool, edit: bool| ((places || persona) && !edit);
+    |                                                               ^                            ^
+    |
+    = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+    |
+608 -         let modal = |places: bool, persona: bool, edit: bool| ((places || persona) && !edit);
+608 +         let modal = |places: bool, persona: bool, edit: bool| (places || persona) && !edit;
+    |
+
+warning: unused import: `FRAC_1_SQRT_2`
+   --> client/src/human_presence.rs:107:24
+    |
+107 | use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
+    |                        ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `find_line`
+    --> client/src/combat_core.rs:2865:29
+     |
+2865 |     use crate::loot_drops::{find_line, loot_hash, tests::in_user_dir, FINDS_SAVE, LOOT_BASE_CHANCE, LOOT_BPS}; use shared::temper:...
+     |                             ^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1796:17
+     |
+1796 |                 Interaction::Pressed,
+     |                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1828:36
+     |
+1828 |             .query_filtered::<&mut Interaction, With<HudEditSaveBtn>>();
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1829:55
+     |
+1829 |         *saves.single_mut(app.world_mut()).unwrap() = Interaction::Pressed;
+     |                                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1872:21
+     |
+1872 |                     Interaction::default(),
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1906:40
+     |
+1906 |                 .query_filtered::<&mut Interaction, With<AllocateFlowButton>>();
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1907:61
+     |
+1907 |             *buttons.single_mut(app.world_mut()).unwrap() = Interaction::Pressed;
+     |                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1914:40
+     |
+1914 |                 .query_filtered::<&mut Interaction, With<AllocateFlowButton>>();
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1915:61
+     |
+1915 |             *buttons.single_mut(app.world_mut()).unwrap() = Interaction::None;
+     |                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1922:40
+     |
+1922 |                 .query_filtered::<&mut Interaction, With<AllocateFlowButton>>();
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1923:61
+     |
+1923 |             *buttons.single_mut(app.world_mut()).unwrap() = Interaction::Pressed;
+     |                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1934:25
+     |
+1934 |         buttons: Query<&Interaction, With<AllocateFlowButton>>,
+     |                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hud_edit_mode.rs:1939:48
+     |
+1939 |             .any(|interaction| *interaction == Interaction::Pressed)
+     |                                                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8265:50
+     |
+8265 |     fn press_mouse_look_row(mut rows: Query<&mut Interaction, With<SettingsMouseLookBtn>>) {
+     |                                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8267:28
+     |
+8267 |             *interaction = Interaction::Pressed;
+     |                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8312:25
+     |
+8312 |                 .spawn((Interaction::None, SettingsMouseLookBtn));
+     |                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8641:69
+     |
+8641 |         *app.world_mut().get_mut::<Interaction>(log_btn).unwrap() = Interaction::Pressed;
+     |                                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8641:36
+     |
+8641 |         *app.world_mut().get_mut::<Interaction>(log_btn).unwrap() = Interaction::Pressed;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8645:71
+     |
+8645 |         *app.world_mut().get_mut::<Interaction>(float_btn).unwrap() = Interaction::Pressed;
+     |                                                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8645:36
+     |
+8645 |         *app.world_mut().get_mut::<Interaction>(float_btn).unwrap() = Interaction::Pressed;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8650:64
+     |
+8650 |         *app.world_mut().get_mut::<Interaction>(p1).unwrap() = Interaction::Pressed;
+     |                                                                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8650:36
+     |
+8650 |         *app.world_mut().get_mut::<Interaction>(p1).unwrap() = Interaction::Pressed;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8653:71
+     |
+8653 |         *app.world_mut().get_mut::<Interaction>(float_btn).unwrap() = Interaction::Pressed;
+     |                                                                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8653:36
+     |
+8653 |         *app.world_mut().get_mut::<Interaction>(float_btn).unwrap() = Interaction::Pressed;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8657:64
+     |
+8657 |         *app.world_mut().get_mut::<Interaction>(p0).unwrap() = Interaction::Pressed;
+     |                                                                ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/title_screen.rs:8657:36
+     |
+8657 |         *app.world_mut().get_mut::<Interaction>(p0).unwrap() = Interaction::Pressed;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+     --> client/src/title_screen.rs:10858:68
+      |
+10858 |         *app.world_mut().get_mut::<Interaction>(entity).unwrap() = Interaction::Pressed;
+      |                                                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+     --> client/src/title_screen.rs:10858:36
+      |
+10858 |         *app.world_mut().get_mut::<Interaction>(entity).unwrap() = Interaction::Pressed;
+      |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+     --> client/src/title_screen.rs:11822:242
+      |
+11822 | ...; bf2_aim(&mut app, hit.1); assert_eq!(app.world().get::<Interaction>(hit.0).copied(), Some(Interaction::Hovered), "cursor {:?...
+      |                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+     --> client/src/title_screen.rs:11822:277
+      |
+11822 | ...eq!(app.world().get::<Interaction>(hit.0).copied(), Some(Interaction::Hovered), "cursor {:?}", hit.1);
+      |                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+     --> client/src/title_screen.rs:12640:65
+      |
+12640 |         *app.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::Pressed; app.update(); app.update();
+      |                                                                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+     --> client/src/title_screen.rs:12640:36
+      |
+12640 |         *app.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::Pressed; app.update(); app.update();
+      |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+     --> client/src/title_screen.rs:12652:66
+      |
+12652 |         *yard.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::Pressed; yard.update(); yard.update();
+      |                                                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+     --> client/src/title_screen.rs:12652:37
+      |
+12652 |         *yard.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::Pressed; yard.update(); yard.update();
+      |                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/licences_screen.rs:200:59
+    |
+200 |         let mut q = app.world_mut().query_filtered::<&mut Interaction, With<LicencesOpenBtn>>();
+    |                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/licences_screen.rs:201:59
+    |
+201 |         q.iter_mut(app.world_mut()).for_each(|mut i| *i = Interaction::Pressed);
+    |                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1124:69
+     |
+1124 |         *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::Pressed;
+     |                                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1124:36
+     |
+1124 |         *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::Pressed;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1126:69
+     |
+1126 |         *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::None;
+     |                                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1126:36
+     |
+1126 |         *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::None;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1158:69
+     |
+1158 |         *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::Pressed;
+     |                                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1158:36
+     |
+1158 |         *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::Pressed;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1160:69
+     |
+1160 |         *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::None;
+     |                                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1160:36
+     |
+1160 |         *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::None;
+     |                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1316:69
+     |
+1316 |             *app.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::Pressed;
+     |                                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1316:40
+     |
+1316 |             *app.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::Pressed;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1318:69
+     |
+1318 |             *app.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::None;
+     |                                                                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:1318:40
+     |
+1318 |             *app.world_mut().get_mut::<Interaction>(btn).unwrap() = Interaction::None;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:2319:19
+     |
+2319 |         for i in [Interaction::Pressed, Interaction::None] {
+     |                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:2319:41
+     |
+2319 |         for i in [Interaction::Pressed, Interaction::None] {
+     |                                         ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:2320:40
+     |
+2320 |             *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = i;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:2930:77
+     |
+2930 |                 *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::Pressed;
+     |                                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:2930:44
+     |
+2930 |                 *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::Pressed;
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:2932:77
+     |
+2932 |                 *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::None;
+     |                                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/hex_travel.rs:2932:44
+     |
+2932 |                 *app.world_mut().get_mut::<Interaction>(confirm).unwrap() = Interaction::None;
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/local_settings.rs:1202:21
+     |
+1202 |                     Interaction::default(),
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/local_settings.rs:1212:21
+     |
+1212 |                     Interaction::default(),
+     |                     ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/local_settings.rs:1224:76
+     |
+1224 |                 *app.world_mut().get_mut::<Interaction>(entity).unwrap() = Interaction::Pressed;
+     |                                                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/local_settings.rs:1224:44
+     |
+1224 |                 *app.world_mut().get_mut::<Interaction>(entity).unwrap() = Interaction::Pressed;
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/local_settings.rs:1226:76
+     |
+1226 |                 *app.world_mut().get_mut::<Interaction>(entity).unwrap() = Interaction::None;
+     |                                                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/local_settings.rs:1226:44
+     |
+1226 |                 *app.world_mut().get_mut::<Interaction>(entity).unwrap() = Interaction::None;
+     |                                            ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:567:67
+    |
+567 |             let mut zones = app.world_mut().query_filtered::<&mut Interaction, With<TouchStickZone>>();
+    |                                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:568:59
+    |
+568 |             *zones.single_mut(app.world_mut()).unwrap() = Interaction::Pressed;
+    |                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:601:40
+    |
+601 |                 .query_filtered::<&mut Interaction, With<TouchUseBtn>>();
+    |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:602:61
+    |
+602 |             *use_btn.single_mut(app.world_mut()).unwrap() = Interaction::Pressed;
+    |                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:605:40
+    |
+605 |                 .query_filtered::<&mut Interaction, With<TouchQBtn>>();
+    |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:606:59
+    |
+606 |             *sheet.single_mut(app.world_mut()).unwrap() = Interaction::Pressed;
+    |                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:623:23
+    |
+623 |         for state in [Interaction::None, Interaction::Pressed] {
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:623:42
+    |
+623 |         for state in [Interaction::None, Interaction::Pressed] {
+    |                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:626:40
+    |
+626 |                 .query_filtered::<&mut Interaction, With<TouchPauseBtn>>();
+    |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:649:51
+    |
+649 |     fn set_zone_mouse(app: &mut App, interaction: Interaction, cursor: Vec2) {
+    |                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:654:63
+    |
+654 |         let mut zones = app.world_mut().query_filtered::<&mut Interaction, With<TouchStickZone>>();
+    |                                                               ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:662:34
+    |
+662 |         set_zone_mouse(&mut app, Interaction::Hovered, Vec2::new(150.0, 700.0));
+    |                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:673:34
+    |
+673 |         set_zone_mouse(&mut app, Interaction::Pressed, Vec2::new(150.0, 700.0));
+    |                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:678:34
+    |
+678 |         set_zone_mouse(&mut app, Interaction::Hovered, Vec2::new(150.0, 700.0));
+    |                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:688:34
+    |
+688 |         set_zone_mouse(&mut app, Interaction::Hovered, Vec2::new(150.0, 700.0));
+    |                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/touch_controls.rs:699:34
+    |
+699 |         set_zone_mouse(&mut app, Interaction::Hovered, Vec2::new(50.0, 700.0));
+    |                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:562:51
+    |
+562 |         for mut i in app.world_mut().query::<&mut Interaction>().iter_mut(app.world_mut()) { *i = Interaction::Pressed; }
+    |                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:562:99
+    |
+562 |         for mut i in app.world_mut().query::<&mut Interaction>().iter_mut(app.world_mut()) { *i = Interaction::Pressed; }
+    |                                                                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:573:54
+    |
+573 |         assert_eq!(ui_click_press(&mut app, (Button, Interaction::None, BackgroundColor(crate::ui_kit::TITLE_BTN_BG))), n);
+    |                                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:577:38
+    |
+577 |         h.world_mut().spawn((Button, Interaction::Hovered, BackgroundColor(crate::ui_kit::TITLE_BTN_BG)));
+    |                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:584:45
+    |
+584 |         assert_eq!(ui_click_spawns((Button, Interaction::None, NoUiClick)), 0);
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:598:45
+    |
+598 |         assert_eq!(ui_click_spawns((Button, Interaction::None, BackgroundColor(crate::ui_kit::TITLE_BTN_DISABLED_BG))), 0);
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:613:45
+    |
+613 |         assert_eq!(ui_click_spawns((Button, Interaction::None, HudEditFrameStub, NoUiClick)), 0);
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/peace_audio.rs:623:70
+    |
+623 | ...   assert_eq!(ui_click_press(&mut ui_click_app(false), (Button, Interaction::None, BackgroundColor(crate::ui_kit::TITLE_BTN_BG))...
+    |                                                                    ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2521:61
+     |
+2521 |                 *w.get_mut::<Interaction>(btn_e).unwrap() = Interaction::Pressed;
+     |                                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2521:30
+     |
+2521 |                 *w.get_mut::<Interaction>(btn_e).unwrap() = Interaction::Pressed;
+     |                              ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2642:67
+     |
+2642 |                 *w.get_mut::<Interaction>(combine_e.0).unwrap() = Interaction::Pressed;
+     |                                                                   ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2642:30
+     |
+2642 |                 *w.get_mut::<Interaction>(combine_e.0).unwrap() = Interaction::Pressed;
+     |                              ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2702:75
+     |
+2702 |             *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::Pressed;
+     |                                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2702:40
+     |
+2702 |             *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::Pressed;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2704:75
+     |
+2704 |             *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::None;
+     |                                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2704:40
+     |
+2704 |             *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::None;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2711:75
+     |
+2711 |             *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::Pressed;
+     |                                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2711:40
+     |
+2711 |             *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::Pressed;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2713:75
+     |
+2713 |             *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::None;
+     |                                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2713:40
+     |
+2713 |             *app.world_mut().get_mut::<Interaction>(salvage_e).unwrap() = Interaction::None;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2734:75
+     |
+2734 |             *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::Pressed;
+     |                                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2734:40
+     |
+2734 |             *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::Pressed;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2736:75
+     |
+2736 |             *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::None;
+     |                                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2736:40
+     |
+2736 |             *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::None;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2754:75
+     |
+2754 |             *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::Pressed;
+     |                                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2754:40
+     |
+2754 |             *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::Pressed;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2756:75
+     |
+2756 |             *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::None;
+     |                                                                           ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/human_inventory.rs:2756:40
+     |
+2756 |             *app.world_mut().get_mut::<Interaction>(proceed_e).unwrap() = Interaction::None;
+     |                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/ui_kit.rs:183:49
+    |
+183 |         assert_eq!((interaction, frame, bg.0), (Interaction::None, BorderColor::all(TITLE_BORDER), TITLE_BTN_DISABLED_BG));
+    |                                                 ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/ui_frame.rs:197:47
+    |
+197 | ...   lic.world_mut().query_filtered::<&mut Interaction, With<crate::licences_screen::LicencesOpenBtn>>().iter_mut(lic.world_mut())...
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/ui_frame.rs:197:157
+    |
+197 | ...enBtn>>().iter_mut(lic.world_mut()).for_each(|mut i| *i = Interaction::Pressed);
+    |                                                              ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/ui_frame.rs:272:47
+    |
+272 | ...   lic.world_mut().query_filtered::<&mut Interaction, With<crate::licences_screen::LicencesOpenBtn>>().iter_mut(lic.world_mut())...
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/ui_frame.rs:272:157
+    |
+272 | ...enBtn>>().iter_mut(lic.world_mut()).for_each(|mut i| *i = Interaction::Pressed); lic.update();
+    |                                                              ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:291:66
+    |
+291 |         let mut rows = app.world_mut().query::<(&LaunchRow, &mut Interaction)>();
+    |                                                                  ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:292:23
+    |
+292 |         for state in [Interaction::Pressed, Interaction::None] {
+    |                       ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:292:45
+    |
+292 |         for state in [Interaction::Pressed, Interaction::None] {
+    |                                             ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:501:38
+    |
+501 |         assert_eq!(app.world().get::<Interaction>(play).copied(), Some(Interaction::Hovered), "ui_focus centre {at:?}");
+    |                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:501:72
+    |
+501 |         assert_eq!(app.world().get::<Interaction>(play).copied(), Some(Interaction::Hovered), "ui_focus centre {at:?}");
+    |                                                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:532:38
+    |
+532 |         assert_eq!(app.world().get::<Interaction>(online).copied(), Some(Interaction::Hovered), "BF5 hover landed {at:?}");
+    |                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:532:74
+    |
+532 |         assert_eq!(app.world().get::<Interaction>(online).copied(), Some(Interaction::Hovered), "BF5 hover landed {at:?}");
+    |                                                                          ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:548:38
+    |
+548 |         assert_eq!(app.world().get::<Interaction>(cont).copied(), Some(Interaction::Hovered), "BF6 hover landed {at:?}");
+    |                                      ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+   --> client/src/launch_menu.rs:548:72
+    |
+548 |         assert_eq!(app.world().get::<Interaction>(cont).copied(), Some(Interaction::Hovered), "BF6 hover landed {at:?}");
+    |                                                                        ^^^^^^^^^^^
+
+warning: use of deprecated type alias `bevy::bevy_ui::Interaction`: Use picking::hover::Hovered and ui::Pressed.
+    --> client/src/keys_namehouse_repro.rs:1885:83
+     |
+1885 |             let mut q = app.world_mut().query::<(&crate::launch_menu::LaunchRow, &Interaction)>();
+     |                                                                                   ^^^^^^^^^^^
+
+warning: use of deprecated associated function `bevy::bevy_math::Mat4::perspective_infinite_reverse_rh`: use the `glam::camera::rh::proj::directx::perspective_infinite_reverse` function instead
+   --> client/src/combat_text.rs:589:178
+    |
+589 | ...0), scale_factor: 1.0 }), clip_from_view: Mat4::perspective_infinite_reverse_rh(1.0, 1280.0 / 720.0, 0.1), ..default() }, ..defa...
+    |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated associated function `bevy::bevy_math::Mat4::perspective_infinite_reverse_rh`: use the `glam::camera::rh::proj::directx::perspective_infinite_reverse` function instead
+   --> client/src/combat_text.rs:629:180
+    |
+629 | ...0), scale_factor: 1.0 }), clip_from_view: Mat4::perspective_infinite_reverse_rh(1.0, 1280.0 / 720.0, 0.1), ..default() }, ..defa...
+    |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: value assigned to `settings_open` is never read
+    --> client/src/title_screen.rs:6022:33
+     |
+6022 |         let mut settings_open = true;
+     |                                 ^^^^ this value is reassigned later and never used
+6023 |         settings_open = false; // Esc on Title
+     |         --------------------- `settings_open` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> client/src/climate_script.rs:109:13
+    |
+109 |         let mut claim = TeachingClaim {
+    |             ----^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+  --> client/src/player_lineage.rs:98:5
+   |
+98 |     mut inv_line: Option<ResMut<crate::human_inventory::HumanInventory>>,
+   |     ----^^^^^^^^
+   |     |
+   |     help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> client/src/combat_core.rs:2394:13
+     |
+2394 |         let mut tick = |app: &mut App, secs: f32| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> client/src/combat_core.rs:2523:13
+     |
+2523 |         let mut tick = |app: &mut App, secs: f32| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> client/src/droid.rs:1147:13
+     |
+1147 |         let mut tick = |app: &mut App, secs: f32| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> client/src/droid.rs:1198:13
+     |
+1198 |         let mut tick = |app: &mut App, secs: f32| {
+     |             ----^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: unused variable: `world_cam`
+    --> client/src/climate_plane.rs:6504:14
+     |
+6504 |         let (world_cam, world_hdr, bloom, fog) = world_cams.single().expect("world camera");
+     |              ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_world_cam`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> client/src/stone_ground.rs:307:13
+    |
+307 |         let mut rows = {
+    |             ----^^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: type `wood_expedition::BarkBit` is more private than the item `wood_expedition::project_wood`
+    --> client/src/wood_expedition.rs:1253:1
+     |
+1253 | / pub(crate) fn project_wood(
+1254 | |     mut commands: Commands,
+1255 | |     hub: Res<WoodHub>,
+1256 | |     mut view: ResMut<WoodView>,
+...    |
+1263 | |     bark: Query<Entity, With<BarkBit>>,
+1264 | | ) {
+     | |_^ function `wood_expedition::project_wood` is reachable at visibility `pub(crate)`
+     |
+note: but type `wood_expedition::BarkBit` is only usable at visibility `pub(self)`
+    --> client/src/wood_expedition.rs:690:1
+     |
+ 690 | struct BarkBit;
+     | ^^^^^^^^^^^^^^
+     = note: `#[warn(private_interfaces)]` on by default
+
+warning: type `ClimateLook` is more private than the item `climate_plane::ground_tint_for`
+   --> client/src/climate_plane.rs:336:1
+    |
+336 | pub(crate) fn ground_tint_for(look: &ClimateLook) -> Color {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ function `climate_plane::ground_tint_for` is reachable at visibility `pub(crate)`
+    |
+note: but type `ClimateLook` is only usable at visibility `pub(self)`
+   --> client/src/climate_plane.rs:421:1
+    |
+421 | struct ClimateLook {
+    | ^^^^^^^^^^^^^^^^^^
+
+warning: variant `Log` is never constructed
+  --> client/src/gltf_integration.rs:36:99
+   |
+36 | #[repr(usize)] #[derive(Clone, Copy, PartialEq, Eq)] pub enum PropMeshFit { Trunk, Canopy, Stone, Log, Rib, Post }
+   |                                                               ----------- variant in this enum    ^^^
+   |
+   = note: `PropMeshFit` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `guard` is never read
+   --> client/src/lib.rs:148:9
+    |
+147 |     pub(crate) struct UserDirEnvGuard {
+    |                       --------------- field in this struct
+148 |         guard: Option<std::sync::MutexGuard<'static, ()>>,
+    |         ^^^^^
+
+warning: call to `.clone()` on a reference in this situation does nothing
+    --> client/src/combat_core.rs:3466:64
+     |
+3466 |             let (c, k) = (app.world().resource::<CombatState>().clone(), *app.world().resource::<crate::class_kits::KitState>());
+     |                                                                ^^^^^^^^
+     |
+     = note: the type `combat_core::CombatState` does not implement `Clone`, so calling `clone` on `&combat_core::CombatState` copies the reference, which does not do anything and can be removed
+     = note: `#[warn(noop_method_call)]` on by default
+help: remove this redundant call
+     |
+3466 -             let (c, k) = (app.world().resource::<CombatState>().clone(), *app.world().resource::<crate::class_kits::KitState>());
+3466 +             let (c, k) = (app.world().resource::<CombatState>(), *app.world().resource::<crate::class_kits::KitState>());
+     |
+help: if you meant to clone `combat_core::CombatState`, implement `Clone` for it
+     |
+  79 + #[derive(Clone)]
+  80 | pub struct CombatState {
+     |
+
+warning: call to `.clone()` on a reference in this situation does nothing
+    --> client/src/combat_core.rs:3471:64
+     |
+3471 |             let (c, k) = (app.world().resource::<CombatState>().clone(), *app.world().resource::<crate::class_kits::KitState>());
+     |                                                                ^^^^^^^^
+     |
+     = note: the type `combat_core::CombatState` does not implement `Clone`, so calling `clone` on `&combat_core::CombatState` copies the reference, which does not do anything and can be removed
+help: remove this redundant call
+     |
+3471 -             let (c, k) = (app.world().resource::<CombatState>().clone(), *app.world().resource::<crate::class_kits::KitState>());
+3471 +             let (c, k) = (app.world().resource::<CombatState>(), *app.world().resource::<crate::class_kits::KitState>());
+     |
+help: if you meant to clone `combat_core::CombatState`, implement `Clone` for it
+     |
+  79 + #[derive(Clone)]
+  80 | pub struct CombatState {
+     |
+
+warning: call to `.clone()` on a reference in this situation does nothing
+    --> client/src/combat_core.rs:3519:65
+     |
+3519 |             let (c, p1) = (app.world().resource::<CombatState>().clone(), app.world().resource::<SoftPresence>().position);
+     |                                                                 ^^^^^^^^
+     |
+     = note: the type `combat_core::CombatState` does not implement `Clone`, so calling `clone` on `&combat_core::CombatState` copies the reference, which does not do anything and can be removed
+help: remove this redundant call
+     |
+3519 -             let (c, p1) = (app.world().resource::<CombatState>().clone(), app.world().resource::<SoftPresence>().position);
+3519 +             let (c, p1) = (app.world().resource::<CombatState>(), app.world().resource::<SoftPresence>().position);
+     |
+help: if you meant to clone `combat_core::CombatState`, implement `Clone` for it
+     |
+  79 + #[derive(Clone)]
+  80 | pub struct CombatState {
+     |
+
+warning: `powrush-client` (lib test) generated 447 warnings (307 duplicates) (run `cargo fix --lib -p powrush-client --tests` to apply 14 suggestions)
+warning: unused import: `ContributionClass`
+  --> shared/nevc_bridge.rs:11:33
+   |
+11 | use crate::nevc_adapter::{self, ContributionClass, NevcConfig, NevcResult, NevcSample, NevcSummary};
+   |                                 ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> shared/stranger_loop_proof.rs:141:18
+    |
+141 |         let (_c, mut standing, _w) = climate_week_fixture();
+    |                  ----^^^^^^^^
+    |                  |
+    |                  help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> shared/local_settings.rs:1621:13
+     |
+1621 |         let mut s = LocalSettings::peace_defaults();
+     |             ----^
+     |             |
+     |             help: remove this `mut`
+
+warning: `shared` (lib test) generated 3 warnings (run `cargo fix --lib -p shared --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running unittests src/lib.rs (/workspace/fd1-target/debug/build/powrush-client/a1463dd7b65fe997/out/powrush_client-a1463dd7b65fe997)
+
+running 4 tests
+test combat_vfx::tests::cvw1_glow_tier_mapping_plus0_plus1_2_plus3_4_plus5_9 ... ok
+test combat_vfx::tests::cvw1_held_weapon_spawns_tracks_equipped_gear_and_temper_and_clears_when_unequipped ... ok
+test combat_vfx::tests::cvw1_swing_arc_spawns_on_strike_sweeps_forward_and_despawns_clean ... ok
+test combat_vfx::tests::cvw1_hit_sparks_burst_on_landed_hit_and_despawn_clean ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3281 filtered out; finished in 0.07s
+
+     Running unittests src/main.rs (/workspace/fd1-target/debug/build/powrush-client/5dfc215dc298f059/out/powrush_client-5dfc215dc298f059)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running tests/depths_house_week_ink.rs (/workspace/fd1-target/debug/build/powrush-client/e095f533069dccc6/out/depths_house_week_ink-e095f533069dccc6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/threshold_room_ink.rs (/workspace/fd1-target/debug/build/powrush-client/8192e090b15b5f71/out/threshold_room_ink-8192e090b15b5f71)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/fd1-target/debug/build/rsil-identity/464164aeaa1bc63f/out/rsil_identity-464164aeaa1bc63f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+
+     Running unittests lib.rs (/workspace/fd1-target/debug/build/shared/e96f3f2c78532cd7/out/shared-e96f3f2c78532cd7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1037 filtered out; finished in 0.00s
+

@@ -1,0 +1,5 @@
+'HeldWeapon': main=0 head=3509
+'SlashArc': main=0 head=1456
+'HitSpark': main=0 head=1174
+'WeaponAura': main=0 head=637
+'combat_vfx': main=0 head=13018

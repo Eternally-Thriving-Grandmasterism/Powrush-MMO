@@ -1,0 +1,26 @@
+20:12:52 a-low-plus0 shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': None, 'plus1_drops': 0}
+20:13:47 b-low-plus5 shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:14:51 c-low-strike shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:15:46 a-medium-plus0 shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': None, 'plus1_drops': 0}
+20:16:41 b-medium-plus5 shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:17:45 c-medium-strike shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:19:16 a-high-plus0 shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': None, 'plus1_drops': 0}
+20:20:46 b-high-plus5 shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:22:26 c-high-strike shots=0 mp4=0 panic=0 err=0 
+20:23:21 f-main-held shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:24:25 f-main-strike shots=0 mp4=1 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+ALLDONE
+20:26:02 f-main-probe shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:26:56 f-main-title shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:27:24 a-head-title shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:29:09 f-main-held shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:30:34 d-unequip shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': None, 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:31:37 e-temper shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 1}, 'plus1_drops': 0}
+20:34:10 c2-high-burst shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:35:13 c2-low-burst shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:36:16 c2-medium-burst shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:38:07 c3-high-burst shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:39:10 c3-low-burst shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:40:14 c3-medium-burst shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
+20:43:38 c4-high-multi shots=0 mp4=0 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 1}
+20:46:12 f2-main-strike shots=0 mp4=1 panic=0 err=0 {'equipped_crafted': 'Forged Blade', 'gear_temper': {'Forged Blade': 5}, 'plus1_drops': 0}
