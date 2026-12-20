@@ -1928,7 +1928,7 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 27] = [
+        const NOT_TREES: [(&str, usize, &str); 28] = [
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
             ("climate_plane.rs", 4, "the plate ground plane and the plate-edge fence posts and rails"),
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
@@ -1952,6 +1952,7 @@ mod tests {
             ("waypoint.rs", 1, "the waypoint pillar"),
             ("world_props.rs", 19, "WORLD-PROPS-GROUND-1: the stylized Forge (slate hearth tiers, ember bed, iron anvil, hammer) and Ore Vein seams, crystals and trim pads, not trees"),
             ("starting_quests.rs", 15, "QUEST-SANCTUARY-1: Sanctuary quest-giver NPC silhouette and floating 3D !/? overhead marker, not trees"),
+            ("worker_droid.rs", 10, "WORKER-DROID-1: Coalition/Cydruid Mining Droid hover chassis, optic, emitter, beam and sparks, not trees"),
             ("wood_expedition.rs", 2, "the carried bark chip (an item in hand) and the import for it, not a tree"),
             ("vegetation.rs", 0, "none: the field trees, tufts and shrubs are shaped meshes"),
             ("prop_shapes.rs", 0, "none: the deer, the rock and the stepping stone are shaped meshes"),

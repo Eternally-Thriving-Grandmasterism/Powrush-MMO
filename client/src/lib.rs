@@ -104,7 +104,8 @@ pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft r
 pub mod player_words; // JOURNEY-CLEAN-1: is_player_text, the seed of the plain-words guard
 pub mod reveal; // GOALS-ALWAYS-1: the reveal-ladder table (G11) and its saved rung
 pub mod homeland; // HOMELAND-PILOT-1 (co-direction card 3, Q12 c): the Human homeland dressed into the yard, with a four-step first chain
-pub mod starting_quests; // QUEST-SANCTUARY-1: per-peoples starting-zone quest registry & Sanctuary 3-quest opening chain
+pub mod starting_quests;
+pub mod worker_droid; // QUEST-SANCTUARY-1: per-peoples starting-zone quest registry & Sanctuary 3-quest opening chain
 pub mod living_freshness;
 pub mod living_day;
 pub mod companion_bond;
@@ -487,6 +488,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
         app.add_plugins(starting_quests::StartingQuestsPlugin); // QUEST-SANCTUARY-1
+        app.add_plugins(worker_droid::WorkerDroidPlugin); // WORKER-DROID-1
         app.add_plugins(run_ledger::RunLedgerPlugin);
         app.add_plugins(first_whisper::FirstWhisperPlugin);
         app.add_plugins(first_hour_camera::FirstHourCameraPlugin);
