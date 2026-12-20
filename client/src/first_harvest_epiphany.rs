@@ -50,7 +50,7 @@ const REPEAT_COOLDOWN: f64 = 1.2;
 /// TEND-FEEL-2 — where the player stands and the fight state, read together to know whether a foe is in strike reach.
 type FoeReach<'w> = (Option<Res<'w, HexTravelState>>, Option<Res<'w, SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>, Option<Res<'w, crate::droid::DroidState>>);
 /// TEND-FEEL-2 — the care prompt's last params, grouped (the close-up offer and gate, pads, settings, and the foe reach).
-type CareExtras<'w, 's> = (Option<Res<'w, crate::human_presence::CloseUpOffer>>, crate::human_presence::CloseUpGate<'w>, Query<'w, 's, (), With<Gamepad>>, Option<Res<'w, crate::local_settings::LocalSettingsState>>, FoeReach<'w>);
+type CareExtras<'w, 's> = (Option<Res<'w, crate::human_presence::CloseUpOffer>>, crate::human_presence::CloseUpGate<'w>, Query<'w, 's, (), With<Gamepad>>, Option<Res<'w, crate::local_settings::LocalSettingsState>>, FoeReach<'w>, Option<Res<'w, crate::starting_quests::StartingQuestState>>);
 /// UI-CALM-1 — first-harvest holds, one panel at a time (council defaults, Sherif may veto).
 pub const CALM_WHISPER_SECS: f64 = 4.2;
 pub const CALM_THRIVING_SECS: f64 = 4.0;
@@ -920,13 +920,13 @@ pub(crate) fn update_world_care_prompt(
     bind: Option<Res<LivedHourBind>>,
     mut root: Query<&mut Visibility, With<WorldCarePromptRoot>>,
     mut text_q: Query<&mut Text, With<WorldCarePromptText>>,
-    (offer, gate, pads, settings, foe): CareExtras,
+    (offer, gate, pads, settings, foe, quests): CareExtras,
     mut arm: Local<CloseUpOfferArm>,
 ) {
     let now = time.elapsed_secs_f64();
-    let foe_in_reach = matches!(foe, (Some(t), Some(p), Some(c), d) if crate::droid::any_foe_in_reach(t.current, &c, d.as_deref(), p.position.x, p.position.z)); // SENTRY-FIGHT-1: the Sentry's reach too
+    let foe_in_reach = matches!(&foe, (Some(t), Some(p), Some(c), d) if crate::droid::any_foe_in_reach(t.current, c, d.as_deref(), p.position.x, p.position.z)); // SENTRY-FIGHT-1: the Sentry's reach too
     let guidance_hidden = bind.as_ref().is_some_and(|bind| bind.guidance_hidden);
-    let (_care_strip, show) = action_bar_prompts_showing(
+    let (_care_strip, mut show) = action_bar_prompts_showing(
         care.as_deref(),
         Some(state.as_ref()),
         Some(nearby.as_ref()),
@@ -935,6 +935,13 @@ pub(crate) fn update_world_care_prompt(
         guidance_hidden,
         foe_in_reach,
     );
+    if crate::hud_anchor_registry::sanctuary_quest_hides_care_prompt(
+        quests.as_deref(),
+        foe.0.as_deref(),
+        Some(nearby.as_ref()),
+    ) {
+        show = false;
+    }
     for mut vis in &mut root {
         vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
     }
@@ -2755,5 +2762,40 @@ mod tests {
         assert!(tts_line(&app).starts_with("Taken · +") && !tts_line(&app).contains("is tired"), "{}", tts_line(&app));
         tts_set(&mut app, crate::mercy_harvest_nodes::STRESSED_VITALITY); tts_tap(&mut app);
         assert_eq!(tts_line(&app), line);
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 — "Walk to a glow" is hidden while Sanctuary's starting questline
+    /// is open and no glow is in reach, preserved when a glow IS in reach, and restored once all
+    /// Sanctuary quests are completed.
+    #[test]
+    fn sgs1_hides_walk_to_glow_during_sanctuary_quest_when_out_of_reach() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<NearbyMercyNode>()
+            .init_resource::<HexTravelState>()
+            .init_resource::<crate::starting_quests::StartingQuestState>()
+            .add_systems(Startup, spawn_lived_surfaces)
+            .add_systems(Update, update_world_care_prompt);
+        app.world_mut().resource_mut::<NearbyMercyNode>().nodes_exist = true;
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+        app.world_mut().resource_mut::<FirstSessionGuidance>().objective = GuidanceObjective::ApproachGlowingNode;
+        app.update();
+        let vis = *app.world_mut().query_filtered::<&Visibility, With<WorldCarePromptRoot>>().single(app.world()).unwrap();
+        assert_eq!(vis, Visibility::Hidden, "Walk to a glow must stay hidden while Sanctuary questline is open and out of reach");
+
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = true;
+        app.update();
+        let vis = *app.world_mut().query_filtered::<&Visibility, With<WorldCarePromptRoot>>().single(app.world()).unwrap();
+        let txt = app.world_mut().query_filtered::<&Text, With<WorldCarePromptText>>().single(app.world()).unwrap().as_str().to_string();
+        assert_eq!(vis, Visibility::Visible, "tend prompt must still show when a glow is in reach");
+        assert_ne!(txt, "Walk to a glow", "in-reach prompt must show the interact/tend prompt, not Walk to a glow");
+
+        app.world_mut().resource_mut::<NearbyMercyNode>().in_range = false;
+        app.world_mut().resource_mut::<crate::starting_quests::StartingQuestState>().phase = crate::starting_quests::QuestPhase::AllCompleted;
+        app.update();
+        let vis = *app.world_mut().query_filtered::<&Visibility, With<WorldCarePromptRoot>>().single(app.world()).unwrap();
+        assert_eq!(vis, Visibility::Visible, "once Sanctuary quests are complete, care prompt returns normally");
     }
 }

@@ -76,6 +76,22 @@ struct SessionBlob {
     #[serde(default)] gear_temper: Option<std::collections::BTreeMap<String, u8>>,
     /// SALVAGE-1. Salvaged Bandage supplies; `None` (an older save) loads as 0.
     #[serde(default)] bandages: Option<u32>,
+    /// SANCTUARY-GUIDE-SYNC-1. Sanctuary questline progress and Mining Droid ownership; `None` loads fresh.
+    #[serde(default)] sanctuary_quest_index: Option<usize>,
+    #[serde(default)] sanctuary_quest_phase: Option<u8>,
+    #[serde(default)] sanctuary_quest_progress: Option<u32>,
+    #[serde(default)] sanctuary_quest_completed: Option<Vec<String>>,
+    #[serde(default)] sanctuary_quest_mined: Option<bool>,
+    #[serde(default)] sanctuary_quest_forged: Option<bool>,
+    #[serde(default)] worker_droid_owned: Option<bool>,
+    /// SANCTUARY-GUIDE-SYNC-1 r2. Pre-accept quest baselines; None (an older save) falls back safely.
+    #[serde(default)] sanctuary_quest_tends_at_accept: Option<u32>,
+    #[serde(default)] sanctuary_quest_ore_at_accept: Option<u32>,
+    #[serde(default)] sanctuary_quest_mining_xp_at_accept: Option<u32>,
+    #[serde(default)] sanctuary_quest_crafted_at_accept: Option<usize>,
+    #[serde(default)] sanctuary_quest_smithing_xp_at_accept: Option<u32>,
+    #[serde(default)] sanctuary_quest_predator_down_at_accept: Option<bool>,
+    #[serde(default)] sanctuary_quest_sentry_down_at_accept: Option<bool>,
 }
 
 impl Default for SessionBlob {
@@ -103,6 +119,13 @@ impl Default for SessionBlob {
             ore: None, mining_xp: None,
             smithing_xp: None, crafted_gear: None, equipped_crafted: None,
             plus1_drops: None, plus2_drops: None, gear_temper: None, bandages: None,
+            sanctuary_quest_index: None, sanctuary_quest_phase: None, sanctuary_quest_progress: None,
+            sanctuary_quest_completed: None, sanctuary_quest_mined: None, sanctuary_quest_forged: None,
+            worker_droid_owned: None,
+            sanctuary_quest_tends_at_accept: None, sanctuary_quest_ore_at_accept: None,
+            sanctuary_quest_mining_xp_at_accept: None, sanctuary_quest_crafted_at_accept: None,
+            sanctuary_quest_smithing_xp_at_accept: None, sanctuary_quest_predator_down_at_accept: None,
+            sanctuary_quest_sentry_down_at_accept: None,
         }
     }
 }
@@ -148,10 +171,15 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 22] = [
+const LENIENT_KEYS: [&str; 36] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
     "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
+    "sanctuary_quest_index", "sanctuary_quest_phase", "sanctuary_quest_progress", "sanctuary_quest_completed",
+    "sanctuary_quest_mined", "sanctuary_quest_forged", "worker_droid_owned",
+    "sanctuary_quest_tends_at_accept", "sanctuary_quest_ore_at_accept", "sanctuary_quest_mining_xp_at_accept",
+    "sanctuary_quest_crafted_at_accept", "sanctuary_quest_smithing_xp_at_accept",
+    "sanctuary_quest_predator_down_at_accept", "sanctuary_quest_sentry_down_at_accept",
 ];
 
 /// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
@@ -228,11 +256,15 @@ type GearMatsMut<'w> = (
     Option<ResMut<'w, crate::hunt_skin::Materials>>,
     Option<ResMut<'w, crate::forge::CraftedGear>>,
     Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
+    Option<ResMut<'w, crate::starting_quests::StartingQuestState>>,
+    Option<ResMut<'w, crate::worker_droid::WorkerDroidState>>,
 );
 type GearMatsRef<'w> = (
     Option<Res<'w, crate::hunt_skin::Materials>>,
     Option<Res<'w, crate::forge::CraftedGear>>,
     Option<Res<'w, crate::loot_plus::LootPlusState>>,
+    Option<Res<'w, crate::starting_quests::StartingQuestState>>,
+    Option<Res<'w, crate::worker_droid::WorkerDroidState>>,
 );
 
 fn load_local_session(
@@ -247,7 +279,7 @@ fn load_local_session(
     diff: Option<ResMut<AreaDifficulty>>,
     ledger: Option<ResMut<RunLedger>>,
     kit: Option<ResMut<crate::class_kits::KitState>>,
-    (materials, crafted, loot_plus): GearMatsMut,
+    (mut materials, mut crafted, loot_plus, quests, worker_droid): GearMatsMut,
 ) {
     if persist.loaded {
         return;
@@ -276,13 +308,42 @@ fn load_local_session(
     if let Some(mut diff) = diff { *diff = AreaDifficulty::from_save(blob.difficulty, blob.area_difficulty, blob.area_clears); }
     if let (Some(mut l), Some(best)) = (ledger, blob.run_best) { l.best = best; }
     if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
-    if let Some(mut m) = materials { *m = crate::hunt_skin::loaded_materials_full(blob.hide, blob.scrap, blob.ore, blob.bandages); }
-    if let Some(mut g) = crafted { *g = crate::forge::CraftedGear::from_save(blob.crafted_gear, blob.equipped_crafted); }
+    if let Some(m) = materials.as_mut() { **m = crate::hunt_skin::loaded_materials_full(blob.hide, blob.scrap, blob.ore, blob.bandages); }
+    if let Some(g) = crafted.as_mut() { **g = crate::forge::CraftedGear::from_save(blob.crafted_gear, blob.equipped_crafted); }
     if let Some(mut p) = loot_plus { *p = crate::loot_plus::LootPlusState::from_save(blob.plus1_drops, blob.plus2_drops, blob.gear_temper); }
-    if let Some(mut skills) = skills {
+    let mut skills = skills;
+    if let Some(skills) = skills.as_mut() {
         skills.xp = crate::skill_xp::with_smithing(crate::skill_xp::with_mining(crate::skill_xp::with_skinning(
             skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends), blob.skinning_xp), blob.mining_xp), blob.smithing_xp);
         (skills.combat_day, skills.combat_day_hits) = (blob.combat_day.unwrap_or(0), blob.combat_day_hits.unwrap_or(0));
+    }
+    if let Some(mut q) = quests {
+        *q = crate::starting_quests::StartingQuestState::from_save(
+            crate::starting_quests::SanctuaryQuestSave {
+                quest_index: blob.sanctuary_quest_index,
+                phase: blob.sanctuary_quest_phase,
+                progress: blob.sanctuary_quest_progress,
+                completed: blob.sanctuary_quest_completed,
+                mined: blob.sanctuary_quest_mined,
+                forged: blob.sanctuary_quest_forged,
+                tends_at_accept: blob.sanctuary_quest_tends_at_accept,
+                ore_at_accept: blob.sanctuary_quest_ore_at_accept,
+                mining_xp_at_accept: blob.sanctuary_quest_mining_xp_at_accept,
+                crafted_at_accept: blob.sanctuary_quest_crafted_at_accept,
+                smithing_xp_at_accept: blob.sanctuary_quest_smithing_xp_at_accept,
+                predator_down_at_accept: blob.sanctuary_quest_predator_down_at_accept,
+                sentry_down_at_accept: blob.sanctuary_quest_sentry_down_at_accept,
+            },
+            materials.as_deref(),
+            crafted.as_deref(),
+            skills.as_deref(),
+        );
+    }
+    if let Some(mut wd) = worker_droid {
+        wd.owned = blob.worker_droid_owned.unwrap_or(false);
+        wd.deployed = false;
+        wd.panel_open = false;
+        wd.job = crate::worker_droid::DroidJob::IdleAtForge;
     }
     info!(
         target: "powrush::session",
@@ -301,7 +362,7 @@ fn mark_dirty(
     bond: Res<CompanionBond>,
     mut persist: ResMut<LocalSessionPersist>,
     ledger: Option<Res<RunLedger>>,
-    (materials, crafted, loot_plus): GearMatsRef,
+    (materials, crafted, loot_plus, quests, worker_droid): GearMatsRef,
 ) {
     if pool.is_changed()
         || realm.is_changed()
@@ -312,6 +373,8 @@ fn mark_dirty(
         || materials.as_ref().is_some_and(|m| m.is_changed())
         || crafted.as_ref().is_some_and(|c| c.is_changed())
         || loot_plus.as_ref().is_some_and(|p| p.is_changed())
+        || quests.as_ref().is_some_and(|q| q.is_changed())
+        || worker_droid.as_ref().is_some_and(|d| d.is_changed())
     {
         persist.dirty = true;
     }
@@ -328,12 +391,13 @@ fn save_local_session(
     diff: Option<Res<AreaDifficulty>>,
     ledger: Option<Res<RunLedger>>,
     kit: Option<Res<crate::class_kits::KitState>>,
-    (materials, crafted, loot_plus): GearMatsRef,
+    (materials, crafted, loot_plus, quests, worker_droid): GearMatsRef,
 ) {
     if !persist.dirty {
         return;
     }
     let saved = diff.map(|d| d.to_save());
+    let qsaved = quests.as_ref().map(|q| q.to_save());
     let blob = SessionBlob {
         schema: "powrush_local_session_v1".into(),
         vitality: pool.vitality,
@@ -357,6 +421,20 @@ fn save_local_session(
         scrap: materials.as_ref().map(|m| m.scrap),
         ore: materials.as_ref().map(|m| m.ore),
         bandages: materials.as_ref().map(|m| m.bandages),
+        sanctuary_quest_index: qsaved.as_ref().and_then(|q| q.quest_index),
+        sanctuary_quest_phase: qsaved.as_ref().and_then(|q| q.phase),
+        sanctuary_quest_progress: qsaved.as_ref().and_then(|q| q.progress),
+        sanctuary_quest_completed: qsaved.as_ref().and_then(|q| q.completed.clone()),
+        sanctuary_quest_mined: qsaved.as_ref().and_then(|q| q.mined),
+        sanctuary_quest_forged: qsaved.as_ref().and_then(|q| q.forged),
+        worker_droid_owned: worker_droid.as_ref().map(|d| d.owned),
+        sanctuary_quest_tends_at_accept: qsaved.as_ref().and_then(|q| q.tends_at_accept),
+        sanctuary_quest_ore_at_accept: qsaved.as_ref().and_then(|q| q.ore_at_accept),
+        sanctuary_quest_mining_xp_at_accept: qsaved.as_ref().and_then(|q| q.mining_xp_at_accept),
+        sanctuary_quest_crafted_at_accept: qsaved.as_ref().and_then(|q| q.crafted_at_accept),
+        sanctuary_quest_smithing_xp_at_accept: qsaved.as_ref().and_then(|q| q.smithing_xp_at_accept),
+        sanctuary_quest_predator_down_at_accept: qsaved.as_ref().and_then(|q| q.predator_down_at_accept),
+        sanctuary_quest_sentry_down_at_accept: qsaved.as_ref().and_then(|q| q.sentry_down_at_accept),
         skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
         mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
         smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),
@@ -1071,5 +1149,181 @@ mod tests {
         });
         let loaded = load_blob_at(&temp.path).unwrap();
         assert_eq!(loaded.bandages, Some(0));
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 — Sanctuary quest progress and Mining Droid ownership round-trip cleanly,
+    /// restoring mid-quest progress and keeping the owned droid safely stowed on reload.
+    #[test]
+    fn sgs1_persist_roundtrip_quests_and_droid() {
+        let temp = TempSession::new("sgs1-rt");
+        let mut q = crate::starting_quests::StartingQuestState::default();
+        let mut mats = crate::hunt_skin::Materials::default();
+        let mut gear = crate::forge::CraftedGear::default();
+        let mut skills = SkillXp::default();
+        q.accept_current(0, Some(&mats), Some(&gear), Some(&skills), None, None).unwrap();
+        q.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), None, None);
+        q.complete_current(Some(&mut mats), Some(&mut gear), Some(&mut skills)).unwrap();
+        q.accept_current(3, Some(&mats), Some(&gear), Some(&skills), None, None).unwrap();
+        mats.ore += 1;
+        q.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), None, None);
+        let saved = q.to_save();
+
+        save_blob_at(&temp.path, &SessionBlob {
+            ore: Some(mats.ore),
+            sanctuary_quest_index: saved.quest_index,
+            sanctuary_quest_phase: saved.phase,
+            sanctuary_quest_progress: saved.progress,
+            sanctuary_quest_completed: saved.completed.clone(),
+            sanctuary_quest_mined: saved.mined,
+            sanctuary_quest_forged: saved.forged,
+            worker_droid_owned: Some(true),
+            ..Default::default()
+        });
+        let loaded = load_blob_at(&temp.path).unwrap();
+        assert_eq!(loaded.worker_droid_owned, Some(true));
+        let restored = crate::starting_quests::StartingQuestState::from_save(
+            crate::starting_quests::SanctuaryQuestSave {
+                quest_index: loaded.sanctuary_quest_index,
+                phase: loaded.sanctuary_quest_phase,
+                progress: loaded.sanctuary_quest_progress,
+                completed: loaded.sanctuary_quest_completed,
+                mined: loaded.sanctuary_quest_mined,
+                forged: loaded.sanctuary_quest_forged,
+                ..Default::default()
+            },
+            Some(&mats),
+            Some(&gear),
+            Some(&skills),
+        );
+        assert_eq!(restored.quest_index, 1);
+        assert_eq!(restored.phase, crate::starting_quests::QuestPhase::Active);
+        assert_eq!(restored.progress, 1);
+        assert_eq!(restored.completed_ids, vec!["sanctuary_lights"]);
+        assert!(restored.mined_in_quest && !restored.forged_in_quest);
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 — pre-Merge-69 save JSON without quest or droid fields loads cleanly
+    /// with default Available quest 0 and unowned droid.
+    #[test]
+    fn sgs1_legacy_save_without_quest_or_droid_fields_loads_cleanly() {
+        let temp = TempSession::new("sgs1-legacy");
+        fs::write(
+            &temp.path,
+            r#"{"schema":"powrush_local_session_v1","vitality":5.0,"harmony":1.0,"joy":0.5,"harvests":3,"tends":3,"realm":0,"first_harvest_lived":true,"whisper_lived":true}"#,
+        ).unwrap();
+        let loaded = load_blob_at(&temp.path).expect("legacy save must load cleanly");
+        assert_eq!(loaded.sanctuary_quest_index, None);
+        assert_eq!(loaded.worker_droid_owned, None);
+        let restored = crate::starting_quests::StartingQuestState::from_save(
+            crate::starting_quests::SanctuaryQuestSave {
+                quest_index: loaded.sanctuary_quest_index,
+                phase: loaded.sanctuary_quest_phase,
+                progress: loaded.sanctuary_quest_progress,
+                completed: loaded.sanctuary_quest_completed,
+                mined: loaded.sanctuary_quest_mined,
+                forged: loaded.sanctuary_quest_forged,
+                ..Default::default()
+            },
+            None, None, None,
+        );
+        assert_eq!(restored.quest_index, 0);
+        assert_eq!(restored.phase, crate::starting_quests::QuestPhase::Available);
+        assert_eq!(restored.progress, 0);
+        assert!(restored.completed_ids.is_empty());
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 r2 (Clerk RETURN 7888367486): save/reload through the real session file keeps
+    /// every pre-accept baseline, so pre-accept tends (Quest 1), ore/blade (Quest 2) and an already-down
+    /// predator or Threshold Sentry (Quest 3) still do not advance the quest after reload; post-load work does.
+    #[test]
+    fn sgs1_reload_preserves_pre_accept_baselines_for_q1_q2_q3() {
+        use crate::starting_quests::{QuestPhase, StartingQuestState};
+        let roundtrip = |label: &str, q: &StartingQuestState| -> StartingQuestState {
+            let temp = TempSession::new(label);
+            let s = q.to_save();
+            save_blob_at(&temp.path, &SessionBlob {
+                sanctuary_quest_index: s.quest_index, sanctuary_quest_phase: s.phase, sanctuary_quest_progress: s.progress,
+                sanctuary_quest_completed: s.completed.clone(), sanctuary_quest_mined: s.mined, sanctuary_quest_forged: s.forged,
+                sanctuary_quest_tends_at_accept: s.tends_at_accept, sanctuary_quest_ore_at_accept: s.ore_at_accept,
+                sanctuary_quest_mining_xp_at_accept: s.mining_xp_at_accept, sanctuary_quest_crafted_at_accept: s.crafted_at_accept,
+                sanctuary_quest_smithing_xp_at_accept: s.smithing_xp_at_accept,
+                sanctuary_quest_predator_down_at_accept: s.predator_down_at_accept, sanctuary_quest_sentry_down_at_accept: s.sentry_down_at_accept,
+                ..Default::default()
+            });
+            let l = load_blob_at(&temp.path).expect("saved session loads");
+            StartingQuestState::from_save(crate::starting_quests::SanctuaryQuestSave {
+                quest_index: l.sanctuary_quest_index, phase: l.sanctuary_quest_phase, progress: l.sanctuary_quest_progress,
+                completed: l.sanctuary_quest_completed, mined: l.sanctuary_quest_mined, forged: l.sanctuary_quest_forged,
+                tends_at_accept: l.sanctuary_quest_tends_at_accept, ore_at_accept: l.sanctuary_quest_ore_at_accept,
+                mining_xp_at_accept: l.sanctuary_quest_mining_xp_at_accept, crafted_at_accept: l.sanctuary_quest_crafted_at_accept,
+                smithing_xp_at_accept: l.sanctuary_quest_smithing_xp_at_accept,
+                predator_down_at_accept: l.sanctuary_quest_predator_down_at_accept, sentry_down_at_accept: l.sanctuary_quest_sentry_down_at_accept,
+            }, None, None, None)
+        };
+
+        // Quest 1: 2 pre-accept tends, accept (0/3), 1 post-accept tend (1/3), save, reload; tends restored to 3.
+        let mats = crate::hunt_skin::Materials::default();
+        let gear = crate::forge::CraftedGear::default();
+        let skills = SkillXp::default();
+        let up = crate::combat_core::CombatState::default();
+        let sd = crate::droid::DroidState::default();
+        let mut q1 = StartingQuestState::default();
+        q1.accept_current(2, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd)).unwrap();
+        q1.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd));
+        assert_eq!((q1.progress, q1.phase), (1, QuestPhase::Active));
+        let mut r1 = roundtrip("sgs1-r2-q1", &q1);
+        r1.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd));
+        assert_eq!((r1.progress, r1.phase), (1, QuestPhase::Active), "reload keeps the 1 post-accept tend and adds no pre-accept tend");
+        let mut fresh1 = StartingQuestState::default();
+        fresh1.accept_current(2, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd)).unwrap();
+        let mut rf1 = roundtrip("sgs1-r2-q1-zero", &fresh1);
+        rf1.sync_progress(2, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd));
+        assert_eq!((rf1.progress, rf1.phase), (0, QuestPhase::Active), "pre-accept tends do not advance Quest 1 after reload");
+        rf1.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd));
+        assert_eq!((rf1.progress, rf1.phase), (1, QuestPhase::Active), "one new tend after reload -> 1/3");
+
+        // Quest 2: pre-accept ore, Mining XP, blade and Smithing XP; accept, save, reload, tick -> still 0.
+        let mut q = StartingQuestState::default();
+        let mut m2 = crate::hunt_skin::Materials { ore: 3, ..Default::default() };
+        let mut g2 = crate::forge::CraftedGear::default();
+        g2.add(crate::forge::FORGED_BLADE);
+        let mut s2 = SkillXp::default();
+        s2.xp[crate::skill_xp::MINING] = 20;
+        s2.xp[crate::skill_xp::SMITHING] = 20;
+        for _ in 0..1 {
+            q.accept_current(0, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd)).unwrap();
+            q.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+            q.complete_current(Some(&mut m2), Some(&mut g2), Some(&mut s2)).unwrap();
+        }
+        q.accept_current(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd)).unwrap();
+        assert_eq!(q.current_quest().unwrap().id, "ore_and_steel");
+        let mut r2 = roundtrip("sgs1-r2-q2", &q);
+        r2.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        assert_eq!((r2.progress, r2.phase), (0, QuestPhase::Active), "pre-accept ore/blade do not advance Quest 2 after reload");
+        m2.ore += 1;
+        r2.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        assert_eq!((r2.progress, r2.phase), (1, QuestPhase::Active), "ore mined after reload counts");
+        g2.add(crate::forge::FORGED_BLADE);
+        r2.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        assert_eq!((r2.progress, r2.phase), (2, QuestPhase::ReadyToTurnIn), "blade forged after reload counts");
+
+        // Quest 3: predator and Sentry already down at accept; reload keeps them uncredited.
+        let mut q3 = r2.clone();
+        q3.complete_current(Some(&mut m2), Some(&mut g2), Some(&mut s2)).unwrap();
+        assert_eq!(q3.current_quest().unwrap().id, "edge_of_the_reach");
+        let down = crate::combat_core::CombatState { predator_taken: crate::combat_core::HEALTH, ..Default::default() };
+        let sentry_down = crate::droid::DroidState { taken: crate::combat_core::HEALTH, ..Default::default() };
+        q3.accept_current(3, Some(&m2), Some(&g2), Some(&s2), Some(&down), Some(&sentry_down)).unwrap();
+        let mut r3 = roundtrip("sgs1-r2-q3", &q3);
+        r3.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&down), Some(&sentry_down));
+        assert_eq!((r3.progress, r3.phase), (0, QuestPhase::Active), "already-down foes do not complete Quest 3 after reload");
+        r3.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        assert_eq!((r3.progress, r3.phase), (0, QuestPhase::Active), "foes back up: still 0/1");
+        r3.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sentry_down));
+        assert_eq!((r3.progress, r3.phase), (1, QuestPhase::ReadyToTurnIn), "a freshly downed Sentry after reload completes Quest 3");
+        let mut r3b = roundtrip("sgs1-r2-q3b", &q3);
+        r3b.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        r3b.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&down), Some(&sd));
+        assert_eq!((r3b.progress, r3b.phase), (1, QuestPhase::ReadyToTurnIn), "a freshly downed predator after reload completes Quest 3");
     }
 }

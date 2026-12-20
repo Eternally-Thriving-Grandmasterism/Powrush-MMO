@@ -1072,6 +1072,17 @@ fn feed_allocate_surplus(
     }
 }
 
+/// SANCTUARY-GUIDE-SYNC-1: concise watch-strip droid hint, shown only once the Mining Droid is owned.
+pub(crate) fn watch_strip_droid_hint(owned: bool, deployed: bool) -> Option<&'static str> {
+    if !owned {
+        None
+    } else if deployed {
+        Some("V Recall Droid")
+    } else {
+        Some("V Deploy Droid")
+    }
+}
+
 fn update_watch_strip(
     pool: Res<SoftRbePool>,
     harvest: Res<FirstHarvestEpiphany>,
@@ -1079,10 +1090,18 @@ fn update_watch_strip(
     bond: Option<Res<CompanionBond>>,
     mut root: Query<&mut Visibility, With<WatchStripRoot>>,
     mut text_q: Query<&mut Text, With<WatchStripText>>,
-    (time, calm): (Option<Res<Time>>, Option<Res<crate::first_harvest_epiphany::CalmQueue>>),
+    (time, calm, worker_droid): (
+        Option<Res<Time>>,
+        Option<Res<crate::first_harvest_epiphany::CalmQueue>>,
+        Option<Res<crate::worker_droid::WorkerDroidState>>,
+    ),
 ) {
     let now = time.map_or(0.0, |t| t.elapsed_secs_f64()); // UI-CALM-1: Watch waits for the burst
-    let show = (harvest.first_harvest_lived || pool.harvests > 0) && calm.as_deref().map_or(true, |c| c.done(now));
+    let droid_hint = worker_droid
+        .as_deref()
+        .and_then(|d| watch_strip_droid_hint(d.owned, d.deployed));
+    let show = (harvest.first_harvest_lived || pool.harvests > 0 || droid_hint.is_some())
+        && calm.as_deref().is_none_or(|c| c.done(now));
     for mut vis in &mut root {
         vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
     }
@@ -1094,17 +1113,15 @@ fn update_watch_strip(
         Some(b) if b.trust >= 0.32 => "walk",
         _ => "",
     };
-    let line = if companion.is_empty() {
-        format!(
-            "vitality {:.1}{}  harmony {:.1}  joy {:.1}\nI inventory",
-            pool.vitality, vmark, pool.harmony, pool.joy
-        )
-    } else {
-        format!(
-            "vitality {:.1}{}  harmony {:.1}  joy {:.1}\n{}",
-            pool.vitality, vmark, pool.harmony, pool.joy, companion
-        )
+    let base_hint = if companion.is_empty() { "I inventory" } else { companion };
+    let second_line = match droid_hint {
+        Some(hint) => format!("{base_hint}  ·  {hint}"),
+        None => base_hint.to_string(),
     };
+    let line = format!(
+        "vitality {:.1}{}  harmony {:.1}  joy {:.1}\n{}",
+        pool.vitality, vmark, pool.harmony, pool.joy, second_line
+    );
     for mut text in &mut text_q {
         if text.as_str() != line {
             **text = line.clone();
@@ -2860,5 +2877,32 @@ mod tests {
         for token in ["4 equip", "5 combine", "6 salvage", "B bandage"] {
             assert!(SATCHEL_LEGEND.contains(token), "legend missing {token}: {SATCHEL_LEGEND}");
         }
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 — contextual V discoverability: Forge prompt surfaces "V Worker Droids"
+    /// before owning the droid, and the bottom-right watch strip surfaces "V Deploy Droid" / "V Recall Droid"
+    /// beside "I inventory" only once owned.
+    #[test]
+    fn sgs1_watch_strip_and_forge_droid_hints() {
+        assert_eq!(crate::find_label::forge_world_line("E", false), "E Forge · V Worker Droids");
+        assert_eq!(crate::find_label::forge_world_line("E", true), "E Forge");
+
+        let mut app = hi_b(false);
+        app.init_resource::<crate::worker_droid::WorkerDroidState>();
+        app.world_mut().resource_mut::<SoftRbePool>().harvests = 1;
+        hi_run(&mut app, 2);
+        let text_unowned = app.world_mut().query_filtered::<&Text, With<WatchStripText>>().single(app.world()).unwrap().as_str().to_string();
+        assert!(text_unowned.contains("I inventory") && !text_unowned.contains("Droid") && !text_unowned.contains("Satchel"), "{text_unowned}");
+
+        app.world_mut().resource_mut::<crate::worker_droid::WorkerDroidState>().owned = true;
+        app.world_mut().resource_mut::<crate::worker_droid::WorkerDroidState>().deployed = false;
+        hi_run(&mut app, 2);
+        let text_stowed = app.world_mut().query_filtered::<&Text, With<WatchStripText>>().single(app.world()).unwrap().as_str().to_string();
+        assert!(text_stowed.contains("I inventory") && text_stowed.contains("V Deploy Droid"), "{text_stowed}");
+
+        app.world_mut().resource_mut::<crate::worker_droid::WorkerDroidState>().deployed = true;
+        hi_run(&mut app, 2);
+        let text_deployed = app.world_mut().query_filtered::<&Text, With<WatchStripText>>().single(app.world()).unwrap().as_str().to_string();
+        assert!(text_deployed.contains("I inventory") && text_deployed.contains("V Recall Droid"), "{text_deployed}");
     }
 }
