@@ -397,6 +397,8 @@ struct SlabNotices<'w, 's> {
     foe: NowFoe<'w>,
     /// FIGHT-HUD-1: the bottom care prompt, so the card does not say "Walk to a glow" while that prompt already does.
     care_prompt: (Query<'w, 's, &'static Visibility, CarePromptRootOnly>, Query<'w, 's, &'static Text, CarePromptTextOnly>),
+    /// QUEST-SANCTUARY-1: when Sanctuary's starting questline is active, drop the bare Walk to a glow stub on line 1.
+    starting_quests: Option<Res<'w, crate::starting_quests::StartingQuestState>>,
 }
 /// SENTRY-FIGHT-1: where the player stands, the Prowler fight and the Sentry, read together for the Now card's foe reach.
 type NowFoe<'w> = (Option<Res<'w, crate::human_presence::SoftPresence>>, Option<Res<'w, crate::combat_core::CombatState>>, Option<Res<'w, crate::droid::DroidState>>);
@@ -423,7 +425,7 @@ fn update_climate_state_slab(
     (time, diff, mut hold, pads, goal): SlabExtras,
 ) {
     let SlabWorld { nearby, bind, travel, nodes } = world;
-    let SlabNotices { threshold, wards, depths, guidance, week_glow, wards_glow, foe, care_prompt } = notices;
+    let SlabNotices { threshold, wards, depths, guidance, week_glow, wards_glow, foe, care_prompt, starting_quests } = notices;
     let walk_prompt_shown = walk_prompt_on_screen(care_prompt.0.iter().any(|v| *v == Visibility::Visible), care_prompt.1.iter().map(|t| t.as_str()));
     let foe_in_reach = matches!(foe, (Some(p), Some(c), d) if crate::droid::any_foe_in_reach(travel.current, &c, d.as_deref(), p.position.x, p.position.z)); // SENTRY-FIGHT-1: the Sentry's reach too
     let SlabLook { settings, colorblind } = look;
@@ -498,7 +500,8 @@ fn update_climate_state_slab(
     } else if guidance_hidden {
         String::new()
     } else {
-        now_action(nearby.in_range, nearby.nodes_exist && any_to_tend && !foe_in_reach && !walk_prompt_shown, near_state, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())), colorblind.is_some_and(|c| c.show_shapes))
+        let quest_replaces_walk = travel.current == PlaceId::Sanctuary && starting_quests.as_deref().is_some_and(|sq| sq.sanctuary_chain_open());
+        now_action(nearby.in_range, nearby.nodes_exist && any_to_tend && !foe_in_reach && !walk_prompt_shown && !quest_replaces_walk, near_state, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref())), colorblind.is_some_and(|c| c.show_shapes))
     };
     let line = danger.unwrap_or_else(|| {
         // A line is 44 characters at most: when the place would push a line past that, the line goes without it. A Wards or Depths notice names its own place;

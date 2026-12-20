@@ -42,17 +42,20 @@ pub fn mine_line(key: &str) -> String { format!("Hold {key} {MINE_WORD}") }
 /// FORGE-1 — the verb for the Sanctuary Forge ("E Forge": 2 words, 7 characters).
 pub const FORGE_WORD: &str = "Forge";
 pub fn forge_line(key: &str) -> String { format!("{key} {FORGE_WORD}") }
+/// QUEST-SANCTUARY-1 — the verb for a quest-giver NPC ("E Talk": 2 words, 6 characters).
+pub const TALK_WORD: &str = "Talk";
+pub fn talk_line(key: &str) -> String { format!("{key} {TALK_WORD}") }
 
 /// HUNT-SKIN-1 — what a marked object asks of E.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// ORE-VEIN-1: an ore vein asks for the held Mine.
-pub enum MarkVerb { Take, Skin, Mine, Forge }
+pub enum MarkVerb { Take, Skin, Mine, Forge, Talk }
 /// HUNT-SKIN-1 — a world object that floats this label: its plain name, and its verb line while E is its own (claimed, written by
 /// hunt_skin.rs each frame). lift: metres above the object's centre.
 #[derive(Component, Debug, Clone)]
 pub struct WorldMark { pub place: PlaceId, pub age: f32, pub name: &'static str, pub verb: MarkVerb, pub lift: f32, pub claimed: bool }
 /// The verb line for a mark with the player's Use key.
-pub fn mark_line(verb: MarkVerb, key: &str) -> String { match verb { MarkVerb::Take => take_line(key), MarkVerb::Skin => skin_line(key), MarkVerb::Mine => mine_line(key), MarkVerb::Forge => forge_line(key) } }
+pub fn mark_line(verb: MarkVerb, key: &str) -> String { match verb { MarkVerb::Take => take_line(key), MarkVerb::Skin => skin_line(key), MarkVerb::Mine => mine_line(key), MarkVerb::Forge => forge_line(key), MarkVerb::Talk => talk_line(key) } }
 
 /// What the label shows this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

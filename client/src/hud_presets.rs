@@ -1262,6 +1262,7 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || crate::depths_landing::is_vein_line(pulse_line) // DEPTHS-PURPOSE-1
         || crate::homeland::pulse_line_is_homeland(pulse_line) // HOMELAND-PILOT-1
         || pulse_line == crate::first_session_guidance::H_TOAST // GOALS-ALWAYS-1: the first H tells how to bring things back
+        || crate::starting_quests::pulse_line_is_quest(pulse_line) // QUEST-SANCTUARY-1: "Quest accepted: <Title>" / "Quest complete: <Title>"
 }
 
 pub fn lived_classic_coded_joiner_overlap(
