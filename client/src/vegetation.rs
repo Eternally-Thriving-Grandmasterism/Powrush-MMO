@@ -87,8 +87,14 @@ pub(crate) const CANOPY_SRGB: [f32; 3] = [0.10, 0.36, 0.20];
 /// CARD YARD-TREES-1 — the broadleaf crown: a brighter green, so a stand reads as two species. HEARTWOOD-LOOK-2: a jewel emerald
 /// (was lime 0.30, 0.54, 0.13, which read yellow-green against the purple room and the lime meadow); still brighter than the spruce.
 const ROUND_SRGB: [f32; 3] = [0.08, 0.56, 0.34];
-/// Bark. Earth pass-through, so the hue is the one that ships. LEVEL-DRESS-1: a deep wine-red wood (blue over green), never mud brown.
+/// Bark. Earth pass-through, so the hue is the one that ships. LEVEL-DRESS-1 / TREE-UPGRADE-1: deep crimson-mahogany wood (blue over green), never mud brown.
 pub(crate) const TRUNK_SRGB: [f32; 3] = [0.30, 0.13, 0.16];
+/// TREE-UPGRADE-1: outer radius of the Forge and Ore Vein trim pads in Sanctuary plus clearance margin so no tree crown or shrub overlaps them.
+pub const FORGE_PAD_RADIUS: f32 = 2.0;
+pub const VEIN_PAD_RADIUS: f32 = 1.3;
+pub const PROP_CLEAR_MARGIN: f32 = 0.25;
+/// TREE-UPGRADE-1: reserved distance switch threshold (metres) for the future distant-tree impostor tier (DISTANT-TREE-SPEC-1).
+pub const IMPOSTOR_SWITCH_DISTANCE: f32 = 42.0;
 
 /// What a plant is before it becomes instance parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,12 +117,13 @@ pub enum VegPart {
 }
 
 /// Coarse is the only tier on cheap presets. Fine is the inner ring on
-/// High and Ultra.
+/// High and Ultra. Impostor is reserved for distant trees (DISTANT-TREE-SPEC-1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum VegLodTier {
     Coarse = 0,
     Fine = 1,
+    Impostor = 2,
 }
 
 /// Preset → density and LOD. Cheap tiers set every `fine_*` count to 0.
@@ -280,6 +287,24 @@ pub const fn lod_segments(plan: VegPlan, lod: VegLodTier) -> u32 {
     match lod {
         VegLodTier::Coarse => plan.coarse_segments,
         VegLodTier::Fine => plan.fine_segments,
+        VegLodTier::Impostor => plan.coarse_segments,
+    }
+}
+
+/// TREE-UPGRADE-1: distance (metres) past which a distant tree may switch to `VegLodTier::Impostor` once DISTANT-TREE-SPEC-1 lands.
+pub const fn impostor_switch_distance(plan: VegPlan) -> f32 {
+    let min_far = plan.near_radius + 16.0;
+    if IMPOSTOR_SWITCH_DISTANCE > min_far { IMPOSTOR_SWITCH_DISTANCE } else { min_far }
+}
+
+/// TREE-UPGRADE-1: clean LOD distance switch helper (hook only; current presets do not spawn impostors yet).
+pub const fn lod_tier_for_distance(plan: VegPlan, distance: f32) -> VegLodTier {
+    if plan.dense && distance < plan.near_radius {
+        VegLodTier::Fine
+    } else if distance >= impostor_switch_distance(plan) {
+        VegLodTier::Impostor
+    } else {
+        VegLodTier::Coarse
     }
 }
 
@@ -405,21 +430,69 @@ pub(crate) fn lump(s: &mut Soup, centre: Vec3, (rx, ry): (f32, f32), (rings, n):
     }
 }
 
-/// A clump of grass: `blades` thin three-sided blades that lean out, shorter and taller by turns.
+/// A clump of grass: `blades` tapered three-sided blades that fan outward at varied heights.
 fn blades(count: u32, s: &mut Soup) {
     for k in 0..count {
         let ang = k as f32 * 2.399_963;
-        let r0 = 0.05 + 0.07 * hash01(7, k, 1);
-        let h = 0.34 + 0.30 * hash01(7, k, 2);
+        let r0 = 0.04 + 0.08 * hash01(7, k, 1);
+        let h = 0.32 + 0.30 * hash01(7, k, 2);
         let base = Vec3::new(r0 * ang.cos(), 0.0, r0 * ang.sin());
-        let tip = base + Vec3::new(ang.cos(), 0.0, ang.sin()) * (0.10 + 0.14 * hash01(7, k, 3)) + Vec3::Y * h;
-        let w = 0.045;
+        let tip = base + Vec3::new(ang.cos(), 0.0, ang.sin()) * (0.11 + 0.15 * hash01(7, k, 3)) + Vec3::Y * h;
+        let w = 0.052;
         let corners = [0.0_f32, 2.094, 4.189].map(|a| base + Vec3::new((ang + a).cos(), 0.0, (ang + a).sin()) * w);
         let mid = (base + tip) * 0.5;
         for j in 0..3 {
             s.tri(corners[j], corners[(j + 1) % 3], tip, mid, false, [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]]);
         }
     }
+}
+
+/// TREE-UPGRADE-1: a tapered 3D branch limb or root buttress from `base` to `tip`, wound outward from its centerline.
+fn limb(s: &mut Soup, base: Vec3, tip: Vec3, r_base: f32, r_tip: f32, sides: u32) {
+    let dir = tip - base;
+    if dir.length_squared() < 1e-6 { return; }
+    let axis = dir.normalize();
+    let ref_v = if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+    let u = axis.cross(ref_v).normalize();
+    let v = axis.cross(u).normalize();
+    let mid = (base + tip) * 0.5;
+    let ring = |c: Vec3, r: f32, i: u32| -> Vec3 {
+        let a = i as f32 / sides as f32 * TAU;
+        c + (u * a.cos() + v * a.sin()) * r
+    };
+    for i in 0..sides {
+        let j = (i + 1) % sides;
+        let (a, b, c, d) = (ring(base, r_base, i), ring(base, r_base, j), ring(tip, r_tip, i), ring(tip, r_tip, j));
+        s.tri(a, b, c, mid, false, [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+        if r_tip > 1e-4 {
+            s.tri(b, d, c, mid, false, [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+            s.tri(c, d, tip, mid, false, [[0.0, 1.0], [1.0, 1.0], [0.5, 1.0]]);
+        }
+    }
+}
+
+/// TREE-UPGRADE-1: a sculpted 3D folded foliage frond / bough plume with a creased midrib so flat normals catch directional light.
+fn frond(s: &mut Soup, base: Vec3, tip: Vec3, width: f32, lift: f32) {
+    let dir = tip - base;
+    if dir.length_squared() < 1e-6 { return; }
+    let fwd = dir.normalize();
+    let side = Vec3::new(-fwd.z, 0.0, fwd.x);
+    let side = if side.length_squared() > 1e-6 { side.normalize() } else { Vec3::X };
+    let up = side.cross(fwd).normalize();
+    let shoulder = base + dir * 0.42;
+    let left = shoulder - side * width - up * (lift * 0.25);
+    let right = shoulder + side * width - up * (lift * 0.25);
+    let ridge = shoulder + up * lift;
+    let under = shoulder - up * (lift * 0.55);
+    let ctr = shoulder - up * 0.02;
+    s.tri(base, left, ridge, ctr, false, [[0.5, 0.0], [0.0, 0.5], [0.5, 0.5]]);
+    s.tri(base, ridge, right, ctr, false, [[0.5, 0.0], [0.5, 0.5], [1.0, 0.5]]);
+    s.tri(left, tip, ridge, ctr, false, [[0.0, 0.5], [0.5, 1.0], [0.5, 0.5]]);
+    s.tri(ridge, tip, right, ctr, false, [[0.5, 0.5], [0.5, 1.0], [1.0, 0.5]]);
+    s.tri(base, under, left, ctr, false, [[0.5, 0.0], [0.5, 0.4], [0.0, 0.5]]);
+    s.tri(base, right, under, ctr, false, [[0.5, 0.0], [1.0, 0.5], [0.5, 0.4]]);
+    s.tri(left, under, tip, ctr, false, [[0.0, 0.5], [0.5, 0.4], [0.5, 1.0]]);
+    s.tri(under, right, tip, ctr, false, [[0.5, 0.4], [1.0, 0.5], [0.5, 1.0]]);
 }
 
 /// CARD YARD-TREES-1 — a fallen log: a tapered, slightly swelling trunk lying on its side along +Y (the caller turns it), with a ringed cut end.
@@ -444,8 +517,10 @@ pub const ROUND_RY: f32 = 0.80;
 /// Height of the broadleaf lobe's centre above its own base.
 pub const ROUND_CY: f32 = 0.50;
 pub const ROUND_WOBBLE: f32 = 0.14;
-/// The trunk's widest point (the root swell just above the ground ring of TRUNK_RADIUS).
+/// The trunk's widest point near the ground (the root swell just above the ground ring of TRUNK_RADIUS).
 pub const TRUNK_FLARE_R: f32 = 0.17;
+/// TREE-UPGRADE-1: maximum horizontal reach of the upper branching limbs on a scale-1 trunk.
+pub const TRUNK_BRANCH_R: f32 = 0.44;
 
 /// How far from the trunk axis a whole tree's crown can reach at `scale`: the spruce's hem tips (its widest ring, never jittered), or the
 /// broadleaf lobe that stands farthest out (its offset plus its largest wobbled radius).
@@ -538,35 +613,151 @@ pub(crate) fn spawn_spruce(commands: &mut Commands, handles: &SpruceHandles, at:
 /// Prototype mesh. `segments` is the radial resolution (at least 3).
 pub fn veg_mesh(part: VegPart, segments: u32) -> Mesh {
     let segments = segments.max(3);
-    // CARD YARD-TREES-1 — shapes with ledges, scalloped hems and lumps (see `Soup`). Bounds stay: tuft 0.38 x 0.62, shrub 0.72 x 1.05, trunk radius TRUNK_RADIUS x TRUNK_HEIGHT, spruce tier 0.95 x 2.05.
+    // TREE-UPGRADE-1: stylized multi-cluster canopies, branching trunks with root flare, and leafy shrubs while holding bounds.
     match part {
         VegPart::Tuft => {
             let mut s = Soup::new();
-            blades(segments + 3, &mut s);
+            blades(segments + 5, &mut s);
             s.into_mesh()
         }
         VegPart::Shrub => {
             let mut s = Soup::new();
-            lump(&mut s, Vec3::new(0.0, 0.42, 0.0), (0.72, 0.62), (3 + segments / 3, segments * 2), (0.12, 31));
-            lump(&mut s, Vec3::new(0.30, 0.30, 0.18), (0.40, 0.34), (3, segments + 2), (0.12, 32));
+            let seg = segments + 2;
+            // Compact multi-cluster foliage core (crest at ~0.98m even on coarse segments)
+            lump(&mut s, Vec3::new(0.0, 0.48, 0.0), (0.46, 0.50), (3 + segments / 4, seg), (0.12, 31));
+            lump(&mut s, Vec3::new(0.28, 0.34, 0.16), (0.34, 0.36), (3, seg), (0.12, 32));
+            lump(&mut s, Vec3::new(-0.26, 0.36, -0.18), (0.32, 0.35), (3, seg), (0.12, 33));
+            // Radiating sculpted 3D leaf fronds so shrubs read as leafy plants, not smooth balls
+            let leaves = (segments + 5).min(12);
+            for k in 0..leaves {
+                let ang = k as f32 / leaves as f32 * TAU + 0.25 * hash01(34, k, 1);
+                let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let reach = 0.56 + 0.26 * hash01(34, k, 2);
+                let tip_y = 0.52 + 0.44 * hash01(34, k, 3);
+                let base = dir * 0.10 + Vec3::Y * (0.12 + 0.14 * hash01(34, k, 4));
+                let tip = dir * reach + Vec3::Y * tip_y.min(1.04);
+                frond(&mut s, base, tip, 0.16, 0.11);
+            }
             s.into_mesh()
         }
-        VegPart::Trunk => lathe(&[(TRUNK_RADIUS, 0.0), (TRUNK_FLARE_R, 0.05), (0.12, 0.30), (0.095, 0.80), (0.075, TRUNK_HEIGHT), (0.0, TRUNK_HEIGHT)], segments, 0.0, false, 11).into_mesh(),
-        VegPart::Canopy => lathe(&[(SPRUCE_R, 0.0), (0.52, 0.70), (0.66, 0.74), (0.34, 1.30), (0.44, 1.34), (0.0, SPRUCE_H)], segments * 2, 0.05, true, 13).into_mesh(),
+        VegPart::Trunk => {
+            // Tapered stem: exact TRUNK_RADIUS at y = 0, root swell TRUNK_FLARE_R at y = 0.05, tapering to TRUNK_HEIGHT.
+            let mut s = lathe(
+                &[
+                    (TRUNK_RADIUS, 0.0),
+                    (TRUNK_FLARE_R, 0.05),
+                    (0.115, 0.28),
+                    (0.095, 0.65),
+                    (0.082, 1.00),
+                    (0.068, TRUNK_HEIGHT),
+                    (0.0, TRUNK_HEIGHT),
+                ],
+                segments.max(5),
+                0.0,
+                false,
+                11,
+            );
+            let sides = (segments / 2).clamp(3, 5);
+            // Four sculpted root buttresses staying inside TRUNK_FLARE_R and above y = 0.015 (preserves ground ring TRUNK_RADIUS)
+            for k in 0..4u32 {
+                let a = k as f32 * TAU / 4.0 + 0.35;
+                let dir = Vec3::new(a.cos(), 0.0, a.sin());
+                limb(&mut s, dir * 0.135 + Vec3::Y * 0.045, dir * 0.05 + Vec3::Y * 0.30, 0.032, 0.022, sides);
+            }
+            // Four visible branching limbs reaching into the crown (staying <= TRUNK_BRANCH_R and <= TRUNK_HEIGHT)
+            let branches: [(f32, f32, f32, f32, f32); 4] = [
+                (0.45, 0.68, 0.40, 1.10, 0.046),
+                (2.05, 0.74, 0.42, 1.16, 0.044),
+                (3.65, 0.80, 0.38, 1.22, 0.042),
+                (5.15, 0.86, 0.36, 1.26, 0.040),
+            ];
+            for (ang, y0, r_out, y1, rb) in branches {
+                let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let b0 = dir * 0.04 + Vec3::Y * y0;
+                let b1 = dir * r_out + Vec3::Y * y1;
+                limb(&mut s, b0, b1, rb, 0.016, sides);
+            }
+            s.into_mesh()
+        }
+        VegPart::Canopy => {
+            // Layered scalloped conifer spire with 3 distinct bough ledges + radiating drooping bough fronds
+            let mut s = lathe(
+                &[
+                    (SPRUCE_R, 0.0),
+                    (0.56, 0.56),
+                    (0.74, 0.60),
+                    (0.40, 1.12),
+                    (0.54, 1.16),
+                    (0.24, 1.60),
+                    (0.32, 1.64),
+                    (0.0, SPRUCE_H),
+                ],
+                segments * 2,
+                0.05,
+                true,
+                13,
+            );
+            // Two rings of sculpted drooping conifer bough fronds for an organic, feathery silhouette
+            let rings: [(f32, f32, f32, u32, f32); 2] = [
+                (0.46, 0.88, 0.24, (segments + 3).min(9), 0.16),
+                (1.04, 0.62, 0.82, (segments + 2).min(8), 0.14),
+            ];
+            for (ring_i, (y0, reach, y1, count, w)) in rings.into_iter().enumerate() {
+                for k in 0..count {
+                    let ang = (k as f32 + ring_i as f32 * 0.5) / count as f32 * TAU + 0.18 * hash01(14, ring_i as u32, k);
+                    let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                    let r = reach * (0.90 + 0.10 * hash01(15, ring_i as u32, k));
+                    let base = dir * (r * 0.28) + Vec3::Y * y0;
+                    let tip = dir * r.min(SPRUCE_R - 0.02) + Vec3::Y * y1;
+                    frond(&mut s, base, tip, w, 0.09);
+                }
+            }
+            s.into_mesh()
+        }
         VegPart::Round => {
+            // Multi-cluster stylized broadleaf crown: 6 overlapping sculpted foliage billows inside the ROUND_* envelope
             let mut s = Soup::new();
-            lump(&mut s, Vec3::new(0.0, ROUND_CY, 0.0), (ROUND_RX, ROUND_RY), (3 + segments / 3, segments * 2), (ROUND_WOBBLE, 21));
+            let r_rings = 3 + segments / 4;
+            let r_seg = (segments * 2).max(6);
+            let clusters: [(Vec3, (f32, f32), u32); 6] = [
+                (Vec3::new(0.0, ROUND_CY + 0.06, 0.0), (0.66, 0.58), 21),
+                (Vec3::new(0.44, ROUND_CY - 0.04, 0.18), (0.48, 0.42), 22),
+                (Vec3::new(-0.42, ROUND_CY - 0.02, 0.22), (0.46, 0.42), 23),
+                (Vec3::new(0.14, ROUND_CY - 0.06, -0.44), (0.46, 0.40), 24),
+                (Vec3::new(-0.28, ROUND_CY + 0.14, -0.34), (0.44, 0.40), 25),
+                (Vec3::new(0.04, ROUND_CY + 0.42, 0.02), (0.46, 0.47), 26),
+            ];
+            for (ctr, radii, seed) in clusters {
+                lump(&mut s, ctr, radii, (r_rings, r_seg), (ROUND_WOBBLE, seed));
+            }
             s.into_mesh()
         }
     }
 }
 
-/// Spawn mesh. Foliage bakes the painterly height ramp. Trunks stay flat
-/// so the earth hue is not tinted.
+/// Spawn mesh. Foliage bakes the painterly height ramp plus subtle cluster depth shading.
+/// Trunks stay flat so the earth hue is not tinted.
 pub fn prototype_mesh(part: VegPart, segments: u32, preset: GraphicsPreset) -> Mesh {
     let mut mesh = veg_mesh(part, segments);
     if part_role(part) == PainterlyRole::Foliage {
         paint_height_ramp(&mut mesh, &painterly_shade(PainterlyRole::Foliage, preset));
+        // Subtle spatial cluster variation: outer/upper foliage lifts slightly brighter while inner crevices deepen.
+        let positions: Option<Vec<[f32; 3]>> = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|a| a.as_float3())
+            .map(|p| p.to_vec());
+        if let (Some(pos), Some(bevy::mesh::VertexAttributeValues::Float32x4(cols))) =
+            (positions, mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR))
+        {
+            for (p, c) in pos.iter().zip(cols.iter_mut()) {
+                let r = p[0].hypot(p[2]);
+                let wave = (p[0] * 3.7 + p[2] * 2.9 + p[1] * 2.3).sin();
+                let shift = (r * 0.08 + wave * 0.05).clamp(-0.08, 0.10);
+                c[0] = (c[0] + shift).clamp(0.0, 1.0);
+                c[1] = (c[1] + shift * 0.7).clamp(0.0, 1.0);
+                c[2] = (c[2] + shift * 0.4).clamp(0.0, 1.0);
+            }
+        }
     }
     mesh
 }
@@ -636,14 +827,14 @@ pub fn vegetation_instances(plants: &[VegPlant]) -> Vec<VegInstance> {
                 push_instance(plant, VegPart::Trunk, ground, &mut out);
                 let first = ground + TRUNK_HEIGHT * plant.scale * CANOPY_SIT;
                 if tree_is_round(plant.x, plant.z) {
-                    // YARD-TREES-1: a broadleaf tree is a cluster of three crown lobes, not a stack.
-                    for (dx, rise, dz, lobe) in CROWN_LOBES {
+                    // YARD-TREES-1 + TREE-UPGRADE-1: a broadleaf tree is a rotated cluster of three multi-tuft crown lobes.
+                    for (k, (dx, rise, dz, lobe)) in CROWN_LOBES.into_iter().enumerate() {
                         let at = Vec3::new(plant.x + dx * plant.scale, first + rise * plant.scale, plant.z + dz * plant.scale);
-                        out.push(VegInstance { part: VegPart::Round, lod: plant.lod, translation: at, yaw: plant.yaw, scale: plant.scale * lobe });
+                        out.push(VegInstance { part: VegPart::Round, lod: plant.lod, translation: at, yaw: plant.yaw + k as f32 * 1.15, scale: plant.scale * lobe });
                     }
                 } else {
                     for k in 0..CANOPY_TIERS as usize {
-                        let tier = VegPlant { scale: plant.scale * TIER_SCALE[k], ..*plant };
+                        let tier = VegPlant { scale: plant.scale * TIER_SCALE[k], yaw: plant.yaw + k as f32 * 0.72, ..*plant };
                         push_instance(&tier, VegPart::Canopy, first + TIER_RISE[k] * plant.scale, &mut out);
                     }
                 }
@@ -760,7 +951,7 @@ fn ring_point(main: &mut Rng, inner: f32, outer: f32, margin: f32) -> Vec2 {
         let point = grove_point(pick, t, inner, outer);
         let camera_ok = point.distance(CAMERA_XZ) >= CAMERA_CLEAR;
         let in_ring = point.length() >= inner && point.length() <= outer && !in_lane(point, margin);
-        if camera_ok && in_ring && crate::terrain::seat_clear(point.x, point.y, margin) {
+        if camera_ok && in_ring && clears_sanctuary_props(point, margin) && crate::terrain::seat_clear(point.x, point.y, margin) {
             return point;
         }
         if camera_ok && in_ring && spare.is_none() { // LEVEL-DRESS-1: a lane or ring miss retries on the main stream, like the camera pad
@@ -814,9 +1005,27 @@ fn footprint(kind: VegKind, scale: f32) -> f32 {
     foliage.max(trunk)
 }
 
+/// TREE-UPGRADE-1: Sanctuary Forge and Ore Vein trim pad centres and keep-out radii.
+pub fn sanctuary_prop_keepouts() -> [(Vec2, f32); 4] {
+    let f = crate::forge::SANCTUARY_FORGE_SPOT;
+    let v = crate::ore_vein::SANCTUARY_VEINS;
+    [
+        (Vec2::new(f[0], f[1]), FORGE_PAD_RADIUS),
+        (Vec2::new(v[0][0], v[0][1]), VEIN_PAD_RADIUS),
+        (Vec2::new(v[1][0], v[1][1]), VEIN_PAD_RADIUS),
+        (Vec2::new(v[2][0], v[2][1]), VEIN_PAD_RADIUS),
+    ]
+}
+
+/// TREE-UPGRADE-1: true when a plant with horizontal reach `reach` at `xz` stays clear of the Forge and every Ore Vein pad.
+pub fn clears_sanctuary_props(xz: Vec2, reach: f32) -> bool {
+    sanctuary_prop_keepouts().iter().all(|&(c, pad_r)| xz.distance(c) >= pad_r + reach + PROP_CLEAR_MARGIN)
+}
+
 fn place_ok(xz: Vec2, fp: f32, disk: &crate::wood_expedition::WoodClearance, inner: f32, outer: f32) -> bool {
     xz.distance(disk.center) >= disk.radius + fp
         && xz.distance(CAMERA_XZ) >= CAMERA_CLEAR + fp
+        && clears_sanctuary_props(xz, fp)
         && xz.length() - fp >= inner
         && xz.length() + fp <= outer
 }
@@ -1628,7 +1837,7 @@ mod tests {
         let windows = [
             (VegPart::Tuft, 0.40_f32, 0.66_f32, 0.45_f32),
             (VegPart::Shrub, 0.95, 1.10, 0.90),
-            (VegPart::Trunk, TRUNK_HEIGHT - 1e-5, TRUNK_HEIGHT + 1e-5, 0.17 + 1e-5),
+            (VegPart::Trunk, TRUNK_HEIGHT - 1e-5, TRUNK_HEIGHT + 1e-5, TRUNK_BRANCH_R + 1e-5),
             (VegPart::Canopy, 2.04, 2.06, 0.95 * 1.05),
             (VegPart::Round, 1.25, 1.45, 0.95 * 1.15),
         ];
@@ -1688,8 +1897,9 @@ mod tests {
         assert!(off > 0.15, "the broadleaf lobe is lumpy, not a smooth ball: {off}");
         let trunk = mesh_points(&veg_mesh(VegPart::Trunk, 8));
         let r_at = |y0: f32, y1: f32| trunk.iter().filter(|p| p.y >= y0 && p.y <= y1).map(|p| (p.x * p.x + p.z * p.z).sqrt()).fold(0.0_f32, f32::max);
-        assert!(r_at(0.0, 0.06) > r_at(0.3, 0.9) * 1.3, "the trunk flares at the root");
-        assert!(r_at(1.0, TRUNK_HEIGHT) < r_at(0.2, 0.4) * 0.8, "the trunk tapers upward");
+        assert!(r_at(0.0, 0.06) > r_at(0.32, 0.62) * 1.3, "the trunk flares at the root");
+        assert!(r_at(0.48, 0.62) < r_at(0.20, 0.35), "the lower stem tapers upward");
+        assert!(r_at(0.80, TRUNK_HEIGHT) > TRUNK_FLARE_R * 1.5, "the upper trunk carries visible branching limbs");
     }
 
     /// YARD-TREES-1: the field mixes two species, a stand is never all one shape, and every kind of tree is a lathe mesh.
@@ -1859,12 +2069,13 @@ mod tests {
         // The yard's own numbers still describe the layout: crown base, scale.
         assert_eq!(crate::living_ecology::YARD_TREE_SCALE, 1.25);
         assert!((crate::living_ecology::YARD_CROWN_BASE - TRUNK_HEIGHT * CANOPY_SIT * crate::living_ecology::YARD_TREE_SCALE).abs() < 0.01);
-        // The trunk's widest point and ends.
+        // The trunk's root flare, ground collider ring, upper branch reach and height.
         let trunk = raw_points(&veg_mesh(VegPart::Trunk, 6));
+        let root_flare = trunk.iter().filter(|p| p[1] <= 0.10).map(|p| p[0].hypot(p[2])).fold(0.0_f32, f32::max);
         let widest = trunk.iter().map(|p| p[0].hypot(p[2])).fold(0.0_f32, f32::max);
         let ground = trunk.iter().filter(|p| p[1].abs() < 1e-5).map(|p| p[0].hypot(p[2])).fold(0.0_f32, f32::max);
         let high = trunk.iter().map(|p| p[1]).fold(0.0_f32, f32::max);
-        assert!((widest - TRUNK_FLARE_R).abs() < 1e-4 && (ground - TRUNK_RADIUS).abs() < 1e-4 && (high - TRUNK_HEIGHT).abs() < 1e-4, "{widest} {ground} {high}");
+        assert!((root_flare - TRUNK_FLARE_R).abs() < 1e-4 && widest <= TRUNK_BRANCH_R + 1e-4 && (ground - TRUNK_RADIUS).abs() < 1e-4 && (high - TRUNK_HEIGHT).abs() < 1e-4, "{root_flare} {widest} {ground} {high}");
     }
 
     /// YARD-TREES-2: the shared layout is where the field trees' crown instances really stand, for a spruce and a broadleaf tree.
@@ -2020,11 +2231,16 @@ mod tests {
             let mut rng = Rng::new(VEG_SEED);
             for p in plants.iter().filter(|p| !plan.dense && p.kind != VegKind::Tree) {
                 let (lo, hi) = (YARD_CLEAR * YARD_CLEAR, plan.reach * plan.reach);
+                let margin = footprint(p.kind, 1.70);
                 let mut xz = Vec2::new(0.0, -0.5 * (YARD_CLEAR + plan.reach));
+                let mut spare: Option<Rng> = None;
                 for _ in 0..32 {
-                    let (pick, t) = (rng.next_f32(), rng.next_f32());
+                    let r = match spare.as_mut() { Some(s) => s, None => &mut rng };
+                    let (pick, t) = (r.next_f32(), r.next_f32());
                     let at = grove_point(pick, t, lo.sqrt(), hi.sqrt()); // LEVEL-DRESS-1: the grove draw, same two draws as before
-                    if at.distance(CAMERA_XZ) >= CAMERA_CLEAR && at.length() >= lo.sqrt() && at.length() <= hi.sqrt() && !in_lane(at, footprint(p.kind, 1.70)) { xz = at; break; }
+                    let ok = at.distance(CAMERA_XZ) >= CAMERA_CLEAR && at.length() >= lo.sqrt() && at.length() <= hi.sqrt() && !in_lane(at, margin);
+                    if ok && clears_sanctuary_props(at, margin) { xz = at; break; }
+                    if ok && spare.is_none() { spare = Some(Rng::new(rng.0 ^ 0x5EED_5EED)); }
                 }
                 let (scale, yaw) = (scale_for(p.kind, &mut rng), rng.next_f32() * TAU);
                 let near = xz.distance(Vec2::new(p.x, p.z)) <= 1e-4 && (scale - p.scale).abs() <= 1e-4 && (yaw - p.yaw).abs() <= 1e-4;
@@ -2036,9 +2252,9 @@ mod tests {
         use GraphicsPreset::*;
         assert_eq!(got, [(Mobile, (0, 0)), (Low, (0, 0)), (Medium, (0, 0)), (High, (0, 0)), (Ultra, (0, 0))], "R-A moat, R-B riser bands (preset, (plants, trees))");
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [10210624359816594037_u64, 9978881319968039598, 15203188948051188741, 16720477993922168474, 15538675927554614574], "fnv per preset"); // YARD-TREES-1: re-pinned, the fence-line tree scales changed (the grove placement did not)
+        assert_eq!(snaps, [16228845435674445784_u64, 1962364415299668556, 12072261236465132239, 5391184882061055382, 2790889981901571614], "fnv per preset"); // TREE-UPGRADE-1: re-pinned after Sanctuary Forge/Ore Vein pad keep-out clearance
         #[cfg(target_os = "linux")]
-        assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [10359823672225572871_u64, 5111191329916450464, 14626186700791806775, 1277932165180990404, 17106775098008066592], "AF3 decor fnv"); // LEVEL-DRESS-1
+        assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [9993103940504762214_u64, 5041084472529478754, 18132092677452773117, 13200616644847972152, 1937776916775533808], "AF3 decor fnv"); // TREE-UPGRADE-1: re-pinned after Sanctuary Forge/Ore Vein pad keep-out clearance
     }
 
     /// CARD TREE-SEAT-1 (c) / WOOD-RELOC-BAND-1 — the fields after the wood
@@ -2064,9 +2280,9 @@ mod tests {
             }
         }
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [16720477993922168474_u64, 15538675927554614574, 16720477993922168474, 4652315614223877501, 16720477993922168474, 15538675927554614574, 16720477993922168474, 15538675927554614574], "fnv per site x {{High, Ultra}}"); // YARD-TREES-2: SITES[1] Ultra re-pinned, the wood clearance disk now reads the spruce's true reach (0.95 m, was 1.045 m)
+        assert_eq!(snaps, [5391184882061055382_u64, 2790889981901571614, 5391184882061055382, 1569988599084829305, 5391184882061055382, 11587759569301489642, 5391184882061055382, 2790889981901571614], "fnv per site x {{High, Ultra}}"); // TREE-UPGRADE-1: re-pinned after Sanctuary Forge/Ore Vein pad keep-out clearance
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps[2], 16720477993922168474, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // YARD-TREES-1: re-pinned
+        assert_eq!(snaps[2], 5391184882061055382, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // TREE-UPGRADE-1: re-pinned
     }
 
     /// CARD AREA-FIXED-1 — scattered trees dropped because they are not fully outside the outer square.
@@ -2344,5 +2560,77 @@ mod tests {
             }
         }
         assert!(checked >= 30, "rig materials checked: {checked}");
+    }
+
+    /// TREE-UPGRADE-1: no yard tree crown, field tree crown, shrub or tuft overlaps the Sanctuary Forge pad or any Ore Vein pad.
+    #[test]
+    fn tu1_no_tree_crown_or_shrub_overlaps_forge_or_ore_vein_pads() {
+        let keepouts = sanctuary_prop_keepouts();
+        let yard_r = crate::living_ecology::yard_crown_reach();
+        for spot in crate::living_ecology::YARD_TREE_SPOTS {
+            let xz = Vec2::new(spot.x, spot.z);
+            for &(c, pad_r) in &keepouts {
+                let d = xz.distance(c);
+                assert!(d >= pad_r + yard_r, "yard tree {xz:?} crown ({yard_r:.2}) overlaps prop pad {c:?} ({pad_r:.2}), dist={d:.2}");
+            }
+        }
+        for (x, z, scale, _) in FIELD_TREES {
+            let xz = Vec2::new(x, z);
+            let reach = crown_reach(scale, tree_is_round(x, z));
+            for &(c, pad_r) in &keepouts {
+                let d = xz.distance(c);
+                assert!(d >= pad_r + reach, "field tree {xz:?} crown ({reach:.2}) overlaps prop pad {c:?} ({pad_r:.2}), dist={d:.2}");
+            }
+        }
+        for preset in GraphicsPreset::ALL {
+            for p in vegetation_plants(preset) {
+                let xz = Vec2::new(p.x, p.z);
+                let reach = match p.kind {
+                    VegKind::Tree => crown_reach(p.scale, tree_is_round(p.x, p.z)),
+                    VegKind::Shrub | VegKind::Tuft => footprint(p.kind, p.scale),
+                };
+                for &(c, pad_r) in &keepouts {
+                    let d = xz.distance(c);
+                    assert!(d >= pad_r + reach, "{preset:?} {:?} at {xz:?} overlaps prop pad {c:?}, dist={d:.2}", p.kind);
+                }
+            }
+        }
+    }
+
+    /// TREE-UPGRADE-1: bark/foliage palette compliance (zero brown/beige/mud, zero green-on-bark) and richer layered silhouettes.
+    #[test]
+    fn tu1_palette_and_richer_tree_shrub_silhouettes() {
+        let b = TRUNK_SRGB;
+        assert!(b[1] < b[2] && b[1] < b[0], "bark is twilight-aubergine, never green-led or mud: {b:?}");
+        assert!(!(b[0] >= b[1] && b[1] >= b[2]), "bark is never warm brown/beige: {b:?}");
+        for f in [CANOPY_SRGB, ROUND_SRGB, SHRUB_SRGB, TUFT_SRGB] {
+            assert!(f[1] > f[0] && f[1] > f[2], "foliage stays vivid green-led: {f:?}");
+        }
+        // Richer multi-cluster geometry: branching trunk, fronded conifer, multi-cluster broadleaf, and leafy shrub.
+        assert!(veg_mesh(VegPart::Trunk, 5).count_vertices() >= 300, "trunk carries root buttresses and limbs");
+        assert!(veg_mesh(VegPart::Canopy, 5).count_vertices() >= 500, "spruce tier carries layered bough fronds");
+        assert!(veg_mesh(VegPart::Round, 5).count_vertices() >= 600, "broadleaf lobe is a multi-cluster crown");
+        assert!(veg_mesh(VegPart::Shrub, 5).count_vertices() >= 350, "shrub carries radiating leaf fronds");
+    }
+
+    /// TREE-UPGRADE-1: VegLodTier::Impostor distance switch helper works cleanly while current presets still emit zero impostors.
+    #[test]
+    fn tu1_impostor_lod_tier_distance_switch_and_hook() {
+        for preset in GraphicsPreset::ALL {
+            let plan = vegetation_plan(preset);
+            let sw = impostor_switch_distance(plan);
+            assert!(sw >= IMPOSTOR_SWITCH_DISTANCE && sw > plan.near_radius);
+            assert_eq!(lod_tier_for_distance(plan, sw), VegLodTier::Impostor);
+            assert_eq!(lod_tier_for_distance(plan, sw + 20.0), VegLodTier::Impostor);
+            assert_eq!(lod_tier_for_distance(plan, sw - 1.0), VegLodTier::Coarse);
+            if plan.dense {
+                assert_eq!(lod_tier_for_distance(plan, plan.near_radius - 1.0), VegLodTier::Fine);
+            } else {
+                assert_eq!(lod_tier_for_distance(plan, 5.0), VegLodTier::Coarse);
+            }
+            assert_eq!(lod_segments(plan, VegLodTier::Impostor), plan.coarse_segments);
+            // Hook only: no preset spawns Impostor instances yet.
+            assert!(vegetation_plants(preset).iter().all(|p| p.lod != VegLodTier::Impostor));
+        }
     }
 }
