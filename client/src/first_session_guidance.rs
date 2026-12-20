@@ -1231,13 +1231,20 @@ pub(crate) fn update_goal_line(
     door: Option<Res<LaunchDoor>>,
     saved: Option<Res<crate::reveal::RevealState>>,
     state: crate::abundance_journey_echo::GoalState,
+    starting_quests: Option<Res<crate::starting_quests::StartingQuestState>>,
 ) {
     use crate::reveal::{effective, shown, Element};
     let in_yard = door.as_deref().copied() == Some(LaunchDoor::InYard);
     let (tends, hours) = state.guidance.as_deref().map_or((0, false), |g| (g.harvests_completed, g.hour_three_held));
     let rung = effective(saved.as_deref(), in_yard, tends, hours);
     let next = if in_yard && shown(Element::NowCard, rung) {
-        crate::goals_book::current_goal_title(&state.snapshot()).map(|t| crate::abundance_journey_echo::goal_line(&t, shown(Element::GoalsKey, rung))).unwrap_or_default()
+        let snap = state.snapshot();
+        starting_quests
+            .as_deref()
+            .and_then(|sq| sq.hud_tracker_line(snap.place))
+            .or_else(|| crate::goals_book::current_goal_title(&snap))
+            .map(|t| crate::abundance_journey_echo::goal_line(&t, shown(Element::GoalsKey, rung)))
+            .unwrap_or_default()
     } else { String::new() };
     if line.0 != next { line.0 = next; }
 }
