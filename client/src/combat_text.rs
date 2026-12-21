@@ -33,7 +33,7 @@ static PENDING: std::sync::Mutex<Vec<CombatTextEvent>> = std::sync::Mutex::new(V
 #[derive(Resource, Default, Debug)] pub struct CombatTextQueue { pub events: Vec<CombatTextEvent> }
 #[derive(Resource, Default, Debug)] pub struct CombatTextLog { pub rows: Vec<String> }
 #[derive(Resource, Default, Debug)] pub struct CombatTextFloaters { pub active: Vec<(String, Vec3, FloatSide)> }
-#[derive(Resource, Default, Debug)] struct CombatLogRendered { rows: Vec<String>, visible: bool }
+#[derive(Resource, Default, Debug)] pub(crate) struct CombatLogRendered { rows: Vec<String>, visible: bool }
 #[derive(Component)] pub(crate) struct CombatFloater { pub(crate) anchor: Vec3, pub(crate) until: f64, #[cfg_attr(not(test), allow(dead_code))] pub(crate) lift_px: f32, pub(crate) lane: u8, pub(crate) side: FloatSide } // lift_px: the kind lift, now the float's lowest lane; tests read it
 /// FIRST-FIGHT-SIGNPOST-1 — live floats take separate lanes (screen rows), so a Hit, a Took and a +XP from the same moment never print
 /// on one line. A float's kind lift (Counter 2 fonts, +XP 1) becomes its lowest allowed lane, so the Counter still reads above the Hit.
@@ -122,7 +122,7 @@ pub(crate) fn separate_rows(items: &[RowItem], row_px: f32, plate: Option<Rect>)
 fn row_in_plate(x: f32, w: f32, y: f32, row_px: f32, plate: Rect) -> bool {
     !Rect::from_corners(Vec2::new(x, y), Vec2::new(x + w, y + row_px)).intersect(plate).is_empty()
 }
-#[derive(Component)] struct CombatLogRoot;
+#[derive(Component)] pub(crate) struct CombatLogRoot;
 
 #[cfg(test)]
 fn pending_push(ev: CombatTextEvent) {
@@ -252,7 +252,7 @@ pub(crate) fn hive_radius_px(window_height: f32) -> f32 {
     COMBAT_TEXT_HIVE_R_OF_HEIGHT * window_height
 }
 
-fn combat_text_post(
+pub(crate) fn combat_text_post(
     mut cmd: Commands, time: Res<Time>, mut queue: ResMut<CombatTextQueue>, mut log: ResMut<CombatTextLog>, mut float: ResMut<CombatTextFloaters>,
     mut rendered: ResMut<CombatLogRendered>,
     settings: Option<Res<LocalSettingsState>>, presence: Option<Res<SoftPresence>>, ui: Query<Entity, With<LivedUiCamera>>, world: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<LivedUiCamera>)>,
