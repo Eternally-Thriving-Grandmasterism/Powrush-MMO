@@ -183,17 +183,17 @@ pub fn cycle_all_equipped(finds: Option<&mut FoundFinds>, crafted: Option<&mut c
 }
 
 #[derive(Component)]
-struct SatchelRoot;
+pub(crate) struct SatchelRoot;
 #[derive(Component)]
 struct InventoryTitle;
 #[derive(Component)]
 struct InventoryFaceText;
 #[derive(Component)]
-struct InventoryGearBody;
+pub(crate) struct InventoryGearBody;
 #[derive(Component)]
 struct InventoryMaterialsSection;
 #[derive(Component)]
-struct InventoryMaterialsBody;
+pub(crate) struct InventoryMaterialsBody;
 #[derive(Component)]
 struct InventorySurplusHeader;
 #[derive(Component)]
