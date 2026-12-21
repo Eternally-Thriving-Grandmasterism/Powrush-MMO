@@ -109,7 +109,7 @@ fn look_intent(
         || mouse_scroll(scroll)
 }
 
-fn glance_toward_nearest_node(
+pub(crate) fn glance_toward_nearest_node(
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
