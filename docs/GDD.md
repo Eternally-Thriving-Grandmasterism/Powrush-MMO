@@ -334,6 +334,7 @@ One row per tracked `.md` under `docs/` at `9248857a`, outside `docs/visual-pass
 | [design/PROFESSIONS_BENCHMARK.md](design/PROFESSIONS_BENCHMARK.md) | listed | Professions and societal teamwork notes (PROFESSIONS-BENCH-1) |
 | [design/SERVER_MORALITY.md](design/SERVER_MORALITY.md) | listed | Server morality: good, evil and double agents |
 | [design/UI_LAYOUT_SYSTEM.md](design/UI_LAYOUT_SYSTEM.md) | listed | UI layout system (design) |
+| [design/WORLD_BIOMES_INSTANCES_AND_WARS.md](design/WORLD_BIOMES_INSTANCES_AND_WARS.md) | listed | World rules: biome-logical resources, shared common areas + WoW-style instances, unified guilds and weekly server wars (WORLD-RULES-CANON-1) |
 | [faction-diplomacy-v14.5.md](faction-diplomacy-v14.5.md) | listed | Faction dynamics and diplomacy (v14.5) |
 | [mercy-gates-powrush-integration.md](mercy-gates-powrush-integration.md) | listed | Mercy-Checks integration notes |
 | [movement-reconciliation-v14.5.md](movement-reconciliation-v14.5.md) | listed | Movement, network prediction and server reconciliation (v14.5) |

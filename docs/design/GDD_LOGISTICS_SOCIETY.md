@@ -321,3 +321,5 @@ Search-snippet only (not fetched; see §14): Blizzard Simplified Controls (minim
 - "radar structure" (working label for §7; final name held).
 - Earth-surface Neutral base name (none proposed; Q8).
 - No other new names proposed. TAUN and The Brood Spire are canon.
+
+> **WORLD-RULES-CANON-1 reconciliation (Merge 73 candidate):** Sherif, 2026-12-16 10:28 AM ET (t3256u), unified all group entities (guilds, corporations, clans, gangs) into one guild system run like Conquer Online's guilds but better, with guilds managing their own diplomacy in real time; the group kinds in §2.1 stay role-play labels only. Sherif, 2026-12-16 10:25 AM ET (t3255u): minions (droids and robots) can be owned by a guild or similar group. AL8 (:162) was lifted by Sherif on 2026-12-13 (t3136u): offline droid and robot work is allowed while the server is running. World architecture, instances and weekly server wars: [WORLD_BIOMES_INSTANCES_AND_WARS](WORLD_BIOMES_INSTANCES_AND_WARS.md). Online stays grey until "online yes".
