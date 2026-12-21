@@ -394,7 +394,9 @@ fn yaw_of(q: Quat) -> f32 {
 }
 
 /// Smooth facing, bank, stride bob and lean on the body root, after `sync_body`.
-fn apply_body_footing(
+///
+/// `pub(crate)` so ANIM-PIPELINE-1 can order its live pose accents strictly after it.
+pub(crate) fn apply_body_footing(
     time: Res<Time>,
     presence: Res<SoftPresence>,
     state: Res<CamMovePolish>,

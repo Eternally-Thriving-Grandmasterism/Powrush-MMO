@@ -105,6 +105,7 @@ pub mod cam_move_polish; // CAM-MOVE-POLISH-1: look-ahead, eased zoom + pitch co
 pub mod atmos_light_sky; // ATMOS-LIGHT-SKY-1: vivid sky dome, sun disc, 3-phase mood lighting & horizon fog
 pub mod water_weather; // WATER-WEATHER-1: animated Sanctuary water shimmer, foam, glint & living weather
 pub mod audio_ambience_music; // AUDIO-AMBIENCE-MUSIC-1: zone ambience, music beds, weather audio & SFX mix
+pub mod anim_pipeline; // ANIM-PIPELINE-1: unified glTF & procedural animation pipeline + locomotion/combat state machine
 pub mod salvage; // SALVAGE-1: Inventory salvage & distinct high-quality double-confirm
 pub mod gear_power; // GEAR-FELT-1: felt combat power from equipped crafted gear and named finds
 pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft rising note
@@ -498,6 +499,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(atmos_light_sky::AtmosLightSkyPlugin); // ATMOS-LIGHT-SKY-1
         app.add_plugins(water_weather::WaterWeatherPlugin); // WATER-WEATHER-1
         app.add_plugins(audio_ambience_music::AudioAmbienceMusicPlugin); // AUDIO-AMBIENCE-MUSIC-1
+        app.add_plugins(anim_pipeline::AnimPipelinePlugin); // ANIM-PIPELINE-1
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
         app.add_plugins(starting_quests::StartingQuestsPlugin); // QUEST-SANCTUARY-1
