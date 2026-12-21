@@ -1,0 +1,46 @@
+sleep 10
+key 1
+sleep 4
+click 640 427
+sleep 1.5
+click 640 644
+sleep 6
+key 1
+sleep 18
+key Escape
+sleep 1.1
+shot 00a-esc-comfort
+click 700 57
+sleep 0.8
+shot 00b-esc-hud
+key Escape
+sleep 0.8
+shot 01-idle
+burstbg sprint 3.5 10
+sleep 0.2
+down Shift_L
+down w
+sleep 3.6
+up w
+up Shift_L
+sleep 0.3
+burst stop 2.0 10
+sleep 0.8
+shot 02-stopped
+burstbg strafe 2.6 10
+sleep 0.2
+down d
+sleep 2.4
+up d
+sleep 1.2
+shot 03-after-strafe
+burstbg zoomin 3.0 10
+sleep 0.3
+wheel 4 3
+sleep 1.5
+shot 04-zoomed-in
+burstbg zoomout 3.5 10
+sleep 0.3
+wheel 5 8
+sleep 1.5
+shot 05-zoomed-out
