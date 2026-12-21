@@ -807,11 +807,23 @@ struct QuestDialoguePrimaryBtn;
 #[derive(Component, Debug)]
 struct QuestDialogueCloseBtn;
 
+/// NPC-DIALOGUE-PORTRAIT-1: button requests from the regal NPC Dialogue & Portrait
+/// panel. This card's driver still owns accept / complete / continue / Esc (and
+/// the E-ownership hold), so the portrait panel only forwards its button presses
+/// here. While this resource exists the legacy text card stays hidden and the
+/// portrait panel presents the same dialogue.
+#[derive(Resource, Debug, Default)]
+pub struct PortraitDialogueBridge {
+    pub primary_request: bool,
+    pub close_request: bool,
+}
+
 pub struct StartingQuestsPlugin;
 
 impl Plugin for StartingQuestsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StartingQuestState>()
+            .init_resource::<PortraitDialogueBridge>()
             .add_systems(Startup, spawn_quest_dialogue_ui)
             .add_systems(
                 Update,
@@ -1357,10 +1369,12 @@ pub(crate) fn drive_quest_dialogue(
     mut ui: DialogueUi,
     mut rewards: RewardTargets,
     mut just_opened: Local<bool>,
+    mut bridge: Option<ResMut<PortraitDialogueBridge>>,
 ) {
     let open = state.dialogue_open;
+    let portrait_presents = bridge.is_some();
     for mut vis in &mut ui.roots {
-        vis.set_if_neq(if open {
+        vis.set_if_neq(if open && !portrait_presents {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -1368,6 +1382,11 @@ pub(crate) fn drive_quest_dialogue(
     }
     if !open {
         *just_opened = false;
+        // NPC-DIALOGUE-PORTRAIT-1: drop stale portrait button requests while closed.
+        if let Some(b) = bridge.as_deref_mut() {
+            b.primary_request = false;
+            b.close_request = false;
+        }
         return;
     }
 
@@ -1425,7 +1444,10 @@ pub(crate) fn drive_quest_dialogue(
     let esc_pressed = keyboard
         .as_deref()
         .is_some_and(|k| k.just_pressed(KeyCode::Escape));
-    let close_clicked = !ui.close_clicks.is_empty();
+    let portrait_close = bridge
+        .as_deref_mut()
+        .is_some_and(|b| std::mem::take(&mut b.close_request));
+    let close_clicked = !ui.close_clicks.is_empty() || portrait_close;
     if esc_pressed || close_clicked {
         if esc_pressed {
             if let Some(k) = keyboard.as_deref_mut() {
@@ -1440,7 +1462,10 @@ pub(crate) fn drive_quest_dialogue(
     let e_pressed = keyboard
         .as_deref()
         .is_some_and(|k| k.just_pressed(KeyCode::KeyE) || k.just_pressed(KeyCode::Enter));
-    let primary_clicked = !ui.primary_clicks.is_empty();
+    let portrait_primary = bridge
+        .as_deref_mut()
+        .is_some_and(|b| std::mem::take(&mut b.primary_request));
+    let primary_clicked = !ui.primary_clicks.is_empty() || portrait_primary;
     if !e_pressed && !primary_clicked {
         return;
     }
