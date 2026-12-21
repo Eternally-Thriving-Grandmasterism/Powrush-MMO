@@ -101,6 +101,7 @@ pub mod world_props; // WORLD-PROPS-GROUND-1: stylized Forge, Ore Vein and court
 pub mod loot_plus; // LOOT-PLUS-1: Conquer Online +1/+2 drops & Temper +N combine
 pub mod combat_vfx; // COMBAT-VFX-WEAPON-1: held weapon, +N glow, slash arc and hit sparks
 pub mod combat_feel_vfx; // COMBAT-FEEL-VFX-1: kinetic slash, impact hitstop/recoil, floaters & kill dissolve
+pub mod cam_move_polish; // CAM-MOVE-POLISH-1: look-ahead, eased zoom + pitch coupling, footing & footstep dust
 pub mod salvage; // SALVAGE-1: Inventory salvage & distinct high-quality double-confirm
 pub mod gear_power; // GEAR-FELT-1: felt combat power from equipped crafted gear and named finds
 pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft rising note
@@ -490,6 +491,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(loot_plus::LootPlusPlugin); // LOOT-PLUS-1
         app.add_plugins(combat_vfx::CombatVfxPlugin); // COMBAT-VFX-WEAPON-1
         app.add_plugins(combat_feel_vfx::CombatFeelVfxPlugin); // COMBAT-FEEL-VFX-1
+        app.add_plugins(cam_move_polish::CamMovePolishPlugin); // CAM-MOVE-POLISH-1
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
         app.add_plugins(starting_quests::StartingQuestsPlugin); // QUEST-SANCTUARY-1

@@ -1016,7 +1016,7 @@ type DroidOnly = (With<Droid>, Without<Predator>, Without<Camera3d>);
 type CameraOnly = (With<Camera3d>, Without<Predator>, Without<Droid>);
 
 #[derive(SystemParam)]
-struct RecoilPunchParams<'w, 's> {
+pub(crate) struct RecoilPunchParams<'w, 's> {
     feedback: Option<Res<'w, LocalFeedbackFeel>>,
     mesh_lod: Option<Res<'w, LocalMeshLodFeel>>,
     predators: Query<'w, 's, &'static mut Transform, PredatorOnly>,
@@ -1027,7 +1027,7 @@ struct RecoilPunchParams<'w, 's> {
 /// Removes last frame's applied micro camera punch in `PreUpdate`, before `follow_camera`
 /// eases from the camera's current position in `Update`, so the punch never feeds the
 /// follow lerp. `apply_recoil_and_camera_punch` re-applies this frame's punch later.
-fn undo_previous_camera_punch(
+pub(crate) fn undo_previous_camera_punch(
     mut state: ResMut<CombatFeelState>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
 ) {
@@ -1043,7 +1043,7 @@ fn undo_previous_camera_punch(
 }
 
 /// Applies zero-drift target recoil and reduced-motion-safe micro camera punch in `PostUpdate`.
-fn apply_recoil_and_camera_punch(
+pub(crate) fn apply_recoil_and_camera_punch(
     mut state: ResMut<CombatFeelState>,
     mut p: RecoilPunchParams,
 ) {

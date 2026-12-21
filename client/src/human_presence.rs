@@ -137,6 +137,8 @@ use crate::mercy_harvest_nodes::{MercyHarvestNode, HARVEST_REACH};
 use crate::soft_play_bindings;
 
 const STAND: f32 = 0.90;
+/// CAM-MOVE-POLISH-1 — the root rides at hip height; feet are this far below the root.
+pub(crate) const STAND_HEIGHT: f32 = STAND;
 const WALK: f32 = 3.4;
 const SPRINT: f32 = 5.4;
 const GRAVITY: f32 = 18.0;
@@ -927,6 +929,7 @@ impl Plugin for HumanPresencePlugin {
                         arm_jump_latch,
                         latch_use_attend,
                         sync_control_preset_from_settings,
+                        crate::cam_move_polish::undo_body_footing.before(sync_body), // CAM-MOVE-POLISH-1
                         sync_body.before(crate::combat_core::combat_fire), // STRIKE-FACING-1: the strike reads this frame's body yaw
                         pose_person,
                         sync_mouse_look_grab,
@@ -2362,6 +2365,9 @@ struct FollowTimePads<'w, 's> {
     mode: Option<Res<'w, CameraMode>>,
     /// CARD CAMERA-UX-1d — the close-up scale actually applied this frame.
     zoom: Local<'s, CloseUpZoom>,
+    /// CAM-MOVE-POLISH-1 — look-ahead lead and eased zoom (absent keeps today's follow). Read-only
+    /// handle: the state sits behind a mutex, so the pad bundle stays read-only.
+    polish: Option<Res<'w, crate::cam_move_polish::CamMovePolish>>,
 }
 
 /// CARD CAMERA-UX-1d — raw look eases this toward the mode's scale; raw off sets it.
@@ -2511,15 +2517,29 @@ fn follow_camera(
     let target = close_up_offset_scale(clock.mode.as_deref());
     let zoom = if raw_look { clock.zoom.0 + (target - clock.zoom.0) * follow_lerp_t(dt) } else { target };
     clock.zoom.0 = if (target - zoom).abs() < 1e-4 { target } else { zoom };
+    // CAM-MOVE-POLISH-1 — eased zoom + pitch coupling and velocity look-ahead, folded into the
+    // follow target here in Update, before the PostUpdate combat camera punch.
+    let (lead, orbit_off) = match clock.polish.as_deref().map(|p| p.lock()) {
+        Some(mut polish) if !look_down => crate::cam_move_polish::camera_frame(
+            &mut polish,
+            Some(&*feedback),
+            presence.velocity,
+            orbit.pitch,
+            orbit.distance,
+            dt,
+            |pitch, distance| orbit_offset(orbit.yaw, pitch, distance),
+        ),
+        _ => (Vec3::ZERO, orbit.offset()),
+    };
     let desired = if look_down {
         pos + Vec3::new(0.0, CAM_UP + 1.1, CAM_BACK - 1.4)
     } else {
-        pos + orbit.offset() * clock.zoom.0 + punch_delta
+        pos + lead + orbit_off * clock.zoom.0 + punch_delta
     };
     let look = if look_down {
         Vec3::new(pos.x, 0.45, pos.z)
     } else {
-        pos + Vec3::Y * (follow_look_height_for_realm(realm.and_then(|r| r.current)) + look_lift)
+        pos + Vec3::Y * (follow_look_height_for_realm(realm.and_then(|r| r.current)) + look_lift) + lead
     };
     let follow_t = look_follow_t(dt, raw_look);
     for mut cam in &mut cams {
