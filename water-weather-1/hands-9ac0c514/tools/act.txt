@@ -1,0 +1,38 @@
+sleep 10
+key 1
+sleep 4
+click 640 427
+sleep 1.5
+click 640 644
+sleep 6
+key 1
+sleep 18
+key Escape
+sleep 1.1
+shot 00a-esc-comfort
+click 700 57
+sleep 0.8
+shot 00b-esc-hud
+key Escape
+sleep 0.8
+shot 01-yard
+sleep 1.5
+shot 02-yard-t2
+sleep 1.5
+shot 03-yard-t3
+hold d 6
+sleep 1.5
+shot 04-east6
+hold d 6
+sleep 1.5
+shot 05-moat
+sleep 1.5
+shot 06-moat-t2
+sleep 1.5
+shot 07-moat-t3
+hold d 6
+sleep 1.5
+shot 08-moat-far
+hold w 6
+sleep 1.5
+shot 09-moat-north
