@@ -1,0 +1,23 @@
+2026-12-21T13:33:06.203774Z  INFO bevy_diagnostic::system_information_diagnostics_plugin::internal: SystemInfo { os: "Linux (Debian GNU/Linux 13)", kernel: "6.12.115+", cpu: "Intel(R) Xeon(R) Processor", core_count: "8", memory: "15.6 GiB" }
+2026-12-21T13:33:06.214408Z  WARN winit::platform_impl::linux::x11::xdisplay: error setting XSETTINGS; Xft options won't reload automatically
+2026-12-21T13:33:06.255014Z  INFO bevy_render::renderer: AdapterInfo { name: "llvmpipe (LLVM 19.1.7, 256 bits)", vendor: 65541, device: 0, device_type: Cpu, device_pci_bus_id: "", driver: "llvmpipe", driver_info: "Mesa 25.0.7-2+deb13u1 (LLVM 19.1.7)", backend: Vulkan, subgroup_min_size: 8, subgroup_max_size: 8, transient_saves_memory: Some(false), limit_bucket: None }
+2026-12-21T13:33:06.255110Z  WARN bevy_render::renderer: The selected adapter is using a driver that only supports software rendering. This is likely to be very slow. See https://bevy.org/learn/errors/b0006/
+2026-12-21T13:33:06.512818Z  INFO powrush::gen: Sanctuary Prime · G0 light gen OFF (Settings Grove · light or POWRUSH_GEN=light) mode="off"
+2026-12-21T13:33:06.552005Z  INFO bevy_pbr::cluster: GPU clustering is supported on this device.
+2026-12-21T13:33:06.552256Z  INFO bevy_render::batching::gpu_preprocessing: GPU preprocessing is fully supported on this device.
+2026-12-21T13:33:06.556875Z  INFO bevy_winit::system: Creating new window Powrush (67v0)
+2026-12-21T13:33:06.557261Z  WARN winit::platform_impl::linux::x11::util::randr: XRandR reported that the display's 0mm in size, which is certifiably insane
+2026-12-21T13:33:06.557375Z  INFO winit::platform_impl::linux::x11::window: Guessed window scale factor: 1
+2026-12-21T13:33:06.571200Z  INFO powrush::steam_autocloud: Abundance Auto-Cloud stage directories ready stage=/home/box/.local/share/powrush/steam_cloud/abundance portable=steam_cloud/abundance
+2026-12-21T13:33:06.571356Z  INFO powrush::ui: lived UI camera above world (soft GPU) ui_order=10 world_order=0
+2026-12-21T13:33:06.571586Z  INFO powrush::steam_autocloud: seeded empty powrush_lattice_flow_share.json path=/tmp/aam1-hands-user-D2j9/powrush_lattice_flow_share.json
+2026-12-21T13:33:06.571695Z  INFO powrush::loading: boot loading panel up
+2026-12-21T13:33:06.592596Z  WARN powrush::climate: no Camera3d yet — fog waits for world camera (ui-above-world)
+2026-12-21T13:33:06.592631Z  INFO powrush::climate: climate plane seeded — Sanctuary Prime warm yard
+2026-12-21T13:33:06.593184Z  INFO powrush::sim: three practice travelers — not a live shard
+2026-12-21T13:33:06.593701Z  INFO powrush::nodes: three mercy harvest nodes seeded in the walk plane
+2026-12-21T13:33:06.593988Z  INFO powrush::presence: player wears the licensed Quaternius rig — primitives lane skipped
+2026-12-21T13:33:06.596781Z  INFO powrush::ecology: Sanctuary Prime · Heartwood + Spires + Abyssal threads seeded
+2026-12-21T13:33:07.444813Z  INFO powrush::sovereign: local first session — offline, single human, complete without peers
+2026-12-21T13:33:07.445378Z  INFO powrush::climate: place shifted climate="Sanctuary Prime" id=0
+2026-12-21T13:33:08.817396Z  INFO powrush::loading: boot loading panel down fraction=1.0 elapsed=1.9570670127868652
