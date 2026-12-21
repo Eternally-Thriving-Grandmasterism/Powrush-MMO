@@ -235,3 +235,5 @@ Core (steward) writes one of **CONFIRMED / STEER / HOLD** against each row. A ro
 `GDD_ADAPTATION` · `FUN_WITHOUT_WOW` · `OFFLINE_SKU` · `PLACE_CLARITY_HOUR` · `PLACE_CLARITY_WALK` · `FIRST_LAUNCH_UI_SCALE` · `LAUNCH_UX` · `INPUT_CANON` · `PLACES_BIBLE` · `RBE_FIRST_HOUR` · `SIM_AND_HAND_CANON` · `STRANGER_LOOP` · `PERSON_READ_SPEC` · `SETTLED_DOOR_CLARITY` · `CREDIT_RESERVE_LOGISTICS` · `NPC_SCHEDULE_SPEC` · `PATSAGI_MERGE_COURT`.
 
 **Thunder locked in.** Yoi ⚡
+
+> **WORLD-RULES-CANON-1 reconciliation (Merge 73 candidate):** the §2.1 "Weekly guild war" row (:55), where the weekly war becomes the House week bill, "not a siege", and weekly wars stay parked Sky weather, is superseded in part by Sherif's newer ruling (2026-12-20 7:18 PM ET, t3387u): efficient World of Warcraft-style instances pair with Conquer Online-style shared common areas everyone sees together, including dedicated Guild War zones and rules for weekly server wars. See [design/WORLD_BIOMES_INSTANCES_AND_WARS.md](design/WORLD_BIOMES_INSTANCES_AND_WARS.md). The :58-59 refusals (Battle Power, P2W mall) and Title Online grey (:183) stay intact.
