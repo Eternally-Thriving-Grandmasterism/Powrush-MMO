@@ -75,6 +75,7 @@ pub mod infamy; // PK-RULES-1 (co-direction card 7; the PK infamy number, four m
 pub mod pk_rules; // PK-RULES-1 (co-direction card 7; stances, safe zones, Aegis, who may hit, the capped zero-sum take, anti-feed guards; no client, no net)
 pub mod biome_resources; // BIOME-RESOURCE-RULES-1 (WORLD_BIOMES_INSTANCES_AND_WARS.md §1; t3387u biome-logical resource habitats; pure rules, no client wiring)
 pub mod zone_instance; // ZONE-INSTANCE-CONTRACT-1 (WORLD_BIOMES_INSTANCES_AND_WARS.md §2, §4; t3387u hybrid shared common areas + instances; pure offline rules)
+pub mod guild_war; // GUILD-WAR-RULES-SIM-1 (WORLD_BIOMES_INSTANCES_AND_WARS.md §3, §4; t3256u unified guilds, t3387u Guild War zones and weekly server wars; pure offline simulation)
 
 #[cfg(feature = "full_rbe")]
 #[path = "rbe_queries.rs"]
