@@ -394,6 +394,28 @@ fn gear_salvage_preview(target: SalvageTarget) -> String {
 }
 
 /// Builds the tooltip (and comparison, when relevant) for one Inventory row.
+/// KEYBIND-REMAP-1: rewrite the static "5 combine" / "6 salvage" hint tokens to the live
+/// Combine and Salvage binds. With default binds the hint is returned unchanged.
+pub fn hint_with_binds(hint: &str, map: &crate::keybind_remap::KeybindMap) -> String {
+    use crate::keybind_remap::KeybindAction;
+    hint.replace(
+        "5 combine",
+        &format!("{} combine", map.label_for(KeybindAction::Combine)),
+    )
+    .replace(
+        "5 combines",
+        &format!("{} combines", map.label_for(KeybindAction::Combine)),
+    )
+    .replace(
+        "6 salvage",
+        &format!("{} salvage", map.label_for(KeybindAction::Salvage)),
+    )
+    .replace(
+        "6 salvages",
+        &format!("{} salvages", map.label_for(KeybindAction::Salvage)),
+    )
+}
+
 pub fn inspect(item: &InvItem, src: &InventorySources) -> Inspection {
     match &item.kind {
         ItemKind::NamedFind(name) => gear_inspection(name, item, src, true),
@@ -1258,6 +1280,7 @@ fn set_if_changed(t: &mut Text, v: &str) {
 fn update_tooltip(
     inv: Res<HumanInventory>,
     read: SourceRead,
+    binds: Option<Res<crate::keybind_remap::KeybindMap>>,
     mut focus: ResMut<TooltipFocus>,
     mut views: TipViews,
 ) {
@@ -1281,7 +1304,10 @@ fn update_tooltip(
         }
         return;
     };
-    let inspection = inspect(item, &src);
+    let mut inspection = inspect(item, &src);
+    if let Some(map) = binds.as_deref() {
+        inspection.tooltip.hint = hint_with_binds(&inspection.tooltip.hint, map);
+    }
     if focus.shown.as_ref() != Some(&item.kind) {
         focus.shown = Some(item.kind.clone());
     }

@@ -230,7 +230,7 @@ pub const INVENTORY_BOTTOM: Val = Val::Percent(11.0);
 
 const SATCHEL_LEGEND: &str = "I close · 1–3 highlight · R allocate · 4 equip · 5 combine · 6 salvage · B bandage";
 #[derive(Component)]
-struct SatchelLegend;
+pub(crate) struct SatchelLegend;
 
 pub struct HumanInventoryPlugin;
 
