@@ -1,0 +1,75 @@
+2026-12-21T06:52:03.923316Z  INFO bevy_diagnostic::system_information_diagnostics_plugin::internal: SystemInfo { os: "Linux (Debian GNU/Linux 13)", kernel: "6.12.115+", cpu: "Intel(R) Xeon(R) Processor", core_count: "8", memory: "15.6 GiB" }
+2026-12-21T06:52:03.932008Z  WARN winit::platform_impl::linux::x11::xdisplay: error setting XSETTINGS; Xft options won't reload automatically
+2026-12-21T06:52:03.968531Z  INFO bevy_render::renderer: AdapterInfo { name: "llvmpipe (LLVM 19.1.7, 256 bits)", vendor: 65541, device: 0, device_type: Cpu, device_pci_bus_id: "", driver: "llvmpipe", driver_info: "Mesa 25.0.7-2+deb13u1 (LLVM 19.1.7)", backend: Vulkan, subgroup_min_size: 8, subgroup_max_size: 8, transient_saves_memory: Some(false), limit_bucket: None }
+2026-12-21T06:52:03.968598Z  WARN bevy_render::renderer: The selected adapter is using a driver that only supports software rendering. This is likely to be very slow. See https://bevy.org/learn/errors/b0006/
+2026-12-21T06:52:04.192737Z  INFO powrush::gen: Sanctuary Prime · G0 light gen OFF (Settings Grove · light or POWRUSH_GEN=light) mode="off"
+2026-12-21T06:52:04.224319Z  INFO bevy_pbr::cluster: GPU clustering is supported on this device.
+2026-12-21T06:52:04.224529Z  INFO bevy_render::batching::gpu_preprocessing: GPU preprocessing is fully supported on this device.
+2026-12-21T06:52:04.228232Z  INFO bevy_winit::system: Creating new window Powrush (67v0)
+2026-12-21T06:52:04.228595Z  WARN winit::platform_impl::linux::x11::util::randr: XRandR reported that the display's 0mm in size, which is certifiably insane
+2026-12-21T06:52:04.228692Z  INFO winit::platform_impl::linux::x11::window: Guessed window scale factor: 1
+2026-12-21T06:52:04.239966Z  INFO powrush::loading: boot loading panel up
+2026-12-21T06:52:04.240017Z  INFO powrush::sim: three practice travelers — not a live shard
+2026-12-21T06:52:04.240221Z  INFO powrush::ui: lived UI camera above world (soft GPU) ui_order=10 world_order=0
+2026-12-21T06:52:04.240327Z  INFO powrush::steam_autocloud: Abundance Auto-Cloud stage directories ready stage=/home/box/.local/share/powrush/steam_cloud/abundance portable=steam_cloud/abundance
+2026-12-21T06:52:04.240537Z  INFO powrush::steam_autocloud: seeded empty powrush_lattice_flow_share.json path=/tmp/cfv1h-user-oT5M/powrush_lattice_flow_share.json
+2026-12-21T06:52:04.242285Z  INFO powrush::nodes: three mercy harvest nodes seeded in the walk plane
+2026-12-21T06:52:04.260626Z  INFO powrush::presence: player wears the licensed Quaternius rig — primitives lane skipped
+2026-12-21T06:52:04.261114Z  WARN powrush::climate: no Camera3d yet — fog waits for world camera (ui-above-world)
+2026-12-21T06:52:04.261135Z  INFO powrush::climate: climate plane seeded — Sanctuary Prime warm yard
+2026-12-21T06:52:04.263497Z  INFO powrush::ecology: Sanctuary Prime · Heartwood + Spires + Abyssal threads seeded
+2026-12-21T06:52:04.902187Z  INFO powrush::sovereign: local first session — offline, single human, complete without peers
+2026-12-21T06:52:04.902304Z  INFO powrush::climate: place shifted climate="Sanctuary Prime" id=0
+2026-12-21T06:52:06.245072Z  INFO powrush::loading: boot loading panel down fraction=1.0 elapsed=1.865507960319519
+2026-12-21T06:53:07.572146Z  INFO powrush::mercy_transport: Idle care — soft durability nudge
+2026-12-21T06:53:07.572787Z  INFO powrush::steam_autocloud: /tmp/cfv1h-user-oT5M/powrush_abundance_journey.json: No such file or directory (os error 2)
+2026-12-21T06:53:07.573157Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os· journey/portable· lattice/os✓ lattice/portable✓") exports=1 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:08.772753Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os· journey/portable· lattice/os✓ lattice/portable✓ carries=1
+2026-12-21T06:53:22.895642Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os· journey/portable· lattice/os✓ lattice/portable✓") exports=2 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:23.170257Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os· journey/portable· lattice/os✓ lattice/portable✓ carries=2
+2026-12-21T06:53:23.171144Z  INFO powrush::journey: journey echo saved path=/tmp/cfv1h-user-oT5M/powrush_abundance_journey.json
+2026-12-21T06:53:23.171883Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=3 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:23.341052Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=3
+2026-12-21T06:53:23.341938Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=4 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:23.506478Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=4
+2026-12-21T06:53:23.510416Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=5 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:23.679745Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=5
+2026-12-21T06:53:23.682656Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=6 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:23.845264Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=6
+2026-12-21T06:53:23.849386Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=7 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:24.068410Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=7
+2026-12-21T06:53:24.069704Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=8 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:24.231820Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=8
+2026-12-21T06:53:24.234019Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=9 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:24.391204Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=9
+2026-12-21T06:53:24.392465Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=10 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:24.578368Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=10
+2026-12-21T06:53:24.579923Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=11 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:24.755332Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=11
+2026-12-21T06:53:24.759055Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=12 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:24.931427Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=12
+2026-12-21T06:53:24.934512Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=13 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:25.157382Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=13
+2026-12-21T06:53:25.158563Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=14 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:25.330021Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=14
+2026-12-21T06:53:25.330865Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=15 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:25.652934Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=15
+2026-12-21T06:53:25.658259Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=16 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:26.079200Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=16
+2026-12-21T06:53:26.083417Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=17 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:26.289706Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=17
+2026-12-21T06:53:26.292238Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=18 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:26.459904Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=18
+2026-12-21T06:53:26.461543Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=19 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:26.632627Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=19
+2026-12-21T06:53:26.633374Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=20 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:26.802638Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=20
+2026-12-21T06:53:26.804781Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=21 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:26.976492Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=21
+2026-12-21T06:53:26.980577Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=22 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:27.159243Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=22
+2026-12-21T06:53:27.160611Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=23 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:27.419622Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=23
+2026-12-21T06:53:27.420863Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=24 stage=/home/box/.local/share/powrush/steam_cloud/abundance
+2026-12-21T06:53:27.676975Z  INFO powrush::mercy_transport: Mercy Transporter carried abundance to durable foundations · journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓ carries=24
+2026-12-21T06:53:27.678545Z  INFO powrush::steam_autocloud: Auto-Cloud abundance trigger fired note=Some("journey/os✓ journey/portable✓ lattice/os✓ lattice/portable✓") exports=25 stage=/home/box/.local/share/powrush/steam_cloud/abundance
