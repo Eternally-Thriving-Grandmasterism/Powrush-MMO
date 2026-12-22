@@ -588,7 +588,7 @@ impl Default for EndgameState {
             salvage_crates: 0,
             reserve_earned: 0,
             last_expedition_report: String::from(
-                "Select a Private Group Instance and press Launch Expedition [Space] to engage.",
+                "Select a Private Group Instance and press Deploy Expedition [Space] to engage.",
             ),
             chronicle: Vec::new(),
             notice: String::new(),
@@ -973,10 +973,10 @@ impl EndgameState {
 pub fn footer_hint(tab: EndgameTab) -> &'static str {
     match tab {
         EndgameTab::GuildWar => {
-            "Tab: Switch tab  |  Up/Down: Select stronghold  |  Space: Rally Assault  |  = / Esc: Close"
+            "Tab: Switch tab  |  Up/Down: Select stronghold  |  Space: Deploy Assault  |  = / Esc: Close"
         }
         EndgameTab::Expeditions => {
-            "Tab: Switch tab  |  Up/Down: Select instance  |  Space: Launch Expedition  |  = / Esc: Close"
+            "Tab: Switch tab  |  Up/Down: Select instance  |  Space: Deploy Expedition  |  = / Esc: Close"
         }
     }
 }
@@ -1874,7 +1874,7 @@ fn deploy_stronghold_from_panel(
         return false;
     }
     let Some(arena) = arena else {
-        state.notice = format!("Staging clearing unavailable for {}.", id.name());
+        state.notice = format!("Encounter clearing unavailable for {}.", id.name());
         return false;
     };
     if arena.is_active() {
@@ -1916,7 +1916,7 @@ fn deploy_expedition_from_panel(
     }
     let id = state.selected_expedition();
     let Some(arena) = arena else {
-        state.notice = format!("Staging clearing unavailable for {}.", id.name());
+        state.notice = format!("Encounter clearing unavailable for {}.", id.name());
         return false;
     };
     if arena.is_active() {

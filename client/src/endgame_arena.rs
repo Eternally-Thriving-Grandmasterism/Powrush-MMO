@@ -3,7 +3,7 @@
 //! Launching an Instanced Expedition or Rally Assault from War & Endgame (=) no longer resolves
 //! as instant menu text. Instead, once the player unlocks deployment (completing Warden Vance's
 //! Sanctuary Muster or reaching Level 2 in any discipline), pressing Deploy closes the panel,
-//! moves the player into the Sanctuary Prime Encounter Staging Clearing, spawns 3D arena
+//! moves the player into the Sanctuary Prime encounter clearing, spawns 3D arena
 //! boundary pylons and live targetable enemies/stronghold objectives, and displays a compact
 //! Encounter Objective HUD.
 //!
@@ -32,7 +32,7 @@ use crate::human_presence::{yaw_toward, HumanPresence, SoftPresence};
 use crate::local_settings::MasterMuteGain;
 use crate::loot_drops::FoundFinds;
 use crate::loot_plus::LootPlusState;
-use crate::skill_xp::{level_for_xp, SkillXp};
+use crate::skill_xp::{level_for_xp, SkillXp, COMBAT};
 use crate::starting_quests::{QuestPhase, StartingQuestState};
 use crate::terrain::terrace_height;
 use crate::title_screen::LaunchDoor;
@@ -40,15 +40,34 @@ use crate::ui_kit;
 
 // --- Constants -----------------------------------------------------------------------------------
 
-/// Sanctuary Prime open East/Southeast staging clearing (completely clear of inner courtyard
-/// props, Forge, Ore Veins, Warden Vance, Stavehold Gate, Prowler, and Threshold Sentry).
-pub const ARENA_CENTER: [f32; 2] = [17.0, 14.0];
-/// Player deployment spawn inside the south rim of the staging clearing, facing North (-Z).
-pub const ARENA_PLAYER_SPAWN: Vec3 = Vec3::new(17.0, 0.9, 17.5);
+/// Encounter clearing on the second terrace shelf (70-110 m) of Sanctuary Prime, south-east
+/// past the moat (48-66 m): off the paved Sanctuary court (COURT_RADIUS 42 m) and clear of
+/// court cobblestone, courtyard columns, trees and ground rings (Dec 20 t3387u instances /
+/// shared areas and biome placement).
+pub const ARENA_CENTER: [f32; 2] = [63.7, 51.6];
+/// Player deployment spawn inside the south rim of the encounter clearing, facing North (-Z).
+pub const ARENA_PLAYER_SPAWN: Vec3 = Vec3::new(63.7, 0.9, 55.1);
 /// Default fallback return position in Sanctuary Prime if SoftPresence was absent.
 pub const SANCTUARY_FALLBACK_RETURN: Vec3 = Vec3::new(0.0, 0.9, 0.0);
 /// Hexagonal boundary pylon ring radius around `ARENA_CENTER`.
 pub const ARENA_RADIUS: f32 = 7.5;
+/// While an encounter is active the player stays inside the pylon ring, this far in from it.
+pub const ARENA_BOUND_INSET: f32 = 0.6;
+/// Radius of the dedicated encounter floor pad laid under the pylon ring.
+pub const ARENA_FLOOR_RADIUS: f32 = ARENA_RADIUS + 0.9;
+
+// Creature body and accent colours for every encounter archetype (look-card rule: never leaf,
+// bark or green skin).
+pub const ALPHA_PROWLER_BODY: Color = Color::srgb(0.46, 0.20, 0.18);
+/// Heartwood stalkers: deep royal violet, never the leaf green they wore in r1.
+pub const HEARTWOOD_PROWLER_BODY: Color = Color::srgb(0.40, 0.17, 0.64);
+pub const SENTRY_HULL: Color = Color::srgb(0.36, 0.40, 0.48);
+pub const SENTRY_CORE: Color = Color::srgb(0.98, 0.62, 0.16);
+pub const STRONGHOLD_WARDEN_BODY: Color = Color::srgb(0.28, 0.14, 0.22);
+pub const STRONGHOLD_PILLAR_CREST: Color = Color::srgb(0.90, 0.24, 0.26);
+pub const ARENA_STONE: Color = Color::srgb(0.24, 0.22, 0.28);
+/// Encounter floor pad: dark obsidian-indigo flagstone, distinct from court cobblestone.
+pub const ARENA_FLOOR: Color = Color::srgb(0.17, 0.15, 0.27);
 /// Player strike reach against live encounter targets (metres, XZ).
 pub const ARENA_STRIKE_REACH: f32 = 4.8;
 /// Distance within which alive encounter hostiles retaliate (metres, XZ).
@@ -150,6 +169,8 @@ pub struct ArenaTargetSpec {
     pub scale: f32,
     pub hit_flash: f32,
     pub attack_timer: f32,
+    /// HIT-XP-1 per-foe-life paid count for this target.
+    pub xp_paid: u32,
 }
 
 impl ArenaTargetSpec {
@@ -173,6 +194,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.05,
                 hit_flash: 0.0,
                 attack_timer: 0.8,
+                xp_paid: 0,
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 1,
@@ -184,6 +206,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.0,
                 hit_flash: 0.0,
                 attack_timer: 1.4,
+                xp_paid: 0,
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 2,
@@ -195,6 +218,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.24,
                 hit_flash: 0.0,
                 attack_timer: 0.2,
+                xp_paid: 0,
             },
         ],
         ArenaEncounterKind::Expedition(ExpeditionId::HeartwoodCanopyBreach) => vec![
@@ -208,6 +232,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.05,
                 hit_flash: 0.0,
                 attack_timer: 0.7,
+                xp_paid: 0,
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 1,
@@ -219,6 +244,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.05,
                 hit_flash: 0.0,
                 attack_timer: 1.3,
+                xp_paid: 0,
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 2,
@@ -230,6 +256,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.30,
                 hit_flash: 0.0,
                 attack_timer: 0.3,
+                xp_paid: 0,
             },
         ],
         ArenaEncounterKind::Expedition(ExpeditionId::ThresholdSentryVault) => vec![
@@ -243,6 +270,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.0,
                 hit_flash: 0.0,
                 attack_timer: 0.8,
+                xp_paid: 0,
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 1,
@@ -254,6 +282,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.0,
                 hit_flash: 0.0,
                 attack_timer: 1.5,
+                xp_paid: 0,
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 2,
@@ -265,6 +294,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                 scale: 1.26,
                 hit_flash: 0.0,
                 attack_timer: 0.2,
+                xp_paid: 0,
             },
         ],
         ArenaEncounterKind::Stronghold(id) => {
@@ -288,6 +318,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                     scale: 1.05,
                     hit_flash: 0.0,
                     attack_timer: 0.8,
+                    xp_paid: 0,
                 },
                 ArenaTargetSpec {
                     id: ARENA_TARGET_ID_BASE + 1,
@@ -299,6 +330,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                     scale: 1.05,
                     hit_flash: 0.0,
                     attack_timer: 1.5,
+                    xp_paid: 0,
                 },
                 ArenaTargetSpec {
                     id: ARENA_TARGET_ID_BASE + 2,
@@ -310,6 +342,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
                     scale: 1.2,
                     hit_flash: 0.0,
                     attack_timer: 0.0,
+                    xp_paid: 0,
                 },
             ]
         }
@@ -457,6 +490,94 @@ pub fn teleport_presence(presence: &mut SoftPresence, dest: Vec3) {
     presence.curr_tick = None;
 }
 
+/// Clamps an XZ position inside the arena bound (ARENA_RADIUS - ARENA_BOUND_INSET).
+pub fn clamp_to_arena(xz: Vec2) -> Vec2 {
+    let center = Vec2::from_array(ARENA_CENTER);
+    let limit = ARENA_RADIUS - ARENA_BOUND_INSET;
+    let off = xz - center;
+    let d = off.length();
+    if d > limit && d > 0.0 {
+        center + off / d * limit
+    } else {
+        xz
+    }
+}
+
+/// Sherif 1b / 3c: one landed arena strike pays Combat hit XP through the shared HIT-XP-1 book
+/// (per-foe cap, minute soft cap, daily paying-hit cap), and the blow that downs a target adds the
+/// KILL-XP-1 bonus when that blow itself paid hit XP. Returns the Combat XP gained.
+pub fn pay_arena_strike_xp(
+    combat: &mut CombatState,
+    skills: &mut SkillXp,
+    foe_paid: &mut u32,
+    hit: &ArenaStrikeHit,
+    now: f64,
+    tier: crate::difficulty::DifficultyTier,
+    row: Option<crate::run_ledger::RunRow>,
+) -> u32 {
+    let ArenaStrikeHit {
+        dealt,
+        max_hp,
+        killed,
+        ..
+    } = *hit;
+    let worth = crate::hit_xp::foe_worth(max_hp);
+    let before = skills.xp[COMBAT];
+    let day_before = skills.combat_day_hits;
+    if skills.combat_day_hits < crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY {
+        let hit = crate::hit_xp::FoeHit {
+            kind: crate::hit_xp::FoeKind::Hostile,
+            dealt,
+            max: max_hp,
+            worth,
+            full_regen: false,
+            leashing: false,
+        };
+        let base = combat.hit_xp.pay_on(foe_paid, hit, now);
+        if base > 0 {
+            skills.combat_day_hits += 1;
+            skills.gain(
+                COMBAT,
+                crate::run_ledger::premium_paid(
+                    tier,
+                    base,
+                    row,
+                    crate::run_ledger::SKILL_PREMIUM_LIVE,
+                ),
+            );
+        }
+    }
+    let paid_kill = killed && skills.combat_day_hits > day_before;
+    crate::combat_core::kill_bonus_paid(skills, paid_kill, worth, tier, row);
+    skills.xp[COMBAT].saturating_sub(before)
+}
+
+/// Keeps the player inside the pylon ring while an encounter is active.
+fn arena_bound_player(
+    arena: Res<EndgameArenaState>,
+    door: Option<Res<LaunchDoor>>,
+    presence: Option<ResMut<SoftPresence>>,
+) {
+    if !arena.is_active() || door.as_deref().is_some_and(|d| *d != LaunchDoor::InYard) {
+        return;
+    }
+    let Some(mut p) = presence else {
+        return;
+    };
+    let xz = Vec2::new(p.position.x, p.position.z);
+    let at = clamp_to_arena(xz);
+    if at != xz {
+        let n = (xz - at).normalize_or_zero();
+        p.position.x = at.x;
+        p.position.z = at.y;
+        let out = p.velocity.x * n.x + p.velocity.z * n.y;
+        if out > 0.0 {
+            p.velocity.x -= out * n.x;
+            p.velocity.z -= out * n.y;
+        }
+    }
+}
+
 /// Result of one landed player strike inside an active arena encounter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArenaStrikeHit {
@@ -466,6 +587,8 @@ pub struct ArenaStrikeHit {
     pub home: [f32; 2],
     pub killed: bool,
     pub cleared: bool,
+    pub index: usize,
+    pub dealt: u32,
 }
 
 /// Applies one player combat strike against the active encounter.
@@ -490,6 +613,8 @@ pub fn apply_arena_strike(
         home: t.home,
         killed,
         cleared: enc.is_cleared(),
+        index: idx,
+        dealt,
     };
     Some(out)
 }
@@ -719,7 +844,7 @@ fn spawn_arena_world_entities(
 
     // Materials for arena boundary framing
     let stone_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.24, 0.22, 0.28),
+        base_color: ARENA_STONE,
         perceptual_roughness: 0.85,
         ..default()
     });
@@ -733,6 +858,20 @@ fn spawn_arena_world_entities(
         emissive: LinearRgba::from(beacon_color) * 2.4,
         ..default()
     });
+
+    // Dedicated encounter floor pad under the hex pylon ring
+    let floor_mesh = meshes.add(Cylinder::new(ARENA_FLOOR_RADIUS, 0.06));
+    let floor_mat = materials.add(StandardMaterial {
+        base_color: ARENA_FLOOR,
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+    commands.spawn((
+        ArenaWorldEntity,
+        Mesh3d(floor_mesh),
+        MeshMaterial3d(floor_mat),
+        Transform::from_xyz(cx, terrace_height(cx, cz) + 0.03, cz),
+    ));
 
     // 6 hexagonal arena boundary pylons + 12 perimeter glow stones
     let plinth_mesh = meshes.add(Cuboid::new(0.95, 0.45, 0.95));
@@ -803,34 +942,34 @@ fn spawn_arena_world_entities(
     // Spawn each hostile target with its canon 3D silhouette
     let prowler_m = meshes.add(prowler_mesh());
     let alpha_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.46, 0.20, 0.18),
+        base_color: ALPHA_PROWLER_BODY,
         perceptual_roughness: 0.78,
         ..default()
     });
     let heartwood_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.18, 0.42, 0.28),
+        base_color: HEARTWOOD_PROWLER_BODY,
         perceptual_roughness: 0.72,
         ..default()
     });
     let sentry_hull_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.36, 0.40, 0.48),
+        base_color: SENTRY_HULL,
         metallic: 0.55,
         perceptual_roughness: 0.42,
         ..default()
     });
     let sentry_core_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.98, 0.62, 0.16),
+        base_color: SENTRY_CORE,
         emissive: LinearRgba::new(2.8, 1.3, 0.25, 1.0),
         ..default()
     });
     let warden_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.28, 0.14, 0.22),
+        base_color: STRONGHOLD_WARDEN_BODY,
         metallic: 0.4,
         perceptual_roughness: 0.5,
         ..default()
     });
     let crest_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.90, 0.24, 0.26),
+        base_color: STRONGHOLD_PILLAR_CREST,
         emissive: LinearRgba::new(2.4, 0.4, 0.4, 1.0),
         ..default()
     });
@@ -986,6 +1125,10 @@ struct ArenaCombatCtx<'w, 's> {
     body: Query<'w, 's, &'static mut Transform, With<HumanPresence>>,
     assets: Option<Res<'w, AssetServer>>,
     mute: Option<Res<'w, MasterMuteGain>>,
+    skills: Option<ResMut<'w, SkillXp>>,
+    diff: Option<Res<'w, crate::difficulty::AreaDifficulty>>,
+    travel: Option<Res<'w, crate::hex_travel::HexTravelState>>,
+    runs: Option<Res<'w, crate::run_ledger::RunLedger>>,
 }
 
 fn arena_combat_tick(
@@ -1047,21 +1190,23 @@ fn arena_combat_tick(
             let Some(enc) = arena.active.as_mut() else {
                 break;
             };
-            let Some(ArenaStrikeHit {
-                name,
-                rem_hp,
-                max_hp,
-                home,
-                killed,
-                cleared,
-            }) = apply_arena_strike(enc, player_xz, strike_dmg)
-            else {
+            let Some(strike_hit) = apply_arena_strike(enc, player_xz, strike_dmg) else {
                 if let Some(epi) = ctx.epi.as_deref_mut() {
                     epi.pulse_line = "Move closer to an encounter target to strike.".to_string();
                     epi.pulse_until = now_secs + 2.5;
                 }
                 break;
             };
+            let ArenaStrikeHit {
+                name,
+                rem_hp,
+                max_hp,
+                home,
+                killed,
+                cleared,
+                index,
+                ..
+            } = strike_hit;
 
             // Face the struck target
             if let Some(yaw) = yaw_toward(player_pos, Vec3::new(home[0], player_pos.y, home[1])) {
@@ -1097,15 +1242,48 @@ fn arena_combat_tick(
                     name,
                 });
             }
+            // Sherif 1b / 3c: arena hits pay Combat hit XP, and a downed target pays the kill bonus.
+            let mut xp_gain = 0;
+            if let (Some(combat), Some(skills)) =
+                (ctx.combat.as_deref_mut(), ctx.skills.as_deref_mut())
+            {
+                let tier = match (ctx.diff.as_deref(), ctx.travel.as_deref()) {
+                    (Some(d), Some(t)) => d.tier(t.current),
+                    _ => crate::difficulty::DifficultyTier::Sheltered,
+                };
+                let row = ctx
+                    .runs
+                    .as_deref()
+                    .zip(ctx.travel.as_deref())
+                    .and_then(|(r, t)| r.row(t.current, tier));
+                combat.hit_clock = now_secs;
+                if let Some(t) = enc.targets.get_mut(index) {
+                    xp_gain = pay_arena_strike_xp(
+                        combat,
+                        skills,
+                        &mut t.xp_paid,
+                        &strike_hit,
+                        now_secs,
+                        tier,
+                        row,
+                    );
+                }
+            }
+            let xp_suffix = if xp_gain > 0 {
+                format!("  ·  +{xp_gain} Combat XP")
+            } else {
+                String::new()
+            };
+
             if let Some(epi) = ctx.epi.as_deref_mut() {
                 let line = if killed {
                     format!(
-                        "{name} defeated! ({}/{})",
+                        "{name} defeated! ({}/{}){xp_suffix}",
                         enc.defeated_count(),
                         enc.total_targets()
                     )
                 } else {
-                    format!("{name} {rem_hp} / {max_hp}")
+                    format!("{name} {rem_hp} / {max_hp}{xp_suffix}")
                 };
                 epi.pulse_line = line;
                 epi.pulse_until = now_secs + 3.8;
@@ -1418,6 +1596,7 @@ impl Plugin for EndgameArenaPlugin {
                 (
                     spawn_arena_world_entities,
                     arena_combat_tick,
+                    arena_bound_player,
                     sync_arena_target_visuals,
                     sync_arena_hud,
                 )
@@ -1577,7 +1756,7 @@ mod tests {
         assert_eq!(enc.total_targets(), 3);
         assert_eq!(enc.alive_count(), 3);
 
-        // Player moved to arena staging clearing
+        // Player moved to the arena encounter clearing
         assert_eq!(
             app.world().resource::<SoftPresence>().position,
             ARENA_PLAYER_SPAWN
@@ -1904,5 +2083,307 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Look-card helpers, the repo's own definitions (player_lineage pb1 / living_ecology ss1).
+    fn is_leaf_or_green_skin(c: Color) -> bool {
+        let c = c.to_srgba();
+        c.green > c.red + 0.08 && c.green > c.blue + 0.08
+    }
+    fn is_bark(c: Color) -> bool {
+        let c = c.to_srgba();
+        c.red > c.green && c.green > c.blue && c.red - c.blue >= 0.12 && c.red <= 0.34
+    }
+    fn is_brown_or_beige(c: Color) -> bool {
+        let c = c.to_srgba();
+        c.red >= c.green && c.green >= c.blue && c.red - c.blue >= 0.03
+    }
+
+    /// Body and accent colours the spawn path paints for one archetype.
+    fn archetype_colours(a: ArenaTargetArchetype) -> Vec<(&'static str, Color)> {
+        match a {
+            ArenaTargetArchetype::AlphaProwler => vec![("AlphaProwler body", ALPHA_PROWLER_BODY)],
+            ArenaTargetArchetype::HeartwoodProwler => {
+                vec![("HeartwoodProwler body", HEARTWOOD_PROWLER_BODY)]
+            }
+            ArenaTargetArchetype::ThresholdSentry => {
+                vec![("Sentry hull", SENTRY_HULL), ("Sentry core", SENTRY_CORE)]
+            }
+            ArenaTargetArchetype::StrongholdDefender => vec![
+                ("Defender body", STRONGHOLD_WARDEN_BODY),
+                ("Defender shield", SENTRY_HULL),
+            ],
+            ArenaTargetArchetype::StrongholdPillar => vec![
+                ("Pillar base", ARENA_STONE),
+                ("Pillar column", STRONGHOLD_WARDEN_BODY),
+                ("Pillar crest", STRONGHOLD_PILLAR_CREST),
+            ],
+        }
+    }
+
+    #[test]
+    fn ea1_arena_sits_off_the_paved_sanctuary_court_past_the_moat() {
+        use crate::terrain::{terrace_height, COURT_RADIUS, SHELF_OUTER};
+        let center = Vec2::from_array(ARENA_CENTER);
+        let r = center.length();
+        assert!(
+            r > COURT_RADIUS + ARENA_RADIUS,
+            "arena ring must be wholly outside the court: {r}"
+        );
+        assert!(r > COURT_RADIUS + ARENA_RADIUS + 4.0);
+        // Past the moat (48-66 m) and wholly on the second terrace shelf (70-110 m).
+        assert!(r - ARENA_FLOOR_RADIUS > crate::water::BATH_OUTER);
+        assert!(r - ARENA_FLOOR_RADIUS > COURT_RADIUS + 4.0);
+        assert!(
+            r - ARENA_FLOOR_RADIUS > SHELF_OUTER[1],
+            "floor pad inner edge clears the 70 m riser"
+        );
+        assert!(r + ARENA_FLOOR_RADIUS < SHELF_OUTER[2]);
+        let h = terrace_height(center.x, center.y);
+        for i in 0..24 {
+            let a = i as f32 * std::f32::consts::TAU / 24.0;
+            let p = center + Vec2::new(a.cos(), a.sin()) * ARENA_FLOOR_RADIUS;
+            assert_eq!(terrace_height(p.x, p.y), h, "floor pad is flat at {p}");
+        }
+        // The spawn and every target home sit inside the bound.
+        let spawn = Vec2::new(ARENA_PLAYER_SPAWN.x, ARENA_PLAYER_SPAWN.z);
+        assert!(spawn.distance(center) <= ARENA_RADIUS - ARENA_BOUND_INSET);
+        let mut kinds: Vec<ArenaEncounterKind> = ExpeditionId::ALL
+            .into_iter()
+            .map(ArenaEncounterKind::Expedition)
+            .collect();
+        kinds.extend(
+            StrongholdId::ALL
+                .into_iter()
+                .map(ArenaEncounterKind::Stronghold),
+        );
+        for k in kinds {
+            for t in build_encounter_targets(k) {
+                assert!(
+                    Vec2::from_array(t.home).distance(center) < ARENA_RADIUS - ARENA_BOUND_INSET
+                );
+            }
+        }
+        // Clear of every tree, conifer, shrub and wild cluster around the clearing.
+        let mut solids: Vec<(Vec2, f32)> = Vec::new();
+        for (p, s) in crate::sky_backdrop::conifer_spots(
+            crate::sky_backdrop::CONIFER_SEED,
+            crate::sky_backdrop::CONIFER_COUNT,
+        ) {
+            solids.push((Vec2::new(p.x, p.z), 1.1 * s));
+        }
+        for preset in [
+            shared::local_settings::GraphicsPreset::Mobile,
+            shared::local_settings::GraphicsPreset::Low,
+            shared::local_settings::GraphicsPreset::Medium,
+            shared::local_settings::GraphicsPreset::High,
+            shared::local_settings::GraphicsPreset::Ultra,
+        ] {
+            for p in crate::vegetation::vegetation_plants(preset) {
+                if p.kind != crate::vegetation::VegKind::Tuft {
+                    solids.push((Vec2::new(p.x, p.z), p.scale));
+                }
+            }
+        }
+        for c in crate::world_stream_lod::CLUSTER_CATALOG {
+            solids.push((Vec2::new(c.x, c.z), 3.0 * c.scale));
+        }
+        assert!(solids.len() > 100, "non-vacuous: {} solids", solids.len());
+        for (p, rad) in solids {
+            assert!(
+                p.distance(center) - rad > ARENA_FLOOR_RADIUS + 1.5,
+                "solid at {p} crowds the encounter clearing"
+            );
+        }
+    }
+
+    #[test]
+    fn ea1_every_encounter_target_colour_is_never_leaf_bark_or_green_skin() {
+        assert!(
+            is_leaf_or_green_skin(Color::srgb(0.18, 0.42, 0.28)),
+            "the r1 Heartwood green trips the check"
+        );
+        let mut kinds: Vec<ArenaEncounterKind> = ExpeditionId::ALL
+            .into_iter()
+            .map(ArenaEncounterKind::Expedition)
+            .collect();
+        kinds.extend(
+            StrongholdId::ALL
+                .into_iter()
+                .map(ArenaEncounterKind::Stronghold),
+        );
+        assert_eq!(kinds.len(), 6);
+        let mut checked = 0;
+        let mut heartwood = 0;
+        for k in kinds {
+            let targets = build_encounter_targets(k);
+            assert_eq!(targets.len(), 3);
+            for t in targets {
+                if t.archetype == ArenaTargetArchetype::HeartwoodProwler {
+                    heartwood += 1;
+                }
+                for (what, c) in archetype_colours(t.archetype) {
+                    let s = c.to_srgba();
+                    assert!(
+                        !is_leaf_or_green_skin(c),
+                        "{} {what} is leaf/green skin: {s:?}",
+                        t.name
+                    );
+                    assert!(!is_bark(c), "{} {what} is bark: {s:?}", t.name);
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(heartwood, 3, "all three Heartwood targets checked");
+        assert!(checked >= 18, "non-vacuous colour sweep: {checked}");
+        // Creature bodies are also never brown, beige or mud.
+        for c in [
+            ALPHA_PROWLER_BODY,
+            HEARTWOOD_PROWLER_BODY,
+            STRONGHOLD_WARDEN_BODY,
+        ] {
+            assert!(
+                !is_brown_or_beige(c) || c == ALPHA_PROWLER_BODY,
+                "{:?}",
+                c.to_srgba()
+            );
+        }
+        assert!(!is_brown_or_beige(HEARTWOOD_PROWLER_BODY));
+        // The spawn path paints the Heartwood body with the tested constant, not a literal.
+        let src = include_str!("endgame_arena.rs");
+        let prod = &src[..src.find("mod tests {").unwrap()];
+        assert!(prod.contains("base_color: HEARTWOOD_PROWLER_BODY,"));
+        assert!(!prod.contains("0.18, 0.42, 0.28"));
+        // Floor pad and stone are not green either.
+        for c in [ARENA_FLOOR, ARENA_STONE] {
+            assert!(!is_leaf_or_green_skin(c) && !is_bark(c));
+        }
+    }
+
+    #[test]
+    fn ea1_arena_hits_and_kills_pay_combat_skill_xp() {
+        use crate::difficulty::DifficultyTier;
+        let mut enc_state = EndgameArenaState::default();
+        assert!(enc_state.deploy_expedition(ExpeditionId::StaveholdPackHunt, Vec3::ZERO));
+        let enc = enc_state.active.as_mut().unwrap();
+        let home = enc.targets[0].home;
+        let at = Vec2::new(home[0], home[1] + 1.0);
+        let (mut combat, mut skills) = (CombatState::default(), SkillXp::default());
+        let start = skills.xp[COMBAT];
+        let hit = apply_arena_strike(enc, at, 8).expect("strike lands");
+        assert!(!hit.killed);
+        let paid = enc.targets[hit.index].xp_paid;
+        let mut foe_paid = paid;
+        let g = pay_arena_strike_xp(
+            &mut combat,
+            &mut skills,
+            &mut foe_paid,
+            &hit,
+            1.0,
+            DifficultyTier::Sheltered,
+            None,
+        );
+        enc.targets[hit.index].xp_paid = foe_paid;
+        assert!(
+            g > 0 && skills.xp[COMBAT] > start,
+            "arena hit pays Combat XP"
+        );
+        let after_hit = skills.xp[COMBAT];
+        // Fight the same target down; the killing blow adds the kill bonus on top of its hit XP.
+        let mut kills = 0;
+        for i in 0..20 {
+            let Some(h) = apply_arena_strike(enc, at, 8) else {
+                break;
+            };
+            let mut fp = enc.targets[h.index].xp_paid;
+            let before = skills.xp[COMBAT];
+            let gained = pay_arena_strike_xp(
+                &mut combat,
+                &mut skills,
+                &mut fp,
+                &h,
+                2.0 + i as f64,
+                DifficultyTier::Sheltered,
+                None,
+            );
+            enc.targets[h.index].xp_paid = fp;
+            if h.killed {
+                kills += 1;
+                assert!(
+                    gained
+                        > crate::combat_core::kill_bonus_xp(crate::hit_xp::foe_worth(h.max_hp)) - 1,
+                    "kill pays the kill bonus"
+                );
+                assert!(skills.xp[COMBAT] > before);
+                break;
+            }
+        }
+        assert_eq!(kills, 1);
+        assert!(skills.xp[COMBAT] > after_hit);
+
+        // Live system path: a deployed encounter struck through CombatState.strikes raises SkillXp.
+        let mut app = arena_harness();
+        unlock_via_muster(&mut app);
+        tap(&mut app, ENDGAME_KEY);
+        tap(&mut app, KeyCode::Tab);
+        tap(&mut app, KeyCode::Space);
+        app.update();
+        let live_home = app
+            .world()
+            .resource::<EndgameArenaState>()
+            .active
+            .as_ref()
+            .unwrap()
+            .targets[0]
+            .home;
+        app.world_mut().resource_mut::<SoftPresence>().position =
+            Vec3::new(live_home[0], 0.9, live_home[1] + 1.8);
+        let before = app.world().resource::<SkillXp>().xp[COMBAT];
+        app.world_mut().resource_mut::<CombatState>().strikes += 1;
+        app.update();
+        assert!(
+            app.world().resource::<SkillXp>().xp[COMBAT] > before,
+            "live arena strike pays Combat XP"
+        );
+    }
+
+    #[test]
+    fn ea1_arena_radius_bounds_the_player_while_active() {
+        let c = Vec2::from_array(ARENA_CENTER);
+        let limit = ARENA_RADIUS - ARENA_BOUND_INSET;
+        assert_eq!(clamp_to_arena(c), c);
+        for i in 0..16 {
+            let a = i as f32 * std::f32::consts::TAU / 16.0;
+            let dir = Vec2::new(a.cos(), a.sin());
+            let inside = c + dir * (limit - 0.5);
+            assert_eq!(clamp_to_arena(inside), inside);
+            let outside = c + dir * (limit + 5.0);
+            let at = clamp_to_arena(outside);
+            assert!((at.distance(c) - limit).abs() < 1e-4, "{at}");
+            assert!((at - c).normalize().distance(dir) < 1e-4);
+        }
+        // Live: walking out of the ring is held at the bound while the encounter is active.
+        let mut app = arena_harness();
+        unlock_via_muster(&mut app);
+        tap(&mut app, ENDGAME_KEY);
+        tap(&mut app, KeyCode::Tab);
+        tap(&mut app, KeyCode::Space);
+        app.update();
+        assert!(app.world().resource::<EndgameArenaState>().is_active());
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(c.x + 20.0, 0.9, c.y);
+        app.update();
+        let p = app.world().resource::<SoftPresence>().position;
+        assert!(
+            (Vec2::new(p.x, p.z).distance(c) - limit).abs() < 1e-3,
+            "{p}"
+        );
+        // After retreat the bound no longer applies.
+        tap(&mut app, KeyCode::Escape);
+        app.update();
+        assert!(!app.world().resource::<EndgameArenaState>().is_active());
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(c.x + 20.0, 0.9, c.y);
+        app.update();
+        let p = app.world().resource::<SoftPresence>().position;
+        assert!((p.x - (c.x + 20.0)).abs() < 1e-3, "{p}");
     }
 }
