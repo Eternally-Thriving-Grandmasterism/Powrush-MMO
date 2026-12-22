@@ -693,3 +693,34 @@ Numbers only. The rulings above stay if these move.
 > **WORLD-RULES-CANON-1 note (Merge 73 candidate):** the Charter Pole (:68) and the weekly guild war (§10) now sit inside the world rules in [WORLD_BIOMES_INSTANCES_AND_WARS](WORLD_BIOMES_INSTANCES_AND_WARS.md): dedicated Guild War / Weekly Server War maps (Class C `WarZone`) beside shared common areas and WoW-style private instances (Sherif, 2026-12-20 7:18 PM ET, t3387u), with one unified guild system and real-time diplomacy (t3256u) and guild-owned droids and robots (t3255u). 0 PvP hit XP, zero PK infamy inside active war zones, Sanctuary Domes 100% safe, no Battle Power, no P2W. All live PvP and network flips stay HOLD until "online yes".
 >
 > **WORLD-RULES-CANON-1 strike note:** `STRIKE_OVER_PROMPT = true` is Sherif's ruling (2026-12-14 11:00 AM ET, t3182u, "A)"): the tend prompt never stops a strike when a foe is in reach, like Conquer Online. It is already recorded at :476, :478 and :535 (DOCS-LINE-1); this line only points there. With no foe in reach, a showing Care prompt still holds the fire key.
+
+#### 14.1 Smart Aim-Assist & Cast Feel (AIM-ASSIST-1)
+
+Sherif, 2026-12-21 5:12 PM ET (voice call), asked for a Titan Quest-style cast feel and a smart aim assist, so skill shots are easy to land, especially on controller, while skill shots stay distinct from auto-aimed shots. The 4/4 council (Wild, Hands, Clerk, Core) locked the design below. Sherif may veto or retune it. Code: `client/src/aim_assist.rs`, wired into the Line lance in `client/src/class_kits.rs`.
+
+**Three cast classes (`CastClass`).**
+
+- `AutoAim`: auto-targeted shots, such as the basic strike. Distinct from skill shots.
+- `AssistedSkillshot`: a skill shot with a deterministic **cast-time cone snap only**. The direction is fixed once, when the shot is cast, and the shot then flies straight and stays dodgeable. There is never any homing after the cast.
+- `GroundAoE` / `TrueManual`: unassisted ground placement, or pure manual aim.
+
+In the live kits, key 1 Strike is `AutoAim`, the Vaultlance Line lance is `AssistedSkillshot`, Wall is `GroundAoE`, and Plate and Step are `TrueManual`.
+
+**Bounded half-angle cones.** The snap only reaches a target inside this half-angle of the aim ray.
+
+| Arena | Device | Off | Light | Standard | Hard cap |
+|---|---|---|---|---|---|
+| PvE | Keyboard and mouse | 0° | 8° | 12° | `PVE_KBM_MAX_DEG = 12.0` |
+| PvE | Controller | 0° | 14° | 22° | `PVE_CTRL_MAX_DEG = 22.0` |
+| PvP | Keyboard and mouse | 0° | 5° | 8° | `PVP_KBM_MAX_DEG = 8.0` |
+| PvP | Controller | 0° | 9° | 14° | `PVP_CTRL_MAX_DEG = 14.0` |
+
+The caps are compile-time constants, and the runtime value is clamped to its cap. Offline play is PvE. The PvP cones are ready for online play, which stays parked.
+
+**Anti-radar and fairness.** A target that is stealthed, inside Smoke, or out of line of sight is never a candidate and never gets an aim-assist highlight or reticle. The standing Bulwark Wall blocks line of sight. Ties break in this order: smallest angular offset from the aim ray, then closest distance, then stable id. `STRIKE_OVER_PROMPT = true` is unchanged: a tend or interact prompt never blocks a strike or a skill-shot cast.
+
+**Setting (`AimAssistLevel`: Off / Light / Standard).** The default is `Light` on keyboard and mouse and `Standard` on controller. The client follows the device you used last. Once you pick a level, that pick is saved in `powrush_aim_assist.json` and kept across devices. Test builds default to a disabled store. `;` cycles Off → Light → Standard → Off. `;` had no live keyboard reader and is not a Keybinds key. The HUD badge `[;] Aim: Light · KBM` (or `Aim: Standard · Ctrl`) sits under the Codex hint and cycles the level on click. After a cycle, a small selector lists Off, Light and Standard.
+
+**Reticle.** When an AssistedSkillshot would snap to a visible target inside the cone, a gold-trim ground ring and a thin gold aim line mark that target. An AutoAim target in reach gets a subtle violet and steel ring instead. Both use the regal palette.
+
+**Server authority.** Aim assist only picks the cast direction on the casting client, at cast time. The shot itself, its hit test and its damage stay with the combat rules, and online the server stays the authority on hits. Assist never reveals a hidden target and never changes damage, range or timing.
