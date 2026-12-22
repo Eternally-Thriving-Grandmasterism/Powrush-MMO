@@ -27,7 +27,6 @@ use crate::codex_bestiary::CodexState;
 use crate::endgame_loop::EndgameState;
 use crate::guild_command_deck::CommandDeckState;
 use crate::guild_group::GroupState;
-use crate::human_inventory::HumanInventory;
 use crate::human_presence::SoftPresence;
 use crate::keybind_remap::KeybindPanel;
 use crate::map_minimap::MapState;
@@ -86,16 +85,22 @@ pub const WORLD_LOD_V: u16 = 1;
 /// Deterministic world chunk edge length in metres.
 pub const CHUNK_SIZE_M: f32 = 24.0;
 /// Panel title shown to players.
-pub const PANEL_TITLE: &str = "World Streaming & LOD";
+pub const PANEL_TITLE: &str = "Horizon & Region Survey";
 /// Subtitle grounded in Powrush Lore Canon.
 pub const SUBTITLE_TEXT: &str =
-    "Deterministic Chunk Streaming  |  Hysteresis Distance LOD  |  Biome-Logical Clusters";
+    "Sanctuary Prime and the horizons of the Reach  |  ridges, shores, groves and far vistas";
 /// Canon regions footer strip.
 pub const CANON_REGIONS_LINE: &str =
-    "Habitats: Sanctuary Perimeter Ridge  |  Sanctuary Shoreline Shelf  |  Sanctuary Forest Belt  |  Crystal Spires Horizon";
+    "Habitats: Sanctuary Perimeter Ridge  |  Sanctuary Shoreline Shelf  |  Sanctuary Forest Belt";
+/// Canon horizons footer strip: every horizon of the Reach, including Heartwood and Threshold.
+pub const CANON_HORIZONS_LINE: &str =
+    "Horizons: Crystal Spires Horizon  |  Verdant Heartwood Horizon  |  The Threshold Horizon";
 /// Single-line keyboard footer (zero orphan wraps at 1280x800).
 pub const FOOTER_HINT: &str =
-    "[Left/Right] Switch Preset   |   [1/2/3] High / Balanced / Performance   |   [/] or [Esc] Close";
+    "[Left/Right] Change Vista Detail   |   [1/2/3] High / Balanced / Performance   |   [/] or [Esc] Close";
+/// In-world notice under the survey.
+pub const SURVEY_NOTICE: &str =
+    "Survey notes hold steady as you walk, so the far view never flickers.";
 /// Overlay dimensions tuned for 1280x800 with zero overflow or HUD overlap.
 pub const PANEL_W: f32 = 860.0;
 pub const PANEL_H: f32 = 508.0;
@@ -151,6 +156,16 @@ impl LodBand {
             LodBand::Mid => "Simplified",
             LodBand::Far => "Horizon Silhouette",
             LodBand::Culled => "Hidden",
+        }
+    }
+
+    /// Player-facing tile heading on the Horizon & Region Survey.
+    pub const fn survey_label(self) -> &'static str {
+        match self {
+            LodBand::Near => "Close Ground (Full Detail)",
+            LodBand::Mid => "Middle Distance (Simpler)",
+            LodBand::Far => "Far Horizon (Silhouette)",
+            LodBand::Culled => "Beyond Sight (Hidden)",
         }
     }
 
@@ -711,7 +726,7 @@ impl Default for WorldStreamLodState {
             active_chunks: 0,
             active_detail_parts: 0,
             total_detail_parts: 0,
-            notice: "Hysteresis bands active — smooth transitions with zero ring pop.".to_string(),
+            notice: SURVEY_NOTICE.to_string(),
             loaded: false,
             dirty: false,
             preset_changed: true,
@@ -726,15 +741,7 @@ impl WorldStreamLodState {
             self.preset = preset;
             self.dirty = true;
             self.preset_changed = true;
-            let r = preset.radii();
-            self.notice = format!(
-                "LOD Preset set to {} (Near {:.0}m / Mid {:.0}m / Far {:.0}m, +/-{:.1}m hysteresis).",
-                preset.label(),
-                r.near_m,
-                r.mid_m,
-                r.far_m,
-                r.hysteresis_m
-            );
+            self.notice = format!("Vista Detail set to {}.", preset.label());
         }
     }
 
@@ -836,6 +843,57 @@ pub fn world_lod_key_claimed(map: &crate::keybind_remap::KeybindMap) -> bool {
     crate::keybind_remap::KeybindAction::ALL
         .iter()
         .any(|a| map.key(*a) == WORLD_LOD_KEY)
+}
+
+/// Header line: where the surveyor stands in Sanctuary and which way they face.
+pub fn survey_sector_line(p: Vec2) -> String {
+    let sector = match (p.x >= 0.0, p.y >= 0.0) {
+        (true, true) => "south-east",
+        (false, true) => "south-west",
+        (true, false) => "north-east",
+        (false, false) => "north-west",
+    };
+    if p.length() < 12.0 {
+        "Surveying from the Sanctuary Heart".to_string()
+    } else {
+        format!("Surveying the {sector} grounds of Sanctuary")
+    }
+}
+
+/// Vista Detail line: the chosen preset in plain words.
+pub fn vista_detail_line(preset: LodPreset) -> String {
+    let reach = match preset {
+        LodPreset::High => "full detail carried far toward the horizon",
+        LodPreset::Balanced => "full detail nearby, simpler shapes toward the horizon",
+        LodPreset::Performance => "simpler shapes sooner, for a lighter view",
+    };
+    format!("Vista Detail: {}   |   {reach}", preset.label())
+}
+
+/// Every fixed string drawn on the Horizon & Region Survey panel.
+pub fn survey_panel_copy() -> Vec<String> {
+    let mut out = vec![
+        PANEL_TITLE.to_string(),
+        SUBTITLE_TEXT.to_string(),
+        CANON_REGIONS_LINE.to_string(),
+        CANON_HORIZONS_LINE.to_string(),
+        FOOTER_HINT.to_string(),
+        SURVEY_NOTICE.to_string(),
+        "Vista Detail".to_string(),
+        "Habitats & Horizons of the Reach".to_string(),
+        survey_sector_line(Vec2::ZERO),
+        survey_sector_line(Vec2::new(40.0, -40.0)),
+    ];
+    for p in LodPreset::ALL {
+        out.push(vista_detail_line(p));
+        let mut s = WorldStreamLodState::default();
+        s.set_preset(p);
+        out.push(s.notice.clone());
+    }
+    for b in LodBand::ALL {
+        out.push(b.survey_label().to_string());
+    }
+    out
 }
 
 /// Collects all player-visible strings for canon & anti-roadmap leak checks.
@@ -1456,7 +1514,7 @@ fn spawn_world_lod_ui(mut commands: Commands) {
                         })
                         .with_children(|row| {
                             row.spawn((
-                                Text::new("Streaming & Distance LOD Preset"),
+                                Text::new("Vista Detail"),
                                 ui_kit::font(14.0),
                                 TextColor(GOLD_SOFT),
                             ));
@@ -1524,17 +1582,13 @@ fn spawn_world_lod_ui(mut commands: Commands) {
                             ))
                             .with_children(|t| {
                                 t.spawn((
-                                    Text::new(format!(
-                                        "{} ({})",
-                                        band.label(),
-                                        band.detail_label()
-                                    )),
+                                    Text::new(band.survey_label()),
                                     ui_kit::font(11.5),
                                     TextColor(accent),
                                 ));
                                 t.spawn((
                                     WorldLodBandCountText(band),
-                                    Text::new("0 clusters"),
+                                    Text::new("0 sights"),
                                     ui_kit::font(18.0),
                                     TextColor(TEXT_MAIN),
                                 ));
@@ -1559,7 +1613,7 @@ fn spawn_world_lod_ui(mut commands: Commands) {
                 ))
                 .with_children(|hab| {
                     hab.spawn((
-                        Text::new("Biome-Logical Habitat Breakdown"),
+                        Text::new("Habitats & Horizons of the Reach"),
                         ui_kit::font(14.0),
                         TextColor(GOLD_SOFT),
                     ));
@@ -1584,6 +1638,11 @@ fn spawn_world_lod_ui(mut commands: Commands) {
                     }
                     hab.spawn((
                         Text::new(CANON_REGIONS_LINE),
+                        ui_kit::font(11.0),
+                        TextColor(TEXT_DIM),
+                    ));
+                    hab.spawn((
+                        Text::new(CANON_HORIZONS_LINE),
                         ui_kit::font(11.0),
                         TextColor(TEXT_DIM),
                     ));
@@ -1614,7 +1673,6 @@ struct Gates<'w> {
     keybinds: Option<Res<'w, KeybindPanel>>,
     intro: Option<Res<'w, RacialIntroState>>,
     quests: Option<Res<'w, StartingQuestState>>,
-    inventory: Option<Res<'w, HumanInventory>>,
 }
 
 impl Gates<'_> {
@@ -1630,7 +1688,6 @@ impl Gates<'_> {
         !self.in_yard()
             || self.keybinds.as_deref().is_some_and(|k| k.open)
             || self.quests.as_deref().is_some_and(|q| q.dialogue_open)
-            || self.inventory.as_deref().is_some_and(|i| i.open)
     }
 }
 
@@ -1890,25 +1947,11 @@ fn sync_world_lod_ui(
     }
 
     if let Ok(mut t) = texts.header_meta.single_mut() {
-        *t = Text::new(format!(
-            "Chunk ({}, {})  |  {} Active Chunks  |  24m Grid",
-            state.player_chunk.cx, state.player_chunk.cz, state.active_chunks
-        ));
+        *t = Text::new(survey_sector_line(state.player_xz));
     }
 
-    let r = state.preset.radii();
     if let Ok(mut t) = texts.radii.single_mut() {
-        *t = Text::new(format!(
-            "Active: {}   |   Near <= {:.0}m   |   Mid <= {:.0}m   |   Far <= {:.0}m   |   Hysteresis +/-{:.1}m   |   Detail Budget {}% ({} of {} parts drawn)",
-            state.preset.label(),
-            r.near_m,
-            r.mid_m,
-            r.far_m,
-            r.hysteresis_m,
-            r.detail_budget_pct,
-            state.active_detail_parts,
-            state.total_detail_parts
-        ));
+        *t = Text::new(vista_detail_line(state.preset));
     }
 
     for (marker, mut t) in &mut texts.band_counts {
@@ -1918,7 +1961,7 @@ fn sync_world_lod_ui(
             LodBand::Far => state.total_counts.far,
             LodBand::Culled => state.total_counts.culled,
         };
-        *t = Text::new(format!("{count} clusters"));
+        *t = Text::new(format!("{count} sights"));
     }
 
     let rows = [
@@ -1929,7 +1972,7 @@ fn sync_world_lod_ui(
     for (marker, mut t) in &mut texts.habitats {
         if let Some((label, c)) = rows.get(marker.0) {
             *t = Text::new(format!(
-                "{label:<30}  Total: {:>2}   |   Near: {}   Mid: {}   Far: {}   Culled: {}",
+                "{label:<30}  Total: {:>2}   |   Close: {}   Middle: {}   Far: {}   Beyond sight: {}",
                 c.total(),
                 c.near,
                 c.mid,
@@ -1991,6 +2034,7 @@ impl Plugin for WorldStreamLodPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::human_inventory::HumanInventory;
     use crate::living_ecology::YARD_TREE_SPOTS;
     use crate::ore_vein::SANCTUARY_VEINS;
     use crate::starting_quests::QUEST_GIVER_SPOT;
@@ -2016,7 +2060,8 @@ mod tests {
             })
             .init_resource::<crate::player_lineage::PlayerLineage>()
             .init_resource::<SoftPresence>()
-            .init_resource::<HumanInventory>();
+            .init_resource::<HumanInventory>()
+            .add_plugins(crate::ui_modal_esc::UiModalEscPlugin);
         app.update();
         app
     }
@@ -2287,10 +2332,13 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<WorldStreamLodState>().open);
 
-        // While HumanInventory is open, Slash does NOT open World Streaming & LOD
+        // UI-MODAL-ESC-1: while HumanInventory is open, Slash opens the survey
+        // and closes Inventory, so the two never stack.
+        press_key(&mut app, WORLD_LOD_KEY);
+        assert!(app.world().resource::<WorldStreamLodState>().open);
+        assert!(!app.world().resource::<HumanInventory>().open);
         press_key(&mut app, WORLD_LOD_KEY);
         assert!(!app.world().resource::<WorldStreamLodState>().open);
-        app.world_mut().resource_mut::<HumanInventory>().open = false;
         app.update();
 
         // Verify world_lod_key_claimed reports false on default KeybindMap and Slash opens/closes cleanly
