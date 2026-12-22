@@ -16,7 +16,8 @@
 //!   level-ups and the E-ownership hold stay exactly as before. The legacy text
 //!   card stays spawned but hidden while this module presents the dialogue.
 //! - Portrait medallion: layered gold frame, royal-purple ring, cobalt crest and
-//!   a stylized Marshal bust (helm, plume, pauldrons), with the role subtitle.
+//!   a grounded Marshal bust (broad pauldrons, gorget, visored helm with a
+//!   flat gold-trimmed brow ridge), with the role subtitle.
 //! - Quest-stage narrative (available / in progress / ready to turn in /
 //!   completed), structured Objectives with live progress and checkmarks, and
 //!   Rewards preview chips.
@@ -244,7 +245,7 @@ pub fn stage_narrative(v: &QuestView) -> String {
         ),
         DialogueStage::ReadyToTurnIn => v.turn_in_lore.clone(),
         DialogueStage::Completed => {
-            "You have completed the Sanctuary Prime opening chain. The courtyard glows, the Forge burns, and the Reach road is open ahead of you. Ask me anything about Sanctuary."
+            "You have completed the Sanctuary Prime opening chain. The courtyard beacons are active, the Forge burns, and the Reach road is open ahead of you. Ask me anything about Sanctuary."
                 .to_string()
         }
     }
@@ -417,7 +418,7 @@ pub fn topic_body_for(
             format!("{} {}", profile.marshal_greeting, profile.lore_topic_body)
         }
         LoreTopic::Quest => stage_narrative(v),
-        LoreTopic::Sanctuary => "Sanctuary Prime is the Coalition's sheltered yard, home to Humans and Ambrosians alike. The dome holds while our courtyard glows stay tended, and no blade may harm another soul inside it.".to_string(),
+        LoreTopic::Sanctuary => "Sanctuary Prime is the Coalition's sheltered yard, home to Humans and Ambrosians alike. The Coalition watch keeps the yard safe, and no blade may harm another soul inside it.".to_string(),
         LoreTopic::Threshold => "Past the Reach gate the land climbs toward Heartwood and the Threshold shelf above it. Hostiles prowl the Reach edge, and the Threshold Sentry is the one hostile droid that walks those heights.".to_string(),
         LoreTopic::Forge => "The Sanctuary Forge turns Ore Vein ore into steel. Mine a vein, hammer a blade at the anvil, and temper it further; even plain gear can carry a Conqueror's +N edge.".to_string(),
         LoreTopic::MercyJourney => "Your Mercy Journey is the record of what you have tended, carried and restored. Press M whenever you wish to read it; mercy kept is strength kept.".to_string(),
@@ -621,6 +622,16 @@ fn abs(left: f32, top: f32, w: f32, h: f32, radius: f32) -> Node {
     }
 }
 
+/// CANON-POLISH-1: named parts of the Marshal portrait medallion.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortraitPart {
+    Pauldron,
+    Gorget,
+    Helm,
+    BrowRidge,
+    Visor,
+}
+
 /// Layered stylized portrait medallion of the Sanctuary Marshal.
 fn spawn_medallion(p: &mut ChildSpawnerCommands) {
     p.spawn((Node {
@@ -642,25 +653,62 @@ fn spawn_medallion(p: &mut ChildSpawnerCommands) {
                     color: PURPLE,
                 },
             ));
-            // Pauldrons.
-            m.spawn((abs(24.0, 104.0, 34.0, 22.0, 11.0), BackgroundColor(GOLD)));
-            m.spawn((abs(92.0, 104.0, 34.0, 22.0, 11.0), BackgroundColor(GOLD)));
-            // Cuirass and collar.
-            m.spawn((abs(40.0, 108.0, 70.0, 40.0, 16.0), BackgroundColor(COBALT)));
-            m.spawn((abs(66.0, 116.0, 18.0, 18.0, 9.0), BackgroundColor(RUBY)));
-            // Head and helm.
+            // Broad armoured pauldrons, layered gold over cobalt plate.
             m.spawn((
-                abs(52.0, 50.0, 46.0, 54.0, 20.0),
+                abs(14.0, 100.0, 44.0, 28.0, 12.0),
+                BackgroundColor(GOLD),
+                PortraitPart::Pauldron,
+            ));
+            m.spawn((
+                abs(92.0, 100.0, 44.0, 28.0, 12.0),
+                BackgroundColor(GOLD),
+                PortraitPart::Pauldron,
+            ));
+            m.spawn((abs(18.0, 105.0, 36.0, 20.0, 9.0), BackgroundColor(COBALT)));
+            m.spawn((abs(96.0, 105.0, 36.0, 20.0, 9.0), BackgroundColor(COBALT)));
+            // Cuirass with a ruby heraldic buckle.
+            m.spawn((abs(38.0, 110.0, 74.0, 38.0, 12.0), BackgroundColor(COBALT)));
+            m.spawn((
+                abs(38.0, 110.0, 74.0, 38.0, 12.0),
+                BorderColor::all(GOLD),
+                bevy::ui::Outline {
+                    width: Val::Px(2.0),
+                    offset: Val::Px(-2.0),
+                    color: GOLD,
+                },
+            ));
+            m.spawn((abs(67.0, 122.0, 16.0, 16.0, 4.0), BackgroundColor(RUBY)));
+            // High collar and gorget rising to the chin.
+            m.spawn((
+                abs(54.0, 96.0, 42.0, 18.0, 5.0),
+                BackgroundColor(GOLD),
+                PortraitPart::Gorget,
+            ));
+            m.spawn((
+                abs(58.0, 100.0, 34.0, 11.0, 3.0),
                 BackgroundColor(HELM_STEEL),
             ));
-            m.spawn((abs(58.0, 70.0, 34.0, 9.0, 3.0), BackgroundColor(VISOR)));
-            m.spawn((abs(50.0, 42.0, 50.0, 18.0, 9.0), BackgroundColor(GOLD)));
-            // Plume.
+            // Visored Coalition helm: flat crown, cheek guards, dark visor slit.
             m.spawn((
-                abs(68.0, 18.0, 14.0, 30.0, 7.0),
-                BackgroundColor(LOGO_ORANGE),
+                abs(48.0, 40.0, 54.0, 60.0, 10.0),
+                BackgroundColor(HELM_STEEL),
+                PortraitPart::Helm,
             ));
-            m.spawn((abs(72.0, 12.0, 6.0, 14.0, 3.0), BackgroundColor(GOLD_SOFT)));
+            m.spawn((abs(48.0, 40.0, 54.0, 16.0, 6.0), BackgroundColor(COBALT)));
+            m.spawn((abs(44.0, 62.0, 10.0, 34.0, 4.0), BackgroundColor(COBALT)));
+            m.spawn((abs(96.0, 62.0, 10.0, 34.0, 4.0), BackgroundColor(COBALT)));
+            // Clean flat brow ridge with gold trim, and the visor slit below it.
+            m.spawn((
+                abs(46.0, 56.0, 58.0, 7.0, 2.0),
+                BackgroundColor(GOLD),
+                PortraitPart::BrowRidge,
+            ));
+            m.spawn((
+                abs(54.0, 67.0, 42.0, 8.0, 2.0),
+                BackgroundColor(VISOR),
+                PortraitPart::Visor,
+            ));
+            m.spawn((abs(73.0, 75.0, 4.0, 18.0, 1.0), BackgroundColor(GOLD)));
         });
 }
 
@@ -809,7 +857,7 @@ fn spawn_panel(mut cmd: Commands) {
                             });
                         });
                     right.spawn((
-                        Text::new("Lights of Sanctuary"),
+                        Text::new("Sanctuary Muster"),
                         ui_kit::font(28.0),
                         TextColor(GOLD_SOFT),
                         PanelText::QuestStep,
@@ -1682,7 +1730,7 @@ mod tests {
         let prog = view_for(DialogueStage::InProgress);
         let lines = objective_lines(&prog);
         assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].text, "Tend Sanctuary glows (1/3)");
+        assert_eq!(lines[0].text, "Activate courtyard beacons (1/3)");
         assert!(!lines[0].done);
         let ready = objective_lines(&view_for(DialogueStage::ReadyToTurnIn));
         assert!(ready[0].done && ready[0].text.ends_with("(3/3)"));
@@ -2180,5 +2228,87 @@ mod tests {
             CHAIN_COMPLETE_STATUS,
             "All 3 Sanctuary opening quests completed"
         );
+    }
+
+    /// CANON-POLISH-1: the medallion is a grounded Marshal bust with nothing
+    /// rising above the flat helm crown (no candle-flame plume).
+    #[test]
+    fn cp1_portrait_marshal_bust_has_flat_helm_and_no_plume() {
+        let mut app = app();
+        open_dialogue(&mut app);
+        let world = app.world_mut();
+        let mut q = world.query::<(&PortraitPart, &Node, &BackgroundColor)>();
+        let parts: Vec<(PortraitPart, Node, Color)> = q
+            .iter(world)
+            .map(|(p, n, b)| (*p, n.clone(), b.0))
+            .collect();
+        let count = |want: PortraitPart| parts.iter().filter(|p| p.0 == want).count();
+        assert_eq!(count(PortraitPart::Pauldron), 2, "two broad pauldrons");
+        assert_eq!(count(PortraitPart::Gorget), 1, "high collar / gorget");
+        assert_eq!(count(PortraitPart::Visor), 1, "visor slit");
+        let helm = parts
+            .iter()
+            .find(|p| p.0 == PortraitPart::Helm)
+            .expect("helm");
+        let brow = parts
+            .iter()
+            .find(|p| p.0 == PortraitPart::BrowRidge)
+            .expect("brow ridge");
+        let top = |n: &Node| match n.top {
+            Val::Px(v) => v,
+            _ => panic!("px top"),
+        };
+        let height = |n: &Node| match n.height {
+            Val::Px(v) => v,
+            _ => panic!("px height"),
+        };
+        let width = |n: &Node| match n.width {
+            Val::Px(v) => v,
+            _ => panic!("px width"),
+        };
+        let helm_top = top(&helm.1);
+        for (_, n, _) in &parts {
+            assert!(
+                top(n) >= helm_top,
+                "nothing rises above the flat helm crown"
+            );
+        }
+        assert!(
+            width(&brow.1) > height(&brow.1) * 4.0,
+            "brow ridge is a flat band"
+        );
+        assert!(
+            top(&brow.1) > helm_top,
+            "brow ridge sits across the helm front"
+        );
+        assert!(
+            parts.iter().all(|p| p.2 != LOGO_ORANGE),
+            "no orange candle-flame shape in the portrait"
+        );
+        for p in [
+            PortraitPart::Pauldron,
+            PortraitPart::Gorget,
+            PortraitPart::BrowRidge,
+        ] {
+            assert!(
+                parts.iter().any(|x| x.0 == p && x.2 == GOLD),
+                "{p:?} carries gold trim"
+            );
+        }
+    }
+
+    /// CANON-POLISH-1: the portrait panel title shows the grounded Quest 1 name.
+    #[test]
+    fn cp1_portrait_panel_titles_quest_one_sanctuary_muster() {
+        let mut app = app();
+        open_dialogue(&mut app);
+        let texts = rendered_texts(&mut app);
+        assert!(texts.iter().any(|t| t == "Sanctuary Muster"), "{texts:?}");
+        for t in &texts {
+            let low = t.to_lowercase();
+            assert!(!low.contains("lights of sanctuary"), "{t}");
+            assert!(!low.contains("harmonic well"), "{t}");
+            assert!(!low.contains("tend sanctuary glows"), "{t}");
+        }
     }
 }

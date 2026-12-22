@@ -171,10 +171,10 @@ pub struct StartingZoneDef {
 pub const SANCTUARY_QUESTS: &[QuestDef] = &[
     QuestDef {
         id: "sanctuary_lights",
-        title: "Lights of Sanctuary",
-        lore: "Welcome to Sanctuary Prime, traveler. The Coalition dome holds only while our courtyard glows stay bright. Tend three courtyard glows so the Reach stays warm.",
-        turn_in_lore: "Well tended. Feel how the courtyard steadies? Take these field bandages and keep your stride.",
-        objective_label: "Tend Sanctuary glows",
+        title: "Sanctuary Muster",
+        lore: "Welcome to Sanctuary Prime, recruit. Report for the muster: inspect and activate the three courtyard defense beacons so the Stavehold gate watch is ready.",
+        turn_in_lore: "Muster logged, and every beacon is active. Take these field bandages and keep your stride.",
+        objective_label: "Activate courtyard beacons",
         objective: QuestObjectiveKind::TendSanctuaryLights,
         target: 3,
         reward: QuestReward {
@@ -228,8 +228,8 @@ pub const SANCTUARY_QUESTS: &[QuestDef] = &[
 const CYDRUID_PREVIEW: &[QuestDef] = &[QuestDef {
     id: "heartwood_calibration",
     title: "Heartwood Calibration",
-    lore: "Conclave frames tune best where living canopy meets steel. Attune your chassis at the Verdant Heartwood relays.",
-    turn_in_lore: "Calibration locked. Your frame hums in phase with Heartwood.",
+    lore: "Report to the Frame Steward in the Heartwood. Ready your frame and check the Verdant Heartwood relays before you harvest.",
+    turn_in_lore: "Frame checked and ready. The Heartwood relays are steady.",
     objective_label: "Attune Heartwood relays",
     objective: QuestObjectiveKind::FutureZoneHook,
     target: 1,
@@ -247,9 +247,9 @@ const CYDRUID_PREVIEW: &[QuestDef] = &[QuestDef {
 const QUELLORIAN_PREVIEW: &[QuestDef] = &[QuestDef {
     id: "harmonic_alignment",
     title: "Harmonic Alignment",
-    lore: "Through harmony, we transcend. Align the Crystal Spires prism at the Threshold overlook.",
-    turn_in_lore: "The Spire sings clear. Walk in dawn light.",
-    objective_label: "Align the Crystal Spires prism",
+    lore: "Report to the Relay Captain at the Threshold. Secure the crystal relays at the Threshold overlook.",
+    turn_in_lore: "Relays secured. The shelf is clear for the watch.",
+    objective_label: "Secure the crystal relays",
     objective: QuestObjectiveKind::FutureZoneHook,
     target: 1,
     reward: QuestReward {
@@ -298,7 +298,7 @@ pub const STARTING_ZONES: [StartingZoneDef; 5] = [
         peoples: PeoplesId::Ambrosian,
         place: PlaceId::Sanctuary,
         zone_name: "Sanctuary Prime",
-        homeland_banner: "Harmonic Well · Sanctuary Prime",
+        homeland_banner: "Prism Choir · Sanctuary · The Well",
         giver_name: "Warden Vance",
         giver_title: "Sanctuary Marshal",
         playable_now: true,
@@ -308,18 +308,20 @@ pub const STARTING_ZONES: [StartingZoneDef; 5] = [
         peoples: PeoplesId::Cydruid,
         place: PlaceId::Heartwood,
         zone_name: "Verdant Heartwood",
-        homeland_banner: "Cydruid Conclave · Verdant Heartwood",
-        giver_name: "Artificer Kael",
-        giver_title: "Conclave Machinist",
+        homeland_banner: "Cydruids of Heartwood · Verdant Heartwood",
+        giver_name: "Frame Steward",
+        giver_title: "Heartwood Frame Keeper",
         playable_now: false,
         quests: CYDRUID_PREVIEW,
     },
     StartingZoneDef {
         peoples: PeoplesId::Quellorian,
-        place: PlaceId::Sanctuary,
+        // Threshold is the Quellorian landing (PLAYABLE_RACES.md 1.1); on the disk it
+        // rides the Heartwood hex, and PlaceId has no separate Threshold variant.
+        place: PlaceId::Heartwood,
         zone_name: "Crystal Spires",
         homeland_banner: "Aetherion Luminari · Crystal Spires",
-        giver_name: "Aether-Seer Solen",
+        giver_name: "Relay Captain",
         giver_title: "Resonance Guide",
         playable_now: false,
         quests: QUELLORIAN_PREVIEW,
@@ -329,7 +331,7 @@ pub const STARTING_ZONES: [StartingZoneDef; 5] = [
         place: PlaceId::Depths,
         zone_name: "Abyssal Depths",
         homeland_banner: "Draek Dominion · Abyssal Depths",
-        giver_name: "Overseer Vex",
+        giver_name: "Dominion Commander",
         giver_title: "Dominion Tactician",
         playable_now: false,
         quests: DRAEK_PREVIEW,
@@ -957,7 +959,7 @@ fn sync_peoples_and_giver(
     let cape = meshes.add(crate::character_shapes::marshal_cape_mesh(0.56, 1.08));
     let head = meshes.add(crate::character_shapes::marshal_head_mesh());
     let helm = meshes.add(crate::character_shapes::marshal_helm_mesh());
-    let plume = meshes.add(crate::character_shapes::marshal_plume_mesh());
+    let brow = meshes.add(crate::character_shapes::marshal_brow_ridge_mesh());
     let staff = meshes.add(crate::character_shapes::marshal_staff_mesh(1.88));
     let staff_gem = meshes.add(crate::prop_shapes::faceted_gem_mesh(0.11, 0.26));
 
@@ -1051,7 +1053,7 @@ fn sync_peoples_and_giver(
             MeshMaterial3d(m_purple.clone()),
             Transform::from_xyz(0.0, 1.39, -0.17),
         ));
-        // Sculpted Marshal head, open-face crested visor helm, and swept royal plume.
+        // Sculpted Marshal head, visored helm with a flat crown, and a low gold brow ridge.
         p.spawn((
             Name::new("QuestGiverHead"),
             Mesh3d(head),
@@ -1066,9 +1068,9 @@ fn sync_peoples_and_giver(
         ));
         p.spawn((
             Name::new("QuestGiverCrest"),
-            Mesh3d(plume),
+            Mesh3d(brow),
             MeshMaterial3d(m_gold.clone()),
-            Transform::from_xyz(0.0, 1.77, -0.02),
+            Transform::from_xyz(0.0, 1.665, 0.15),
         ));
         // Sanctuary Marshal Standard-Staff planted cleanly on the right of the dais.
         p.spawn((
@@ -1268,7 +1270,7 @@ fn spawn_quest_dialogue_ui(mut cmd: Commands) {
             QuestDialogueField::Banner,
         ));
         p.spawn((
-            Text::new("Lights of Sanctuary"),
+            Text::new("Sanctuary Muster"),
             ui_kit::font(ui_kit::TYPE_CUE),
             TextColor(ui_kit::TITLE_BORDER),
             QuestDialogueField::Title,
@@ -1300,7 +1302,7 @@ fn spawn_quest_dialogue_ui(mut cmd: Commands) {
         ))
         .with_children(|box_node| {
             box_node.spawn((
-                Text::new("Objective: Tend Sanctuary glows (0/3)"),
+                Text::new("Objective: Activate courtyard beacons (0/3)"),
                 ui_kit::font(ui_kit::TYPE_SMALL),
                 TextColor(ui_kit::TITLE_TEXT_PRIMARY),
                 QuestDialogueField::Objective,
@@ -1424,7 +1426,7 @@ pub(crate) fn drive_quest_dialogue(
     } else {
         (
             "Sanctuary Prime Secured".to_string(),
-            "You have completed the Sanctuary Prime opening chain. The courtyard glows, the Forge burns, and the Reach road is open ahead of you.".to_string(),
+            "You have completed the Sanctuary Prime opening chain. The courtyard beacons are active, the Forge burns, and the Reach road is open ahead of you.".to_string(),
             "Objective: Explore Coalition Reach & Heartwood".to_string(),
             "All 3 Sanctuary opening quests completed".to_string(),
             "[E] Continue".to_string(),
@@ -1629,7 +1631,7 @@ mod tests {
         st.sync_progress(1, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
         assert_eq!(
             st.hud_tracker_line(PlaceId::Sanctuary).as_deref(),
-            Some("Lights of Sanctuary (1/3)")
+            Some("Sanctuary Muster (1/3)")
         );
         st.sync_progress(3, Some(&materials), Some(&crafted), Some(&skills), Some(&combat), Some(&droid));
         assert_eq!(st.phase, QuestPhase::ReadyToTurnIn);
@@ -1783,8 +1785,10 @@ mod tests {
             .harvests_completed = 2;
         app.update();
         assert_eq!(
-            app.world().resource::<crate::first_session_guidance::GoalLine>().0,
-            "Lights of Sanctuary (2/3) · J Goals"
+            app.world()
+                .resource::<crate::first_session_guidance::GoalLine>()
+                .0,
+            "Sanctuary Muster (2/3) · J Goals"
         );
 
         app.world_mut()
@@ -1803,8 +1807,8 @@ mod tests {
     #[test]
     fn qs1_quest_toasts_pass_clean_hide_on_classic_and_minimal() {
         for line in [
-            quest_accepted_line("Lights of Sanctuary"),
-            quest_complete_line("Lights of Sanctuary"),
+            quest_accepted_line("Sanctuary Muster"),
+            quest_complete_line("Sanctuary Muster"),
             quest_accepted_line("Ore and Steel"),
             quest_complete_line("Edge of the Reach"),
         ] {
@@ -1920,7 +1924,7 @@ mod tests {
     }
 
     /// CL1-V1: Warden Vance spawns with his full sculpted Marshal silhouette (greaves, coat,
-    /// cuirass, winged pauldrons, cape, helm, plume, staff) grounded on the dais and clear of
+    /// cuirass, winged pauldrons, cape, helm, brow ridge, staff) grounded on the dais and clear of
     /// the Sanctuary Marshal Banner Standard and overhead !/? quest marker.
     #[test]
     fn cl1_warden_vance_sculpted_marshal_silhouette_and_clearance() {
@@ -1988,12 +1992,227 @@ mod tests {
             assert!(tf.scale.cmpgt(Vec3::ZERO).all(), "pauldron scale must be positive: {:?}", tf.scale);
         }
         assert_ne!(pauldrons[0].1 .0.id(), pauldrons[1].1 .0.id(), "left and right pauldrons use their own mirrored mesh");
-        // Marker sits cleanly above the helm plume (top ~2.01) and staff finial.
+        // Marker sits cleanly above the flat helm crown (top ~1.81) and staff finial.
         let marker_tf = world
             .iter_entities()
             .find(|e| e.get::<Name>().is_some_and(|n| n.as_str() == "QuestGiverMarkerRoot"))
             .and_then(|e| e.get::<Transform>())
             .expect("marker transform");
-        assert!(marker_tf.translation.y >= 2.15, "marker clears Marshal plume");
+        assert!(
+            marker_tf.translation.y >= 2.15,
+            "marker clears Marshal helm"
+        );
+    }
+}
+
+/// CANON-POLISH-1 (Sherif t3495u-t3497u): registry, Quest 1 and Marshal silhouette stay canon.
+#[cfg(test)]
+mod cp1_tests {
+    use super::*;
+
+    const DRIFT: [&str; 9] = [
+        "harmonic well",
+        "cydruid conclave",
+        "conclave",
+        "artificer kael",
+        "aether-seer",
+        "solen",
+        "overseer vex",
+        "lights of sanctuary",
+        "tend sanctuary glows",
+    ];
+
+    fn registry_lines() -> Vec<&'static str> {
+        let mut out = Vec::new();
+        for z in &STARTING_ZONES {
+            out.extend([z.zone_name, z.homeland_banner, z.giver_name, z.giver_title]);
+            for q in z.quests {
+                out.extend([q.title, q.lore, q.turn_in_lore, q.objective_label]);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn cp1_registry_has_no_invented_names_or_glow_quest() {
+        for line in registry_lines() {
+            let low = line.to_lowercase();
+            for bad in DRIFT {
+                assert!(!low.contains(bad), "off-canon {bad:?} in {line:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cp1_registry_banners_match_racial_starter_banners() {
+        for p in PeoplesId::ALL {
+            assert_eq!(
+                starting_zone_for(p).homeland_banner,
+                crate::racial_starters::homeland_banner(p),
+                "{p:?} banner"
+            );
+        }
+        assert_eq!(
+            starting_zone_for(PeoplesId::Ambrosian).homeland_banner,
+            "Prism Choir · Sanctuary · The Well"
+        );
+    }
+
+    #[test]
+    fn cp1_registry_uses_canon_offices_for_preview_givers() {
+        assert_eq!(
+            starting_zone_for(PeoplesId::Cydruid).giver_name,
+            "Frame Steward"
+        );
+        assert_eq!(
+            starting_zone_for(PeoplesId::Quellorian).giver_name,
+            "Relay Captain"
+        );
+        assert_eq!(
+            starting_zone_for(PeoplesId::Draek).giver_name,
+            "Dominion Commander"
+        );
+    }
+
+    #[test]
+    fn cp1_quellorian_start_is_threshold_not_sanctuary() {
+        let q = starting_zone_for(PeoplesId::Quellorian);
+        assert_ne!(q.place, PlaceId::Sanctuary);
+        // Threshold rides the Heartwood disk hex (no separate PlaceId variant).
+        assert_eq!(q.place, PlaceId::Heartwood);
+        assert_eq!(q.zone_name, "Crystal Spires");
+    }
+
+    #[test]
+    fn cp1_sherif_kept_names_stay() {
+        let h = starting_zone_for(PeoplesId::Human);
+        assert_eq!(h.homeland_banner, "Coalition Reach · Sanctuary Prime");
+        assert_eq!(h.giver_name, "Warden Vance");
+        assert_eq!(
+            starting_zone_for(PeoplesId::Ambrosian).giver_name,
+            "Warden Vance"
+        );
+    }
+
+    #[test]
+    fn cp1_quest_one_is_grounded_sanctuary_muster() {
+        let q = &SANCTUARY_QUESTS[0];
+        assert_eq!(q.title, "Sanctuary Muster");
+        assert_eq!(q.objective_label, "Activate courtyard beacons");
+        for line in [q.title, q.lore, q.turn_in_lore, q.objective_label] {
+            let low = line.to_lowercase();
+            assert!(!low.contains("glow"), "glow wording in {line:?}");
+            assert!(!low.contains("tend "), "tend wording in {line:?}");
+        }
+        assert!(q.lore.contains("defense beacons"));
+    }
+
+    #[test]
+    fn cp1_quest_one_keeps_its_completion_trigger_and_reward() {
+        let q = &SANCTUARY_QUESTS[0];
+        assert_eq!(q.id, "sanctuary_lights");
+        assert_eq!(q.objective, QuestObjectiveKind::TendSanctuaryLights);
+        assert_eq!(q.target, 3);
+        assert_eq!((q.reward.skill_xp, q.reward.bandages), (30, 2));
+        let mut st = StartingQuestState::default();
+        st.accept_current(0, None, None, None, None, None).unwrap();
+        st.sync_progress(3, None, None, None, None, None);
+        assert_eq!((st.progress, st.phase), (3, QuestPhase::ReadyToTurnIn));
+    }
+
+    #[test]
+    fn cp1_hud_tracker_shows_sanctuary_muster() {
+        let mut st = StartingQuestState::default();
+        st.accept_current(0, None, None, None, None, None).unwrap();
+        st.sync_progress(1, None, None, None, None, None);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Sanctuary).as_deref(),
+            Some("Sanctuary Muster (1/3)")
+        );
+    }
+
+    fn positions(m: &Mesh) -> Vec<[f32; 3]> {
+        match m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
+            bevy::mesh::VertexAttributeValues::Float32x3(v) => v.clone(),
+            _ => panic!("positions"),
+        }
+    }
+
+    #[test]
+    fn cp1_marshal_helm_crown_is_flat_not_a_cone() {
+        let p = positions(&crate::character_shapes::marshal_helm_mesh());
+        let top = p.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
+        let crown: Vec<&[f32; 3]> = p.iter().filter(|v| (v[1] - top).abs() < 1e-4).collect();
+        let half_x = crown.iter().map(|v| v[0].abs()).fold(0.0, f32::max);
+        let half_z = crown.iter().map(|v| v[2].abs()).fold(0.0, f32::max);
+        assert!(
+            half_x >= 0.12 && half_z >= 0.12,
+            "crown half extents {half_x} x {half_z}"
+        );
+    }
+
+    #[test]
+    fn cp1_marshal_brow_ridge_is_low_flat_and_wide() {
+        let p = positions(&crate::character_shapes::marshal_brow_ridge_mesh());
+        let (lo, hi) = p.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
+            (lo.min(v[1]), hi.max(v[1]))
+        });
+        let half_x = p.iter().map(|v| v[0].abs()).fold(0.0, f32::max);
+        let half_z = p.iter().map(|v| v[2].abs()).fold(0.0, f32::max);
+        assert!(hi - lo <= 0.06, "brow ridge height {}", hi - lo);
+        assert!(half_x >= 0.15, "brow ridge spans the helm front: {half_x}");
+        assert!(
+            half_z <= 0.04,
+            "brow ridge is a thin band, not a swept plume: {half_z}"
+        );
+    }
+
+    #[test]
+    fn cp1_in_world_marshal_crest_sits_on_the_brow_below_the_crown() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<HexTravelState>()
+            .init_resource::<SoftPresence>()
+            .init_resource::<PlayerInput>()
+            .init_resource::<Materials>()
+            .init_resource::<CraftedGear>()
+            .init_resource::<SkillXp>()
+            .add_plugins(StartingQuestsPlugin);
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        let world = app.world();
+        let part = |want: &str| {
+            world
+                .iter_entities()
+                .find(|e| e.get::<Name>().is_some_and(|n| n.as_str() == want))
+                .map(|e| {
+                    (
+                        e.get::<Transform>().unwrap().translation,
+                        e.get::<Mesh3d>().unwrap().0.clone(),
+                    )
+                })
+                .unwrap_or_else(|| panic!("missing {want}"))
+        };
+        let (crest_t, crest_mesh) = part("QuestGiverCrest");
+        let (helm_t, _) = part("QuestGiverHelm");
+        let meshes = world.resource::<Assets<Mesh>>();
+        let crest_top = positions(meshes.get(&crest_mesh).unwrap())
+            .iter()
+            .map(|v| v[1])
+            .fold(f32::MIN, f32::max)
+            + crest_t.y;
+        let helm_top = 1.56 + 0.25;
+        assert!(
+            crest_top <= helm_top + 1e-3,
+            "crest {crest_top} rises above helm crown {helm_top}"
+        );
+        assert!(
+            crest_t.z > helm_t.z + 0.1,
+            "brow ridge sits on the front of the helm"
+        );
+        assert!(crest_t.y > helm_t.y, "brow ridge sits on the helm");
     }
 }

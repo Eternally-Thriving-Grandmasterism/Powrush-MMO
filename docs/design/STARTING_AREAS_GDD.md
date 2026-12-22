@@ -1,0 +1,218 @@
+# Starting Areas of the Five Peoples (STARTING-AREAS-GDD-1)
+
+**Status:** Council decision, 4/4 (Wild, Hands, Clerk, Core), Mon Dec 21, 2026,
+after Sherif's t3495u-t3497u rulings. Sherif keeps a veto on every name and
+call marked open below.
+**Card:** CANON-POLISH-1 (Merge 88).
+
+## 1. Canon Precedence and Anti-Woo-Woo Silhouette Charter
+
+### 1.1 Precedence (highest first)
+
+1. Sherif's typed rulings; the newest wins.
+2. Powrush-MMO canon docs: [PLAYABLE_RACES.md](../PLAYABLE_RACES.md),
+   [FACTION_LEADERS.md](FACTION_LEADERS.md),
+   [DRAEK_ORIGIN_AND_THE_GREAT_BETRAYAL.md](../DRAEK_ORIGIN_AND_THE_GREAT_BETRAYAL.md),
+   [WORLD_BIBLE.md](../WORLD_BIBLE.md), [PLACES_BIBLE.md](../PLACES_BIBLE.md),
+   [ART_BIBLE.md](../ART_BIBLE.md) and
+   [WORLD_BIOMES_INSTANCES_AND_WARS.md](WORLD_BIOMES_INSTANCES_AND_WARS.md).
+3. Accepted concept art (Google Drive), for look only
+   ([LORE_RESEARCH_LAW.md](../LORE_RESEARCH_LAW.md) rank 3).
+
+### 1.2 Quarantine
+
+- The Ra-Thor monorepo's mystical TOLC Powrush lore (for example
+  `TOLC-Powrush-World-Lore-Deep-Exploration`) is **policy only**
+  (`LORE_RESEARCH_LAW.md` rank 4). It is not a canon source for Powrush
+  worldbuilding, starting areas, dialogue or art.
+- `LORE_BIBLE.md`'s lattice and whisper register is flavour history, not
+  starting-area canon.
+
+### 1.3 Silhouette and tone rules
+
+- No "candle head" busts: no geometric flame, plume, spire, cone or
+  candle-wick shape on a character's head. Quest-givers and NPCs are grounded
+  figures with readable helms, faces and armour.
+- No glow-tending or "harmony" woo-woo in opening quests, dialogue or HUD
+  copy (for example "Tend three glows", "keep the harmony bright").
+  Resonance and attunement appear only as the technology canon describes
+  (the Quellorian Resonance Network, the Ambrosian Prism Choir).
+- Cydruids are humans housed in cyborg frames (C0 law). No bark, vines,
+  leaves or tree-people.
+- Only canon names on screen. A lieutenant without a canon personal name is
+  shown by office (Frame Steward, Relay Captain, Dominion Commander) until
+  Sherif names them.
+- No fourth-wall or meta talk in playable content.
+- Every race, enemy, mount and biome has grounded anatomy and materials,
+  readable craft or tech logic, and biome-matched ecology.
+- Resources spawn in biome-logical habitats (Sherif t3387u): ore and crystal
+  on rocky, hilly and underwater ground; herbs and mushrooms in forest.
+
+## 2. Five Doors, Four Places
+
+`PLAYABLE_RACES.md` section 1.1 fixes the Hour-1 landings.
+
+| People | Starting area | Opening quest-giver |
+|---|---|---|
+| Human | Sanctuary Prime (Sanctuary yard), Coalition Reach | Warden Vance, Sanctuary Marshal |
+| Ambrosian | Sanctuary Prime, well-from-above | Warden Vance, with a Prism Choir Liaison office |
+| Cydruid | Verdant Heartwood, surface approach | Frame Steward |
+| Quellorian | Threshold ground post, Crystal Spires highlands | Relay Captain |
+| Draek | Abyssal Depths landing | Dominion Commander (Unbound: Camp Keeper) |
+
+Shared rules for every start:
+
+- Each people gets its own narrated homeland flyover in three beats, in the
+  Vanilla/TBC spirit with a classic modernized presentation (t3483u).
+- Each Level 1-5 chain is built on real loops: gathering, mining, smithing,
+  hunting and skinning, and combat.
+- Strike always works when a foe is in reach (t3182u). Kills pay a small XP
+  bonus (t3236u). Smithed weapons and armour add fight power (t3251u).
+- Rewards use existing items: Ore, Scrap, Hide, Bandages, Forged Blade and
+  skill XP.
+- Starting areas sit inside the protected newbie zones.
+- "Rootbound" is reserved for the non-playable enslaved species
+  (`PLAYABLE_RACES.md` section 7) and is never used for Cydruid copy.
+
+## 3. Human: Sanctuary Prime (Coalition Reach)
+
+- **Motto:** "We endure. We choose. We become."
+- **Anchors:** `PLAYABLE_RACES.md` sections 1.1 and 4; `FACTION_LEADERS.md`
+  section 1 (Warden Ronan Ashcroft) and section 7 (Independent Earth
+  Coalition); `WORLD_BIBLE.md` section 6 (Sanctuary Prime, Stavehold gate).
+- **Place:** the Coalition's sheltered yard in a temperate valley, with the
+  Stavehold gate. "Coalition Reach" stays as the homeland banner name.
+- **Biome and resources:** paved yard and roads; ore from the starter Ore
+  Veins at rocky hill-foot outcrops on the perimeter; timber from yard trees
+  and the forest belt; Prowlers in the forest belt for hunting and skinning
+  (Hide); Scrap from foes and Sentry salvage. No wild resources on the plaza.
+- **Look:** blue-sky valley; Coalition buildings in warm grey-gold practical
+  plate with field repairs. Human NPCs have readable faces and helms.
+- **Tone:** practical, resilient, grounded. Allied with the Quellorians and
+  Cydruids by need.
+- **Quest-giver:** Warden Vance, Sanctuary Marshal. His portrait is a visored
+  Coalition Marshal with a flat gold-trimmed brow ridge, and his in-world
+  figure wears a flat-crowned helm (CANON-POLISH-1).
+- **Opening chain (built today):**
+  1. **Sanctuary Muster**: report to Warden Vance, inspect and activate the
+     three courtyard defense beacons. Reward: Tending XP, 2 Bandages.
+  2. **Ore and Steel**: mine ore at an Ore Vein, forge a blade at the
+     Sanctuary Forge.
+  3. **Edge of the Reach**: defeat a foe at the Reach edge or a Threshold
+     Sentry.
+- **Planned next steps (proposed):** Timber and Hide (chop a yard tree, hunt
+  and skin Prowlers); Hold the Stavehold Gate (defend against a Prowler pack).
+- **Local threats:** Prowlers and the Heartwood Prowler; the Threshold Sentry
+  later.
+
+## 4. Ambrosian: Sanctuary Prime, Well-from-Above
+
+- **Motto:** "We are the note. We are the chord. We are the song."
+- **Anchors:** `PLAYABLE_RACES.md` sections 1.1 and 6; `FACTION_LEADERS.md`
+  section 1 (Lyrisse, Voice of the Prism Choir) and section 6;
+  `AMBROSIAN_ATTUNEMENT_MECHANICS.md` section 2.
+- **Place:** Sanctuary Prime, the same Place as Humans. Ambrosians arrive
+  from above at Sanctuary's well. Banner: "Prism Choir · Sanctuary · The
+  Well". "Harmonic Well" is not canon and is removed.
+- **Biome and resources:** the Human valley. Crystal from rocky outcrops
+  beside the ore veins (proposed), herbs from the forest belt.
+- **Look:** pearl and blush-pink iridescence, prism-cool whites and golds.
+  Crystalline-organic artisans and wardens, disciplined and grounded, with no
+  floating mysticism.
+- **Tone:** allied with the Quellorian Alliance; observers until their
+  lattices are threatened. The Draek Dominion's corruption can crack a
+  lattice and turn it Discordant.
+- **Quest-giver:** Warden Vance, with a **Prism Choir Liaison** office under
+  Lyrisse for the Ambrosian voice. Lyrisse is a later story face.
+- **Opening chain:** shares the Sanctuary chain, framed as an arrival at the
+  well (proposed Ambrosian steps: Crystal and Steel, Gather Herbs for
+  Bandages, Hold the Stavehold Gate beside Human recruits).
+
+## 5. Cydruid: Verdant Heartwood
+
+- **Motto:** "The frame is worn. The grove is practiced. The person remains."
+- **Anchors:** `PLAYABLE_RACES.md` sections 1.1 and 5 (human housed in a
+  cyborg frame; lived in Earth's hollows for over 5,000 years);
+  `FACTION_LEADERS.md` section 1 (Orin Hollowell, Archdruid; offices Frame
+  Steward, Hollow Cartographer, Harvest Assayer, Lake Keeper);
+  `WORLD_BIBLE.md` section 6.
+- **Place:** the Heartwood surface approach, the Hour-1 landing. It leads
+  down later to Orin Hollowell's upside-down stalactite city in the hollows
+  (Sherif, 2026-10-08). Banner: "Cydruids of Heartwood · Verdant Heartwood".
+  "Cydruid Conclave" is not canon and is removed.
+- **Biome and resources:** old forest. Herbs, mushrooms, timber and sap on
+  the forest floor; ore and crystal on rocky slopes and cave mouths leading
+  down; Heartwood Grazer and Heartwood Prowler for hunting and skinning;
+  frame parts and Scrap from repair stations. Mechanical-beast paddocks for
+  Cydruid worker droids and rideable robot mounts (t3253u).
+- **Look:** living-wood room, indigo-violet dusk, amber lamps. Cydruids are
+  humans in machined frames: metal greys, teal or leaf-metal trim, cyan and
+  amber instrument lights. No bark-skin, vines or tree people.
+- **Tone:** independent, allied with Humans by need, careful harvest and long
+  planning. Starts Neutral.
+- **Quest-giver:** the **Frame Steward** (canon office, no personal name).
+  "Artificer Kael" is removed.
+- **Level 1-5 chain (proposed):** Frame Check; Careful Harvest; Ore for the
+  Frame; Prowlers at the Lip; Guard the Descent.
+
+## 6. Quellorian: Threshold Ground Post
+
+- **Motto:** "Through harmony, we transcend."
+- **Anchors:** `PLAYABLE_RACES.md` sections 1.1 and 2; `FACTION_LEADERS.md`
+  section 1 (High Luminar Solmaris Orynthe, TAUN; offices Relay Captain,
+  Homeworld Witness, Mercy Envoy, Deck Herald); `WORLD_BIBLE.md` section 6
+  (Threshold / Crystal Spires highlands).
+- **Place:** the Threshold ground post on the mountain shelf, with TAUN above
+  in orbit. The lost two-sun homeworld is the homeland memory. The registry
+  no longer places Quellorians in Sanctuary (CANON-POLISH-1). On the disk,
+  the Threshold shelf rides the Heartwood hex; `PlaceId` has no separate
+  Threshold variant.
+- **Biome and resources:** rocky slopes and cliff bases carry ore and crystal
+  veins; hardy alpine herbs on rock ledges; Scrap from Threshold Sentry
+  droids (Sentry drops scrap, t3251u "3c"). No forest mushrooms on bare rock.
+- **Look:** ivory and champagne gold, violet crystal, lavender skies. The
+  `ART_BIBLE.md` violet/pink vs `PLAYABLE_RACES.md` blue-white palette clash
+  stays open.
+- **Tone:** disciplined, formal, precise. Resonance is Alliance technology
+  (the Resonance Network), not mysticism.
+- **Quest-giver:** the **Relay Captain** (canon office, no personal name).
+  "Aether-Seer Solen" is removed.
+- **Level 1-5 chain (proposed):** Report to the Relay; Crystal Veins; Forge
+  for the Shelf; Sentry Salvage; Hold the Overlook.
+
+## 7. Draek: Abyssal Depths Landing
+
+- **Motto:** "All will be one in the Brood."
+- **Anchors:** `PLAYABLE_RACES.md` sections 1.1 and 3 (a playable Draek may
+  embrace the Dominion or walk a rogue-brood path); `FACTION_LEADERS.md`
+  section 1 (Vrendak the Unbound), section 8 and section 9 (Dominion officer
+  titles deliberately unnamed); `WORLD_BIBLE.md` section 6.
+- **Place:** the Abyssal Depths landing (teal way-home). Dominion start with
+  an early choice or branch to Vrendak the Unbound's camp on the fractured
+  Earth fringe.
+- **Biome and resources:** volcanic subterranean bastions, strip-mine
+  caverns, slag and magma forges, fortified Brood war-gates. Cave-floor ore
+  veins; Scrap from hostile droids.
+- **Look:** obsidian and violet chitin, hard overlapping plates, amethyst
+  eyes, violet seams; never reptile or scaly.
+- **Tone:** hivemind empire under the Hivelord and the Crownstone; cold,
+  ordered, militarised. The Unbound are the hopeful breakaway.
+- **Quest-giver:** the **Dominion Commander** (unnamed office). Unbound
+  branch: Camp Keeper or Broken-Link Speaker. "Overseer Vex" is removed.
+- **DRAEK-SECRET-RULE-1:** the Draek secret is discovered through play and
+  never told in starting copy.
+- **Level 1-5 chain (proposed):** Muster; Cave Ore; Forge the Issue; Cull the
+  Deep; Prove Your Strength.
+
+## 8. Open Calls (Sherif may veto)
+
+1. Keep "Coalition Reach" and "Warden Vance" (kept by council decision), or
+   move to canon "Sanctuary Prime" and the unnamed Island Marshal office.
+2. Descriptive labels "Cydruids of Heartwood" and "Dominion Commander".
+3. Earth vs parallel-world wording (`WORLD_BIBLE.md` G4): keep
+   "fractured Earth" where cited canon uses it.
+4. Quellorian palette clash.
+5. "Rootbound" name clash between `LORE_BIBLE.md` and `PLAYABLE_RACES.md`
+   section 7.
+6. Remaining first-hour HUD copy ("Tend three glows", "Walk to a glow") and
+   "+harmony" reward lines outside CANON-POLISH-1's files.
