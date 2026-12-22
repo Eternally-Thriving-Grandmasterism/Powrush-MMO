@@ -333,6 +333,7 @@ One row per tracked `.md` under `docs/` at `9248857a`, outside `docs/visual-pass
 | [design/LEVELS_CANON.md](design/LEVELS_CANON.md) | listed | Levels and XP canon (LEVELS-CANON-1) |
 | [design/PROFESSIONS_BENCHMARK.md](design/PROFESSIONS_BENCHMARK.md) | listed | Professions and societal teamwork notes (PROFESSIONS-BENCH-1) |
 | [design/SERVER_MORALITY.md](design/SERVER_MORALITY.md) | listed | Server morality: good, evil and double agents |
+| [design/STARTING_AREAS_GDD.md](design/STARTING_AREAS_GDD.md) | listed | Starting areas of the five playable peoples: canon charter and four starting areas (STARTING-AREAS-GDD-1) |
 | [design/UI_LAYOUT_SYSTEM.md](design/UI_LAYOUT_SYSTEM.md) | listed | UI layout system (design) |
 | [design/WORLD_BIOMES_INSTANCES_AND_WARS.md](design/WORLD_BIOMES_INSTANCES_AND_WARS.md) | listed | World rules: biome-logical resources, shared common areas + WoW-style instances, unified guilds and weekly server wars (WORLD-RULES-CANON-1) |
 | [faction-diplomacy-v14.5.md](faction-diplomacy-v14.5.md) | listed | Faction dynamics and diplomacy (v14.5) |

@@ -279,26 +279,27 @@ pub fn marshal_head_mesh() -> Mesh {
     )
 }
 
-/// Open-face crested Sanctuary Marshal circlet & brow visor helm spanning y = 0..0.26.
+/// Visored Sanctuary Marshal helm with a flat crown, spanning y = 0..0.25.
 pub fn marshal_helm_mesh() -> Mesh {
     let mut pos = Vec::new();
     let mut uv = Vec::new();
-    // Domed upper helm crown & swept rear neck guard
+    // Upper helm & swept rear neck guard
     push_tapered_prism(
         &mut pos,
         &mut uv,
         Vec3::new(0.0, 0.02, -0.02),
         Vec2::new(0.165, 0.175),
         Vec3::new(0.0, 0.20, -0.01),
-        Vec2::new(0.135, 0.145),
+        Vec2::new(0.150, 0.160),
     );
+    // Flat helm crown: the top stays broad, never tapering to a point.
     push_tapered_prism(
         &mut pos,
         &mut uv,
         Vec3::new(0.0, 0.19, -0.01),
+        Vec2::new(0.150, 0.160),
+        Vec3::new(0.0, 0.25, -0.01),
         Vec2::new(0.135, 0.145),
-        Vec3::new(0.0, 0.26, -0.01),
-        Vec2::new(0.06, 0.08),
     );
     // Forward angled Marshal brow visor
     push_tapered_prism(
@@ -312,25 +313,18 @@ pub fn marshal_helm_mesh() -> Mesh {
     flat_soup(pos, uv)
 }
 
-/// Swept heroic Marshal helm crest plume rising and curving back along -Z (y = 0..0.24).
-pub fn marshal_plume_mesh() -> Mesh {
+/// CANON-POLISH-1: low, flat gold brow ridge across the front of the Marshal helm
+/// (y = 0..0.05). Replaces the swept plume that read as a candle-wick spire.
+pub fn marshal_brow_ridge_mesh() -> Mesh {
     let mut pos = Vec::new();
     let mut uv = Vec::new();
     push_tapered_prism(
         &mut pos,
         &mut uv,
-        Vec3::new(0.0, 0.0, 0.02),
-        Vec2::new(0.045, 0.135),
-        Vec3::new(0.0, 0.14, -0.04),
-        Vec2::new(0.038, 0.175),
-    );
-    push_tapered_prism(
-        &mut pos,
-        &mut uv,
-        Vec3::new(0.0, 0.12, -0.05),
-        Vec2::new(0.036, 0.165),
-        Vec3::new(0.0, 0.24, -0.14),
-        Vec2::new(0.020, 0.110),
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec2::new(0.170, 0.030),
+        Vec3::new(0.0, 0.05, 0.0),
+        Vec2::new(0.160, 0.026),
     );
     flat_soup(pos, uv)
 }
@@ -597,7 +591,7 @@ mod tests {
             ("marshal_cape", marshal_cape_mesh(0.56, 1.08), marshal_cape_mesh(0.56, 1.08), 32),
             ("marshal_head", marshal_head_mesh(), marshal_head_mesh(), 96),
             ("marshal_helm", marshal_helm_mesh(), marshal_helm_mesh(), 80),
-            ("marshal_plume", marshal_plume_mesh(), marshal_plume_mesh(), 60),
+            ("marshal_brow_ridge", marshal_brow_ridge_mesh(), marshal_brow_ridge_mesh(), 60),
             ("marshal_staff", marshal_staff_mesh(1.88), marshal_staff_mesh(1.88), 140),
             ("quest_exclaim", quest_exclaim_mesh(), quest_exclaim_mesh(), 24),
             ("quest_question", quest_question_mesh(), quest_question_mesh(), 80),
