@@ -110,6 +110,7 @@ pub mod ui_tooltip_compare; // UI-TOOLTIP-COMPARE-1: regal Inventory item toolti
 pub mod keybind_remap; // KEYBIND-REMAP-1: regal Keybinds panel, live remapping + persistence
 pub mod map_minimap; // MAP-MINIMAP-1: regal corner minimap, fog of war & World Map overlay
 pub mod npc_dialogue_portrait; // NPC-DIALOGUE-PORTRAIT-1: regal NPC Dialogue & Portrait panel + living-hub greeting
+pub mod racial_starters; // RACIAL-STARTERS-1: per-peoples starting flavour and narrated homeland flyover intro
 pub mod salvage; // SALVAGE-1: Inventory salvage & distinct high-quality double-confirm
 pub mod gear_power; // GEAR-FELT-1: felt combat power from equipped crafted gear and named finds
 pub mod tend_feel; // TEND-FEEL-1: the tend's gold halo, rising motes and soft rising note
@@ -508,6 +509,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(keybind_remap::KeybindRemapPlugin); // KEYBIND-REMAP-1
         app.add_plugins(map_minimap::MapMinimapPlugin); // MAP-MINIMAP-1
         app.add_plugins(npc_dialogue_portrait::NpcDialoguePortraitPlugin); // NPC-DIALOGUE-PORTRAIT-1
+        app.add_plugins(racial_starters::RacialStartersPlugin); // RACIAL-STARTERS-1
         app.add_plugins(waypoint::WaypointPlugin);
         app.add_plugins(homeland::HomelandPlugin);
         app.add_plugins(starting_quests::StartingQuestsPlugin); // QUEST-SANCTUARY-1
