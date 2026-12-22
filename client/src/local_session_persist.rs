@@ -1,0 +1,1329 @@
+/*!
+ * Local Session Persist — v22.10.0
+ *
+ * Pool, climate, web, companion trust → data/powrush_local_session.json
+ * Contact: info@Rathor.ai | Yoi ⚡
+ */
+
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::companion_bond::CompanionBond;
+use crate::difficulty::AreaDifficulty;
+use crate::first_harvest_epiphany::FirstHarvestEpiphany;
+use crate::harvest_feel::SoftRbePool;
+use crate::human_inventory::HumanInventory;
+use crate::living_ecology::PersistentWeb;
+use crate::living_practice_loop::SoftPlayerRealm;
+use crate::skill_xp::SkillXp;
+#[cfg(test)] use crate::skill_xp::skills_on_load;
+use crate::skill_xp::{skills_with_combat_on_load, COMBAT};
+use crate::run_ledger::RunLedger;
+
+const PERSIST_PATH: &str = "data/powrush_local_session.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SessionBlob {
+    schema: String,
+    vitality: f32,
+    harmony: f32,
+    joy: f32,
+    harvests: u32,
+    tends: u32,
+    realm: Option<u8>,
+    first_harvest_lived: bool,
+    whisper_lived: bool,
+    #[serde(default)]
+    thread_strength: f32,
+    #[serde(default)]
+    companion_trust: f32,
+    /// SKILL-XP-1. `None` = absent (old save), which seeds once on load.
+    #[serde(default)]
+    skills: Option<[u32; 4]>,
+    /// COMBAT-CORE-1. `None` = absent (v1 save), which loads as 0.
+    #[serde(default)]
+    combat_xp: Option<u32>,
+    /// COMBAT-XP-PACE-1. UTC day key of `combat_day_hits`; `None` (v1 save) loads as 0.
+    #[serde(default)]
+    combat_day: Option<u32>,
+    /// COMBAT-XP-PACE-1. Paying combat hits that day; `None` (v1 save) loads as 0.
+    #[serde(default)]
+    combat_day_hits: Option<u32>,
+    /// DIFFICULTY-TIERS-1. Default tier, per-area overrides and clears; `None` loads as Sheltered, no clears.
+    #[serde(default)] difficulty: Option<u8>,
+    #[serde(default)] area_difficulty: Option<[u8; 3]>,
+    #[serde(default)] area_clears: Option<[u8; 3]>,
+    /// RUN-LEDGER-1. Best clear rows per area and tier; any bad value loads as no ledger.
+    #[serde(default, deserialize_with = "crate::run_ledger::lenient")] run_best: Option<crate::run_ledger::RunBestSave>,
+    /// LEVEL-3-GOAL-1. Keys 2 and 3 kept open below Level 3 (grandfather rule); None, a save from before the card, keeps them.
+    #[serde(default)] kit_keys_kept: Option<bool>,
+    /// HUNT-SKIN-1. The satchel's Hide and Scrap, and Skinning XP; `None` (an older save) loads as 0.
+    #[serde(default)] hide: Option<u32>,
+    #[serde(default)] scrap: Option<u32>,
+    #[serde(default)] skinning_xp: Option<u32>,
+    /// ORE-VEIN-1. The Inventory's Ore and Mining XP; `None` (an older save) loads as 0.
+    #[serde(default)] ore: Option<u32>,
+    #[serde(default)] mining_xp: Option<u32>,
+    /// FORGE-1. Smithing XP and crafted gear; `None` (an older save) loads as 0 / empty.
+    #[serde(default)] smithing_xp: Option<u32>,
+    #[serde(default)] crafted_gear: Option<Vec<String>>,
+    #[serde(default)] equipped_crafted: Option<String>,
+    /// LOOT-PLUS-1. +1/+2 drops and per-item Temper +N levels; `None` (an older save) loads as 0 / empty.
+    #[serde(default)] plus1_drops: Option<u32>,
+    #[serde(default)] plus2_drops: Option<u32>,
+    #[serde(default)] gear_temper: Option<std::collections::BTreeMap<String, u8>>,
+    /// SALVAGE-1. Salvaged Bandage supplies; `None` (an older save) loads as 0.
+    #[serde(default)] bandages: Option<u32>,
+    /// SANCTUARY-GUIDE-SYNC-1. Sanctuary questline progress and Mining Droid ownership; `None` loads fresh.
+    #[serde(default)] sanctuary_quest_index: Option<usize>,
+    #[serde(default)] sanctuary_quest_phase: Option<u8>,
+    #[serde(default)] sanctuary_quest_progress: Option<u32>,
+    #[serde(default)] sanctuary_quest_completed: Option<Vec<String>>,
+    #[serde(default)] sanctuary_quest_mined: Option<bool>,
+    #[serde(default)] sanctuary_quest_forged: Option<bool>,
+    #[serde(default)] worker_droid_owned: Option<bool>,
+    /// SANCTUARY-GUIDE-SYNC-1 r2. Pre-accept quest baselines; None (an older save) falls back safely.
+    #[serde(default)] sanctuary_quest_tends_at_accept: Option<u32>,
+    #[serde(default)] sanctuary_quest_ore_at_accept: Option<u32>,
+    #[serde(default)] sanctuary_quest_mining_xp_at_accept: Option<u32>,
+    #[serde(default)] sanctuary_quest_crafted_at_accept: Option<usize>,
+    #[serde(default)] sanctuary_quest_smithing_xp_at_accept: Option<u32>,
+    #[serde(default)] sanctuary_quest_predator_down_at_accept: Option<bool>,
+    #[serde(default)] sanctuary_quest_sentry_down_at_accept: Option<bool>,
+}
+
+impl Default for SessionBlob {
+    fn default() -> Self {
+        Self {
+            schema: "powrush_local_session_v1".into(),
+            vitality: 0.0,
+            harmony: 0.0,
+            joy: 0.0,
+            harvests: 0,
+            tends: 0,
+            realm: Some(0),
+            first_harvest_lived: false,
+            whisper_lived: false,
+            thread_strength: 0.28,
+            companion_trust: 0.18,
+            skills: None,
+            combat_xp: None,
+            combat_day: None,
+            combat_day_hits: None,
+            difficulty: None, area_difficulty: None, area_clears: None,
+            run_best: None,
+            kit_keys_kept: None,
+            hide: None, scrap: None, skinning_xp: None,
+            ore: None, mining_xp: None,
+            smithing_xp: None, crafted_gear: None, equipped_crafted: None,
+            plus1_drops: None, plus2_drops: None, gear_temper: None, bandages: None,
+            sanctuary_quest_index: None, sanctuary_quest_phase: None, sanctuary_quest_progress: None,
+            sanctuary_quest_completed: None, sanctuary_quest_mined: None, sanctuary_quest_forged: None,
+            worker_droid_owned: None,
+            sanctuary_quest_tends_at_accept: None, sanctuary_quest_ore_at_accept: None,
+            sanctuary_quest_mining_xp_at_accept: None, sanctuary_quest_crafted_at_accept: None,
+            sanctuary_quest_smithing_xp_at_accept: None, sanctuary_quest_predator_down_at_accept: None,
+            sanctuary_quest_sentry_down_at_accept: None,
+        }
+    }
+}
+
+#[derive(Resource, Debug)]
+pub struct LocalSessionPersist {
+    pub loaded: bool,
+    pub dirty: bool,
+    pub whisper_lived: bool,
+    last_saved: Option<String>,
+}
+
+impl Default for LocalSessionPersist {
+    fn default() -> Self {
+        Self {
+            loaded: false,
+            dirty: false,
+            whisper_lived: false,
+            last_saved: None,
+        }
+    }
+}
+
+fn persist_path() -> PathBuf {
+    shared::user_persist::persist_path(PERSIST_PATH)
+}
+
+fn load_blob() -> Option<SessionBlob> {
+    load_blob_at(&persist_path())
+}
+
+fn load_blob_at(path: &Path) -> Option<SessionBlob> {
+    if let Some(blob) = read_session_blob(path) {
+        return Some(blob);
+    }
+    read_session_blob(&path.with_extension("json.bak"))
+}
+
+fn read_session_blob(path: &Path) -> Option<SessionBlob> {
+    read_session_blob_report(path).map(|(blob, _)| blob)
+}
+
+/// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
+/// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
+/// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
+const LENIENT_KEYS: [&str; 36] = [
+    "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
+    "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
+    "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
+    "sanctuary_quest_index", "sanctuary_quest_phase", "sanctuary_quest_progress", "sanctuary_quest_completed",
+    "sanctuary_quest_mined", "sanctuary_quest_forged", "worker_droid_owned",
+    "sanctuary_quest_tends_at_accept", "sanctuary_quest_ore_at_accept", "sanctuary_quest_mining_xp_at_accept",
+    "sanctuary_quest_crafted_at_accept", "sanctuary_quest_smithing_xp_at_accept",
+    "sanctuary_quest_predator_down_at_accept", "sanctuary_quest_sentry_down_at_accept",
+];
+
+/// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
+pub fn kit_keys_kept_on_load(saved: Option<bool>) -> bool { saved.unwrap_or(true) }
+
+/// The blob and how many optional fields were reset (0 for a file that parses strictly).
+fn read_session_blob_report(path: &Path) -> Option<(SessionBlob, usize)> {
+    let bytes = fs::read(path).ok()?;
+    match serde_json::from_slice::<SessionBlob>(&bytes) {
+        Ok(blob) => Some((blob, 0)),
+        Err(_) => session_keeping_good_fields(&bytes),
+    }
+}
+
+/// Strict parse failed: keep every field whose own value parses, load each bad optional field as
+/// absent. Not valid JSON, not an object, or a bad core field: `None`, as before.
+fn session_keeping_good_fields(bytes: &[u8]) -> Option<(SessionBlob, usize)> {
+    use serde_json::{Map, Value};
+    let Value::Object(mut fields) = serde_json::from_slice::<Value>(bytes).ok()? else {
+        return None;
+    };
+    let tried: Vec<(&str, Value)> = LENIENT_KEYS.iter().filter_map(|k| fields.remove(*k).map(|v| (*k, v))).collect();
+    let mut reset = 0;
+    for (key, value) in tried {
+        let mut one: Map<String, Value> = fields.clone();
+        one.insert(key.into(), value.clone());
+        if serde_json::from_value::<SessionBlob>(Value::Object(one)).is_ok() {
+            fields.insert(key.into(), value);
+        } else {
+            reset += 1;
+        }
+    }
+    serde_json::from_value(Value::Object(fields)).ok().map(|blob| (blob, reset))
+}
+
+/// True when the file parses with no field reset.
+fn session_is_clean(path: &Path) -> bool {
+    read_session_blob_report(path).is_some_and(|(_, reset)| reset == 0)
+}
+
+fn save_blob(blob: &SessionBlob) -> bool {
+    save_blob_at(&persist_path(), blob)
+}
+
+fn save_blob_at(path: &Path, blob: &SessionBlob) -> bool {
+    let Ok(json) = serde_json::to_string_pretty(blob) else {
+        return false;
+    };
+    // A bad live file, or one that needed a field reset, must not replace the last good `.bak`.
+    if session_is_clean(path) {
+        let bak = path.with_extension("json.bak");
+        if let Err(e) = fs::read(path).and_then(|b| shared::user_persist::replace_synced(&bak, &b)) {
+            warn!(target: "powrush::session", "local session backup failed: {e}");
+        }
+    }
+    if let Err(e) = shared::user_persist::replace_synced(path, json.as_bytes()) {
+        warn!(target: "powrush::session", "local session write failed: {e}");
+        return false;
+    }
+    true
+}
+
+pub struct LocalSessionPersistPlugin;
+
+impl Plugin for LocalSessionPersistPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<LocalSessionPersist>()
+            .add_systems(Startup, load_local_session)
+            .add_systems(Update, (mark_dirty, save_local_session));
+    }
+}
+
+type GearMatsMut<'w> = (
+    Option<ResMut<'w, crate::hunt_skin::Materials>>,
+    Option<ResMut<'w, crate::forge::CraftedGear>>,
+    Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
+    Option<ResMut<'w, crate::starting_quests::StartingQuestState>>,
+    Option<ResMut<'w, crate::worker_droid::WorkerDroidState>>,
+);
+type GearMatsRef<'w> = (
+    Option<Res<'w, crate::hunt_skin::Materials>>,
+    Option<Res<'w, crate::forge::CraftedGear>>,
+    Option<Res<'w, crate::loot_plus::LootPlusState>>,
+    Option<Res<'w, crate::starting_quests::StartingQuestState>>,
+    Option<Res<'w, crate::worker_droid::WorkerDroidState>>,
+);
+
+fn load_local_session(
+    mut persist: ResMut<LocalSessionPersist>,
+    mut pool: ResMut<SoftRbePool>,
+    mut realm: ResMut<SoftPlayerRealm>,
+    mut harvest: ResMut<FirstHarvestEpiphany>,
+    mut inv: ResMut<HumanInventory>,
+    mut web: ResMut<PersistentWeb>,
+    mut bond: ResMut<CompanionBond>,
+    skills: Option<ResMut<SkillXp>>,
+    diff: Option<ResMut<AreaDifficulty>>,
+    ledger: Option<ResMut<RunLedger>>,
+    kit: Option<ResMut<crate::class_kits::KitState>>,
+    (mut materials, mut crafted, loot_plus, quests, worker_droid): GearMatsMut,
+) {
+    if persist.loaded {
+        return;
+    }
+    persist.loaded = true;
+    let Some(blob) = load_blob() else {
+        return;
+    };
+    if !blob.schema.starts_with("powrush_local_session") {
+        return;
+    }
+    pool.vitality = blob.vitality;
+    pool.harmony = blob.harmony;
+    pool.joy = blob.joy;
+    pool.harvests = blob.harvests;
+    pool.tends = blob.tends;
+    realm.current = blob.realm.or(Some(0));
+    harvest.first_harvest_lived = blob.first_harvest_lived;
+    harvest.first_epiphany_lived = blob.first_harvest_lived;
+    persist.whisper_lived = blob.whisper_lived;
+    inv.last_seen_harvests = blob.harvests;
+    web.thread_strength = blob.thread_strength.max(0.0);
+    web.apply_decay_on_return();
+    bond.trust = blob.companion_trust.clamp(0.0, 1.0);
+    bond.mounted = false;
+    if let Some(mut diff) = diff { *diff = AreaDifficulty::from_save(blob.difficulty, blob.area_difficulty, blob.area_clears); }
+    if let (Some(mut l), Some(best)) = (ledger, blob.run_best) { l.best = best; }
+    if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
+    if let Some(m) = materials.as_mut() { **m = crate::hunt_skin::loaded_materials_full(blob.hide, blob.scrap, blob.ore, blob.bandages); }
+    if let Some(g) = crafted.as_mut() { **g = crate::forge::CraftedGear::from_save(blob.crafted_gear, blob.equipped_crafted); }
+    if let Some(mut p) = loot_plus { *p = crate::loot_plus::LootPlusState::from_save(blob.plus1_drops, blob.plus2_drops, blob.gear_temper); }
+    let mut skills = skills;
+    if let Some(skills) = skills.as_mut() {
+        skills.xp = crate::skill_xp::with_smithing(crate::skill_xp::with_mining(crate::skill_xp::with_skinning(
+            skills_with_combat_on_load(blob.skills, blob.combat_xp, blob.harvests, blob.tends), blob.skinning_xp), blob.mining_xp), blob.smithing_xp);
+        (skills.combat_day, skills.combat_day_hits) = (blob.combat_day.unwrap_or(0), blob.combat_day_hits.unwrap_or(0));
+    }
+    if let Some(mut q) = quests {
+        *q = crate::starting_quests::StartingQuestState::from_save(
+            crate::starting_quests::SanctuaryQuestSave {
+                quest_index: blob.sanctuary_quest_index,
+                phase: blob.sanctuary_quest_phase,
+                progress: blob.sanctuary_quest_progress,
+                completed: blob.sanctuary_quest_completed,
+                mined: blob.sanctuary_quest_mined,
+                forged: blob.sanctuary_quest_forged,
+                tends_at_accept: blob.sanctuary_quest_tends_at_accept,
+                ore_at_accept: blob.sanctuary_quest_ore_at_accept,
+                mining_xp_at_accept: blob.sanctuary_quest_mining_xp_at_accept,
+                crafted_at_accept: blob.sanctuary_quest_crafted_at_accept,
+                smithing_xp_at_accept: blob.sanctuary_quest_smithing_xp_at_accept,
+                predator_down_at_accept: blob.sanctuary_quest_predator_down_at_accept,
+                sentry_down_at_accept: blob.sanctuary_quest_sentry_down_at_accept,
+            },
+            materials.as_deref(),
+            crafted.as_deref(),
+            skills.as_deref(),
+        );
+    }
+    if let Some(mut wd) = worker_droid {
+        wd.owned = blob.worker_droid_owned.unwrap_or(false);
+        wd.deployed = false;
+        wd.panel_open = false;
+        wd.job = crate::worker_droid::DroidJob::IdleAtForge;
+    }
+    info!(
+        target: "powrush::session",
+        v = pool.vitality,
+        trust = bond.trust,
+        thread = web.thread_strength,
+        "local session restored"
+    );
+}
+
+fn mark_dirty(
+    pool: Res<SoftRbePool>,
+    realm: Res<SoftPlayerRealm>,
+    harvest: Res<FirstHarvestEpiphany>,
+    web: Res<PersistentWeb>,
+    bond: Res<CompanionBond>,
+    mut persist: ResMut<LocalSessionPersist>,
+    ledger: Option<Res<RunLedger>>,
+    (materials, crafted, loot_plus, quests, worker_droid): GearMatsRef,
+) {
+    if pool.is_changed()
+        || realm.is_changed()
+        || harvest.is_changed()
+        || web.is_changed()
+        || bond.is_changed()
+        || ledger.as_ref().is_some_and(|l| l.is_changed())
+        || materials.as_ref().is_some_and(|m| m.is_changed())
+        || crafted.as_ref().is_some_and(|c| c.is_changed())
+        || loot_plus.as_ref().is_some_and(|p| p.is_changed())
+        || quests.as_ref().is_some_and(|q| q.is_changed())
+        || worker_droid.as_ref().is_some_and(|d| d.is_changed())
+    {
+        persist.dirty = true;
+    }
+}
+
+fn save_local_session(
+    mut persist: ResMut<LocalSessionPersist>,
+    pool: Res<SoftRbePool>,
+    realm: Res<SoftPlayerRealm>,
+    harvest: Res<FirstHarvestEpiphany>,
+    web: Res<PersistentWeb>,
+    bond: Res<CompanionBond>,
+    skills: Option<Res<SkillXp>>,
+    diff: Option<Res<AreaDifficulty>>,
+    ledger: Option<Res<RunLedger>>,
+    kit: Option<Res<crate::class_kits::KitState>>,
+    (materials, crafted, loot_plus, quests, worker_droid): GearMatsRef,
+) {
+    if !persist.dirty {
+        return;
+    }
+    let saved = diff.map(|d| d.to_save());
+    let qsaved = quests.as_ref().map(|q| q.to_save());
+    let blob = SessionBlob {
+        schema: "powrush_local_session_v1".into(),
+        vitality: pool.vitality,
+        harmony: pool.harmony,
+        joy: pool.joy,
+        harvests: pool.harvests,
+        tends: pool.tends,
+        realm: realm.current,
+        first_harvest_lived: harvest.first_harvest_lived,
+        whisper_lived: persist.whisper_lived,
+        thread_strength: web.thread_strength,
+        companion_trust: bond.trust,
+        skills: skills.as_ref().map(|s| [s.xp[0], s.xp[1], s.xp[2], s.xp[3]]),
+        combat_xp: skills.as_ref().map(|s| s.xp[COMBAT]),
+        combat_day: skills.as_ref().map(|s| s.combat_day),
+        combat_day_hits: skills.as_ref().map(|s| s.combat_day_hits),
+        difficulty: saved.map(|s| s.0), area_difficulty: saved.map(|s| s.1), area_clears: saved.map(|s| s.2),
+        run_best: ledger.as_ref().map(|l| l.best),
+        kit_keys_kept: kit.as_ref().map(|k| k.keys_kept),
+        hide: materials.as_ref().map(|m| m.hide),
+        scrap: materials.as_ref().map(|m| m.scrap),
+        ore: materials.as_ref().map(|m| m.ore),
+        bandages: materials.as_ref().map(|m| m.bandages),
+        sanctuary_quest_index: qsaved.as_ref().and_then(|q| q.quest_index),
+        sanctuary_quest_phase: qsaved.as_ref().and_then(|q| q.phase),
+        sanctuary_quest_progress: qsaved.as_ref().and_then(|q| q.progress),
+        sanctuary_quest_completed: qsaved.as_ref().and_then(|q| q.completed.clone()),
+        sanctuary_quest_mined: qsaved.as_ref().and_then(|q| q.mined),
+        sanctuary_quest_forged: qsaved.as_ref().and_then(|q| q.forged),
+        worker_droid_owned: worker_droid.as_ref().map(|d| d.owned),
+        sanctuary_quest_tends_at_accept: qsaved.as_ref().and_then(|q| q.tends_at_accept),
+        sanctuary_quest_ore_at_accept: qsaved.as_ref().and_then(|q| q.ore_at_accept),
+        sanctuary_quest_mining_xp_at_accept: qsaved.as_ref().and_then(|q| q.mining_xp_at_accept),
+        sanctuary_quest_crafted_at_accept: qsaved.as_ref().and_then(|q| q.crafted_at_accept),
+        sanctuary_quest_smithing_xp_at_accept: qsaved.as_ref().and_then(|q| q.smithing_xp_at_accept),
+        sanctuary_quest_predator_down_at_accept: qsaved.as_ref().and_then(|q| q.predator_down_at_accept),
+        sanctuary_quest_sentry_down_at_accept: qsaved.as_ref().and_then(|q| q.sentry_down_at_accept),
+        skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
+        mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
+        smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),
+        crafted_gear: crafted.as_ref().filter(|c| !c.items.is_empty()).map(|c| c.items.clone()),
+        equipped_crafted: crafted.as_ref().and_then(|c| c.equipped_name().map(str::to_string)),
+        plus1_drops: loot_plus.as_ref().map(|p| p.plus1_drops),
+        plus2_drops: loot_plus.as_ref().map(|p| p.plus2_drops),
+        gear_temper: loot_plus.as_ref().and_then(|p| p.saved_temper()),
+    };
+    persist.dirty = false;
+    let Ok(json) = serde_json::to_string_pretty(&blob) else { return };
+    if persist.last_saved.as_deref() == Some(json.as_str()) { return; }
+    if save_blob(&blob) { persist.last_saved = Some(json); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    #[test]
+    fn missing_run_best_loads_empty_ledger() {
+        let temp = TempSession::new("run-best");
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":1.0,"harmony":0.0,"joy":0.0,"harvests":0,"tends":0,"realm":0,"first_harvest_lived":false,"whisper_lived":false}"#).unwrap();
+        assert_eq!(load_blob_at(&temp.path).unwrap().run_best, None, "missing field loads an empty ledger");
+    }
+    #[test]
+    fn garbage_run_best_keeps_the_rest_of_the_session() {
+        let temp = TempSession::new("run-best-garbage");
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":3.0,"harmony":0.0,"joy":0.0,"harvests":2,"tends":0,"realm":0,"first_harvest_lived":true,"whisper_lived":false,"difficulty":2,"run_best":"x"}"#).unwrap();
+        let g = load_blob_at(&temp.path).expect("a garbage ledger keeps the session");
+        assert_eq!((g.vitality, g.harvests, g.first_harvest_lived, g.difficulty, g.run_best), (3.0, 2, true, Some(2), None));
+    }
+    #[test]
+    fn run_best_round_trips() {
+        let temp = TempSession::new("run-best-rt");
+        let mut best = [[[0; 3]; 4]; 3];
+        best[1][2] = [41_250, 30, 4];
+        save_blob_at(&temp.path, &SessionBlob { run_best: Some(best), ..Default::default() });
+        let b = load_blob_at(&temp.path).unwrap();
+        assert_eq!((b.schema.as_str(), b.run_best), ("powrush_local_session_v1", Some(best)));
+    }
+
+    #[test]
+    fn v1_save_loads_with_skills_kept_and_combat_zero() {
+        let temp = TempSession::new("v1-combat");
+        let mut v1 = serde_json::to_value(SessionBlob { vitality: 4.0, ..Default::default() }).unwrap();
+        v1.as_object_mut().unwrap().remove("combat_xp");
+        v1["skills"] = serde_json::json!([5, 6, 7, 8]);
+        fs::write(&temp.path, v1.to_string()).unwrap();
+        let a = load_blob_at(&temp.path).expect("v1 save must not reset the session");
+        assert!((a.vitality - 4.0).abs() < 0.001 && a.combat_xp.is_none());
+        assert_eq!(skills_with_combat_on_load(a.skills, a.combat_xp, 3, 2), [5, 6, 7, 8, 0]);
+    }
+
+    #[test]
+    fn combat_xp_round_trips_and_back_compat_both_ways() {
+        let temp = TempSession::new("combat-rt");
+        let b = SessionBlob { skills: Some([1, 2, 3, 4]), combat_xp: Some(42), ..Default::default() };
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!((a.skills, a.combat_xp), (Some([1, 2, 3, 4]), Some(42)));
+        assert_eq!(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0)[COMBAT], 42);
+        // `skills` stays 4 wide for older builds; unknown fields are ignored on load.
+        let mut json = serde_json::to_value(&a).unwrap();
+        assert_eq!(json["skills"].as_array().map(Vec::len), Some(4));
+        json["later_field"] = 1.into();
+        let later: SessionBlob = serde_json::from_value(json).unwrap();
+        assert_eq!(later.combat_xp, Some(42));
+    }
+
+    #[test]
+    fn v1_save_loads_sheltered_and_difficulty_round_trips() {
+        use crate::difficulty::DifficultyTier::*;
+        let temp = TempSession::new("difficulty");
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":1.0,"harmony":0.0,"joy":0.0,"harvests":0,"tends":0,"realm":0,"first_harvest_lived":false,"whisper_lived":false}"#).unwrap();
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!(AreaDifficulty::from_save(a.difficulty, a.area_difficulty, a.area_clears), AreaDifficulty::default());
+        let d = AreaDifficulty { default: Steady, area: [None, Some(Sworn), None], clears: [1, 3, 1], ..Default::default() };
+        let (t, ar, c) = d.to_save();
+        save_blob_at(&temp.path, &SessionBlob { difficulty: Some(t), area_difficulty: Some(ar), area_clears: Some(c), ..Default::default() });
+        let b = load_blob_at(&temp.path).unwrap();
+        assert_eq!((b.schema.as_str(), AreaDifficulty::from_save(b.difficulty, b.area_difficulty, b.area_clears)), ("powrush_local_session_v1", d));
+    }
+
+    #[test]
+    fn old_save_loads_no_area_difficulty_marks() {
+        let temp = TempSession::new("tier_marks");
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":1.0,"harmony":0.0,"joy":0.0,"harvests":0,"tends":0,"realm":0,"first_harvest_lived":false,"whisper_lived":false,"area_clears":[1,3,1]}"#).unwrap();
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!(AreaDifficulty::from_save(a.difficulty, a.area_difficulty, a.area_clears).marks(), [None; 3]);
+        let d = AreaDifficulty { clears: [0, 4, 9], ..Default::default() };
+        save_blob_at(&temp.path, &SessionBlob { area_clears: Some(d.to_save().2), ..Default::default() });
+        let b = load_blob_at(&temp.path).unwrap();
+        assert_eq!(AreaDifficulty::from_save(b.difficulty, b.area_difficulty, b.area_clears).marks(), d.marks());
+        assert_eq!((b.schema.as_str(), d.marks()[1].map(|m| m.line())), ("powrush_local_session_v1", Some("area difficulty mark: Sworn".into())));
+    }
+
+    #[test]
+    fn blob_keeps_trust() {
+        let blob = SessionBlob {
+            companion_trust: 0.62,
+            thread_strength: 0.4,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&blob).unwrap();
+        let back: SessionBlob = serde_json::from_str(&json).unwrap();
+        assert!((back.companion_trust - 0.62).abs() < 0.01);
+    }
+
+    /// FORGE-1 FG1-P1 — Smithing xp and crafted gear round-trip; an ORE-VEIN-1 save without them loads 0 XP and no crafted gear.
+    #[test]
+    fn fg1_p1_smithing_and_crafted_gear_round_trip_and_older_saves_load_zero() {
+        let temp = TempSession::new("fg1-rt");
+        let b = SessionBlob {
+            skills: Some([1, 2, 3, 4]),
+            hide: Some(2),
+            ore: Some(3),
+            mining_xp: Some(30),
+            smithing_xp: Some(40),
+            crafted_gear: Some(vec![crate::forge::FORGED_BLADE.into()]),
+            equipped_crafted: Some(crate::forge::FORGED_BLADE.into()),
+            ..Default::default()
+        };
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!((a.smithing_xp, a.crafted_gear.as_deref(), a.equipped_crafted.as_deref()), (Some(40), Some(&[crate::forge::FORGED_BLADE.to_string()][..]), Some(crate::forge::FORGED_BLADE)));
+        let g = crate::forge::CraftedGear::from_save(a.crafted_gear.clone(), a.equipped_crafted.clone());
+        assert_eq!(g.equipped_name(), Some(crate::forge::FORGED_BLADE));
+        let seven = crate::skill_xp::with_mining(crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp), a.mining_xp);
+        assert_eq!(crate::skill_xp::with_smithing(seven, a.smithing_xp)[crate::skill_xp::SMITHING], 40);
+        let mut json = serde_json::to_value(&a).unwrap();
+        for k in ["smithing_xp", "crafted_gear", "equipped_crafted"] { json.as_object_mut().unwrap().remove(k); }
+        let old: SessionBlob = serde_json::from_value(json).unwrap();
+        assert_eq!(crate::forge::CraftedGear::from_save(old.crafted_gear, old.equipped_crafted), crate::forge::CraftedGear::default());
+        assert_eq!(crate::skill_xp::with_smithing(seven, old.smithing_xp)[crate::skill_xp::SMITHING], 0);
+    }
+
+    /// ORE-VEIN-1 OV1-P1 — ore and Mining xp round-trip; a HUNT-SKIN-1 save (hide, scrap, skinning_xp, no ore) and an older save
+    /// without them load Ore 0 and Mining 0, and keep their Hide, Scrap and Skinning.
+    #[test]
+    fn ov1_p1_ore_and_mining_round_trip_and_older_saves_load_zero() {
+        let temp = TempSession::new("ov1-rt");
+        let b = SessionBlob { skills: Some([1, 2, 3, 4]), hide: Some(7), scrap: Some(2), skinning_xp: Some(45), ore: Some(5), mining_xp: Some(60), ..Default::default() };
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!((a.ore, a.mining_xp, a.hide, a.scrap), (Some(5), Some(60), Some(7), Some(2)));
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(a.hide, a.scrap, a.ore), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 5, bandages: 0 });
+        let six = crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp);
+        assert_eq!(crate::skill_xp::with_mining(six, a.mining_xp)[crate::skill_xp::MINING], 60);
+        let mut json = serde_json::to_value(&a).unwrap();
+        for k in ["ore", "mining_xp"] { json.as_object_mut().unwrap().remove(k); }
+        let hs: SessionBlob = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(hs.hide, hs.scrap, hs.ore), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 0, bandages: 0 }, "HUNT-SKIN-1 save: Ore 0, Hide and Scrap kept");
+        let six = crate::skill_xp::with_skinning(skills_with_combat_on_load(hs.skills, hs.combat_xp, 0, 0), hs.skinning_xp);
+        assert_eq!((six[crate::skill_xp::SKINNING], crate::skill_xp::with_mining(six, hs.mining_xp)[crate::skill_xp::MINING]), (45, 0));
+        for k in ["hide", "scrap", "skinning_xp"] { json.as_object_mut().unwrap().remove(k); }
+        let old: SessionBlob = serde_json::from_value(json).unwrap();
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(old.hide, old.scrap, old.ore), crate::hunt_skin::Materials::default(), "older save: no materials");
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(None, None, Some(crate::hunt_skin::MATERIAL_CAP + 3)).ore, crate::hunt_skin::MATERIAL_CAP, "held to the cap");
+    }
+
+    /// HUNT-SKIN-1 HS1-P1 — hide, scrap and Skinning xp round-trip; an older save without them loads zeros.
+    #[test]
+    fn hs1_p1_materials_and_skinning_round_trip_and_older_saves_load_zero() {
+        let temp = TempSession::new("hs1-rt");
+        let b = SessionBlob { skills: Some([1, 2, 3, 4]), hide: Some(7), scrap: Some(2), skinning_xp: Some(45), ..Default::default() };
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!((a.hide, a.scrap, a.skinning_xp), (Some(7), Some(2), Some(45)));
+        assert_eq!(crate::hunt_skin::loaded_materials(a.hide, a.scrap), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 0, bandages: 0 });
+        assert_eq!(crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp)[crate::skill_xp::SKINNING], 45);
+        let mut json = serde_json::to_value(&a).unwrap();
+        for k in ["hide", "scrap", "skinning_xp"] { json.as_object_mut().unwrap().remove(k); }
+        let old: SessionBlob = serde_json::from_value(json).unwrap();
+        assert_eq!(crate::hunt_skin::loaded_materials(old.hide, old.scrap), crate::hunt_skin::Materials::default(), "older save: no materials");
+        assert_eq!(crate::skill_xp::with_skinning(skills_with_combat_on_load(old.skills, old.combat_xp, 0, 0), old.skinning_xp)[crate::skill_xp::SKINNING], 0);
+    }
+
+    struct TempSession {
+        dir: PathBuf,
+        path: PathBuf,
+    }
+
+    impl TempSession {
+        fn new(label: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "powrush-save-atomic-{label}-{}-{n}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).expect("temp session dir");
+            let path = dir.join("powrush_local_session.json");
+            Self { dir, path }
+        }
+    }
+
+    impl Drop for TempSession {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn blob_with_trust(trust: f32) -> SessionBlob {
+        SessionBlob {
+            companion_trust: trust,
+            ..Default::default()
+        }
+    }
+
+    fn trust_near(blob: &SessionBlob, trust: f32) -> bool {
+        (blob.companion_trust - trust).abs() < 0.001
+    }
+
+    #[test]
+    fn corrupt_main_loads_last_good_bak() {
+        let temp = TempSession::new("recover");
+        let blob = blob_with_trust(0.62);
+        save_blob_at(&temp.path, &blob);
+        let bak = temp.path.with_extension("json.bak");
+        let tmp = temp.path.with_extension("json.tmp");
+        assert!(!bak.exists(), "first save has no prior good file to snapshot");
+        assert!(!tmp.exists());
+        // Second save copies the live good file to `.bak` before replacing it.
+        save_blob_at(&temp.path, &blob);
+        assert!(bak.is_file());
+        assert!(!tmp.exists());
+        fs::write(&temp.path, b"not-a-session").unwrap();
+        let loaded = load_blob_at(&temp.path).expect("last good bak");
+        assert!(trust_near(&loaded, 0.62));
+        let bak_blob: SessionBlob =
+            serde_json::from_slice(&fs::read(&bak).unwrap()).unwrap();
+        assert!(trust_near(&bak_blob, loaded.companion_trust));
+    }
+
+    #[test]
+    fn corrupt_main_is_never_promoted_to_bak() {
+        let fresh = TempSession::new("nopromote-fresh");
+        fs::write(&fresh.path, b"CORRUPT-MAIN").unwrap();
+        save_blob_at(&fresh.path, &blob_with_trust(0.41));
+        assert!(
+            !fresh.path.with_extension("json.bak").exists(),
+            "corrupt main must not become .bak"
+        );
+        assert!(!fresh.path.with_extension("json.tmp").exists());
+        let loaded = load_blob_at(&fresh.path).expect("new good main");
+        assert!(trust_near(&loaded, 0.41));
+
+        let kept = TempSession::new("nopromote-kept");
+        let good = blob_with_trust(0.62);
+        save_blob_at(&kept.path, &good);
+        save_blob_at(&kept.path, &good);
+        let bak = kept.path.with_extension("json.bak");
+        let bak_before = fs::read(&bak).unwrap();
+        fs::write(&kept.path, b"CORRUPT-MAIN").unwrap();
+        save_blob_at(&kept.path, &blob_with_trust(0.41));
+        let bak_after = fs::read(&bak).unwrap();
+        assert_eq!(bak_before, bak_after);
+        assert!(!bak_after.windows(b"CORRUPT-MAIN".len()).any(|w| w == b"CORRUPT-MAIN"));
+        let bak_blob: SessionBlob = serde_json::from_slice(&bak_after).unwrap();
+        assert!(trust_near(&bak_blob, 0.62));
+        let main_blob = load_blob_at(&kept.path).unwrap();
+        assert!(trust_near(&main_blob, 0.41));
+        assert!(!kept.path.with_extension("json.tmp").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn persist_audit_session_bak_is_replaced_not_written_through() {
+        let temp = TempSession::new("bak-link");
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        let (bak, witness, prev) = (temp.path.with_extension("json.bak"), temp.dir.join("witness"), fs::read(&temp.path).unwrap());
+        fs::write(&witness, b"WITNESS").unwrap();
+        fs::hard_link(&witness, &bak).unwrap();
+        save_blob_at(&temp.path, &blob_with_trust(0.41));
+        assert_eq!(fs::read(&witness).unwrap(), b"WITNESS", ".bak written through in place");
+        assert_eq!(fs::read(&bak).unwrap(), prev);
+        assert!(trust_near(&load_blob_at(&temp.path).unwrap(), 0.41));
+        assert!(!temp.path.with_extension("json.tmp").exists() && !temp.path.with_extension("json.bak.tmp").exists());
+    }
+
+    /// SESSION-SAVE-RATE-1: per-frame `ResMut` writers (harvest_feel.rs:150-151,
+    /// skirmish_well.rs:169) must not rewrite an unchanged session.
+    #[test]
+    fn session_save_rate_idle_frames_write_nothing() {
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-save-rate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, LocalSessionPersistPlugin))
+            .init_resource::<SoftRbePool>().init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>().init_resource::<HumanInventory>()
+            .init_resource::<PersistentWeb>().init_resource::<CompanionBond>()
+            .add_systems(Update, (
+                |mut p: ResMut<SoftRbePool>| p.tick_juice(0.016),
+                |mut e: ResMut<FirstHarvestEpiphany>| e.well_in_reach = false,
+            ));
+        crate::test_env::single_thread(&mut app);
+        for _ in 0..3 { app.update(); }
+        let live = dir.join("powrush_local_session.json");
+        assert!(live.is_file(), "settle frames save the session once");
+        fs::remove_file(&live).unwrap();
+        for _ in 0..30 { app.update(); }
+        assert!(!live.exists(), "idle frames rewrote an unchanged session");
+        app.world_mut().resource_mut::<CompanionBond>().trust = 0.5;
+        app.update();
+        assert!(live.is_file(), "a real change still saves on the next frame");
+    }
+
+    #[test]
+    fn good_save_leaves_no_json_tmp() {
+        let temp = TempSession::new("notmp");
+        save_blob_at(&temp.path, &blob_with_trust(0.5));
+        assert!(temp.path.is_file());
+        assert!(!temp.path.with_extension("json.tmp").exists());
+        save_blob_at(&temp.path, &blob_with_trust(0.77));
+        assert!(!temp.path.with_extension("json.tmp").exists());
+        let loaded = load_blob_at(&temp.path).unwrap();
+        assert!(trust_near(&loaded, 0.77));
+    }
+
+    #[test]
+    fn old_blob_seeds_skills_once_and_round_trips() {
+        use crate::skill_xp::{XP_PER_GATHER as G, XP_PER_TEND as T};
+        let temp = TempSession::new("skills");
+        let mut b = SessionBlob::default();
+        (b.harvests, b.tends) = (3, 2);
+        let mut old = serde_json::to_value(b).unwrap();
+        old.as_object_mut().unwrap().remove("skills");
+        fs::write(&temp.path, old.to_string()).unwrap();
+        let loaded = load_blob_at(&temp.path).unwrap();
+        assert!(loaded.skills.is_none() && loaded.schema == "powrush_local_session_v1");
+        let seeded = skills_on_load(loaded.skills, loaded.harvests, loaded.tends);
+        assert_eq!(seeded, [3 * G, 2 * T, 0, 0]);
+        // Field now present: counters grow, a second load must not re-seed.
+        let kept = [seeded[0], seeded[1], 7, 0];
+        let mut b = loaded;
+        (b.harvests, b.tends, b.skills) = (9, 9, Some(kept));
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!(skills_on_load(a.skills, a.harvests, a.tends), kept);
+    }
+
+    #[test]
+    fn combat_day_and_hits_round_trip() {
+        let temp = TempSession::new("combat-day");
+        let b = SessionBlob { combat_day: Some(20_400), combat_day_hits: Some(17), ..Default::default() };
+        save_blob_at(&temp.path, &b);
+        let a = load_blob_at(&temp.path).unwrap();
+        assert_eq!((a.combat_day, a.combat_day_hits), (Some(20_400), Some(17)));
+        assert_eq!(a.schema, "powrush_local_session_v1");
+    }
+
+    #[test]
+    fn v1_save_without_day_fields_loads_as_zero_hits() {
+        let temp = TempSession::new("combat-day-v1");
+        let mut v1 = serde_json::to_value(SessionBlob { combat_xp: Some(30), ..Default::default() }).unwrap();
+        v1.as_object_mut().unwrap().remove("combat_day");
+        v1.as_object_mut().unwrap().remove("combat_day_hits");
+        fs::write(&temp.path, v1.to_string()).unwrap();
+        let a = load_blob_at(&temp.path).expect("v1 save must not reset the session");
+        assert_eq!((a.combat_day.unwrap_or(0), a.combat_day_hits.unwrap_or(0)), (0, 0));
+        assert_eq!(a.combat_xp, Some(30));
+    }
+
+    /// X3 stand-in for `combat_fire`: the same land, `fire_line` and `set_pulse` as combat_core :644-660.
+    #[test]
+    fn paying_hit_marks_the_session_dirty() {
+        use crate::combat_core::{fire_line, land_hit_crossing, set_pulse, CombatState};
+        let mut app = App::new();
+        app.init_resource::<SoftRbePool>()
+            .init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<PersistentWeb>()
+            .init_resource::<CompanionBond>()
+            .init_resource::<LocalSessionPersist>()
+            .add_systems(Update, mark_dirty);
+        app.update();
+        app.update();
+        app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+        app.update();
+        assert!(!app.world().resource::<LocalSessionPersist>().dirty, "quiet frame stays clean");
+        let (mut c, mut s) = (CombatState::default(), SkillXp::default());
+        let (hit, level) = land_hit_crossing(&mut c, &mut s, true);
+        assert!(hit && s.combat_day_hits == 1);
+        let line = fire_line(shared::hex_travel::PlaceId::Heartwood, &c, hit, s.xp[COMBAT], level).unwrap();
+        set_pulse(&mut app.world_mut().resource_mut::<FirstHarvestEpiphany>(), line, 4.2);
+        app.update();
+        assert!(app.world().resource::<LocalSessionPersist>().dirty, "a paying hit is saved");
+    }
+
+    /// SAVE-FIXTURE-1: session bytes as the playable-preview tag (11c577ef) wrote them load through the real reader with
+    /// progress kept; fields added since the tag load as absent.
+    #[test]
+    fn save_fixture_1_playable_preview_session_loads() {
+        let temp = TempSession::new("save-fixture-1");
+        fs::write(&temp.path, include_str!("../../tests/fixtures/save-preview/data/powrush_local_session.json")).unwrap();
+        let a = load_blob_at(&temp.path).expect("playable-preview session must not reset");
+        assert_eq!((a.schema.as_str(), a.vitality, a.harmony, a.joy, a.harvests, a.tends, a.realm), ("powrush_local_session_v1", 4.5, 2.25, 1.5, 7, 3, Some(1)));
+        assert_eq!((a.first_harvest_lived, a.whisper_lived, a.thread_strength, a.companion_trust), (true, true, 0.5, 0.75));
+        assert_eq!((a.skills, a.combat_xp, a.combat_day, a.combat_day_hits), (None, None, None, None));
+        assert_eq!((a.difficulty, a.area_difficulty, a.area_clears, a.run_best.is_none()), (None, None, None, true));
+    }
+
+    const SS_CORE: &str = r#""schema":"powrush_local_session_v1","vitality":2.0,"harmony":0.0,"joy":0.0,"harvests":9,"tends":4,"realm":1,"first_harvest_lived":true,"whisper_lived":true"#;
+    const SS_GOOD: [(&str, &str); 9] = [
+        ("thread_strength", "0.5"), ("companion_trust", "0.75"), ("skills", "[1,2,3,4]"), ("combat_xp", "42"), ("combat_day", "20000"),
+        ("combat_day_hits", "7"), ("difficulty", "2"), ("area_difficulty", "[1,2,3]"), ("area_clears", "[4,5,6]"),
+    ];
+    /// A session file with every optional field good, except the `(key, value)` swaps given.
+    fn ss_file(bad: &[(&str, &str)]) -> String {
+        let opt: Vec<String> = SS_GOOD.iter().map(|(k, v)| format!("\"{k}\":{}", bad.iter().find(|b| b.0 == *k).map_or(*v, |b| b.1))).collect();
+        format!("{{{SS_CORE},{}}}", opt.join(","))
+    }
+    fn ss_absent(key: &str) -> serde_json::Value {
+        if key == "thread_strength" || key == "companion_trust" { 0.0.into() } else { serde_json::Value::Null }
+    }
+
+    /// LEVEL-3-GOAL-1 L3G-P1 — the grandfather rule on a real load: a Level 2 save from before the card (no field, or a bad value) or one
+    /// that kept the keys loads with keys 2 and 3 open; one that says it did not keep them loads shut. The next save writes the field.
+    #[test]
+    fn l3g_p1_a_loaded_level_two_save_with_the_keys_keeps_them() {
+        use crate::class_kits::{KeyAction, KitState};
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-l3g-p1-{}", std::process::id()));
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        let l2 = crate::skill_xp::xp_for_level(2);
+        for (field, kept) in [("", true), (",\"kit_keys_kept\":true", true), (",\"kit_keys_kept\":false", false), (",\"kit_keys_kept\":\"x\"", true)] {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let live = dir.join("powrush_local_session.json");
+            fs::write(&live, format!("{{{SS_CORE},\"combat_xp\":{l2}{field}}}")).unwrap();
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, LocalSessionPersistPlugin))
+                .init_resource::<SoftRbePool>().init_resource::<SoftPlayerRealm>()
+                .init_resource::<FirstHarvestEpiphany>().init_resource::<HumanInventory>()
+                .init_resource::<PersistentWeb>().init_resource::<CompanionBond>()
+                .init_resource::<SkillXp>().init_resource::<KitState>()
+                .add_systems(Update, crate::class_kits::sync_key_level);
+            crate::test_env::single_thread(&mut app);
+            app.update();
+            app.update();
+            assert_eq!(crate::skill_xp::level_for_xp(app.world().resource::<SkillXp>().xp[COMBAT]), 2, "{field}");
+            let keys = app.world().resource::<KitState>().keys();
+            let want = if kept { [KeyAction::Plate, KeyAction::Wall] } else { [KeyAction::Empty, KeyAction::Empty] };
+            assert_eq!([keys[1], keys[2]], want, "{field}");
+            app.world_mut().resource_mut::<CompanionBond>().trust = 0.5;
+            app.update();
+            let saved: serde_json::Value = serde_json::from_slice(&fs::read(&live).unwrap()).unwrap();
+            assert_eq!(saved["kit_keys_kept"], serde_json::Value::Bool(kept), "{field}");
+        }
+        drop(env);
+    }
+
+    /// HUNT-SKIN-1 HS1-P2 — on a real load and save: a session with hide, scrap and skinning xp loads them into the live resources, and
+    /// the next save writes them back (a change to the materials dirties the save); a session without them loads zeros.
+    #[test]
+    fn hs1_p2_a_loaded_session_restores_the_materials_and_the_next_save_writes_them() {
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-hs1-p2-{}", std::process::id()));
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        for (field, want) in [(",\"hide\":4,\"scrap\":2,\"skinning_xp\":30", (4, 2, 30)), ("", (0, 0, 0))] {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let live = dir.join("powrush_local_session.json");
+            fs::write(&live, format!("{{{SS_CORE}{field}}}")).unwrap();
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, LocalSessionPersistPlugin))
+                .init_resource::<SoftRbePool>().init_resource::<SoftPlayerRealm>()
+                .init_resource::<FirstHarvestEpiphany>().init_resource::<HumanInventory>()
+                .init_resource::<PersistentWeb>().init_resource::<CompanionBond>()
+                .init_resource::<SkillXp>().init_resource::<crate::hunt_skin::Materials>();
+            crate::test_env::single_thread(&mut app);
+            app.update();
+            app.update();
+            let m = *app.world().resource::<crate::hunt_skin::Materials>();
+            assert_eq!((m.hide, m.scrap, app.world().resource::<SkillXp>().xp[crate::skill_xp::SKINNING]), want, "{field}");
+            app.world_mut().resource_mut::<crate::hunt_skin::Materials>().hide = 9;
+            app.update();
+            app.update();
+            let saved: serde_json::Value = serde_json::from_slice(&fs::read(&live).unwrap()).unwrap();
+            assert_eq!((saved["hide"].as_u64(), saved["scrap"].as_u64(), saved["skinning_xp"].as_u64()), (Some(9), Some(u64::from(want.1)), Some(u64::from(want.2))), "{field}");
+        }
+        drop(env);
+    }
+
+    /// SESSION-LENIENT-1 (SS1): one bad optional value loads as absent; every other field is kept.
+    #[test]
+    fn ss1_one_bad_optional_field_keeps_the_rest_of_the_session() {
+        let temp = TempSession::new("ss1");
+        fs::write(&temp.path, ss_file(&[])).unwrap();
+        let (good, reset) = read_session_blob_report(&temp.path).expect("a good file loads");
+        assert_eq!(reset, 0, "a clean file resets nothing");
+        assert_eq!((good.vitality, good.harvests, good.tends, good.realm, good.skills, good.combat_xp, good.difficulty), (2.0, 9, 4, Some(1), Some([1, 2, 3, 4]), Some(42), Some(2)));
+        for (key, bad) in [
+            ("thread_strength", "\"hot\""), ("companion_trust", "[1]"), ("skills", "\"x\""), ("skills", "[1,2,3]"), ("combat_xp", "-5"),
+            ("combat_day", "1.5"), ("combat_day_hits", "\"many\""), ("difficulty", "300"), ("area_difficulty", "[1,2]"),
+            ("area_difficulty", "{}"), ("area_clears", "[1,2,300]"),
+        ] {
+            fs::write(&temp.path, ss_file(&[(key, bad)])).unwrap();
+            let (blob, reset) = read_session_blob_report(&temp.path).unwrap_or_else(|| panic!("{key}={bad} must keep the session"));
+            let mut want = serde_json::to_value(&good).unwrap();
+            want[key] = ss_absent(key);
+            assert_eq!((reset, serde_json::to_value(&blob).unwrap()), (1, want), "{key}={bad}");
+        }
+    }
+
+    /// SS2: every optional field bad at once still loads the core session, and the loader's own
+    /// fallbacks apply (Sheltered, no clears, skills re-seeded from the counters).
+    #[test]
+    fn ss2_every_optional_field_bad_loads_the_core_session() {
+        use crate::skill_xp::{XP_PER_GATHER as G, XP_PER_TEND as T};
+        let temp = TempSession::new("ss2");
+        let all: Vec<(&str, &str)> = SS_GOOD.iter().map(|(k, _)| (*k, "\"junk\"")).collect();
+        fs::write(&temp.path, ss_file(&all).replace("\"whisper_lived\":true", "\"whisper_lived\":true,\"run_best\":\"x\"")).unwrap();
+        let (b, reset) = read_session_blob_report(&temp.path).expect("optional damage never fails the file");
+        assert_eq!(reset, 9, "run_best has its own reader and is not counted");
+        assert_eq!((b.vitality, b.harvests, b.tends, b.realm, b.first_harvest_lived, b.whisper_lived, b.run_best), (2.0, 9, 4, Some(1), true, true, None));
+        assert_eq!((b.thread_strength, b.companion_trust, b.skills, b.combat_xp, b.combat_day, b.combat_day_hits), (0.0, 0.0, None, None, None, None));
+        assert_eq!(AreaDifficulty::from_save(b.difficulty, b.area_difficulty, b.area_clears), AreaDifficulty::default());
+        assert_eq!(skills_with_combat_on_load(b.skills, b.combat_xp, b.harvests, b.tends), [9 * G, 4 * T, 0, 0, 0]);
+        assert_eq!(load_blob_at(&temp.path).map(|b| b.harvests), Some(9), "the live file wins over a missing .bak");
+    }
+
+    /// SS3: damage to a core field, or to the JSON itself, is not leniently skipped: the live file
+    /// fails and the load falls back to `.bak`.
+    #[test]
+    fn ss3_core_or_syntax_damage_still_fails_the_file() {
+        let temp = TempSession::new("ss3");
+        for text in [
+            ss_file(&[]).replace("\"harvests\":9", "\"harvests\":\"x\""),
+            ss_file(&[]).replace("\"vitality\":2.0", "\"vitality\":null"),
+            ss_file(&[]).replace("\"first_harvest_lived\":true,", ""),
+            ss_file(&[("skills", "\"x\"")]).replace("\"harvests\":9", "\"harvests\":-1"),
+            format!("{{{SS_CORE},\"skills\":tru,\"combat_xp\":1}}"),
+            ss_file(&[]).replace("\"combat_xp\":42", "\"combat_xp\" 42"),
+            ss_file(&[])[..60].to_string(),
+            "[]".into(), "null".into(), "\"x\"".into(),
+        ] {
+            fs::write(&temp.path, &text).unwrap();
+            assert!(read_session_blob_report(&temp.path).is_none(), "must fail: {text}");
+        }
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        fs::write(&temp.path, ss_file(&[("skills", "\"x\"")]).replace("\"harvests\":9", "\"harvests\":\"x\"")).unwrap();
+        assert!(trust_near(&load_blob_at(&temp.path).expect("last good bak"), 0.62), "a bad core field falls back to the last good copy");
+    }
+
+    /// SS4: a live file that needed a field reset is loaded, but never promoted over the last good `.bak`.
+    #[test]
+    fn ss4_a_reset_file_does_not_replace_the_good_bak() {
+        let temp = TempSession::new("ss4");
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        save_blob_at(&temp.path, &blob_with_trust(0.62));
+        let bak = temp.path.with_extension("json.bak");
+        let good_bak = fs::read(&bak).unwrap();
+        fs::write(&temp.path, ss_file(&[("skills", "\"x\"")])).unwrap();
+        assert!(!session_is_clean(&temp.path) && read_session_blob(&temp.path).is_some());
+        save_blob_at(&temp.path, &blob_with_trust(0.41));
+        assert_eq!(fs::read(&bak).unwrap(), good_bak, "the reset file was promoted over the good .bak");
+        assert!(trust_near(&load_blob_at(&temp.path).unwrap(), 0.41));
+        save_blob_at(&temp.path, &blob_with_trust(0.5));
+        assert!(trust_near(&read_session_blob(&bak).unwrap(), 0.41), "a clean live file is still snapshotted");
+    }
+
+    /// SS5: the real boot read. A bad `difficulty` and a bad `combat_xp` cost only themselves.
+    #[test]
+    fn ss5_boot_load_keeps_progress_when_one_optional_field_is_bad() {
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() { Some(v) => std::env::set_var(key, v), None => std::env::remove_var(key) }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-ss5-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        fs::write(dir.join("powrush_local_session.json"), ss_file(&[("difficulty", "300"), ("combat_xp", "\"x\"")])).unwrap();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, LocalSessionPersistPlugin))
+            .init_resource::<SoftRbePool>().init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>().init_resource::<HumanInventory>()
+            .init_resource::<PersistentWeb>().init_resource::<CompanionBond>()
+            .init_resource::<SkillXp>().init_resource::<AreaDifficulty>();
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        let w = app.world();
+        assert_eq!((w.resource::<SoftRbePool>().harvests, w.resource::<SoftRbePool>().tends, w.resource::<CompanionBond>().trust), (9, 4, 0.75));
+        assert_eq!(w.resource::<SkillXp>().xp, [1, 2, 3, 4, 0, 0, 0, 0], "skills kept, the bad combat_xp loads as 0 (and no Skinning yet)");
+        assert_eq!(*w.resource::<AreaDifficulty>(), AreaDifficulty::from_save(None, Some([1, 2, 3]), Some([4, 5, 6])), "the bad default tier is Sheltered; area marks and clears kept");
+    }
+
+    /// LOOT-PLUS-1 — plus1_drops, plus2_drops, and gear_temper roundtrip cleanly in powrush_local_session.json,
+    /// older saves load as 0 / empty, and malformed optional fields reset leniently without losing the session.
+    #[test]
+    fn lp1_loot_plus_roundtrips_and_old_save_loads_zero() {
+        let temp = TempSession::new("lp1-rt");
+        let mut temper = std::collections::BTreeMap::new();
+        temper.insert(crate::forge::FORGED_BLADE.to_string(), 3);
+        save_blob_at(&temp.path, &SessionBlob {
+            plus1_drops: Some(2),
+            plus2_drops: Some(1),
+            gear_temper: Some(temper.clone()),
+            ..Default::default()
+        });
+        let loaded = load_blob_at(&temp.path).unwrap();
+        let state = crate::loot_plus::LootPlusState::from_save(loaded.plus1_drops, loaded.plus2_drops, loaded.gear_temper);
+        assert_eq!((state.plus1_drops, state.plus2_drops, state.temper_of(crate::forge::FORGED_BLADE)), (2, 1, 3));
+
+        // Older save without LOOT-PLUS-1 fields loads cleanly at 0 / empty
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":1.0,"harmony":0.0,"joy":0.0,"harvests":1,"tends":1,"realm":0,"first_harvest_lived":true,"whisper_lived":true}"#).unwrap();
+        let old = load_blob_at(&temp.path).unwrap();
+        let old_state = crate::loot_plus::LootPlusState::from_save(old.plus1_drops, old.plus2_drops, old.gear_temper);
+        assert_eq!(old_state, crate::loot_plus::LootPlusState::default());
+
+        // Malformed gear_temper resets leniently while keeping core session
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":2.0,"harmony":0.0,"joy":0.0,"harvests":4,"tends":2,"realm":0,"first_harvest_lived":true,"whisper_lived":true,"plus1_drops":5,"gear_temper":"bad"}"#).unwrap();
+        let (bad, reset) = read_session_blob_report(&temp.path).unwrap();
+        assert_eq!((reset, bad.harvests, bad.plus1_drops, bad.gear_temper), (1, 4, Some(5), None));
+    }
+
+    /// SALVAGE-1 SV1-P1 — salvaged Bandages persist cleanly and older saves without `bandages` load 0.
+    #[test]
+    fn sv1_bandages_roundtrip_and_old_save_loads_zero() {
+        let temp = TempSession::new("sv1-rt");
+        save_blob_at(&temp.path, &SessionBlob {
+            hide: Some(2),
+            scrap: Some(4),
+            ore: Some(1),
+            bandages: Some(3),
+            ..Default::default()
+        });
+        let loaded = load_blob_at(&temp.path).unwrap();
+        let mats = crate::hunt_skin::loaded_materials_full(loaded.hide, loaded.scrap, loaded.ore, loaded.bandages);
+        assert_eq!(mats, crate::hunt_skin::Materials { hide: 2, scrap: 4, ore: 1, bandages: 3 });
+
+        // Older save without `bandages` loads cleanly at 0 while preserving Hide/Scrap/Ore.
+        fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":1.0,"harmony":0.0,"joy":0.0,"harvests":1,"tends":1,"realm":0,"first_harvest_lived":true,"whisper_lived":true,"hide":2,"scrap":4,"ore":1}"#).unwrap();
+        let old = load_blob_at(&temp.path).unwrap();
+        let old_mats = crate::hunt_skin::loaded_materials_full(old.hide, old.scrap, old.ore, old.bandages);
+        assert_eq!(old_mats, crate::hunt_skin::Materials { hide: 2, scrap: 4, ore: 1, bandages: 0 });
+    }
+
+    /// BANDAGE-USE-1 — using a Bandage mutates Materials, marks LocalSessionPersist dirty,
+    /// and persists the decremented Bandage count into powrush_local_session.json.
+    #[test]
+    fn bu1_bandage_use_marks_dirty_and_persists_decremented_count() {
+        let mut mats = crate::hunt_skin::Materials { bandages: 2, ..Default::default() };
+        let mut combat = crate::combat_core::CombatState { player_taken: 75, ..Default::default() };
+        let out = crate::salvage::use_bandage(&mut mats, &mut combat);
+        assert_eq!(out, crate::salvage::BandageOutcome::Healed { actual: 60, hp_after: 185 });
+        assert_eq!(mats.bandages, 1);
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SoftRbePool>()
+            .init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<PersistentWeb>()
+            .init_resource::<CompanionBond>()
+            .init_resource::<LocalSessionPersist>()
+            .insert_resource(mats)
+            .add_systems(Update, mark_dirty);
+        app.update();
+        app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+        let used = crate::salvage::use_bandage(
+            &mut app.world_mut().resource_mut::<crate::hunt_skin::Materials>(),
+            &mut combat,
+        );
+        assert_eq!(used, crate::salvage::BandageOutcome::Healed { actual: 15, hp_after: 200 });
+        app.update();
+        assert!(app.world().resource::<LocalSessionPersist>().dirty, "consuming a Bandage must mark session dirty");
+
+        let temp = TempSession::new("bu1-bandage");
+        save_blob_at(&temp.path, &SessionBlob {
+            bandages: Some(app.world().resource::<crate::hunt_skin::Materials>().bandages),
+            ..Default::default()
+        });
+        let loaded = load_blob_at(&temp.path).unwrap();
+        assert_eq!(loaded.bandages, Some(0));
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 — Sanctuary quest progress and Mining Droid ownership round-trip cleanly,
+    /// restoring mid-quest progress and keeping the owned droid safely stowed on reload.
+    #[test]
+    fn sgs1_persist_roundtrip_quests_and_droid() {
+        let temp = TempSession::new("sgs1-rt");
+        let mut q = crate::starting_quests::StartingQuestState::default();
+        let mut mats = crate::hunt_skin::Materials::default();
+        let mut gear = crate::forge::CraftedGear::default();
+        let mut skills = SkillXp::default();
+        q.accept_current(0, Some(&mats), Some(&gear), Some(&skills), None, None).unwrap();
+        q.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), None, None);
+        q.complete_current(Some(&mut mats), Some(&mut gear), Some(&mut skills)).unwrap();
+        q.accept_current(3, Some(&mats), Some(&gear), Some(&skills), None, None).unwrap();
+        mats.ore += 1;
+        q.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), None, None);
+        let saved = q.to_save();
+
+        save_blob_at(&temp.path, &SessionBlob {
+            ore: Some(mats.ore),
+            sanctuary_quest_index: saved.quest_index,
+            sanctuary_quest_phase: saved.phase,
+            sanctuary_quest_progress: saved.progress,
+            sanctuary_quest_completed: saved.completed.clone(),
+            sanctuary_quest_mined: saved.mined,
+            sanctuary_quest_forged: saved.forged,
+            worker_droid_owned: Some(true),
+            ..Default::default()
+        });
+        let loaded = load_blob_at(&temp.path).unwrap();
+        assert_eq!(loaded.worker_droid_owned, Some(true));
+        let restored = crate::starting_quests::StartingQuestState::from_save(
+            crate::starting_quests::SanctuaryQuestSave {
+                quest_index: loaded.sanctuary_quest_index,
+                phase: loaded.sanctuary_quest_phase,
+                progress: loaded.sanctuary_quest_progress,
+                completed: loaded.sanctuary_quest_completed,
+                mined: loaded.sanctuary_quest_mined,
+                forged: loaded.sanctuary_quest_forged,
+                ..Default::default()
+            },
+            Some(&mats),
+            Some(&gear),
+            Some(&skills),
+        );
+        assert_eq!(restored.quest_index, 1);
+        assert_eq!(restored.phase, crate::starting_quests::QuestPhase::Active);
+        assert_eq!(restored.progress, 1);
+        assert_eq!(restored.completed_ids, vec!["sanctuary_lights"]);
+        assert!(restored.mined_in_quest && !restored.forged_in_quest);
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 — pre-Merge-69 save JSON without quest or droid fields loads cleanly
+    /// with default Available quest 0 and unowned droid.
+    #[test]
+    fn sgs1_legacy_save_without_quest_or_droid_fields_loads_cleanly() {
+        let temp = TempSession::new("sgs1-legacy");
+        fs::write(
+            &temp.path,
+            r#"{"schema":"powrush_local_session_v1","vitality":5.0,"harmony":1.0,"joy":0.5,"harvests":3,"tends":3,"realm":0,"first_harvest_lived":true,"whisper_lived":true}"#,
+        ).unwrap();
+        let loaded = load_blob_at(&temp.path).expect("legacy save must load cleanly");
+        assert_eq!(loaded.sanctuary_quest_index, None);
+        assert_eq!(loaded.worker_droid_owned, None);
+        let restored = crate::starting_quests::StartingQuestState::from_save(
+            crate::starting_quests::SanctuaryQuestSave {
+                quest_index: loaded.sanctuary_quest_index,
+                phase: loaded.sanctuary_quest_phase,
+                progress: loaded.sanctuary_quest_progress,
+                completed: loaded.sanctuary_quest_completed,
+                mined: loaded.sanctuary_quest_mined,
+                forged: loaded.sanctuary_quest_forged,
+                ..Default::default()
+            },
+            None, None, None,
+        );
+        assert_eq!(restored.quest_index, 0);
+        assert_eq!(restored.phase, crate::starting_quests::QuestPhase::Available);
+        assert_eq!(restored.progress, 0);
+        assert!(restored.completed_ids.is_empty());
+    }
+
+    /// SANCTUARY-GUIDE-SYNC-1 r2 (Clerk RETURN 7888367486): save/reload through the real session file keeps
+    /// every pre-accept baseline, so pre-accept tends (Quest 1), ore/blade (Quest 2) and an already-down
+    /// predator or Threshold Sentry (Quest 3) still do not advance the quest after reload; post-load work does.
+    #[test]
+    fn sgs1_reload_preserves_pre_accept_baselines_for_q1_q2_q3() {
+        use crate::starting_quests::{QuestPhase, StartingQuestState};
+        let roundtrip = |label: &str, q: &StartingQuestState| -> StartingQuestState {
+            let temp = TempSession::new(label);
+            let s = q.to_save();
+            save_blob_at(&temp.path, &SessionBlob {
+                sanctuary_quest_index: s.quest_index, sanctuary_quest_phase: s.phase, sanctuary_quest_progress: s.progress,
+                sanctuary_quest_completed: s.completed.clone(), sanctuary_quest_mined: s.mined, sanctuary_quest_forged: s.forged,
+                sanctuary_quest_tends_at_accept: s.tends_at_accept, sanctuary_quest_ore_at_accept: s.ore_at_accept,
+                sanctuary_quest_mining_xp_at_accept: s.mining_xp_at_accept, sanctuary_quest_crafted_at_accept: s.crafted_at_accept,
+                sanctuary_quest_smithing_xp_at_accept: s.smithing_xp_at_accept,
+                sanctuary_quest_predator_down_at_accept: s.predator_down_at_accept, sanctuary_quest_sentry_down_at_accept: s.sentry_down_at_accept,
+                ..Default::default()
+            });
+            let l = load_blob_at(&temp.path).expect("saved session loads");
+            StartingQuestState::from_save(crate::starting_quests::SanctuaryQuestSave {
+                quest_index: l.sanctuary_quest_index, phase: l.sanctuary_quest_phase, progress: l.sanctuary_quest_progress,
+                completed: l.sanctuary_quest_completed, mined: l.sanctuary_quest_mined, forged: l.sanctuary_quest_forged,
+                tends_at_accept: l.sanctuary_quest_tends_at_accept, ore_at_accept: l.sanctuary_quest_ore_at_accept,
+                mining_xp_at_accept: l.sanctuary_quest_mining_xp_at_accept, crafted_at_accept: l.sanctuary_quest_crafted_at_accept,
+                smithing_xp_at_accept: l.sanctuary_quest_smithing_xp_at_accept,
+                predator_down_at_accept: l.sanctuary_quest_predator_down_at_accept, sentry_down_at_accept: l.sanctuary_quest_sentry_down_at_accept,
+            }, None, None, None)
+        };
+
+        // Quest 1: 2 pre-accept tends, accept (0/3), 1 post-accept tend (1/3), save, reload; tends restored to 3.
+        let mats = crate::hunt_skin::Materials::default();
+        let gear = crate::forge::CraftedGear::default();
+        let skills = SkillXp::default();
+        let up = crate::combat_core::CombatState::default();
+        let sd = crate::droid::DroidState::default();
+        let mut q1 = StartingQuestState::default();
+        q1.accept_current(2, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd)).unwrap();
+        q1.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd));
+        assert_eq!((q1.progress, q1.phase), (1, QuestPhase::Active));
+        let mut r1 = roundtrip("sgs1-r2-q1", &q1);
+        r1.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd));
+        assert_eq!((r1.progress, r1.phase), (1, QuestPhase::Active), "reload keeps the 1 post-accept tend and adds no pre-accept tend");
+        let mut fresh1 = StartingQuestState::default();
+        fresh1.accept_current(2, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd)).unwrap();
+        let mut rf1 = roundtrip("sgs1-r2-q1-zero", &fresh1);
+        rf1.sync_progress(2, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd));
+        assert_eq!((rf1.progress, rf1.phase), (0, QuestPhase::Active), "pre-accept tends do not advance Quest 1 after reload");
+        rf1.sync_progress(3, Some(&mats), Some(&gear), Some(&skills), Some(&up), Some(&sd));
+        assert_eq!((rf1.progress, rf1.phase), (1, QuestPhase::Active), "one new tend after reload -> 1/3");
+
+        // Quest 2: pre-accept ore, Mining XP, blade and Smithing XP; accept, save, reload, tick -> still 0.
+        let mut q = StartingQuestState::default();
+        let mut m2 = crate::hunt_skin::Materials { ore: 3, ..Default::default() };
+        let mut g2 = crate::forge::CraftedGear::default();
+        g2.add(crate::forge::FORGED_BLADE);
+        let mut s2 = SkillXp::default();
+        s2.xp[crate::skill_xp::MINING] = 20;
+        s2.xp[crate::skill_xp::SMITHING] = 20;
+        for _ in 0..1 {
+            q.accept_current(0, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd)).unwrap();
+            q.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+            q.complete_current(Some(&mut m2), Some(&mut g2), Some(&mut s2)).unwrap();
+        }
+        q.accept_current(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd)).unwrap();
+        assert_eq!(q.current_quest().unwrap().id, "ore_and_steel");
+        let mut r2 = roundtrip("sgs1-r2-q2", &q);
+        r2.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        assert_eq!((r2.progress, r2.phase), (0, QuestPhase::Active), "pre-accept ore/blade do not advance Quest 2 after reload");
+        m2.ore += 1;
+        r2.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        assert_eq!((r2.progress, r2.phase), (1, QuestPhase::Active), "ore mined after reload counts");
+        g2.add(crate::forge::FORGED_BLADE);
+        r2.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        assert_eq!((r2.progress, r2.phase), (2, QuestPhase::ReadyToTurnIn), "blade forged after reload counts");
+
+        // Quest 3: predator and Sentry already down at accept; reload keeps them uncredited.
+        let mut q3 = r2.clone();
+        q3.complete_current(Some(&mut m2), Some(&mut g2), Some(&mut s2)).unwrap();
+        assert_eq!(q3.current_quest().unwrap().id, "edge_of_the_reach");
+        let down = crate::combat_core::CombatState { predator_taken: crate::combat_core::HEALTH, ..Default::default() };
+        let sentry_down = crate::droid::DroidState { taken: crate::combat_core::HEALTH, ..Default::default() };
+        q3.accept_current(3, Some(&m2), Some(&g2), Some(&s2), Some(&down), Some(&sentry_down)).unwrap();
+        let mut r3 = roundtrip("sgs1-r2-q3", &q3);
+        r3.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&down), Some(&sentry_down));
+        assert_eq!((r3.progress, r3.phase), (0, QuestPhase::Active), "already-down foes do not complete Quest 3 after reload");
+        r3.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        assert_eq!((r3.progress, r3.phase), (0, QuestPhase::Active), "foes back up: still 0/1");
+        r3.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sentry_down));
+        assert_eq!((r3.progress, r3.phase), (1, QuestPhase::ReadyToTurnIn), "a freshly downed Sentry after reload completes Quest 3");
+        let mut r3b = roundtrip("sgs1-r2-q3b", &q3);
+        r3b.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
+        r3b.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&down), Some(&sd));
+        assert_eq!((r3b.progress, r3b.phase), (1, QuestPhase::ReadyToTurnIn), "a freshly downed predator after reload completes Quest 3");
+    }
+}
