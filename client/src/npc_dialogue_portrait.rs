@@ -373,14 +373,17 @@ pub enum LoreTopic {
     Threshold,
     Forge,
     MercyJourney,
+    /// RACIAL-STARTERS-1: the player's own people and homeland.
+    Peoples,
 }
 
 impl LoreTopic {
-    pub const LORE: [Self; 4] = [
+    pub const LORE: [Self; 5] = [
         Self::Sanctuary,
         Self::Threshold,
         Self::Forge,
         Self::MercyJourney,
+        Self::Peoples,
     ];
 
     pub fn label(self) -> &'static str {
@@ -390,13 +393,29 @@ impl LoreTopic {
             Self::Threshold => "The Threshold",
             Self::Forge => "The Forge",
             Self::MercyJourney => "Mercy Journey",
+            Self::Peoples => "Your People",
         }
     }
 }
 
 /// Lore body for a topic. The quest topic speaks the stage narrative.
+/// The peoples topic speaks the Human profile (see `topic_body_for`).
 pub fn topic_body(topic: LoreTopic, v: &QuestView) -> String {
+    topic_body_for(topic, v, crate::starting_quests::PeoplesId::Human)
+}
+
+/// RACIAL-STARTERS-1: lore body for a topic, with the peoples topic and the
+/// opening marshal greeting taken from that people's `RacialStarterProfile`.
+pub fn topic_body_for(
+    topic: LoreTopic,
+    v: &QuestView,
+    peoples: crate::starting_quests::PeoplesId,
+) -> String {
+    let profile = crate::racial_starters::profile_for(peoples);
     match topic {
+        LoreTopic::Peoples => {
+            format!("{} {}", profile.marshal_greeting, profile.lore_topic_body)
+        }
         LoreTopic::Quest => stage_narrative(v),
         LoreTopic::Sanctuary => "Sanctuary Prime is the Coalition's sheltered yard, home to Humans and Ambrosians alike. The dome holds while our courtyard glows stay tended, and no blade may harm another soul inside it.".to_string(),
         LoreTopic::Threshold => "Past the Reach gate the land climbs toward Heartwood and the Threshold shelf above it. Hostiles prowl the Reach edge, and the Threshold Sentry is the one hostile droid that walks those heights.".to_string(),
@@ -1173,6 +1192,8 @@ struct PanelInputs<'w> {
     guards: GuardSources<'w>,
     quests: Option<Res<'w, StartingQuestState>>,
     bridge: Option<ResMut<'w, PortraitDialogueBridge>>,
+    /// RACIAL-STARTERS-1: hides the greeting during the flyover intro.
+    intro: Option<Res<'w, crate::racial_starters::RacialIntroState>>,
 }
 
 /// r2 (Clerk RETURN 7929369792, blocker 1): an open dialogue must never be
@@ -1270,7 +1291,7 @@ fn drive_portrait_panel(
         .as_deref()
         .map_or(1.0 / 60.0, |t| t.delta_secs());
     panel.fade = (panel.fade + dt / BODY_FADE_SECS).min(1.0);
-    let body = topic_body(panel.topic, &view);
+    let body = topic_body_for(panel.topic, &view, quests.peoples);
     panel.body = body.clone();
 
     let zone = quests.sanctuary_zone();
@@ -1281,6 +1302,10 @@ fn drive_portrait_panel(
         } else {
             quest_topic_label(&view)
         }
+    } else if panel.topic == LoreTopic::Peoples {
+        crate::racial_starters::profile_for(quests.peoples)
+            .lore_topic_label
+            .to_string()
     } else {
         panel.topic.label().to_string()
     };
@@ -1418,7 +1443,15 @@ fn drive_hub_bark(
             f32::MAX
         }
     };
-    bark.0.tick(dt, dist, bark_allowed(&g) && giver.is_some());
+    // RACIAL-STARTERS-1: no overhead greeting while the homeland flyover intro
+    // owns the camera (Playing or the Handoff blend-back) or while the arrival
+    // banner welcomes the player, so the greeting fires cleanly in Done.
+    let intro_showing = inputs
+        .intro
+        .as_deref()
+        .is_some_and(|i| i.active() || i.phase == crate::racial_starters::IntroPhase::Arrival);
+    let allowed = bark_allowed(&g) && giver.is_some() && !intro_showing;
+    bark.0.tick(dt, dist, allowed);
     let alpha = bark.0.alpha();
 
     let screen = giver.zip(cam.single().ok()).and_then(|(t, (c, gt))| {
@@ -1432,7 +1465,7 @@ fn drive_hub_bark(
             DialogueStage::from_phase(q.phase)
         });
     for (mut node, mut vis, mut bg) in &mut roots {
-        let Some(vp) = screen.filter(|_| alpha > 0.0 && bark_allowed(&g)) else {
+        let Some(vp) = screen.filter(|_| alpha > 0.0 && bark_allowed(&g) && !intro_showing) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
