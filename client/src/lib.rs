@@ -113,6 +113,7 @@ pub mod codex_bestiary; // CODEX-BESTIARY-1: regal Codex & Bestiary panel (X)
 pub mod aim_assist; // AIM-ASSIST-1: smart aim assist and Titan Quest-style cast feel
 pub mod guild_group; // GUILD-GROUP-UNIFIED-1: unified group system and real-time diplomacy
 pub mod guild_command_deck; // GUILD-COMMAND-DECK-1: earned Command Deck progression, rank-aware welcome & regional logistics
+pub mod endgame_loop; // ENDGAME-LOOP-1: Weekly Guild War strongholds & Instanced Expeditions
 pub mod npc_dialogue_portrait; // NPC-DIALOGUE-PORTRAIT-1: regal NPC Dialogue & Portrait panel + living-hub greeting
 pub mod racial_starters; // RACIAL-STARTERS-1: per-peoples starting flavour and narrated homeland flyover intro
 pub mod salvage; // SALVAGE-1: Inventory salvage & distinct high-quality double-confirm
@@ -516,6 +517,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(aim_assist::AimAssistPlugin); // AIM-ASSIST-1
         app.add_plugins(guild_group::GuildGroupPlugin); // GUILD-GROUP-UNIFIED-1
         app.add_plugins(guild_command_deck::GuildCommandDeckPlugin); // GUILD-COMMAND-DECK-1
+        app.add_plugins(endgame_loop::EndgameLoopPlugin); // ENDGAME-LOOP-1
         app.add_plugins(npc_dialogue_portrait::NpcDialoguePortraitPlugin); // NPC-DIALOGUE-PORTRAIT-1
         app.add_plugins(racial_starters::RacialStartersPlugin); // RACIAL-STARTERS-1
         app.add_plugins(waypoint::WaypointPlugin);
