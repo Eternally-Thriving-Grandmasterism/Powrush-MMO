@@ -109,6 +109,7 @@ pub mod anim_pipeline; // ANIM-PIPELINE-1: unified glTF & procedural animation p
 pub mod ui_tooltip_compare; // UI-TOOLTIP-COMPARE-1: regal Inventory item tooltips & equipped comparison
 pub mod keybind_remap; // KEYBIND-REMAP-1: regal Keybinds panel, live remapping + persistence
 pub mod map_minimap; // MAP-MINIMAP-1: regal corner minimap, fog of war & World Map overlay
+pub mod codex_bestiary; // CODEX-BESTIARY-1: regal Codex & Bestiary panel (X)
 pub mod npc_dialogue_portrait; // NPC-DIALOGUE-PORTRAIT-1: regal NPC Dialogue & Portrait panel + living-hub greeting
 pub mod racial_starters; // RACIAL-STARTERS-1: per-peoples starting flavour and narrated homeland flyover intro
 pub mod salvage; // SALVAGE-1: Inventory salvage & distinct high-quality double-confirm
@@ -508,6 +509,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(ui_tooltip_compare::UiTooltipComparePlugin); // UI-TOOLTIP-COMPARE-1
         app.add_plugins(keybind_remap::KeybindRemapPlugin); // KEYBIND-REMAP-1
         app.add_plugins(map_minimap::MapMinimapPlugin); // MAP-MINIMAP-1
+        app.add_plugins(codex_bestiary::CodexBestiaryPlugin); // CODEX-BESTIARY-1
         app.add_plugins(npc_dialogue_portrait::NpcDialoguePortraitPlugin); // NPC-DIALOGUE-PORTRAIT-1
         app.add_plugins(racial_starters::RacialStartersPlugin); // RACIAL-STARTERS-1
         app.add_plugins(waypoint::WaypointPlugin);
