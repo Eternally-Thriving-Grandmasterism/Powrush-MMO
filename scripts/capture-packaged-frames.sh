@@ -38,10 +38,27 @@ done
 [[ "$ready" -eq 1 ]] || { echo "FAIL: never got a multi-colour frame" >&2; exit 1; }
 until grab "${OUT}/.pre.png"; (( $(convert "${OUT}/.pre.png" -format %k info:) > 256 )); do (( SECONDS + 2 < end )) || { echo "FAIL: no rendered pre-Return frame" >&2; exit 1; }; sleep 2; done
 echo "pre frame $(identify -format '%wx%h' "${OUT}/.pre.png") colours=$(convert "${OUT}/.pre.png" -format %k info:); sending XTEST Return" >&2; xdotool key Return; sleep 3
+# CI-CAPTURE-LETTERBOX-1: since RACIAL-STARTERS-1 the first yard entry plays the
+# letterboxed homeland flyover intro, whose solid bottom bar (214 px) blanks the
+# South edge (frame 1, or frame 2 on 57197ed9). If a captured frame shows that
+# blank South edge while the intro can still be skipped, press Space (the
+# intro's own "Skip Intro (Space / Esc)" key), wait out the 1.1 s handoff and
+# grab the same frame again. Every check below still runs on the final grab.
+bar_k() { convert "$1" -gravity "$2" -crop "${W}x8+0+0" +repage -format %k info:; }
+# The intro is up while either letterbox bar leaves its edge blank.
+bars_blank() { (( $(bar_k "$1" South) <= 1 || $(bar_k "$1" North) <= 1 )); }
+skipped=0
 for n in $(seq 1 "$N"); do
   (( SECONDS < end )) || { echo "FAIL: deadline before frame $n" >&2; exit 1; }
   kill -0 "$pid" 2>/dev/null || { echo "FAIL: client died before frame $n" >&2; exit 1; }
   f="${OUT}/frame-$(printf '%02d' "$n").png"; grab "$f"
+  if (( skipped == 0 )) && [[ "$(identify -format '%wx%h' "$f")" == "${W}x${H}" ]] && bars_blank "$f"; then
+    skipped=1
+    echo "frame ${n} South/North edge colours=$(bar_k "$f" South)/$(bar_k "$f" North): letterboxed homeland flyover intro; sending XTEST space to Skip Intro" >&2
+    xdotool key space; sleep 2
+    while bars_blank "$f" && (( SECONDS + 1 < end )); do sleep 1; grab "$f"; done
+    grab "$f"; echo "frame ${n} after Skip Intro South/North edge colours=$(bar_k "$f" South)/$(bar_k "$f" North)" >&2
+  fi
   [[ "$(identify -format '%wx%h' "$f")" == "${W}x${H}" ]] || { echo "FAIL: not ${W}x${H}: $f" >&2; exit 1; }
   [[ "$(convert "$f" -format %k info:)" -gt 1 ]] || { echo "FAIL: single colour: $f" >&2; exit 1; }
   for e in "East:8x${H}" "South:${W}x8" "West:8x${H}" "North:${W}x8"; do c=$(convert "$f" -gravity "${e%%:*}" -crop "${e#*:}+0+0" +repage -format %k info:); echo "frame ${n} $(identify -format '%wx%h' "$f") ${e%%:*} edge colours=${c}" >&2; [[ "$c" -gt 1 ]] || { echo "FAIL: blank ${e%%:*} edge (window not ${W}x${H}?): $f" >&2; exit 1; }; done
