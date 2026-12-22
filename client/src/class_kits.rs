@@ -199,7 +199,7 @@ fn spawn_lance_tell(mut commands: Commands, (mut meshes, mut materials): (ResMut
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn kit_keys(
+pub(crate) fn kit_keys(
     time: Res<Time>,
     mut kit: ResMut<KitState>,
     mut combat: ResMut<CombatState>,
@@ -210,6 +210,7 @@ fn kit_keys(
     pred: Query<&Transform, With<Predator>>,
     mut cmd: Commands,
     (mut skills, diff, runs): (Option<ResMut<crate::skill_xp::SkillXp>>, Option<Res<crate::difficulty::AreaDifficulty>>, Option<Res<crate::run_ledger::RunLedger>>),
+    mut aim: Option<ResMut<crate::aim_assist::AimAssistState>>, // AIM-ASSIST-1
 ) {
     let now = time.elapsed_secs_f64();
     let keys = kit.keys();
@@ -223,9 +224,31 @@ fn kit_keys(
     if let (true, Some(s)) = (allowed, slot) {
         match keys.get(s) {
             Some(KeyAction::Lance) if key_ready(KeyAction::Lance, &combat, &kit, now) => {
-                // Aim at the Prowler when it is inside the line's length, else along the body's facing.
-                let to = home - at;
-                let dir = if fight_present(place) && to.length() > 1e-3 && to.length() <= LANCE_LEN_M + TARGET_RADIUS { to } else { facing };
+                // AIM-ASSIST-1: the Line lance is an AssistedSkillshot. With aim assist on, a
+                // locked target inside the bounded cone gets the cast-time snap; with no lock it
+                // flies along the body's facing.
+                // With aim assist Off it is a pure manual skill shot along the body's facing.
+                // The direction is fixed here at cast time; the lance flies straight afterwards.
+                let assisted = aim
+                    .as_deref()
+                    .is_none_or(|a| a.level() != crate::aim_assist::AimAssistLevel::Off);
+                let lock = aim.as_deref().and_then(|a| a.lock);
+                let dir = if !assisted {
+                    facing
+                } else if let Some(l) = lock {
+                    let d = crate::aim_assist::resolve_cast_dir(
+                        crate::aim_assist::CastClass::AssistedSkillshot,
+                        at,
+                        facing,
+                        Some(l),
+                    );
+                    if let Some(a) = aim.as_deref_mut() {
+                        a.snaps = a.snaps.wrapping_add(1);
+                    }
+                    d
+                } else {
+                    facing
+                };
                 kit.lance_fire_at = Some(now + f64::from(LANCE_TELL_SECS));
                 (kit.lance_from, kit.lance_dir) = (at, dir.normalize_or_zero());
                 kit.lance_ready_at = now + f64::from(LANCE_TELL_SECS + LANCE_REST_SECS);

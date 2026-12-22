@@ -1928,8 +1928,9 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 30] = [
+        const NOT_TREES: [(&str, usize, &str); 31] = [
             ("atmos_light_sky.rs", 1, "ATMOS-LIGHT-SKY-1: the luminous sun disc sphere on the sky dome"),
+            ("aim_assist.rs", 1, "AIM-ASSIST-1: the thin gold aim line from the player to the assisted target"),
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
             ("climate_plane.rs", 4, "the plate ground plane and the plate-edge fence posts and rails"),
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
