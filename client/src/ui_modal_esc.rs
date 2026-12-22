@@ -20,6 +20,7 @@ use crate::endgame_loop::EndgameState;
 use crate::guild_command_deck::CommandDeckState;
 use crate::guild_group::GroupState;
 use crate::human_inventory::HumanInventory;
+use crate::keybind_remap::KeybindPanel;
 use crate::map_minimap::MapState;
 use crate::salvage::SalvageConfirmState;
 use crate::starting_quests::StartingQuestState;
@@ -37,10 +38,11 @@ pub enum Modal {
     WarEndgame,
     HorizonSurvey,
     Dialogue,
+    Keybinds,
     Pause,
 }
 
-pub const MODALS: [Modal; 9] = [
+pub const MODALS: [Modal; 10] = [
     Modal::Inventory,
     Modal::WorldMap,
     Modal::Codex,
@@ -49,6 +51,7 @@ pub const MODALS: [Modal; 9] = [
     Modal::WarEndgame,
     Modal::HorizonSurvey,
     Modal::Dialogue,
+    Modal::Keybinds,
     Modal::Pause,
 ];
 
@@ -62,6 +65,7 @@ pub struct ModalPanels<'w> {
     endgame: Option<ResMut<'w, EndgameState>>,
     survey: Option<ResMut<'w, WorldStreamLodState>>,
     quests: Option<ResMut<'w, StartingQuestState>>,
+    keybinds: Option<ResMut<'w, KeybindPanel>>,
     label: Option<ResMut<'w, HouseLabel>>,
 }
 
@@ -76,6 +80,7 @@ impl ModalPanels<'_> {
             Modal::WarEndgame => self.endgame.as_deref().is_some_and(|s| s.open),
             Modal::HorizonSurvey => self.survey.as_deref().is_some_and(|s| s.open),
             Modal::Dialogue => self.quests.as_deref().is_some_and(|q| q.dialogue_open),
+            Modal::Keybinds => self.keybinds.as_deref().is_some_and(|k| k.open),
             Modal::Pause => self.label.as_deref().is_some_and(|l| l.settings_open),
         }
     }
@@ -122,6 +127,14 @@ impl ModalPanels<'_> {
                     q.dialogue_open = open;
                 }
             }
+            Modal::Keybinds => {
+                if let Some(k) = self.keybinds.as_deref_mut() {
+                    if k.open && !open {
+                        k.capture = crate::keybind_remap::CaptureState::Idle;
+                    }
+                    k.open = open;
+                }
+            }
             Modal::Pause => {
                 if let Some(l) = self.label.as_deref_mut() {
                     l.settings_open = open;
@@ -130,7 +143,7 @@ impl ModalPanels<'_> {
         }
     }
 
-    pub fn open_set(&self) -> [bool; 9] {
+    pub fn open_set(&self) -> [bool; 10] {
         MODALS.map(|m| self.is_open(m))
     }
 
@@ -147,7 +160,7 @@ impl ModalPanels<'_> {
 /// Open / closed state of each modal at the end of the previous frame's pass.
 #[derive(Resource, Debug, Default)]
 pub struct ModalMemory {
-    prev: [bool; 9],
+    prev: [bool; 10],
     primed: bool,
 }
 
@@ -158,6 +171,7 @@ fn modal_escape(
     kb: Option<ResMut<ButtonInput<KeyCode>>>,
     door: Option<Res<LaunchDoor>>,
     salvage: Option<Res<SalvageConfirmState>>,
+    salvage_esc: Option<Res<SalvageEscAnswered>>,
     mut panels: ModalPanels,
 ) {
     let Some(mut kb) = kb else {
@@ -169,7 +183,13 @@ fn modal_escape(
     if door.is_some_and(|d| *d != LaunchDoor::InYard) {
         return;
     }
-    // A salvage confirmation inside Inventory answers Esc itself.
+    // A salvage confirmation inside Inventory answers Esc itself. If the
+    // salvage handler already cancelled it on this press, it leaves a mark.
+    if salvage_esc.as_deref().is_some_and(|m| m.0) {
+        // The salvage prompt took this Esc: consume it so pause does not open.
+        kb.reset(KeyCode::Escape);
+        return;
+    }
     if panels.is_open(Modal::Inventory) && salvage.as_deref().is_some_and(|s| s.is_open()) {
         return;
     }
@@ -189,11 +209,14 @@ fn modal_escape(
 
 /// Pure rule: given last frame's open flags and this frame's, return the modal
 /// that should stay open alone, if a modal opened this frame.
-pub fn newly_opened(prev: &[bool; 9], now: &[bool; 9]) -> Option<Modal> {
-    // Later entries win only if several open on one frame; Pause first so a
-    // pause plate opened by a menu button is never hidden under a panel.
+pub fn newly_opened(prev: &[bool; 10], now: &[bool; 10]) -> Option<Modal> {
+    // Pause wins ties: a pause plate opened by a menu button is never hidden
+    // under a panel. Otherwise later entries win if several open on one frame.
+    let pause = MODALS.iter().position(|x| *x == Modal::Pause).unwrap_or(0);
+    if now[pause] && !prev[pause] {
+        return Some(Modal::Pause);
+    }
     let order = [
-        Modal::Pause,
         Modal::Dialogue,
         Modal::Inventory,
         Modal::WorldMap,
@@ -202,6 +225,7 @@ pub fn newly_opened(prev: &[bool; 9], now: &[bool; 9]) -> Option<Modal> {
         Modal::CommandDeck,
         Modal::WarEndgame,
         Modal::HorizonSurvey,
+        Modal::Keybinds,
     ];
     let mut pick = None;
     for m in order {
@@ -236,12 +260,33 @@ fn modal_exclusivity(mut panels: ModalPanels, mut memory: ResMut<ModalMemory>) {
     memory.primed = true;
 }
 
+/// CREATOR-PLAYER-POLISH-1: set when `salvage_when_open` cancels a salvage
+/// confirmation with Esc, so `modal_escape` leaves Inventory open on that press
+/// whichever of the two runs first.
+#[derive(Resource, Debug, Default)]
+pub struct SalvageEscAnswered(pub bool);
+
+fn clear_salvage_esc_mark(mark: Option<ResMut<SalvageEscAnswered>>) {
+    if let Some(mut m) = mark {
+        if m.0 {
+            m.0 = false;
+        }
+    }
+}
+
 pub struct UiModalEscPlugin;
 
 impl Plugin for UiModalEscPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ModalMemory>()
-            .add_systems(Update, modal_escape.before(esc_yard_pause))
+            .init_resource::<SalvageEscAnswered>()
+            .add_systems(
+                Update,
+                modal_escape
+                    .before(esc_yard_pause)
+                    .after(crate::human_inventory::salvage_when_open),
+            )
+            .add_systems(Last, clear_salvage_esc_mark)
             .add_systems(PostUpdate, modal_exclusivity);
     }
 }
@@ -331,6 +376,7 @@ mod tests {
             Modal::WarEndgame => w.resource_mut::<EndgameState>().open = open,
             Modal::HorizonSurvey => w.resource_mut::<WorldStreamLodState>().open = open,
             Modal::Dialogue => w.resource_mut::<StartingQuestState>().dialogue_open = open,
+            Modal::Keybinds => w.resource_mut::<KeybindPanel>().open = open,
             Modal::Pause => w.resource_mut::<HouseLabel>().settings_open = open,
         }
     }
@@ -349,6 +395,7 @@ mod tests {
                 Modal::WarEndgame => w.resource::<EndgameState>().open,
                 Modal::HorizonSurvey => w.resource::<WorldStreamLodState>().open,
                 Modal::Dialogue => w.resource::<StartingQuestState>().dialogue_open,
+                Modal::Keybinds => w.resource::<KeybindPanel>().open,
                 Modal::Pause => w.resource::<HouseLabel>().settings_open,
             })
             .collect()
@@ -470,7 +517,7 @@ mod tests {
 
     #[test]
     fn ume1_newly_opened_rule() {
-        let none = [false; 9];
+        let none = [false; 10];
         assert_eq!(newly_opened(&none, &none), None);
         let mut now = none;
         now[0] = true;
@@ -526,5 +573,115 @@ mod tests {
             assert!(line.contains(style), "{style} named in charter line");
         }
         let _ = texts_of;
+    }
+
+    // --- CREATOR-PLAYER-POLISH-1: Clerk's Merge 97 follow-ups -----------------------------
+
+    #[test]
+    fn cpp1_esc_on_salvage_confirmation_keeps_inventory_open() {
+        for stage in 0..2 {
+            let mut app = harness();
+            set_open(&mut app, Modal::Inventory, true);
+            app.update();
+            // The staged +1 / +2 drop must be owned, or the prompt auto-cancels.
+            {
+                let w = app.world_mut();
+                if w.get_resource::<crate::loot_plus::LootPlusState>()
+                    .is_none()
+                {
+                    w.init_resource::<crate::loot_plus::LootPlusState>();
+                }
+                let mut plus = w.resource_mut::<crate::loot_plus::LootPlusState>();
+                plus.plus1_drops = 1;
+                plus.plus2_drops = 1;
+            }
+            app.world_mut().resource_mut::<SalvageConfirmState>().stage = if stage == 0 {
+                crate::salvage::SalvagePromptStage::Step1(crate::salvage::SalvageTarget::PlusDrop(
+                    1,
+                ))
+            } else {
+                crate::salvage::SalvagePromptStage::Step2HighQuality(
+                    crate::salvage::SalvageTarget::PlusDrop(2),
+                )
+            };
+            app.update();
+            press_key(&mut app, KeyCode::Escape);
+            assert!(
+                !app.world().resource::<SalvageConfirmState>().is_open(),
+                "stage {stage}: Esc cancels the salvage confirmation"
+            );
+            assert_eq!(
+                open_list(&app),
+                vec![Modal::Inventory],
+                "stage {stage}: Esc on the salvage prompt never also closes Inventory"
+            );
+            assert!(
+                !app.world()
+                    .resource::<crate::ui_modal_esc::SalvageEscAnswered>()
+                    .0,
+                "stage {stage}: the mark is cleared at the end of the frame"
+            );
+            // The next Esc, with no prompt, closes Inventory as before.
+            press_key(&mut app, KeyCode::Escape);
+            assert_eq!(open_list(&app), Vec::<Modal>::new());
+        }
+    }
+
+    #[test]
+    fn cpp1_keybinds_is_exclusive_and_closes_on_esc() {
+        // Inventory open, then O: Keybinds opens and Inventory closes.
+        let mut app = harness();
+        set_open(&mut app, Modal::Inventory, true);
+        app.update();
+        press_key(&mut app, crate::keybind_remap::TOGGLE_DEFAULT);
+        assert_eq!(open_list(&app), vec![Modal::Keybinds], "O over Inventory");
+        // Esc closes Keybinds without opening pause.
+        press_key(&mut app, KeyCode::Escape);
+        assert_eq!(open_list(&app), Vec::<Modal>::new(), "Esc closes Keybinds");
+
+        // Keybinds open, then I: Inventory opens and Keybinds closes.
+        let mut app = harness();
+        press_key(&mut app, crate::keybind_remap::TOGGLE_DEFAULT);
+        assert_eq!(open_list(&app), vec![Modal::Keybinds]);
+        press_key(&mut app, crate::soft_play_bindings::INVENTORY);
+        assert_eq!(open_list(&app), vec![Modal::Inventory], "I over Keybinds");
+
+        // Keybinds open, then the World Map: only the World Map stays.
+        let mut app = harness();
+        press_key(&mut app, crate::keybind_remap::TOGGLE_DEFAULT);
+        press_key(&mut app, crate::map_minimap::MAP_KEY);
+        // The World Map still waits while Keybinds is open (its own guard), so
+        // Keybinds stays alone; either way the two never stack.
+        assert_eq!(open_list(&app), vec![Modal::Keybinds], "Y over Keybinds");
+
+        // Keybinds opened directly over the Codex leaves only Keybinds.
+        let mut app = harness();
+        set_open(&mut app, Modal::Codex, true);
+        app.update();
+        set_open(&mut app, Modal::Keybinds, true);
+        app.update();
+        assert_eq!(open_list(&app), vec![Modal::Keybinds]);
+    }
+
+    #[test]
+    fn cpp1_newly_opened_pause_wins_same_frame_ties() {
+        let none = [false; 10];
+        let idx = |m: Modal| MODALS.iter().position(|x| *x == m).unwrap();
+        for other in MODALS.iter().copied().filter(|m| *m != Modal::Pause) {
+            let mut now = none;
+            now[idx(Modal::Pause)] = true;
+            now[idx(other)] = true;
+            assert_eq!(
+                newly_opened(&none, &now),
+                Some(Modal::Pause),
+                "Pause opened on the same frame as {other:?}"
+            );
+        }
+        // Without Pause, later entries still win.
+        let mut a = none;
+        a[idx(Modal::Inventory)] = true;
+        let mut b = a;
+        b[idx(Modal::WorldMap)] = true;
+        assert_eq!(newly_opened(&a, &b), Some(Modal::WorldMap));
     }
 }

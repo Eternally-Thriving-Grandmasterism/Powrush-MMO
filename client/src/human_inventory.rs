@@ -744,7 +744,7 @@ struct CombineWrite<'w> {
 }
 
 #[derive(SystemParam)]
-struct SalvageWrite<'w> {
+pub(crate) struct SalvageWrite<'w> {
     time: Res<'w, Time>,
     inv: ResMut<'w, HumanInventory>,
     epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
@@ -808,12 +808,13 @@ fn run_salvage_step(sw: &mut SalvageWrite) {
     }
 }
 
-fn salvage_when_open(
+pub(crate) fn salvage_when_open(
     keyboard: Res<ButtonInput<KeyCode>>,
     panels: Res<HumanSoftPanels>,
     allocate: Res<RbeAllocateChoice>,
     label: Res<HouseLabel>,
     mut sw: SalvageWrite,
+    mut salvage_esc: Option<ResMut<crate::ui_modal_esc::SalvageEscAnswered>>,
 ) {
     if !sw.inv.open || panels.realm_open || allocate.panel_open || label.settings_open {
         return;
@@ -823,6 +824,12 @@ fn salvage_when_open(
     {
         if let Some(c) = sw.confirm.as_deref_mut() {
             c.cancel();
+        }
+        // CREATOR-PLAYER-POLISH-1: this Esc belongs to the salvage prompt only.
+        if keyboard.just_pressed(KeyCode::Escape) {
+            if let Some(m) = salvage_esc.as_deref_mut() {
+                m.0 = true;
+            }
         }
         return;
     }

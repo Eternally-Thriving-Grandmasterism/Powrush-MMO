@@ -770,15 +770,16 @@ pub fn story_provider_btn_label(
     steward_online_yes: bool,
 ) -> String {
     let resolved = resolve_story_provider(provider, flag, steward_online_yes);
-    let name = story_provider_btn_name(resolved);
+    let _ = story_provider_btn_name(resolved);
+    // CREATOR-PLAYER-POLISH-1: player-facing words; the row stays grey while Online is off.
     if !flag {
-        format!("Story provider · {name} · online picker off")
+        "Online story help · not available yet".into()
     } else if !steward_online_yes && provider.is_online() {
-        "Story provider · offline · online needs steward online yes".into()
+        "Online story help · not available yet".into()
     } else if resolved.is_online() {
-        format!("Story provider · {name} · opt-in · drafts only · Online grey")
+        "Story help · online, drafts only".into()
     } else {
-        format!("Story provider · {name} · offline · Online grey")
+        "Story help · written by you".into()
     }
 }
 
@@ -1715,18 +1716,18 @@ mod tests {
     #[test]
     fn story_provider_labels_honest_and_online_grey() {
         let off = story_provider_btn_label(StoryProvider::None, false, false);
-        assert!(off.contains("online picker off"));
-        assert!(off.contains("None"));
+        assert_eq!(off, "Online story help · not available yet");
+        assert!(!off.contains("None"));
         assert!(persona_copy_is_honest(&off));
         let local = story_provider_btn_label(StoryProvider::LocalTemplate, true, false);
-        assert!(local.contains("LocalTemplate"));
-        assert!(local.contains("Online grey"));
+        assert_eq!(local, "Story help · written by you");
+        assert!(!local.contains("LocalTemplate"));
         assert!(persona_copy_is_honest(&local));
         let gated = story_provider_btn_label(StoryProvider::GrokOnline, true, false);
-        assert!(gated.to_lowercase().contains("online yes"));
+        assert_eq!(gated, "Online story help · not available yet");
         assert!(persona_copy_is_honest(&gated));
         let opt = story_provider_btn_label(StoryProvider::RathorOnline, true, true);
-        assert!(opt.contains("opt-in"));
+        assert_eq!(opt, "Story help · online, drafts only");
         assert!(opt.contains("drafts only"));
         assert!(persona_copy_is_honest(&opt));
         // Honesty still refuses mall/P2W/gold/lobby/LLM-as-product.

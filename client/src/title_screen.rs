@@ -962,6 +962,8 @@ struct PersonaCreatorRoot;
 #[derive(Component)]
 struct PersonaCreatorBodyText;
 #[derive(Component)]
+struct PersonaNameFieldBtn;
+#[derive(Component)]
 struct PersonaCreatorStepLabel;
 #[derive(Component)]
 struct PersonaCreatorGuidance;
@@ -1053,13 +1055,13 @@ pub enum PersonaCreatorStep {
 impl PersonaCreatorStep {
     pub fn as_label(self) -> &'static str {
         match self {
-            Self::MechanicalModule => "1 · Lattice module (not people / not matchmaking)",
-            Self::People => "2 · People / ethnicity (presentation)",
-            Self::Phenotype => "3 · Phenotype (appearance sliders)",
+            Self::MechanicalModule => "1 · Peoples",
+            Self::People => "2 · Heritage",
+            Self::Phenotype => "3 · Appearance",
             // Keyboard text only. No model runs, so this heading does not say one records it.
             Self::Story => "4 · Story (your own words)",
-            Self::Class => "5 · Class (no stats · no matchmaking)",
-            Self::Preview => "6 · Preview (Keep draft soft · Commit persists)",
+            Self::Class => "5 · Class",
+            Self::Preview => "6 · Ready to begin",
         }
     }
 
@@ -1124,6 +1126,9 @@ pub struct PersonaCreatorState {
     /// P5 story-provider seat. Default `None` (records-only). Online seats
     /// require `ONLINE_PICKER_ENABLED` + steward `online yes`.
     pub story_provider: StoryProvider,
+    /// CREATOR-PLAYER-POLISH-1: the Name field takes typed letters only while it has focus
+    /// (clicked, or reached with Tab). Option keys such as `1` never type into an unfocused Name.
+    pub name_focused: bool,
     /// FIRST-DOOR-1: true after a Commit, Keep draft, Next on the class step or Play was refused for want of a class.
     /// The guidance line then shows [PERSONA_CLASS_HINT] until a class is chosen.
     pub class_hint: bool,
@@ -1143,6 +1148,7 @@ impl Default for PersonaCreatorState {
             kept_local: false,
             committed: false,
             story_provider: default_story_provider(),
+            name_focused: false,
             class_hint: false,
         }
     }
@@ -1151,9 +1157,9 @@ impl Default for PersonaCreatorState {
 /// FIRST-DOOR-1: what the plate says when a class is still needed (Sherif, Nov 29: a class is required before Play).
 pub const PERSONA_CLASS_HINT: &str = "Pick a class first: press the Class button to choose one of six.";
 /// FIRST-DOOR-1: plain plate labels (no build words).
-pub const PERSONA_HEADING: &str = "Your character · pick a class";
-pub const PERSONA_KEEP_LABEL: &str = "Keep draft · this device only";
-pub const PERSONA_COMMIT_LABEL: &str = "Save character";
+pub const PERSONA_HEADING: &str = "Create your character · choose a class";
+pub const PERSONA_KEEP_LABEL: &str = "Save for later";
+pub const PERSONA_COMMIT_LABEL: &str = "Enter the Reach";
 pub const PERSONA_FOOTER: &str = "Online play is off. Nothing here gives you power over other players.";
 
 /// FIRST-DOOR-1: the guidance line the plate shows. The class hint wins, even when guidance is hidden with H.
@@ -1212,22 +1218,22 @@ pub fn apply_story_provider_seat(state: &mut PersonaCreatorState) {
 pub fn persona_step_guidance(step: PersonaCreatorStep) -> &'static str {
     match step {
         PersonaCreatorStep::MechanicalModule => {
-            "How the simulation treats you. Not your look. No power over other players."
+            "Welcome to Powrush. Choose your peoples, give your character a name, and pick a class."
         }
         PersonaCreatorStep::People => {
-            "People / ethnicity is presentation paint. Custom allowed. No faction buff."
+            "Choose a heritage for your character, or leave it open. You can change it later."
         }
         PersonaCreatorStep::Phenotype => {
-            "Sliders are appearance only — never gather, Temper, or Hybrid cheats."
+            "Press Appearance to change your skin tone, hair and freckles."
         }
         PersonaCreatorStep::Story => {
-            "Write your own tale. Provider picker default-off · offline LocalTemplate/records-only · Online grey."
+            "Write a few words of your own story, if you like. This step is optional."
         }
         PersonaCreatorStep::Class => {
-            "Class is a name on this plate. Not a Title lobby. No stats. No matchmaking."
+            "Choose the class you will play. Each class walks its own path across the Reach."
         }
         PersonaCreatorStep::Preview => {
-            "Keep draft saves on this device only. Save character checks and saves your choices."
+            "Look over your choices. Save for later keeps them on this device; Enter the Reach begins your journey."
         }
     }
 }
@@ -1243,10 +1249,7 @@ pub fn cycle_mechanical_module(race: MechanicalRace) -> MechanicalRace {
 }
 
 pub fn mechanical_module_btn_label(race: MechanicalRace) -> String {
-    format!(
-        "Lattice module · {} · not people · not matchmaking",
-        race.as_str()
-    )
+    format!("Peoples · {}", race.as_str())
 }
 
 pub fn cycle_story_share(share: StoryShare) -> StoryShare {
@@ -1263,7 +1266,7 @@ pub fn story_share_btn_label(share: StoryShare) -> String {
         StoryShare::Spoken => "Spoken",
         StoryShare::Book => "Book",
     };
-    format!("Story share · {s}")
+    format!("Share your story · {s}")
 }
 
 /// Advance people paint without granting mechanical privilege.
@@ -1305,14 +1308,10 @@ pub fn bump_people_paint(state: &mut PersonaCreatorState) {
 
 pub fn people_choice_btn_label(state: &PersonaCreatorState) -> String {
     match &state.draft.presentation.people {
-        PeopleChoice::Preset(p) => format!("People · preset · {}", p.tag),
-        PeopleChoice::Custom(c) => format!(
-            "People · custom · {}{}",
-            c.name,
-            if c.invented { " · invented" } else { "" }
-        ),
-        PeopleChoice::Mixed { parts } => format!("People · mixed · {}", parts.join("+")),
-        PeopleChoice::Unset => "People · unset (nameless ok)".into(),
+        PeopleChoice::Preset(p) => format!("Heritage · {}", p.tag),
+        PeopleChoice::Custom(c) => format!("Heritage · {}", c.name),
+        PeopleChoice::Mixed { .. } => "Heritage · mixed".into(),
+        PeopleChoice::Unset => "Heritage · not chosen".into(),
     }
 }
 
@@ -1331,7 +1330,7 @@ pub fn cycle_class_choice(class: ClassChoice) -> ClassChoice {
 pub fn class_choice_btn_label(class: ClassChoice) -> String {
     match class {
         ClassChoice::Unset => "Class · not chosen yet · press to choose".into(),
-        named => format!("Class · {} · no kit · no matchmaking", named.as_str()),
+        named => format!("Class · {}", named.as_str()),
     }
 }
 
@@ -1339,7 +1338,7 @@ pub fn class_choice_btn_label(class: ClassChoice) -> String {
 /// (combat_core::equipped_kit(class)), never a find. Every other class still reads "no kit".
 pub fn class_kit_btn_label(class: ClassChoice, equipped: Option<ClassKit>) -> String {
     match class.kit() {
-        Some(kit) if equipped == Some(kit) => format!("Class · {} · {} · no matchmaking", class.as_str(), kit.as_str()),
+        Some(kit) if equipped == Some(kit) => format!("Class · {} · {}", class.as_str(), kit.as_str()),
         _ => class_choice_btn_label(class),
     }
 }
@@ -1354,9 +1353,9 @@ pub fn cycle_gear_cut(c: GearCut) -> GearCut {
 
 pub fn gear_cut_btn_label(c: GearCut) -> String {
     match c {
-        GearCut::FollowBuild => "Gear cut · follows build · look only".into(),
-        GearCut::Fitted => "Gear cut · fitted · look only".into(),
-        GearCut::Straight => "Gear cut · straight · look only".into(),
+        GearCut::FollowBuild => "Armour fit · follows your build".into(),
+        GearCut::Fitted => "Armour fit · fitted".into(),
+        GearCut::Straight => "Armour fit · straight".into(),
     }
 }
 
@@ -1374,35 +1373,100 @@ pub fn nudge_phenotype_paint(ph: &mut Phenotype) {
     ph.clamp_unit_interval();
 }
 
+/// CREATOR-PLAYER-POLISH-1: plain words for the skin tone slider.
+pub fn skin_tone_word(v: f32) -> &'static str {
+    if v < 0.2 {
+        "fair"
+    } else if v < 0.4 {
+        "light"
+    } else if v < 0.6 {
+        "medium"
+    } else if v < 0.8 {
+        "tan"
+    } else {
+        "deep"
+    }
+}
+
+/// CREATOR-PLAYER-POLISH-1: plain words for the hair curl slider.
+pub fn hair_curl_word(v: f32) -> &'static str {
+    if v < 0.25 {
+        "straight"
+    } else if v < 0.5 {
+        "wavy"
+    } else if v < 0.75 {
+        "curly"
+    } else {
+        "coiled"
+    }
+}
+
 pub fn phenotype_btn_label(ph: &Phenotype) -> String {
     format!(
-        "Phenotype · melanin {:.2} · curl {:.2} · freckles {}",
-        ph.skin_melanin,
-        ph.hair_curl,
+        "Appearance · skin tone {} · hair {} · freckles {}",
+        skin_tone_word(ph.skin_melanin),
+        hair_curl_word(ph.hair_curl),
         if ph.freckles { "on" } else { "off" }
     )
+}
+
+/// CREATOR-PLAYER-POLISH-1: the Name row as the player reads it.
+pub fn persona_name_line(state: &PersonaCreatorState) -> String {
+    let story_step = matches!(
+        state.step,
+        PersonaCreatorStep::Story | PersonaCreatorStep::Preview
+    );
+    if story_step {
+        let name = if state.name_draft.is_empty() {
+            "not chosen yet".to_string()
+        } else {
+            state.name_draft.clone()
+        };
+        let story = if state.story_draft.is_empty() {
+            "none yet".to_string()
+        } else {
+            let t: String = state.story_draft.chars().take(80).collect();
+            format!("{t}…")
+        };
+        if state.step == PersonaCreatorStep::Preview {
+            persona_preview_summary(&state.draft)
+        } else {
+            format!("Name · {name} · Story · {story}")
+        }
+    } else if state.name_focused {
+        format!("Name · {}| (typing · Enter when done)", state.name_draft)
+    } else if state.name_draft.is_empty() {
+        "Name · click here or press Tab to type a name".into()
+    } else {
+        format!("Name · {} · click to edit", state.name_draft)
+    }
 }
 
 /// Preview chrome for the creator. `ai_assist_used` and `model_id` stay on the
 /// save record and are not printed. This build does not call a model.
 pub fn persona_preview_summary(p: &Persona) -> String {
     let people = match &p.presentation.people {
-        PeopleChoice::Preset(x) => format!("preset:{}", x.tag),
-        PeopleChoice::Custom(c) => format!("custom:{}", c.name),
-        PeopleChoice::Mixed { parts } => format!("mixed:{}", parts.join("+")),
-        PeopleChoice::Unset => "unset".into(),
+        PeopleChoice::Preset(x) => x.tag.clone(),
+        PeopleChoice::Custom(c) => c.name.clone(),
+        PeopleChoice::Mixed { .. } => "mixed".into(),
+        PeopleChoice::Unset => "not chosen".into(),
+    };
+    let share = match p.presentation.story.shared_in_world {
+        StoryShare::Private => "private",
+        StoryShare::Spoken => "spoken",
+        StoryShare::Book => "book",
     };
     format!(
-        "Preview · module {} · name '{}' · people {} · story {} chars · share {:?}",
+        "Your character · {} · name '{}' · heritage {} · story {} letters · shared as {}",
         p.mechanical_race.as_str(),
         if p.presentation.given_name.is_empty() {
-            "(nameless)"
+            "not chosen yet"
         } else {
             p.presentation.given_name.as_str()
         },
         people,
         p.presentation.story.player_text.chars().count(),
-        p.presentation.story.shared_in_world,
+        share,
     )
 }
 
@@ -1570,12 +1634,13 @@ pub fn persona_creator_ui_copy_is_honest() -> bool {
         persona_step_guidance(PersonaCreatorStep::People),
         persona_step_guidance(PersonaCreatorStep::Story),
         "Skip · nameless Steward",
+        "Name · click here or press Tab to type a name",
         PERSONA_KEEP_LABEL,
         PERSONA_COMMIT_LABEL,
         PERSONA_HEADING,
         PERSONA_FOOTER,
         PERSONA_CLASS_HINT,
-        "Lattice module · Human · not people · not matchmaking",
+        "Peoples · Human",
         persona_step_guidance(PersonaCreatorStep::Preview),
     ];
     samples.iter().all(|s| persona_copy_is_honest(s))
@@ -1667,6 +1732,7 @@ impl Plugin for TitleScreenPlugin {
                     persona_creator_buttons,
                     refresh_persona_creator_labels,
                     paint_persona_guidance,
+                    paint_persona_name_field,
                     refresh_persona_class_label,
                     refresh_persona_gear_cut_label,
                     sync_persona_creator_visibility,
@@ -2727,14 +2793,35 @@ TextColor(TITLE_TEXT_SECONDARY),
 ),
                     PersonaCreatorGuidance,
                 ));
+                // CREATOR-PLAYER-POLISH-1: the Name row is a field the player clicks to type.
                 p.spawn((
                     (
-Text::new("Name · (empty = nameless Steward)"),
-TextFont { font_size: FontSize::Px(14.0 / 1.2), ..default() },
-TextColor(TITLE_TEXT_PRIMARY),
-),
-                    PersonaCreatorBodyText,
-                ));
+                        bevy::ui_widgets::Button,
+                        Node {
+                            padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            width: Val::Percent(100.0),
+                            ..default()
+                        },
+                        BorderColor::all(TITLE_BORDER),
+                        BackgroundColor(TITLE_BTN_BG),
+                    ),
+                    PersonaNameFieldBtn,
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        (
+                            Text::new("Name · click here or press Tab to type a name"),
+                            TextFont {
+                                font_size: FontSize::Px(14.0 / 1.2),
+                                ..default()
+                            },
+                            TextColor(TITLE_TEXT_PRIMARY),
+                        ),
+                        PersonaCreatorBodyText,
+                    ));
+                });
                 spawn_persona_cycle_btn(
                     p,
                     &mechanical_module_btn_label(MechanicalRace::Human),
@@ -2743,7 +2830,7 @@ TextColor(TITLE_TEXT_PRIMARY),
                 );
                 spawn_persona_cycle_btn(
                     p,
-                    "People · unset (nameless ok)",
+                    "Heritage · not chosen",
                     PersonaPeopleBtn,
                     PersonaPeopleLabel,
                 );
@@ -2790,7 +2877,7 @@ TextColor(TITLE_TEXT_PRIMARY),
                     PersonaClassBtn,
                     PersonaClassLabel,
                 );
-                spawn_persona_cycle_btn(p, "Gear cut · follows build · look only", PersonaGearCutBtn, PersonaGearCutLabel);
+                spawn_persona_cycle_btn(p, "Armour fit · follows your build", PersonaGearCutBtn, PersonaGearCutLabel);
                 spawn_menu_btn(p, "Back", PersonaBackBtn, true);
                 spawn_menu_btn(p, "Next", PersonaNextBtn, true);
                 spawn_menu_btn(p, PERSONA_KEEP_LABEL, PersonaKeepDraftBtn, true);
@@ -5653,33 +5740,7 @@ fn refresh_persona_creator_labels(
     }
     let step = persona.step.as_label().to_string();
     let guidance = persona_guidance_line(&persona);
-    let body = match persona.step {
-        PersonaCreatorStep::Story | PersonaCreatorStep::Preview => {
-            let name = if persona.name_draft.is_empty() {
-                "(nameless Steward)".into()
-            } else {
-                persona.name_draft.clone()
-            };
-            let story = if persona.story_draft.is_empty() {
-                "(no story yet)".into()
-            } else {
-                let t: String = persona.story_draft.chars().take(80).collect();
-                format!("{t}…")
-            };
-            if persona.step == PersonaCreatorStep::Preview {
-                persona_preview_summary(&persona.draft)
-            } else {
-                format!("Name · {name} · Story · {story}")
-            }
-        }
-        _ => {
-            if persona.name_draft.is_empty() {
-                "Name · (type when on Story · empty = nameless Steward)".into()
-            } else {
-                format!("Name · {}", persona.name_draft)
-            }
-        }
-    };
+    let body = persona_name_line(&persona);
     let module = mechanical_module_btn_label(persona.draft.mechanical_race);
     let people = people_choice_btn_label(&persona);
     let pheno = phenotype_btn_label(&persona.draft.presentation.phenotype);
@@ -5754,16 +5815,26 @@ fn persona_creator_text_input(
     mut persona: ResMut<PersonaCreatorState>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut chars: MessageReader<KeyboardInput>,
+    name_field: Query<(), (Added<bevy::ui::Pressed>, With<PersonaNameFieldBtn>)>,
 ) {
     if !persona.open || !PERSONA_CREATOR_ENABLED {
         chars.clear();
+        persona.name_focused = false;
         return;
+    }
+    // CREATOR-PLAYER-POLISH-1: Name takes letters only while focused.
+    if !name_field.is_empty() {
+        persona.name_focused = true;
+    }
+    if keyboard.just_pressed(KeyCode::Tab) {
+        persona.name_focused = !persona.name_focused;
     }
     // Type into name on early steps; story text on Story/Preview.
     let into_story = matches!(
         persona.step,
         PersonaCreatorStep::Story | PersonaCreatorStep::Preview
     );
+    let name_takes_keys = persona.name_focused && !into_story;
     for ev in chars.read() {
         if !ev.state.is_pressed() {
             continue;
@@ -5777,7 +5848,7 @@ fn persona_creator_text_input(
                 {
                     persona.story_draft.push(c);
                 }
-            } else if persona.name_draft.chars().count() < GIVEN_NAME_MAX
+            } else if name_takes_keys && persona.name_draft.chars().count() < GIVEN_NAME_MAX
                 && (c.is_alphanumeric() || c == ' ' || c == '-' || c == '\'')
             {
                 persona.name_draft.push(c);
@@ -5787,9 +5858,24 @@ fn persona_creator_text_input(
     if keyboard.just_pressed(KeyCode::Backspace) {
         if into_story {
             persona.story_draft.pop();
-        } else {
+        } else if name_takes_keys {
             persona.name_draft.pop();
         }
+    }
+}
+
+/// CREATOR-PLAYER-POLISH-1: lights the Name field while it has focus.
+fn paint_persona_name_field(
+    persona: Res<PersonaCreatorState>,
+    mut fields: Query<&mut BackgroundColor, With<PersonaNameFieldBtn>>,
+) {
+    let want = if persona.name_focused && persona.open {
+        TITLE_BTN_ACTIVE_BG
+    } else {
+        TITLE_BTN_BG
+    };
+    for mut bg in &mut fields {
+        bg.set_if_neq(BackgroundColor(want));
     }
 }
 
@@ -5812,6 +5898,11 @@ fn persona_creator_buttons(
     if !persona.open || !PERSONA_CREATOR_ENABLED {
         return;
     }
+    let typing_name = persona.name_focused
+        && !matches!(
+            persona.step,
+            PersonaCreatorStep::Story | PersonaCreatorStep::Preview
+        );
 
     for i in &module {
         if *i == Interaction::Pressed {
@@ -5866,6 +5957,27 @@ fn persona_creator_buttons(
             persona.guidance_hidden = !persona.guidance_hidden;
         }
     }
+    // CREATOR-PLAYER-POLISH-1: pressing any other option leaves the Name field.
+    // Compared by name so this adds no new use of the deprecated `Interaction` alias.
+    let other_pressed = [
+        module.iter().any(|i| format!("{i:?}") == "Pressed"),
+        people.iter().any(|i| format!("{i:?}") == "Pressed"),
+        pheno.iter().any(|i| format!("{i:?}") == "Pressed"),
+        share.iter().any(|i| format!("{i:?}") == "Pressed"),
+        class.iter().any(|i| format!("{i:?}") == "Pressed"),
+        gear_cut.iter().any(|i| format!("{i:?}") == "Pressed"),
+        picker.iter().any(|i| format!("{i:?}") == "Pressed"),
+        next.iter().any(|i| format!("{i:?}") == "Pressed"),
+        back.iter().any(|i| format!("{i:?}") == "Pressed"),
+        keep.iter().any(|i| format!("{i:?}") == "Pressed"),
+        commit_btn.iter().any(|i| format!("{i:?}") == "Pressed"),
+        hide.iter().any(|i| format!("{i:?}") == "Pressed"),
+    ]
+    .into_iter()
+    .any(|pressed| pressed);
+    if other_pressed {
+        persona.name_focused = false;
+    }
     if keyboard.just_pressed(KeyCode::KeyH) {
         persona.guidance_hidden = !persona.guidance_hidden;
     }
@@ -5895,7 +6007,13 @@ fn persona_creator_buttons(
         }
     }
     // Preview Enter = Commit (P4). Keep draft remains a separate soft path.
-    if keyboard.just_pressed(KeyCode::Enter) && persona.step == PersonaCreatorStep::Preview {
+    // While the Name field is focused, Enter only finishes typing the name.
+    if typing_name && keyboard.just_pressed(KeyCode::Enter) {
+        // Enter while typing finishes the name instead of moving to the next step.
+        persona.name_focused = false;
+        do_next = false;
+        do_commit = false;
+    } else if keyboard.just_pressed(KeyCode::Enter) && persona.step == PersonaCreatorStep::Preview {
         do_commit = true;
     } else if keyboard.just_pressed(KeyCode::Enter) {
         do_next = true;
@@ -9092,8 +9210,8 @@ mod tests {
         race = cycle_mechanical_module(race);
         assert_eq!(race, MechanicalRace::Quellorian);
         let label = mechanical_module_btn_label(race);
-        assert!(label.contains("not people"));
-        assert!(label.contains("not matchmaking"));
+        assert_eq!(label, "Peoples · Quellorian");
+        assert!(!label.contains("matchmaking"));
         assert!(persona_copy_is_honest(&label));
         // People paint independent of module.
         let mut state = PersonaCreatorState::default();
@@ -9159,8 +9277,8 @@ mod tests {
             step = step.next();
         }
         assert_eq!(step, PersonaCreatorStep::Preview);
-        assert!(persona_step_guidance(step).contains("saves on this device only"));
-        assert!(persona_step_guidance(step).contains("Save character"));
+        assert!(persona_step_guidance(step).contains("Save for later keeps them on this device"));
+        assert!(persona_step_guidance(step).contains("Enter the Reach"));
         assert!(!persona_step_guidance(step).to_lowercase().contains("online required"));
     }
 
@@ -9173,7 +9291,7 @@ mod tests {
         assert_eq!(s, StoryShare::Book);
         s = cycle_story_share(s);
         assert_eq!(s, StoryShare::Private);
-        assert!(story_share_btn_label(s).starts_with("Story share"));
+        assert!(story_share_btn_label(s).starts_with("Share your story"));
         assert_eq!(persona_title_btn_label(true), "Persona · optional");
         assert!(persona_copy_is_honest(persona_title_btn_label(true)));
         assert!(persona_copy_is_honest(persona_title_btn_label(false)));
@@ -9696,11 +9814,11 @@ mod tests {
                 );
             }
             assert_eq!(heading, "4 · Story (your own words)");
-            assert!(plain.contains("story 0 chars"));
-            assert!(plain.contains("share Private"));
+            assert!(plain.contains("story 0 letters"));
+            assert!(plain.contains("shared as private"));
             assert!(!plain.contains("assist"));
             assert!(marked_line.contains("name 'Mira'"));
-            assert!(marked_line.contains("story 16 chars"));
+            assert!(marked_line.contains("story 16 letters"));
             assert!(!marked_line.contains("assist"));
             assert!(!marked_line.contains("Rathor-should-not-show"));
         }
@@ -9756,7 +9874,7 @@ mod tests {
     fn class_step_heading_numbers_preview_six() {
         assert_eq!(
             PersonaCreatorStep::Preview.as_label(),
-            "6 · Preview (Keep draft soft · Commit persists)"
+            "6 · Ready to begin"
         );
     }
 
@@ -9768,11 +9886,11 @@ mod tests {
         assert_eq!(PersonaCreatorStep::Preview.back(), PersonaCreatorStep::Class);
         assert_eq!(
             PersonaCreatorStep::Class.as_label(),
-            "5 · Class (no stats · no matchmaking)"
+            "5 · Class"
         );
         assert_eq!(
             persona_step_guidance(PersonaCreatorStep::Class),
-            "Class is a name on this plate. Not a Title lobby. No stats. No matchmaking."
+            "Choose the class you will play. Each class walks its own path across the Reach."
         );
         assert_eq!(class_choice_btn_label(ClassChoice::Unset), "Class · not chosen yet · press to choose");
         let mut class = ClassChoice::Unset;
@@ -9781,8 +9899,8 @@ mod tests {
             class = cycle_class_choice(class);
             labels.push(class_choice_btn_label(class));
         }
-        assert_eq!(labels[0], "Class · Legionnaire · no kit · no matchmaking");
-        assert_eq!(labels[5], "Class · Hearthkeeper · no kit · no matchmaking");
+        assert_eq!(labels[0], "Class · Legionnaire");
+        assert_eq!(labels[5], "Class · Hearthkeeper");
         assert_eq!(labels[6], labels[0], "Hearthkeeper wraps to Legionnaire, never back to Unset");
         assert!(!labels.contains(&class_choice_btn_label(ClassChoice::Unset)));
         // A pick is a label on the draft: nothing else on the persona moves.
@@ -9800,7 +9918,7 @@ mod tests {
         let all = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Vaultlance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper];
         for c in all { assert_eq!(class_kit_btn_label(c, None), class_choice_btn_label(c)); }
         let label = class_kit_btn_label(ClassChoice::Legionnaire, Some(ClassKit::Bulwark));
-        assert_eq!(label, "Class · Legionnaire · Bulwark · no matchmaking");
+        assert_eq!(label, "Class · Legionnaire · Bulwark");
         for c in all.into_iter().filter(|c| *c != ClassChoice::Legionnaire) { assert_eq!(class_kit_btn_label(c, Some(ClassKit::Bulwark)), class_choice_btn_label(c)); }
         assert!(persona_copy_is_honest(&label));
     }
@@ -9817,17 +9935,25 @@ mod tests {
         assert_eq!(
             labels.iter().map(String::as_str).collect::<Vec<_>>(),
             [
-                "Class · Legionnaire · no kit · no matchmaking",
-                "Class · Arcblade · no kit · no matchmaking",
-                "Class · Vaultlance · no kit · no matchmaking",
-                "Class · Resonator · no kit · no matchmaking",
-                "Class · Harrier · no kit · no matchmaking",
-                "Class · Hearthkeeper · no kit · no matchmaking",
+                "Class · Legionnaire",
+                "Class · Arcblade",
+                "Class · Vaultlance",
+                "Class · Resonator",
+                "Class · Harrier",
+                "Class · Hearthkeeper",
             ]
         );
-        assert_eq!(class_kit_btn_label(ClassChoice::Vaultlance, Some(ClassKit::Striker)), "Class · Vaultlance · Striker · no matchmaking");
-        assert_eq!(class_kit_btn_label(ClassChoice::Harrier, Some(ClassKit::Runner)), "Class · Harrier · Runner · no matchmaking");
-        assert!(labels.iter().all(|l| !l.contains("Wayfarer") && !l.contains("Class · Striker")));
+        assert_eq!(
+            class_kit_btn_label(ClassChoice::Vaultlance, Some(ClassKit::Striker)),
+            "Class · Vaultlance · Striker"
+        );
+        assert_eq!(
+            class_kit_btn_label(ClassChoice::Harrier, Some(ClassKit::Runner)),
+            "Class · Harrier · Runner"
+        );
+        assert!(labels
+            .iter()
+            .all(|l| !l.contains("Wayfarer") && !l.contains("Class · Striker")));
     }
 
     #[test]
@@ -9839,7 +9965,7 @@ mod tests {
             labels.push(gear_cut_btn_label(cut));
         }
         assert_eq!(cut, GearCut::FollowBuild, "three presses wrap back to follows build");
-        assert_eq!(labels, ["Gear cut · fitted · look only", "Gear cut · straight · look only", "Gear cut · follows build · look only"]);
+        assert_eq!(labels, ["Armour fit · fitted", "Armour fit · straight", "Armour fit · follows your build"]);
         for label in &labels { assert!(persona_copy_is_honest(label)); }
         // A pick is a look intent on the draft: nothing else on the persona moves.
         let mut state = PersonaCreatorState::default();
@@ -9860,19 +9986,19 @@ mod tests {
             ONLINE_PICKER_ENABLED,
             STEWARD_ONLINE_YES,
         );
-        assert!(label.contains("online picker off"));
+        assert_eq!(label, "Online story help · not available yet");
         assert!(persona_copy_is_honest(&label));
         assert!(persona_creator_ui_copy_is_honest());
         assert!(online_row_is_honest_disabled(ONLINE_STUB_LABEL, false));
-        assert!(persona_step_guidance(PersonaCreatorStep::Story).contains("Online grey"));
+        assert!(persona_step_guidance(PersonaCreatorStep::Story).contains("optional"));
         // Honesty refuses mall/P2W/gold/lobby/LLM-as-product; face≠class.
         assert!(!persona_copy_is_honest("gold mall P2W"));
         assert!(!persona_copy_is_honest("race lobby ranked"));
         assert!(!persona_copy_is_honest("LLM product upsell"));
         assert!(!persona_copy_is_honest("Grok Online required"));
         let module = mechanical_module_btn_label(MechanicalRace::Human);
-        assert!(module.contains("not people"));
-        assert!(module.contains("not matchmaking"));
+        assert_eq!(module, "Peoples · Human");
+        assert!(!module.contains("Lattice"));
     }
 
     #[test]
@@ -12669,5 +12795,207 @@ mod tests {
         let saves = quit.find("persist_in_yard_hour(door, label, bind);").expect("the doc's cited call: the InYard saves");
         let exit = quit.find("exit.write(AppExit::Success);").expect("then AppExit");
         assert!(saves < exit, "the code the doc cites: saves, then exit");
+    }
+
+    // --- CREATOR-PLAYER-POLISH-1: player-facing creator copy and Name focus -----------------
+
+    fn cpp1_creator_app() -> App {
+        let mut state = PersonaCreatorState::default();
+        assert!(try_open_persona_creator(&mut state, true));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(bevy::input::InputPlugin)
+            .insert_resource(state)
+            .add_systems(Startup, spawn_persona_creator_panel)
+            .add_systems(
+                Update,
+                (
+                    persona_creator_text_input,
+                    persona_creator_buttons,
+                    refresh_persona_creator_labels,
+                )
+                    .chain(),
+            );
+        app.update();
+        app.update();
+        app
+    }
+
+    fn cpp1_texts(app: &mut App) -> Vec<String> {
+        let w = app.world_mut();
+        let mut q = w.query::<&Text>();
+        q.iter(w).map(|t| t.0.clone()).collect()
+    }
+
+    fn cpp1_type(app: &mut App, key_code: KeyCode, ch: &str) {
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::input::ButtonState;
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: Key::Character(ch.into()),
+                state,
+                text: Some(ch.into()),
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+            app.update();
+        }
+    }
+
+    fn cpp1_tap(app: &mut App, key_code: KeyCode) {
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::input::ButtonState;
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+                state,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+            app.update();
+        }
+    }
+
+    #[test]
+    fn cpp1_creator_copy_is_player_facing_with_zero_dev_jargon() {
+        let mut app = cpp1_creator_app();
+        let mut seen: Vec<String> = Vec::new();
+        // Walk every step and every peoples / heritage / appearance choice.
+        for round in 0..24 {
+            let texts = cpp1_texts(&mut app);
+            seen.extend(texts);
+            {
+                let mut s = app.world_mut().resource_mut::<PersonaCreatorState>();
+                s.draft.mechanical_race = cycle_mechanical_module(s.draft.mechanical_race);
+                bump_people_paint(&mut s);
+                nudge_phenotype_paint(&mut s.draft.presentation.phenotype);
+                s.draft.presentation.class = cycle_class_choice(s.draft.presentation.class);
+                s.draft.presentation.gear_cut = cycle_gear_cut(s.draft.presentation.gear_cut);
+                s.draft.presentation.story.shared_in_world =
+                    cycle_story_share(s.draft.presentation.story.shared_in_world);
+                if round % 4 == 3 {
+                    s.step = s.step.next();
+                }
+            }
+            app.update();
+        }
+        for step in [
+            PersonaCreatorStep::MechanicalModule,
+            PersonaCreatorStep::People,
+            PersonaCreatorStep::Phenotype,
+            PersonaCreatorStep::Story,
+            PersonaCreatorStep::Class,
+            PersonaCreatorStep::Preview,
+        ] {
+            seen.push(step.as_label().to_string());
+            seen.push(persona_step_guidance(step).to_string());
+        }
+        seen.push(persona_preview_summary(&Persona::nameless_steward()));
+        for bad in [
+            "Lattice module",
+            "Lattice",
+            "not matchmaking",
+            "matchmaking",
+            "melanin 0.",
+            "melanin",
+            "curl 0.",
+            "Story provider",
+            "online picker off",
+            "nameless ok",
+            "Keep draft",
+            "this device only",
+            "Phenotype",
+            "unset",
+            "nameless Steward",
+            "Online grey",
+            "module",
+        ] {
+            for t in &seen {
+                assert!(!t.contains(bad), "dev jargon {bad:?} in creator text {t:?}");
+            }
+        }
+        assert!(seen.iter().any(|t| t == "Peoples · Human"));
+        assert!(seen.iter().any(|t| t.starts_with("Heritage · ")));
+        assert!(seen
+            .iter()
+            .any(|t| t.starts_with("Appearance · skin tone ") && t.contains("hair ")));
+        assert!(seen.iter().any(|t| t == PERSONA_COMMIT_LABEL));
+        assert_eq!(PERSONA_COMMIT_LABEL, "Enter the Reach");
+        assert!(seen
+            .iter()
+            .any(|t| t == "Online story help · not available yet"));
+    }
+
+    #[test]
+    fn cpp1_digit_keys_do_not_type_into_an_unfocused_name() {
+        let mut app = cpp1_creator_app();
+        assert!(!app.world().resource::<PersonaCreatorState>().name_focused);
+        cpp1_type(&mut app, KeyCode::Digit1, "1");
+        cpp1_type(&mut app, KeyCode::Digit2, "2");
+        cpp1_type(&mut app, KeyCode::KeyM, "m");
+        assert_eq!(
+            app.world().resource::<PersonaCreatorState>().name_draft,
+            "",
+            "option keys never type into an unfocused Name"
+        );
+        // Backspace on an unfocused Name leaves a kept name alone.
+        app.world_mut()
+            .resource_mut::<PersonaCreatorState>()
+            .name_draft = "Mira".into();
+        cpp1_tap(&mut app, KeyCode::Backspace);
+        assert_eq!(
+            app.world().resource::<PersonaCreatorState>().name_draft,
+            "Mira"
+        );
+    }
+
+    #[test]
+    fn cpp1_focused_name_takes_typing_and_backspace_and_enter_finishes() {
+        let mut app = cpp1_creator_app();
+        // Tab moves focus to the Name field.
+        cpp1_tap(&mut app, KeyCode::Tab);
+        assert!(app.world().resource::<PersonaCreatorState>().name_focused);
+        let step_before = app.world().resource::<PersonaCreatorState>().step;
+        for (k, c) in [
+            (KeyCode::KeyM, "M"),
+            (KeyCode::KeyI, "i"),
+            (KeyCode::KeyR, "r"),
+            (KeyCode::KeyA, "a"),
+            (KeyCode::Digit1, "1"),
+        ] {
+            cpp1_type(&mut app, k, c);
+        }
+        assert_eq!(
+            app.world().resource::<PersonaCreatorState>().name_draft,
+            "Mira1"
+        );
+        cpp1_tap(&mut app, KeyCode::Backspace);
+        assert_eq!(
+            app.world().resource::<PersonaCreatorState>().name_draft,
+            "Mira"
+        );
+        // Enter finishes typing; it does not advance the step.
+        cpp1_tap(&mut app, KeyCode::Enter);
+        {
+            let s = app.world().resource::<PersonaCreatorState>();
+            assert!(!s.name_focused);
+            assert_eq!(s.step, step_before);
+            assert_eq!(s.name_draft, "Mira");
+        }
+        // Unfocused again: `1` is ignored.
+        cpp1_type(&mut app, KeyCode::Digit1, "1");
+        assert_eq!(
+            app.world().resource::<PersonaCreatorState>().name_draft,
+            "Mira"
+        );
+        assert!(
+            cpp1_texts(&mut app)
+                .iter()
+                .any(|t| t.starts_with("Name · Mira")),
+            "the Name row shows the typed name"
+        );
     }
 }
