@@ -167,7 +167,7 @@ pub struct ModalMemory {
 /// Esc closes the open modal (Inventory, NPC dialogue, or any panel whose own
 /// handler did not already take the press) and consumes it, so the pause plate
 /// does not open on the same press. Pause itself keeps its own Esc toggle.
-fn modal_escape(
+pub(crate) fn modal_escape(
     kb: Option<ResMut<ButtonInput<KeyCode>>>,
     door: Option<Res<LaunchDoor>>,
     salvage: Option<Res<SalvageConfirmState>>,

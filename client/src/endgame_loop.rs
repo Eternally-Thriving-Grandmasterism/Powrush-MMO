@@ -588,7 +588,7 @@ impl Default for EndgameState {
             salvage_crates: 0,
             reserve_earned: 0,
             last_expedition_report: String::from(
-                "Select a Private Group Instance and press Launch Expedition [Space] to engage.",
+                "Select a Private Group Instance and press Deploy Expedition [Space] to engage.",
             ),
             chronicle: Vec::new(),
             notice: String::new(),
@@ -742,7 +742,12 @@ impl EndgameState {
     /// Rally Assault on a rival stronghold's Gate/Pillar.
     /// Capturing at 0% transfers sovereignty to your group and credits Sovereign Reserve
     /// directly into `group.treasury`.
-    pub fn rally_assault(&mut self, id: StrongholdId, group: &mut GroupState, at: u64) -> bool {
+    pub fn complete_rally_assault(
+        &mut self,
+        id: StrongholdId,
+        group: &mut GroupState,
+        at: u64,
+    ) -> bool {
         let holder = self.stronghold_holder(id, group);
         if holder == Sovereign::YourGroup {
             self.notice = format!(
@@ -840,7 +845,12 @@ impl EndgameState {
     /// Launches and resolves a Private Group Instanced Expedition.
     /// First weekly clear pays full Reserve into `group.treasury` + Temper Shards + Salvage Crates.
     /// Repeat runs after weekly clear resolve as Practice Runs (+15 Reserve, +1 Salvage Crate).
-    pub fn launch_expedition(&mut self, id: ExpeditionId, group: &mut GroupState, at: u64) -> bool {
+    pub fn complete_expedition(
+        &mut self,
+        id: ExpeditionId,
+        group: &mut GroupState,
+        at: u64,
+    ) -> bool {
         let prog = &mut self.expeditions[id.index()];
         let first_weekly = !prog.weekly_cleared;
         prog.weekly_cleared = true;
@@ -963,10 +973,10 @@ impl EndgameState {
 pub fn footer_hint(tab: EndgameTab) -> &'static str {
     match tab {
         EndgameTab::GuildWar => {
-            "Tab: Switch tab  |  Up/Down: Select stronghold  |  Space: Rally Assault  |  = / Esc: Close"
+            "Tab: Switch tab  |  Up/Down: Select stronghold  |  Space: Deploy Assault  |  = / Esc: Close"
         }
         EndgameTab::Expeditions => {
-            "Tab: Switch tab  |  Up/Down: Select instance  |  Space: Launch Expedition  |  = / Esc: Close"
+            "Tab: Switch tab  |  Up/Down: Select instance  |  Space: Deploy Expedition  |  = / Esc: Close"
         }
     }
 }
@@ -1141,6 +1151,9 @@ struct StrongholdDetailText;
 struct RallyAssaultBtn;
 
 #[derive(Component)]
+struct RallyAssaultBtnText;
+
+#[derive(Component)]
 struct FortifyPillarBtn;
 
 #[derive(Component)]
@@ -1181,6 +1194,9 @@ struct ExpeditionReportText;
 
 #[derive(Component)]
 struct LaunchExpeditionBtn;
+
+#[derive(Component)]
+struct LaunchExpeditionBtnText;
 
 #[derive(Component)]
 struct ChronicleLine(usize);
@@ -1517,7 +1533,8 @@ fn spawn_endgame_ui(mut commands: Commands) {
                                                         ))
                                                         .with_children(|b| {
                                                             b.spawn((
-                                                                Text::new("Rally Assault [Space]"),
+                                                                RallyAssaultBtnText,
+                                                                Text::new("Deploy Assault [Space]"),
                                                                 ui_kit::font(12.5),
                                                                 TextColor(TEXT_MAIN),
                                                             ));
@@ -1698,7 +1715,8 @@ fn spawn_endgame_ui(mut commands: Commands) {
                                                 ))
                                                 .with_children(|b| {
                                                     b.spawn((
-                                                        Text::new("Launch Expedition [Space]"),
+                                                        LaunchExpeditionBtnText,
+                                                        Text::new("Deploy Expedition [Space]"),
                                                         ui_kit::font(12.5),
                                                         TextColor(GOLD_SOFT),
                                                     ));
@@ -1831,6 +1849,107 @@ fn spawn_endgame_ui(mut commands: Commands) {
 
 // --- Systems -------------------------------------------------------------------------------------
 
+/// Deploys the player into a live 3D Weekly Guild War Stronghold skirmish instead of
+/// resolving instantly inside the menu. Enforces the Sanctuary Muster / Level 2 gate.
+fn deploy_stronghold_from_panel(
+    state: &mut EndgameState,
+    group: &GroupState,
+    arena: Option<&mut crate::endgame_arena::EndgameArenaState>,
+    presence: Option<&mut crate::human_presence::SoftPresence>,
+    quests: Option<&StartingQuestState>,
+    skills: Option<&crate::skill_xp::SkillXp>,
+) -> bool {
+    if !crate::endgame_arena::endgame_deployment_unlocked(quests, skills) {
+        state.notice = crate::endgame_arena::DEPLOY_LOCK_BANNER.to_string();
+        return false;
+    }
+    let id = state.selected_stronghold();
+    let holder = state.stronghold_holder(id, group);
+    if holder == Sovereign::YourGroup {
+        state.notice = format!(
+            "{} already holds {} — use Fortify Pillar to reinforce it.",
+            group.name,
+            id.name()
+        );
+        return false;
+    }
+    let Some(arena) = arena else {
+        state.notice = format!("Encounter clearing unavailable for {}.", id.name());
+        return false;
+    };
+    if arena.is_active() {
+        state.notice = "Finish or withdraw from your active encounter first.".to_string();
+        return false;
+    }
+    let return_pos = presence
+        .as_deref()
+        .map_or(crate::endgame_arena::SANCTUARY_FALLBACK_RETURN, |p| {
+            p.position
+        });
+    if arena.deploy_stronghold(id, return_pos) {
+        if let Some(p) = presence {
+            crate::endgame_arena::teleport_presence(p, crate::endgame_arena::ARENA_PLAYER_SPAWN);
+        }
+        state.open = false;
+        state.notice = format!(
+            "Deployed to {} skirmish — defeat the defenders and breach the {}!",
+            id.name(),
+            id.structure_label()
+        );
+        return true;
+    }
+    false
+}
+
+/// Deploys the player into a live 3D Instanced Expedition encounter instead of
+/// resolving instantly inside the menu. Enforces the Sanctuary Muster / Level 2 gate.
+fn deploy_expedition_from_panel(
+    state: &mut EndgameState,
+    arena: Option<&mut crate::endgame_arena::EndgameArenaState>,
+    presence: Option<&mut crate::human_presence::SoftPresence>,
+    quests: Option<&StartingQuestState>,
+    skills: Option<&crate::skill_xp::SkillXp>,
+) -> bool {
+    if !crate::endgame_arena::endgame_deployment_unlocked(quests, skills) {
+        state.notice = crate::endgame_arena::DEPLOY_LOCK_BANNER.to_string();
+        return false;
+    }
+    let id = state.selected_expedition();
+    let Some(arena) = arena else {
+        state.notice = format!("Encounter clearing unavailable for {}.", id.name());
+        return false;
+    };
+    if arena.is_active() {
+        state.notice = "Finish or withdraw from your active encounter first.".to_string();
+        return false;
+    }
+    let return_pos = presence
+        .as_deref()
+        .map_or(crate::endgame_arena::SANCTUARY_FALLBACK_RETURN, |p| {
+            p.position
+        });
+    if arena.deploy_expedition(id, return_pos) {
+        if let Some(p) = presence {
+            crate::endgame_arena::teleport_presence(p, crate::endgame_arena::ARENA_PLAYER_SPAWN);
+        }
+        state.open = false;
+        state.notice = format!(
+            "Deployed to {} — defeat all encounter hostiles in live combat!",
+            id.name()
+        );
+        return true;
+    }
+    false
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct DeployCtx<'w> {
+    arena: Option<ResMut<'w, crate::endgame_arena::EndgameArenaState>>,
+    presence: Option<ResMut<'w, crate::human_presence::SoftPresence>>,
+    quests: Option<Res<'w, StartingQuestState>>,
+    skills: Option<Res<'w, crate::skill_xp::SkillXp>>,
+}
+
 #[derive(bevy::ecs::system::SystemParam)]
 struct Gates<'w> {
     door: Option<Res<'w, LaunchDoor>>,
@@ -1876,6 +1995,7 @@ fn endgame_keys(
     mut inputs: EndgameKeyInputs,
     gates: Gates,
     mut others: OtherPanels,
+    mut deploy: DeployCtx,
 ) {
     if state.close_request {
         state.close_request = false;
@@ -1925,15 +2045,25 @@ fn endgame_keys(
         }
         if inputs.kb.just_pressed(KeyCode::Space) {
             inputs.kb.reset(KeyCode::Space);
-            let now = now_unix();
             match state.tab {
                 EndgameTab::GuildWar => {
-                    let id = state.selected_stronghold();
-                    state.rally_assault(id, &mut group, now);
+                    deploy_stronghold_from_panel(
+                        &mut state,
+                        &group,
+                        deploy.arena.as_deref_mut(),
+                        deploy.presence.as_deref_mut(),
+                        deploy.quests.as_deref(),
+                        deploy.skills.as_deref(),
+                    );
                 }
                 EndgameTab::Expeditions => {
-                    let id = state.selected_expedition();
-                    state.launch_expedition(id, &mut group, now);
+                    deploy_expedition_from_panel(
+                        &mut state,
+                        deploy.arena.as_deref_mut(),
+                        deploy.presence.as_deref_mut(),
+                        deploy.quests.as_deref(),
+                        deploy.skills.as_deref(),
+                    );
                 }
             }
         }
@@ -1985,6 +2115,7 @@ fn endgame_clicks(
     mut state: ResMut<EndgameState>,
     mut group: ResMut<GroupState>,
     c: EndgameClicks,
+    mut deploy: DeployCtx,
 ) {
     if !state.open {
         return;
@@ -2003,8 +2134,14 @@ fn endgame_clicks(
     }
     let now = now_unix();
     if !c.assault.is_empty() {
-        let id = state.selected_stronghold();
-        state.rally_assault(id, &mut group, now);
+        deploy_stronghold_from_panel(
+            &mut state,
+            &group,
+            deploy.arena.as_deref_mut(),
+            deploy.presence.as_deref_mut(),
+            deploy.quests.as_deref(),
+            deploy.skills.as_deref(),
+        );
     }
     if !c.fortify.is_empty() {
         let id = state.selected_stronghold();
@@ -2015,8 +2152,13 @@ fn endgame_clicks(
         state.set_priority_target(id, &group, now);
     }
     if !c.launch.is_empty() {
-        let id = state.selected_expedition();
-        state.launch_expedition(id, &mut group, now);
+        deploy_expedition_from_panel(
+            &mut state,
+            deploy.arena.as_deref_mut(),
+            deploy.presence.as_deref_mut(),
+            deploy.quests.as_deref(),
+            deploy.skills.as_deref(),
+        );
     }
 }
 
@@ -2589,6 +2731,118 @@ fn sync_right_pane_ui(state: Res<EndgameState>, group: Res<GroupState>, mut v: R
     }
 }
 
+type DeployNoticeQ<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<EndgameNoticeText>,
+        Without<RallyAssaultBtnText>,
+        Without<LaunchExpeditionBtnText>,
+    ),
+>;
+type DeployRallyBtnQ<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut BackgroundColor, &'static mut BorderColor),
+    (With<RallyAssaultBtn>, Without<LaunchExpeditionBtn>),
+>;
+type DeployRallyTxtQ<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Text, &'static mut TextColor),
+    (
+        With<RallyAssaultBtnText>,
+        Without<EndgameNoticeText>,
+        Without<LaunchExpeditionBtnText>,
+    ),
+>;
+type DeployLaunchBtnQ<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut BackgroundColor, &'static mut BorderColor),
+    (With<LaunchExpeditionBtn>, Without<RallyAssaultBtn>),
+>;
+type DeployLaunchTxtQ<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Text, &'static mut TextColor),
+    (
+        With<LaunchExpeditionBtnText>,
+        Without<EndgameNoticeText>,
+        Without<RallyAssaultBtnText>,
+    ),
+>;
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct DeployLockViews<'w, 's> {
+    quests: Option<Res<'w, StartingQuestState>>,
+    skills: Option<Res<'w, crate::skill_xp::SkillXp>>,
+    arena: Option<Res<'w, crate::endgame_arena::EndgameArenaState>>,
+    notice: DeployNoticeQ<'w, 's>,
+    rally_btn: DeployRallyBtnQ<'w, 's>,
+    rally_txt: DeployRallyTxtQ<'w, 's>,
+    launch_btn: DeployLaunchBtnQ<'w, 's>,
+    launch_txt: DeployLaunchTxtQ<'w, 's>,
+}
+
+fn sync_deploy_gate_ui(state: Res<EndgameState>, mut v: DeployLockViews) {
+    if !state.open {
+        return;
+    }
+    let unlocked =
+        crate::endgame_arena::endgame_deployment_unlocked(v.quests.as_deref(), v.skills.as_deref());
+    let busy = v.arena.as_deref().is_some_and(|a| a.is_active());
+
+    if !unlocked {
+        for mut t in &mut v.notice {
+            set_text(&mut t, crate::endgame_arena::DEPLOY_LOCK_BANNER);
+        }
+    }
+
+    let (r_bg, r_bd, r_label, r_col) = if !unlocked {
+        (
+            BTN_OFF,
+            STEEL,
+            crate::endgame_arena::LOCKED_BTN_LABEL,
+            TEXT_DIM,
+        )
+    } else if busy {
+        (BTN_OFF, STEEL, "Encounter Active", TEXT_DIM)
+    } else {
+        (ENEMY_BG, ENEMY, "Deploy Assault [Space]", TEXT_MAIN)
+    };
+    for (mut bg, mut bd) in &mut v.rally_btn {
+        bg.0 = r_bg;
+        *bd = BorderColor::all(r_bd);
+    }
+    for (mut t, mut c) in &mut v.rally_txt {
+        set_text(&mut t, r_label);
+        c.0 = r_col;
+    }
+
+    let (l_bg, l_bd, l_label, l_col) = if !unlocked {
+        (
+            BTN_OFF,
+            STEEL,
+            crate::endgame_arena::LOCKED_BTN_LABEL,
+            TEXT_DIM,
+        )
+    } else if busy {
+        (BTN_OFF, STEEL, "Encounter Active", TEXT_DIM)
+    } else {
+        (PURPLE_DEEP, GOLD, "Deploy Expedition [Space]", GOLD_SOFT)
+    };
+    for (mut bg, mut bd) in &mut v.launch_btn {
+        bg.0 = l_bg;
+        *bd = BorderColor::all(l_bd);
+    }
+    for (mut t, mut c) in &mut v.launch_txt {
+        set_text(&mut t, l_label);
+        c.0 = l_col;
+    }
+}
+
 fn endgame_persist(mut state: ResMut<EndgameState>, store: Res<EndgameStore>) {
     if state.dirty {
         state.dirty = false;
@@ -2639,6 +2893,7 @@ impl Plugin for EndgameLoopPlugin {
                     sync_stronghold_ui,
                     sync_expedition_ui,
                     sync_right_pane_ui,
+                    sync_deploy_gate_ui,
                     endgame_persist,
                 )
                     .chain(),
@@ -2712,8 +2967,8 @@ mod tests {
     fn el1_copy_is_grounded_in_canon() {
         let mut g = founded_group(PeoplesId::Human);
         let mut s = EndgameState::default();
-        s.rally_assault(StrongholdId::CrystalSpiresCitadel, &mut g, 1_700_000_100);
-        s.launch_expedition(ExpeditionId::ThresholdSentryVault, &mut g, 1_700_000_200);
+        s.complete_rally_assault(StrongholdId::CrystalSpiresCitadel, &mut g, 1_700_000_100);
+        s.complete_expedition(ExpeditionId::ThresholdSentryVault, &mut g, 1_700_000_200);
         for line in all_copy(&s, &g) {
             let low = line.to_lowercase();
             for bad in FORBIDDEN_COPY {
@@ -2766,7 +3021,7 @@ mod tests {
 
         let mut captured = false;
         for step in 0..5 {
-            assert!(s.rally_assault(target, &mut g, 1_700_000_100 + step * 10));
+            assert!(s.complete_rally_assault(target, &mut g, 1_700_000_100 + step * 10));
             if s.stronghold_holder(target, &g) == Sovereign::YourGroup {
                 captured = true;
                 break;
@@ -2781,7 +3036,7 @@ mod tests {
         assert!(s.chronicle[0]
             .line
             .contains("Captured Crystal Spires Citadel"));
-        assert!(!s.rally_assault(target, &mut g, 1_700_000_500));
+        assert!(!s.complete_rally_assault(target, &mut g, 1_700_000_500));
     }
 
     #[test]
@@ -2792,7 +3047,7 @@ mod tests {
         assert!(!s.fortify_stronghold(target, &mut g, 1_700_000_100));
 
         while s.stronghold_holder(target, &g) != Sovereign::YourGroup {
-            assert!(s.rally_assault(target, &mut g, 1_700_000_200));
+            assert!(s.complete_rally_assault(target, &mut g, 1_700_000_200));
         }
         let treasury_after_capture = g.treasury;
         assert!(s.fortify_stronghold(target, &mut g, 1_700_000_300));
@@ -2828,7 +3083,7 @@ mod tests {
         let mut s = EndgameState::default();
         let exp = ExpeditionId::ThresholdSentryVault;
 
-        assert!(s.launch_expedition(exp, &mut g, 1_700_000_100));
+        assert!(s.complete_expedition(exp, &mut g, 1_700_000_100));
         assert!(s.expeditions[exp.index()].weekly_cleared);
         assert_eq!(s.expeditions[exp.index()].total_clears, 1);
         assert_eq!(g.treasury, start_treasury + exp.reserve_reward());
@@ -2838,7 +3093,7 @@ mod tests {
         assert!(s.chronicle[0].line.contains("Weekly Clear"));
 
         let before_practice = g.treasury;
-        assert!(s.launch_expedition(exp, &mut g, 1_700_000_200));
+        assert!(s.complete_expedition(exp, &mut g, 1_700_000_200));
         assert_eq!(s.expeditions[exp.index()].total_clears, 2);
         assert_eq!(g.treasury, before_practice + PRACTICE_RUN_RESERVE);
         assert_eq!(s.temper_shards, exp.temper_shards());
@@ -2860,8 +3115,8 @@ mod tests {
         let mut g = founded_group(PeoplesId::Human);
         let mut s = EndgameState::default();
         s.set_priority_target(StrongholdId::CrystalSpiresCitadel, &g, 1_700_000_100);
-        s.rally_assault(StrongholdId::CrystalSpiresCitadel, &mut g, 1_700_000_110);
-        s.launch_expedition(ExpeditionId::StaveholdPackHunt, &mut g, 1_700_000_120);
+        s.complete_rally_assault(StrongholdId::CrystalSpiresCitadel, &mut g, 1_700_000_110);
+        s.complete_expedition(ExpeditionId::StaveholdPackHunt, &mut g, 1_700_000_120);
         store.save(&s);
 
         let mut saved = store.load().expect("load saved json");
@@ -2912,10 +3167,17 @@ mod tests {
             EndgameTab::Expeditions
         );
 
+        // ENDGAME-ARENA-1: Space on a fresh Level-1 recruit does NOT instantly complete
+        // an expedition inside the menu — deployment requires Sanctuary Muster or Level 2
+        // and victory is earned only in live 3D arena combat.
         tap(&mut app, KeyCode::Space);
         assert_eq!(
             app.world().resource::<EndgameState>().weekly_clears_count(),
-            1
+            0
+        );
+        assert_eq!(
+            app.world().resource::<EndgameState>().notice,
+            crate::endgame_arena::DEPLOY_LOCK_BANNER
         );
 
         // UI-MODAL-ESC-1: opening Inventory closes War & Endgame, and = over
