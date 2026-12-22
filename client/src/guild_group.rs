@@ -161,6 +161,11 @@ impl GroupRank {
         matches!(self, Self::Leader)
     }
 
+    /// Leaders, Deputies and Lieutenants hold Command Deck clearance.
+    pub const fn can_use_command_deck(self) -> bool {
+        matches!(self, Self::Leader | Self::Deputy | Self::Lieutenant)
+    }
+
     /// The rank one step up, never past Deputy (only a Leader holds Leader).
     pub const fn promoted(self) -> Self {
         match self {
@@ -535,6 +540,9 @@ pub struct GroupSave {
     /// Starting people. Older files without it are read from the group name.
     #[serde(default)]
     pub peoples: Option<String>,
+    /// True once a live Ally or Enemy diplomatic update has been performed.
+    #[serde(default)]
+    pub diplomacy_surveyed: bool,
 }
 
 #[derive(Resource, Debug, Clone, PartialEq)]
@@ -559,6 +567,8 @@ pub struct GroupState {
     pub founded: bool,
     pub loaded: bool,
     pub dirty: bool,
+    /// True once a live Ally or Enemy diplomatic update has been performed.
+    pub diplomacy_surveyed: bool,
     /// Close click seen; applied by the key system on the next frame.
     pub close_request: bool,
 }
@@ -582,6 +592,7 @@ impl Default for GroupState {
             founded: false,
             loaded: false,
             dirty: false,
+            diplomacy_surveyed: false,
             close_request: false,
         }
     }
@@ -638,6 +649,9 @@ impl GroupState {
             return false;
         }
         self.stances[p.index()] = stance;
+        if matches!(stance, DiplomacyStance::Ally | DiplomacyStance::Enemy) {
+            self.diplomacy_surveyed = true;
+        }
         let line = stance.log_line(p.name());
         self.push_log(at, line.clone());
         self.notice = line;
@@ -766,6 +780,7 @@ impl GroupState {
                 );
             }
         }
+        self.diplomacy_surveyed = false;
         self.founded = true;
         self.dirty = true;
     }
@@ -784,6 +799,7 @@ impl GroupState {
                 .collect(),
             log: self.log.clone(),
             peoples: Some(peoples_key(self.peoples).to_string()),
+            diplomacy_surveyed: self.diplomacy_surveyed,
         }
     }
 
@@ -811,6 +827,7 @@ impl GroupState {
             self.stances[p.index()] = *stance;
         }
         self.log = s.log.iter().take(LOG_CAP).cloned().collect();
+        self.diplomacy_surveyed = s.diplomacy_surveyed;
         self.roster_sel = self.roster_sel.min(self.roster.len() - 1);
         self.founded = true;
     }
@@ -1015,6 +1032,15 @@ pub struct DepositBtn;
 pub struct WithdrawBtn;
 #[derive(Component)]
 pub struct CommandDeckText;
+
+#[derive(Component)]
+pub struct CommandDeckStepText(pub usize);
+
+#[derive(Component)]
+pub struct CommandDeckActionBtn;
+
+#[derive(Component)]
+pub struct CommandDeckActionBtnText;
 #[derive(Component)]
 pub struct RankLadderText;
 
@@ -1543,86 +1569,146 @@ fn spawn_charter_page(body: &mut ChildSpawnerCommands) {
                     }
                 });
         });
-        page.spawn((
-            Node {
-                flex_grow: 1.0,
-                ..inset_pane(Val::Percent(100.0))
-            },
-            BackgroundColor(INSET_BG),
-            BorderColor::all(PURPLE),
-        ))
-        .with_children(|t| {
-            t.spawn((
-                Text::new("Shared treasury"),
-                ui_kit::font(14.0),
-                TextColor(TEXT_DIM),
-            ));
-            t.spawn((
-                TreasuryText,
-                Text::new(""),
-                ui_kit::font(24.0),
-                TextColor(GOLD_SOFT),
-            ));
-            t.spawn((
-                PurseText,
-                Text::new(""),
-                ui_kit::font(15.0),
-                TextColor(TEXT_MAIN),
-            ));
-            t.spawn((Node {
-                column_gap: Val::Px(8.0),
-                margin: UiRect::top(Val::Px(4.0)),
-                ..default()
-            },))
-                .with_children(|s| {
-                    for (deposit, label) in [(true, "Deposit 10"), (false, "Withdraw 10")] {
-                        let mut e = s.spawn((
-                            bevy::ui_widgets::Button,
-                            button_node(140.0, 32.0),
-                            BackgroundColor(PURPLE_BTN),
-                            BorderColor::all(GOLD),
-                        ));
-                        if deposit {
-                            e.insert(DepositBtn);
-                        } else {
-                            e.insert(WithdrawBtn);
-                        }
-                        e.with_children(|b| {
-                            b.spawn((Text::new(label), ui_kit::font(15.0), TextColor(GOLD_SOFT)));
+        page.spawn((Node {
+            width: Val::Percent(100.0),
+            flex_grow: 1.0,
+            column_gap: Val::Px(10.0),
+            ..default()
+        },))
+            .with_children(|row| {
+                // Left column: Shared treasury & rank ladder
+                row.spawn((
+                    inset_pane(Val::Percent(46.0)),
+                    BackgroundColor(INSET_BG),
+                    BorderColor::all(PURPLE),
+                ))
+                .with_children(|t| {
+                    t.spawn((
+                        Text::new("Shared treasury"),
+                        ui_kit::font(14.0),
+                        TextColor(TEXT_DIM),
+                    ));
+                    t.spawn((
+                        TreasuryText,
+                        Text::new(""),
+                        ui_kit::font(24.0),
+                        TextColor(GOLD_SOFT),
+                    ));
+                    t.spawn((
+                        PurseText,
+                        Text::new(""),
+                        ui_kit::font(15.0),
+                        TextColor(TEXT_MAIN),
+                    ));
+                    t.spawn((Node {
+                        column_gap: Val::Px(8.0),
+                        margin: UiRect::top(Val::Px(4.0)),
+                        ..default()
+                    },))
+                        .with_children(|s| {
+                            for (deposit, label) in [(true, "Deposit 10"), (false, "Withdraw 10")] {
+                                let mut e = s.spawn((
+                                    bevy::ui_widgets::Button,
+                                    button_node(136.0, 32.0),
+                                    BackgroundColor(PURPLE_BTN),
+                                    BorderColor::all(GOLD),
+                                ));
+                                if deposit {
+                                    e.insert(DepositBtn);
+                                } else {
+                                    e.insert(WithdrawBtn);
+                                }
+                                e.with_children(|b| {
+                                    b.spawn((
+                                        Text::new(label),
+                                        ui_kit::font(14.0),
+                                        TextColor(GOLD_SOFT),
+                                    ));
+                                });
+                            }
                         });
-                    }
+                    t.spawn((
+                        Text::new("Every rank may deposit. The Leader and Deputies may withdraw."),
+                        ui_kit::font(12.5),
+                        TextColor(TEXT_DIM),
+                    ));
+                    t.spawn((
+                        RankLadderText,
+                        Node {
+                            margin: UiRect::top(Val::Px(10.0)),
+                            ..default()
+                        },
+                        Text::new(rank_ladder_line()),
+                        ui_kit::font(13.5),
+                        TextColor(GOLD_SOFT),
+                    ));
                 });
-            t.spawn((
-                Text::new("Every rank may deposit. The Leader and Deputies may withdraw."),
-                ui_kit::font(13.0),
-                TextColor(TEXT_DIM),
-            ));
-            t.spawn((
-                RankLadderText,
-                Node {
-                    margin: UiRect::top(Val::Px(10.0)),
-                    ..default()
-                },
-                Text::new(rank_ladder_line()),
-                ui_kit::font(15.0),
-                TextColor(GOLD_SOFT),
-            ));
-            t.spawn((
-                CommandDeckText,
-                Node {
-                    margin: UiRect::top(Val::Px(10.0)),
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(6.0)),
-                    ..default()
-                },
-                BackgroundColor(BTN_OFF),
-                BorderColor::all(STEEL),
-                Text::new(COMMAND_DECK_STATUS),
-                ui_kit::font(15.0),
-                TextColor(TEXT_MAIN),
-            ));
-        });
+
+                // Right column: Interactive 3-step Command Deck Commissioning tracker
+                row.spawn((
+                    inset_pane(Val::Percent(54.0)),
+                    BackgroundColor(INSET_BG),
+                    BorderColor::all(GOLD),
+                ))
+                .with_children(|cd| {
+                    cd.spawn((
+                        Text::new("Command Deck Commissioning"),
+                        ui_kit::font(15.0),
+                        TextColor(GOLD_SOFT),
+                    ));
+                    cd.spawn((
+                        CommandDeckText,
+                        Node {
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                            border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                            ..default()
+                        },
+                        BackgroundColor(BTN_OFF),
+                        BorderColor::all(STEEL),
+                        Text::new(COMMAND_DECK_STATUS),
+                        ui_kit::font(13.0),
+                        TextColor(TEXT_MAIN),
+                    ));
+                    for idx in 0..3 {
+                        cd.spawn((
+                            CommandDeckStepText(idx),
+                            Text::new(""),
+                            ui_kit::font(12.5),
+                            TextColor(TEXT_MAIN),
+                        ));
+                    }
+                    cd.spawn((
+                        Text::new(crate::guild_command_deck::LOGISTICS_PRIMER),
+                        ui_kit::font(11.5),
+                        TextColor(TEXT_DIM),
+                    ));
+                    cd.spawn((
+                        CommandDeckActionBtn,
+                        bevy::ui_widgets::Button,
+                        Node {
+                            width: Val::Px(260.0),
+                            height: Val::Px(32.0),
+                            margin: UiRect::top(Val::Px(4.0)),
+                            border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(BTN_OFF),
+                        BorderColor::all(STEEL),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            CommandDeckActionBtnText,
+                            Text::new("Commission Command Deck (Locked)"),
+                            ui_kit::font(13.5),
+                            TextColor(GOLD_SOFT),
+                        ));
+                    });
+                });
+            });
     });
 }
 
@@ -1663,6 +1749,7 @@ impl Gates<'_> {
 struct OtherPanels<'w> {
     map: Option<ResMut<'w, MapState>>,
     codex: Option<ResMut<'w, CodexState>>,
+    command_deck: Option<ResMut<'w, crate::guild_command_deck::CommandDeckState>>,
 }
 
 /// Keys: toggle, Esc close (consumed so pause does not also open), Tab, arrows, stance cycle.
@@ -1748,6 +1835,9 @@ fn group_keys(
             }
             if let Some(c) = others.codex.as_deref_mut() {
                 c.open = false;
+            }
+            if let Some(d) = others.command_deck.as_deref_mut() {
+                d.open = false;
             }
         }
     }
