@@ -107,11 +107,18 @@ pub(crate) fn separate_rows(items: &[RowItem], row_px: f32, plate: Option<Rect>)
     for (k, &i) in order.iter().enumerate() {
         // Each push moves i strictly up, past an earlier float whose top no longer changes or past the fixed plate, so this ends.
         loop {
-            if let Some(j) = order[..k].iter().copied().find(|&j| items[i].x < items[j].x + items[j].w && items[j].x < items[i].x + items[i].w && (ys[i] - ys[j]).abs() < row_px) {
-                ys[i] = ys[j] - row_px;
+            let next = if let Some(j) = order[..k].iter().copied().find(|&j| items[i].x < items[j].x + items[j].w && items[j].x < items[i].x + items[i].w && (ys[i] - ys[j]).abs() < row_px) {
+                ys[j] - row_px
             } else if let Some(p) = plate.filter(|p| row_in_plate(items[i].x, items[i].w, ys[i], row_px, *p)) {
-                ys[i] = p.min.y - row_px;
+                p.min.y - row_px
             } else {
+                break;
+            };
+            // ENDGAME-ARENA-1: every push must move the float strictly up. When an older float sits
+            // just under a newer one, `ys[j] - row_px` can round back to `ys[i]` and the loop never
+            // ends (live arena strikes froze the client inside combat_text_post). Step up instead.
+            ys[i] = if next < ys[i] { next } else { ys[i] - row_px.max(f32::MIN_POSITIVE) };
+            if !ys[i].is_finite() {
                 break;
             }
         }

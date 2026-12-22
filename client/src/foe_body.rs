@@ -163,7 +163,7 @@ mod tests {
             if name != "foe_body.rs" && prod.contains("prowler_mesh(") { mesh_calls.push(name.clone()); }
             if prod.contains("SANCTUARY_PREDATOR_COLOR") { tint_users.push(name); }
         }
-        assert_eq!(mesh_calls, ["combat_core.rs"], "only the foe spawn builds the prowler");
+        mesh_calls.sort(); assert_eq!(mesh_calls, ["combat_core.rs", "endgame_arena.rs"], "only foe spawns build the prowler");
         assert_eq!(tint_users, ["combat_core.rs"], "only the foe (and its pillar) take the yard foe tint");
         let c = crate::combat_core::SANCTUARY_PREDATOR_COLOR.to_srgba();
         let c = [c.red, c.green, c.blue];

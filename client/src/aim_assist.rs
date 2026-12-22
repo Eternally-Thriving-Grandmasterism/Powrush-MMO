@@ -727,6 +727,7 @@ fn evaluate_lock(
     presence: Option<Res<SoftPresence>>,
     combat: Option<Res<CombatState>>,
     droid: Option<Res<DroidState>>,
+    arena: Option<Res<crate::endgame_arena::EndgameArenaState>>,
     body: Query<&Transform, (With<HumanPresence>, Without<Predator>, Without<Droid>)>,
     pred: Query<&Transform, (With<Predator>, Without<Droid>)>,
     droids: Query<&Transform, (With<Droid>, Without<Predator>)>,
@@ -749,7 +750,14 @@ fn evaluate_lock(
                 Vec2::new(f.x, f.z)
             })
             .unwrap_or(Vec2::Y);
-        let cands = live_candidates(t.current, c, droid.as_deref(), &pred, &droids, from);
+        let mut cands = live_candidates(t.current, c, droid.as_deref(), &pred, &droids, from);
+        if let Some(ar) = arena.as_deref() {
+            for (id, pos) in ar.alive_aim_targets() {
+                let mut ac = AimCandidate::visible(id, pos);
+                ac.line_of_sight = !wall_blocks_los(c, from, pos);
+                cands.push(ac);
+            }
+        }
         let half = state.half_angle_deg();
         lock = pick_target(from, facing, &cands, half, ASSIST_RANGE_M);
         // AutoAim indicator: the basic strike's own target, only when it is in reach and eligible.
@@ -767,6 +775,17 @@ fn evaluate_lock(
                         .iter()
                         .find(|c| c.id == ID_DROID && c.eligible())
                         .map(|c| c.pos);
+                }
+            }
+        }
+        if auto.is_none() {
+            if let Some(ar) = arena.as_deref() {
+                if let Some(enc) = ar.active.as_ref() {
+                    if let Some((idx, dist)) = enc.nearest_alive(from) {
+                        if dist <= crate::endgame_arena::ARENA_STRIKE_REACH {
+                            auto = Some(Vec2::from_array(enc.targets[idx].home));
+                        }
+                    }
                 }
             }
         }

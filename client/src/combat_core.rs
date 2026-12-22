@@ -746,7 +746,12 @@ pub fn combat_fire(
     (care, mut epi): (Option<Res<CareCycleOffer>>, Option<ResMut<FirstHarvestEpiphany>>),
     (nearby, guidance): (Option<Res<NearbyMercyNode>>, Option<Res<FirstSessionGuidance>>),
     (bind, feel, settings): (Option<Res<LivedHourBind>>, Option<ResMut<HitFeel>>, Option<Res<crate::local_settings::LocalSettingsState>>),
-    (travel, presence, kitst): (Option<Res<HexTravelState>>, Option<Res<SoftPresence>>, Option<Res<crate::class_kits::KitState>>),
+    (travel, presence, kitst, arena): (
+        Option<Res<HexTravelState>>,
+        Option<Res<SoftPresence>>,
+        Option<Res<crate::class_kits::KitState>>,
+        Option<Res<crate::endgame_arena::EndgameArenaState>>, // ENDGAME-ARENA-1
+    ),
     mut combat: ResMut<CombatState>,
     skills: Option<ResMut<SkillXp>>,
     input: Option<Res<PlayerInput>>,
@@ -796,7 +801,8 @@ pub fn combat_fire(
         let foe_near = travel.as_deref().zip(presence.as_deref()).is_some_and(|(t, p)| in_reach(t.current, &combat, p.position.x, p.position.z));
         let prompts = guidance.as_deref().is_some_and(|g| { let (strip, prompt) = action_bar_prompts_showing(care.as_deref(), epi.as_deref(), nearby.as_deref(), g, time.elapsed_secs_f64(), hidden, foe_near); strip || prompt });
         let droid_near = droid.as_deref().zip(travel.as_deref()).zip(presence.as_deref()).is_some_and(|((d, t), p)| crate::droid::droid_in_reach(t.current, d, p.position.x, p.position.z)); // SENTRY-VISIBLE-1
-        let prompts = prompts_block(prompts, foe_near || droid_near); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1: the sentry's reach counts too
+        let arena_near = arena.as_deref().zip(presence.as_ref()).is_some_and(|(a, p)| a.target_in_strike_reach(Vec2::new(p.position.x, p.position.z))); // ENDGAME-ARENA-1
+        let prompts = prompts_block(prompts, foe_near || droid_near || arena_near); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1: the sentry's reach counts too
         let plate_open = plate.as_deref().is_some_and(places_plate_open);
         #[allow(deprecated)]
         let ui_busy = ui.iter().any(|i| *i != Interaction::None);
@@ -820,7 +826,8 @@ pub fn combat_fire(
         strip || prompt
     });
     let droid_reach = droid.as_deref().is_some_and(|s| crate::droid::droid_in_reach(travel.current, s, presence.position.x, presence.position.z)); // SENTRY-VISIBLE-1: read before the prompt rule
-    let prompts = prompts_block(prompts, reach || droid_reach); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1: the sentry's reach counts too
+    let arena_near = arena.as_deref().zip(Some(&*presence)).is_some_and(|(a, p)| a.target_in_strike_reach(Vec2::new(p.position.x, p.position.z))); // ENDGAME-ARENA-1
+    let prompts = prompts_block(prompts, reach || droid_reach || arena_near); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1: the sentry's reach counts too
     let plate_open = plate.as_deref().is_some_and(places_plate_open);
     let allowed = fire_allowed(grab, plate_open, ui.iter().any(|i| *i != Interaction::None), prompts);
     let plate_before = combat.plate_secs;

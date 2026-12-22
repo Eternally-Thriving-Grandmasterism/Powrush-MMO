@@ -114,6 +114,7 @@ pub mod aim_assist; // AIM-ASSIST-1: smart aim assist and Titan Quest-style cast
 pub mod guild_group; // GUILD-GROUP-UNIFIED-1: unified group system and real-time diplomacy
 pub mod guild_command_deck; // GUILD-COMMAND-DECK-1: earned Command Deck progression, rank-aware welcome & regional logistics
 pub mod endgame_loop; // ENDGAME-LOOP-1: Weekly Guild War strongholds & Instanced Expeditions
+pub mod endgame_arena; // ENDGAME-ARENA-1: Playable 3D Instanced Expeditions & Stronghold Skirmishes
 pub mod world_stream_lod; // WORLD-STREAM-LOD-1: deterministic chunk streaming, hysteresis LOD & biome-logical clusters
 pub mod ui_modal_esc; // UI-MODAL-ESC-1: one modal at a time, Esc closes only the open modal
 pub mod net_predict_persist; // NET-PREDICT-PERSIST-1: loopback authoritative sim contract (no UI, no socket)
@@ -521,6 +522,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(guild_group::GuildGroupPlugin); // GUILD-GROUP-UNIFIED-1
         app.add_plugins(guild_command_deck::GuildCommandDeckPlugin); // GUILD-COMMAND-DECK-1
         app.add_plugins(endgame_loop::EndgameLoopPlugin); // ENDGAME-LOOP-1
+        app.add_plugins(endgame_arena::EndgameArenaPlugin); // ENDGAME-ARENA-1
         app.add_plugins(world_stream_lod::WorldStreamLodPlugin); // WORLD-STREAM-LOD-1
         app.add_plugins(ui_modal_esc::UiModalEscPlugin); // UI-MODAL-ESC-1
         app.add_plugins(net_predict_persist::NetPredictPersistPlugin); // NET-PREDICT-PERSIST-1
