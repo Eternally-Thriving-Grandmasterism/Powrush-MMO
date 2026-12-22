@@ -10,7 +10,7 @@
 
 ## Build and tests (rustc 1.100.0, CARGO_TARGET_DIR=/workspace/fd1-target)
 - `cargo clippy -p powrush-client --lib --tests --no-deps -j2`: exit 0, 0 errors, 0 warnings on lines this PR added.
-- rustfmt 1.100.0 `--edition 2021 --check`: `ui_modal_esc.rs` clean. `title_screen.rs` (258 hunks), `shared/persona.rs` (28) and `human_inventory.rs` (128) already drift on base, with the same hunk counts there. 6 lines this PR added to `title_screen.rs` would be rewrapped by rustfmt (1341, 2880, 5851, 9877, 9889, 9968); nothing was reformatted.
+- rustfmt 1.100.0 edition 2021 --check: ui_modal_esc.rs clean on head and base. title_screen.rs (258 hunks), shared/persona.rs (28) and human_inventory.rs (128) drift on both head and base, with the same hunk counts. Of the lines this PR added, rustfmt would rewrite 123 of 437 in title_screen.rs (mostly layout and moved closers; including 1341, 2880, 5851, 9877, 9889, 9968) and 2 closing braces in human_inventory.rs (832-833); 0 in shared/persona.rs. Nothing was reformatted.
 - `cargo test -p powrush-client --lib cpp1_ -- --test-threads=16` ×3: 6 passed / 0 failed / 0 ignored each
 - `env -u POWRUSH_AUDIO cargo test -p powrush-client --lib -j2`: 3597 / 0 / 4
 - `POWRUSH_AUDIO=on cargo test -p powrush-client --lib -j2`: 3597 / 0 / 4
