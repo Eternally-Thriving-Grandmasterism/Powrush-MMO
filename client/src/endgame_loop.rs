@@ -28,7 +28,6 @@ use serde::{Deserialize, Serialize};
 use crate::codex_bestiary::CodexState;
 use crate::guild_command_deck::CommandDeckState;
 use crate::guild_group::{stamp, DiplomacyStance, GroupRank, GroupState, PeerId, PEER_SLOTS};
-use crate::human_inventory::HumanInventory;
 use crate::keybind_remap::KeybindPanel;
 use crate::map_minimap::MapState;
 use crate::racial_starters::RacialIntroState;
@@ -1839,7 +1838,6 @@ struct Gates<'w> {
     keybinds: Option<Res<'w, KeybindPanel>>,
     intro: Option<Res<'w, RacialIntroState>>,
     quests: Option<Res<'w, StartingQuestState>>,
-    inventory: Option<Res<'w, HumanInventory>>,
 }
 
 impl Gates<'_> {
@@ -1855,7 +1853,6 @@ impl Gates<'_> {
         !self.in_yard()
             || self.keybinds.as_deref().is_some_and(|k| k.open)
             || self.quests.as_deref().is_some_and(|q| q.dialogue_open)
-            || self.inventory.as_deref().is_some_and(|i| i.open)
     }
 }
 
@@ -2656,6 +2653,7 @@ impl Plugin for EndgameLoopPlugin {
 mod tests {
     use super::*;
     use crate::guild_group::{GuildGroupPlugin, GROUP_KEY};
+    use crate::human_inventory::HumanInventory;
     use crate::player_lineage::PlayerLineage;
     use crate::starting_quests::PeoplesId;
     use bevy::input::keyboard::{Key, KeyboardInput};
@@ -2682,6 +2680,7 @@ mod tests {
             .init_resource::<HouseLabel>()
             .init_resource::<HumanInventory>()
             .insert_resource(LaunchDoor::InYard)
+            .add_plugins(crate::ui_modal_esc::UiModalEscPlugin)
             .add_message::<bevy::window::WindowCloseRequested>()
             .add_message::<AppExit>();
         app.update();
@@ -2919,11 +2918,15 @@ mod tests {
             1
         );
 
+        // UI-MODAL-ESC-1: opening Inventory closes War & Endgame, and = over
+        // Inventory opens War & Endgame and closes Inventory.
         app.world_mut().resource_mut::<HumanInventory>().open = true;
         app.update();
         assert!(!app.world().resource::<EndgameState>().open);
+        assert!(app.world().resource::<HumanInventory>().open);
         tap(&mut app, ENDGAME_KEY);
-        assert!(!app.world().resource::<EndgameState>().open);
+        assert!(app.world().resource::<EndgameState>().open);
+        assert!(!app.world().resource::<HumanInventory>().open);
         app.world_mut().resource_mut::<HumanInventory>().open = false;
         app.update();
 

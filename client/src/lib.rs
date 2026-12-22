@@ -115,6 +115,7 @@ pub mod guild_group; // GUILD-GROUP-UNIFIED-1: unified group system and real-tim
 pub mod guild_command_deck; // GUILD-COMMAND-DECK-1: earned Command Deck progression, rank-aware welcome & regional logistics
 pub mod endgame_loop; // ENDGAME-LOOP-1: Weekly Guild War strongholds & Instanced Expeditions
 pub mod world_stream_lod; // WORLD-STREAM-LOD-1: deterministic chunk streaming, hysteresis LOD & biome-logical clusters
+pub mod ui_modal_esc; // UI-MODAL-ESC-1: one modal at a time, Esc closes only the open modal
 pub mod net_predict_persist; // NET-PREDICT-PERSIST-1: loopback authoritative sim contract (no UI, no socket)
 pub mod npc_dialogue_portrait; // NPC-DIALOGUE-PORTRAIT-1: regal NPC Dialogue & Portrait panel + living-hub greeting
 pub mod racial_starters; // RACIAL-STARTERS-1: per-peoples starting flavour and narrated homeland flyover intro
@@ -521,6 +522,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(guild_command_deck::GuildCommandDeckPlugin); // GUILD-COMMAND-DECK-1
         app.add_plugins(endgame_loop::EndgameLoopPlugin); // ENDGAME-LOOP-1
         app.add_plugins(world_stream_lod::WorldStreamLodPlugin); // WORLD-STREAM-LOD-1
+        app.add_plugins(ui_modal_esc::UiModalEscPlugin); // UI-MODAL-ESC-1
         app.add_plugins(net_predict_persist::NetPredictPersistPlugin); // NET-PREDICT-PERSIST-1
         app.add_plugins(npc_dialogue_portrait::NpcDialoguePortraitPlugin); // NPC-DIALOGUE-PORTRAIT-1
         app.add_plugins(racial_starters::RacialStartersPlugin); // RACIAL-STARTERS-1

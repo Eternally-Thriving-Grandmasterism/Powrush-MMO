@@ -23,7 +23,6 @@ use bevy::ui::Pressed;
 use serde::{Deserialize, Serialize};
 
 use crate::codex_bestiary::CodexState;
-use crate::human_inventory::HumanInventory;
 use crate::keybind_remap::KeybindPanel;
 use crate::map_minimap::MapState;
 use crate::player_lineage::PlayerLineage;
@@ -83,6 +82,8 @@ pub const PANEL_H: f32 = 580.0;
 // --- Charter style -------------------------------------------------------------------------------
 
 /// The role-play label of a group. Every style is one group system with the same mechanics.
+/// Charter & Treasury line under the group name (UI-MODAL-ESC-1: in-world copy).
+pub const CHARTER_STYLE_LINE: &str = "Charter seal marks your banner's tradition. Guild, Corporation, Clan and Gang hold equal standing across the Reach.";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CharterStyle {
@@ -1539,9 +1540,7 @@ fn spawn_charter_page(body: &mut ChildSpawnerCommands) {
                 TextColor(GOLD_SOFT),
             ));
             c.spawn((
-                Text::new(
-                    "Charter style is a role-play label. Guild, Corporation, Clan and Gang share one group system.",
-                ),
+                Text::new(CHARTER_STYLE_LINE),
                 ui_kit::font(13.0),
                 TextColor(TEXT_DIM),
             ));
@@ -1722,7 +1721,6 @@ struct Gates<'w> {
     keybinds: Option<Res<'w, KeybindPanel>>,
     intro: Option<Res<'w, RacialIntroState>>,
     quests: Option<Res<'w, StartingQuestState>>,
-    inventory: Option<Res<'w, HumanInventory>>,
 }
 
 impl Gates<'_> {
@@ -1740,7 +1738,6 @@ impl Gates<'_> {
         !self.in_yard()
             || self.keybinds.as_deref().is_some_and(|k| k.open)
             || self.quests.as_deref().is_some_and(|q| q.dialogue_open)
-            || self.inventory.as_deref().is_some_and(|i| i.open)
     }
 }
 
@@ -2322,6 +2319,7 @@ impl Plugin for GuildGroupPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::human_inventory::HumanInventory;
     use bevy::input::keyboard::{Key, KeyboardInput};
     use bevy::input::ButtonState;
 
@@ -2343,6 +2341,7 @@ mod tests {
             .init_resource::<StartingQuestState>()
             .init_resource::<HouseLabel>()
             .insert_resource(LaunchDoor::InYard)
+            .add_plugins(crate::ui_modal_esc::UiModalEscPlugin)
             .add_message::<bevy::window::WindowCloseRequested>()
             .add_message::<AppExit>();
         app.update();
@@ -2940,11 +2939,15 @@ mod tests {
         app.init_resource::<HumanInventory>();
         app.world_mut().resource_mut::<HumanInventory>().open = true;
         press_button::<GroupBadge>(&mut app, |_| true);
-        tap(&mut app, GROUP_KEY);
+        // UI-MODAL-ESC-1: the badge click and the key open Group over Inventory
+        // and close Inventory, so the two never stack.
+        assert!(st(&app).open, "badge click opens Group over Inventory");
         assert!(
-            !st(&app).open,
-            "Inventory holds the badge click and the key"
+            !app.world().resource::<HumanInventory>().open,
+            "opening Group closes Inventory"
         );
+        tap(&mut app, GROUP_KEY);
+        assert!(!st(&app).open, "the key closes Group again");
         app.world_mut().resource_mut::<HumanInventory>().open = false;
         press_button::<GroupBadge>(&mut app, |_| true);
         assert!(

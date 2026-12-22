@@ -24,7 +24,6 @@ use crate::guild_group::{
     stamp, CommandDeckActionBtn, CommandDeckActionBtnText, CommandDeckStepText, CommandDeckText,
     DiplomacyStance, GroupRank, GroupState, PeerId, COMMAND_DECK_STATUS,
 };
-use crate::human_inventory::HumanInventory;
 use crate::keybind_remap::KeybindPanel;
 use crate::map_minimap::MapState;
 use crate::racial_starters::RacialIntroState;
@@ -1660,7 +1659,6 @@ struct Gates<'w> {
     keybinds: Option<Res<'w, KeybindPanel>>,
     intro: Option<Res<'w, RacialIntroState>>,
     quests: Option<Res<'w, StartingQuestState>>,
-    inventory: Option<Res<'w, HumanInventory>>,
 }
 
 impl Gates<'_> {
@@ -1676,7 +1674,6 @@ impl Gates<'_> {
         !self.in_yard()
             || self.keybinds.as_deref().is_some_and(|k| k.open)
             || self.quests.as_deref().is_some_and(|q| q.dialogue_open)
-            || self.inventory.as_deref().is_some_and(|i| i.open)
     }
 }
 
@@ -2241,6 +2238,7 @@ impl Plugin for GuildCommandDeckPlugin {
 mod tests {
     use super::*;
     use crate::guild_group::{GuildGroupPlugin, GROUP_KEY};
+    use crate::human_inventory::HumanInventory;
     use crate::player_lineage::PlayerLineage;
     use crate::starting_quests::PeoplesId;
     use bevy::input::keyboard::{Key, KeyboardInput};
@@ -2265,6 +2263,7 @@ mod tests {
             .init_resource::<StartingQuestState>()
             .init_resource::<HouseLabel>()
             .insert_resource(LaunchDoor::InYard)
+            .add_plugins(crate::ui_modal_esc::UiModalEscPlugin)
             .add_message::<bevy::window::WindowCloseRequested>()
             .add_message::<AppExit>();
         app.update();
@@ -2663,8 +2662,15 @@ mod tests {
             ..Default::default()
         });
         app.update();
+        // UI-MODAL-ESC-1: the Command Deck key over Inventory opens the deck and
+        // closes Inventory, so the two never stack.
+        tap(&mut app, COMMAND_DECK_KEY);
+        assert!(app.world().resource::<CommandDeckState>().open);
+        assert!(!app.world().resource::<HumanInventory>().open);
         tap(&mut app, COMMAND_DECK_KEY);
         assert!(!app.world().resource::<CommandDeckState>().open);
+        app.world_mut().resource_mut::<HumanInventory>().open = true;
+        app.update();
 
         let badge = app
             .world_mut()
@@ -2673,11 +2679,12 @@ mod tests {
             .expect("command deck badge");
         app.world_mut().entity_mut(badge).insert(Pressed);
         app.update();
-        assert!(!app.world().resource::<CommandDeckState>().open);
+        assert!(app.world().resource::<CommandDeckState>().open);
+        assert!(!app.world().resource::<HumanInventory>().open);
         app.world_mut().entity_mut(badge).remove::<Pressed>();
 
-        // Closing Inventory allows opening via badge click
-        app.world_mut().resource_mut::<HumanInventory>().open = false;
+        // Closing the deck lets the badge click open it again.
+        app.world_mut().resource_mut::<CommandDeckState>().open = false;
         app.update();
         app.world_mut().entity_mut(badge).insert(Pressed);
         app.update();
