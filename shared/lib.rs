@@ -33,6 +33,7 @@ pub mod genshare;
 pub mod shard_sim;
 pub mod npc_agent; // NPC-AGENT-1 (LAYERED §10 card 4 PATHS :762; rung E data per NPC_SCHEDULE_SPEC, hour finishes with zero agents)
 pub mod net_mode;
+pub mod net_predict_persist; // NET-PREDICT-PERSIST-1: fixed-tick authoritative sim, versioned wire, loopback prediction, crash-safe persistence
 pub mod shard_slots;
 pub mod space_law;
 pub mod hour_two;
