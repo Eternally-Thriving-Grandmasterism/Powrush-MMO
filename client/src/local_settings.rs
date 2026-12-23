@@ -31,7 +31,10 @@ use shared::local_settings::{GraphicsPreset, LocalSettings, MeshLod, SettingsLoa
 
 use crate::hud_presets::{ActiveHudPreset, HudLayoutCommand, HudPresetId};
 use crate::lived_hour_bind::LivedHourBind;
-use crate::title_screen::{HouseLabel, SettingsHudLayoutBtn, SettingsHudResetBtn, SettingsSalvageConfirmBtn};
+use crate::title_screen::{
+    HouseLabel, SettingsHudLayoutBtn, SettingsHudResetBtn, SettingsSalvageConfirmBtn,
+    SettingsSystemShortcutsBtn,
+};
 
 /// Bevy resource — same fields as shared LocalSettings.
 #[derive(Resource, Debug, Clone, PartialEq)]
@@ -583,7 +586,8 @@ impl Plugin for LocalSettingsPlugin {
             )
             .add_systems(
                 Update,
-                hud_preset_row_clicks.before(crate::hud_presets::apply_hud_layout_commands),
+                (hud_preset_row_clicks, system_shortcuts_row_clicks)
+                    .before(crate::hud_presets::apply_hud_layout_commands),
             )
             // Harvest producers stay unchanged (all write in Update); disabled accessibility feel
             // removes their requests in PostUpdate, before gilrs plays them (RumbleSystems).
@@ -672,6 +676,25 @@ fn hud_preset_row_clicks(
             settings.inner.cycle_salvage_double_confirm();
             changed = true;
         }
+    }
+    if changed {
+        settings.mark_and_persist();
+    }
+}
+
+/// HUD-FIRST-RUN-POLISH-1: HUD tab "System shortcuts · Auto / Always / Never".
+fn system_shortcuts_row_clicks(
+    label: Res<HouseLabel>,
+    mut settings: ResMut<LocalSettingsState>,
+    shortcuts: Query<(), (Added<bevy::ui::Pressed>, With<SettingsSystemShortcutsBtn>)>,
+) {
+    if !label.settings_open {
+        return;
+    }
+    let mut changed = false;
+    for () in &shortcuts {
+        settings.inner.cycle_system_shortcuts();
+        changed = true;
     }
     if changed {
         settings.mark_and_persist();

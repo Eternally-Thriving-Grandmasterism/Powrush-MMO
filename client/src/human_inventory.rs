@@ -4,7 +4,7 @@
  * Watch reads cycles: ~ means vitality wants to go home.
  * Companion word when trust or a ride is live.
  * I satchel shows Pause/Ledger face: House · week · lethal if declared.
- * Quiet copy: abundance is held, not hoarded.
+ * Quiet copy: everything you gather is kept here, ready when you need it.
  * Contact: info@Rathor.ai | Yoi ⚡
  */
 
@@ -228,7 +228,9 @@ struct PickupFlashText;
 /// BANDAGE-USE-1: lowered bottom anchor so expanded Step 2 crimson warning never overlaps top-left Now card on 1280x800.
 pub const INVENTORY_BOTTOM: Val = Val::Percent(11.0);
 
-const SATCHEL_LEGEND: &str = "I close · 1–3 highlight · R allocate · 4 equip · 5 combine · 6 salvage · B bandage";
+/// HUD-FIRST-RUN-POLISH-1: plain in-world line above the highlighted item's hint.
+const INVENTORY_KEPT_LINE: &str = "Everything you gather is kept here, ready when you need it.";
+const SATCHEL_LEGEND: &str = "I close · 1–3 choose · R allocate · 4 equip · 5 combine · 6 salvage · B bandage";
 #[derive(Component)]
 pub(crate) struct SatchelLegend;
 
@@ -1141,9 +1143,11 @@ fn update_watch_strip(
 /// what it is and what to do with it. Reuses the plate's own words.
 fn satchel_slot_tooltip(slot: SatchelSlot) -> &'static str {
     match slot {
-        SatchelSlot::Vitality => "Vitality · grows with each tend (E) · R allocate surplus",
-        SatchelSlot::Harmony => "Harmony · held, not hoarded · R allocate surplus",
-        SatchelSlot::Joy => "Joy · held, not hoarded · R allocate surplus",
+        SatchelSlot::Vitality => {
+            "Vitality · grows each time you tend a glow (E) · R share with the yard"
+        }
+        SatchelSlot::Harmony => "Harmony · grows as you care for the yard · R share with the yard",
+        SatchelSlot::Joy => "Joy · grows as the yard thrives · R share with the yard",
     }
 }
 
@@ -1432,7 +1436,7 @@ fn update_satchel(
             live,
         );
     }
-    let detail_text = format!("abundance is held, not hoarded\n{tip}");
+    let detail_text = format!("{INVENTORY_KEPT_LINE}\n{tip}");
     set_text(&mut texts.detail, &detail_text);
 }
 
@@ -1575,7 +1579,7 @@ mod tests {
         ] {
             let line = satchel_slot_tooltip(slot);
             assert!(line.starts_with(word), "{line}");
-            assert!(line.contains("R allocate surplus"), "{line}");
+            assert!(line.contains("R share with the yard"), "{line}");
             assert!(!line.contains('\n'), "one line: {line}");
         }
     }
@@ -2447,22 +2451,24 @@ mod tests {
         app.world_mut().resource_mut::<HumanInventory>().open = true;
         app.update();
         assert_eq!(g_legend(&mut app), SATCHEL_LEGEND);
-        assert!(body(&mut app).ends_with("Vitality · grows with each tend (E) · R allocate surplus"));
+        assert!(body(&mut app)
+            .ends_with("Vitality · grows each time you tend a glow (E) · R share with the yard"));
         app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Harmony;
         app.update();
-        assert!(body(&mut app).ends_with("Harmony · held, not hoarded · R allocate surplus"));
+        assert!(body(&mut app)
+            .ends_with("Harmony · grows as you care for the yard · R share with the yard"));
         app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Joy;
         app.update();
-        assert!(body(&mut app).ends_with("Joy · held, not hoarded · R allocate surplus"));
+        assert!(body(&mut app).ends_with("Joy · grows as the yard thrives · R share with the yard"));
     }
-    /// PAD-PROMPTS-2b G4. Real D-pad Down swaps I and R. "1–3 highlight" and "4 equip" stay.
+    /// PAD-PROMPTS-2b G4. Real D-pad Down swaps I and R. "1–3 choose" and "4 equip" stay.
     #[test]
     fn pad_prompts_2b_g4_satchel_legend_dpad() {
         let mut app = satchel_app();
         hold(&mut app, GamepadButton::DPadDown, 1);
         let line = g_legend(&mut app);
-        assert_eq!(line, "D-pad Down close · 1–3 highlight · D-pad Up allocate · 4 equip · 5 combine · 6 salvage · B bandage");
-        assert!(line.contains("1–3 highlight") && line.contains("4 equip") && line.contains("B bandage"), "{line}");
+        assert_eq!(line, "D-pad Down close · 1–3 choose · D-pad Up allocate · 4 equip · 5 combine · 6 salvage · B bandage");
+        assert!(line.contains("1–3 choose") && line.contains("4 equip") && line.contains("B bandage"), "{line}");
     }
     /// PAD-PROMPTS-2b G5. Tooltip (E) becomes (A) and R becomes D-pad Up. south_use off keeps (E).
     #[test]
@@ -2470,21 +2476,36 @@ mod tests {
         let mut app = satchel_app();
         hold(&mut app, GamepadButton::DPadDown, 1);
         app.update();
-        assert!(body(&mut app).ends_with("Vitality · grows with each tend (A) · D-pad Up allocate surplus"), "{}", body(&mut app));
+        assert!(
+            body(&mut app).ends_with(
+                "Vitality · grows each time you tend a glow (A) · D-pad Up share with the yard"
+            ),
+            "{}",
+            body(&mut app)
+        );
         app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Harmony;
         app.update();
-        assert!(body(&mut app).ends_with("Harmony · held, not hoarded · D-pad Up allocate surplus"));
+        assert!(body(&mut app)
+            .ends_with("Harmony · grows as you care for the yard · D-pad Up share with the yard"));
         app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Joy;
         app.update();
-        assert!(body(&mut app).ends_with("Joy · held, not hoarded · D-pad Up allocate surplus"));
+        assert!(body(&mut app)
+            .ends_with("Joy · grows as the yard thrives · D-pad Up share with the yard"));
         let mut off = satchel_app();
         off.insert_resource(LocalSettingsState { inner: shared::local_settings::LocalSettings { gamepad_south_use: false, ..Default::default() }, dirty: false });
         hold(&mut off, GamepadButton::DPadDown, 1);
         off.update();
-        assert!(body(&mut off).ends_with("Vitality · grows with each tend (E) · D-pad Up allocate surplus"), "{}", body(&mut off));
+        assert!(
+            body(&mut off).ends_with(
+                "Vitality · grows each time you tend a glow (E) · D-pad Up share with the yard"
+            ),
+            "{}",
+            body(&mut off)
+        );
         off.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Harmony;
         off.update();
-        assert!(body(&mut off).ends_with("Harmony · held, not hoarded · D-pad Up allocate surplus"));
+        assert!(body(&mut off)
+            .ends_with("Harmony · grows as you care for the yard · D-pad Up share with the yard"));
     }
     /// PAD-PROMPTS-2b G6. No swapped key token, Upeserve, or Upight. The kept phrases stay. Unplug restores keyboard text.
     #[test]
@@ -2494,13 +2515,22 @@ mod tests {
         app.update();
         let line = g_legend(&mut app);
         let tip = body(&mut app);
-        assert_eq!(line, "D-pad Down close · 1–3 highlight · D-pad Up allocate · 4 equip · 5 combine · 6 salvage · B bandage");
-        assert!(line.contains("1–3 highlight") && line.contains("4 equip") && line.contains("B bandage"), "{line}");
+        assert_eq!(line, "D-pad Down close · 1–3 choose · D-pad Up allocate · 4 equip · 5 combine · 6 salvage · B bandage");
+        assert!(line.contains("1–3 choose") && line.contains("4 equip") && line.contains("B bandage"), "{line}");
         assert!(!line.contains("I close") && !line.contains("R allocate") && !line.contains("Upeserve") && !line.contains("Upight"), "{line}");
-        assert!(tip.ends_with("Vitality · grows with each tend (A) · D-pad Up allocate surplus") && !tip.contains("(E)") && !tip.contains("R allocate") && !tip.contains("Upeserve") && !tip.contains("Upight"), "{tip}");
+        assert!(
+            tip.ends_with(
+                "Vitality · grows each time you tend a glow (A) · D-pad Up share with the yard"
+            ) && !tip.contains("(E)")
+                && !tip.contains("R allocate")
+                && !tip.contains("Upeserve")
+                && !tip.contains("Upight"),
+            "{tip}"
+        );
         g_off(&mut app);
         assert_eq!(g_legend(&mut app), SATCHEL_LEGEND);
-        assert!(body(&mut app).ends_with("Vitality · grows with each tend (E) · R allocate surplus"));
+        assert!(body(&mut app)
+            .ends_with("Vitality · grows each time you tend a glow (E) · R share with the yard"));
     }
 
     /// INV-UNIFIED-1 U1 — one unified panel titled "Inventory" (never "SATCHEL" or separate bag windows),
@@ -2911,5 +2941,50 @@ mod tests {
         hi_run(&mut app, 2);
         let text_deployed = app.world_mut().query_filtered::<&Text, With<WatchStripText>>().single(app.world()).unwrap().as_str().to_string();
         assert!(text_deployed.contains("I inventory") && text_deployed.contains("V Recall Droid"), "{text_deployed}");
+    }
+
+    /// HUD-FIRST-RUN-POLISH-1: plain in-world Inventory copy, no Greek math symbols.
+    #[test]
+    fn hfr1_inventory_copy_is_plain_in_world_without_greek_symbols() {
+        let mut lines: Vec<String> =
+            vec![INVENTORY_KEPT_LINE.to_string(), SATCHEL_LEGEND.to_string()];
+        for slot in [
+            SatchelSlot::Vitality,
+            SatchelSlot::Harmony,
+            SatchelSlot::Joy,
+        ] {
+            lines.push(satchel_slot_tooltip(slot).to_string());
+        }
+        lines.push(
+            crate::thriving_moments::ThrivingKind::FirstInventoryOpen
+                .line()
+                .to_string(),
+        );
+        for line in &lines {
+            for bad in ['\u{3c4}', '\u{3c0}', '\u{3a4}', '\u{3a0}'] {
+                assert!(!line.contains(bad), "Greek symbol in {line}");
+            }
+            let lower = line.to_lowercase();
+            assert!(!lower.contains("hoarded"), "out-of-world copy: {line}");
+            assert!(
+                !lower.contains("allocate surplus"),
+                "out-of-world copy: {line}"
+            );
+        }
+        assert_eq!(
+            INVENTORY_KEPT_LINE,
+            "Everything you gather is kept here, ready when you need it."
+        );
+        for token in [
+            "I close",
+            "1\u{2013}3 choose",
+            "R allocate",
+            "4 equip",
+            "5 combine",
+            "6 salvage",
+            "B bandage",
+        ] {
+            assert!(SATCHEL_LEGEND.contains(token), "legend missing {token}");
+        }
     }
 }

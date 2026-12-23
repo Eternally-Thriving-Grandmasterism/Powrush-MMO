@@ -50,7 +50,7 @@ impl ThrivingKind {
                 "Invitation · A soft Council seat is open when you are ready"
             }
             ThrivingKind::FirstInventoryOpen => {
-                "Thriving moment · Inventory open — abundance is held, not hoarded"
+                "Thriving moment · Inventory open — everything you gather is kept here"
             }
             ThrivingKind::FirstShare => {
                 "Thriving moment · Surplus shared — the yard remembered"
