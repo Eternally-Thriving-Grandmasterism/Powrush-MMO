@@ -1145,7 +1145,7 @@ fn update_watch_strip(
 fn satchel_slot_tooltip(slot: SatchelSlot) -> &'static str {
     match slot {
         SatchelSlot::Vitality => {
-            "Vitality · grows each time you tend a glow (E) · R share with the yard"
+            "Vitality · grows with each tend (E) · R share with the yard"
         }
         SatchelSlot::Harmony => "Harmony · grows as you care for the yard · R share with the yard",
         SatchelSlot::Joy => "Joy · grows as the yard thrives · R share with the yard",
@@ -2453,7 +2453,7 @@ mod tests {
         app.update();
         assert_eq!(g_legend(&mut app), SATCHEL_LEGEND);
         assert!(body(&mut app)
-            .ends_with("Vitality · grows each time you tend a glow (E) · R share with the yard"));
+            .ends_with("Vitality · grows with each tend (E) · R share with the yard"));
         app.world_mut().resource_mut::<HumanInventory>().selected = SatchelSlot::Harmony;
         app.update();
         assert!(body(&mut app)
@@ -2479,7 +2479,7 @@ mod tests {
         app.update();
         assert!(
             body(&mut app).ends_with(
-                "Vitality · grows each time you tend a glow (A) · D-pad Up share with the yard"
+                "Vitality · grows with each tend (A) · D-pad Up share with the yard"
             ),
             "{}",
             body(&mut app)
@@ -2498,7 +2498,7 @@ mod tests {
         off.update();
         assert!(
             body(&mut off).ends_with(
-                "Vitality · grows each time you tend a glow (E) · D-pad Up share with the yard"
+                "Vitality · grows with each tend (E) · D-pad Up share with the yard"
             ),
             "{}",
             body(&mut off)
@@ -2521,7 +2521,7 @@ mod tests {
         assert!(!line.contains("I close") && !line.contains("R allocate") && !line.contains("Upeserve") && !line.contains("Upight"), "{line}");
         assert!(
             tip.ends_with(
-                "Vitality · grows each time you tend a glow (A) · D-pad Up share with the yard"
+                "Vitality · grows with each tend (A) · D-pad Up share with the yard"
             ) && !tip.contains("(E)")
                 && !tip.contains("R allocate")
                 && !tip.contains("Upeserve")
@@ -2531,7 +2531,7 @@ mod tests {
         g_off(&mut app);
         assert_eq!(g_legend(&mut app), SATCHEL_LEGEND);
         assert!(body(&mut app)
-            .ends_with("Vitality · grows each time you tend a glow (E) · R share with the yard"));
+            .ends_with("Vitality · grows with each tend (E) · R share with the yard"));
     }
 
     /// INV-UNIFIED-1 U1 — one unified panel titled "Inventory" (never "SATCHEL" or separate bag windows),
