@@ -64,6 +64,15 @@ pub const MAX_MOTES: usize = 36;
 pub const MAX_PETALS: usize = 28;
 pub const MAX_RAIN: usize = 48;
 pub const MAX_SPLASHES: usize = 18;
+/// SANCTUARY-ART-PASS-2: delicate SunShower rain threads & subtle cobblestone splash ripples
+/// (replaces thick chalky white O-rings and heavy white sticks that read as ground artifacts).
+pub const RAIN_LENGTH: f32 = 0.52;
+pub const RAIN_HALF_WIDTH: f32 = 0.0035;
+pub const RAIN_ALPHA: f32 = 0.16;
+pub const SPLASH_INNER_R: f32 = 0.10;
+pub const SPLASH_OUTER_R: f32 = 0.124;
+pub const SPLASH_ALPHA: f32 = 0.20;
+pub const SPLASH_MAX_SCALE: f32 = 1.05;
 
 /// Stylized Sanctuary weather states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -460,6 +469,17 @@ fn unlit_blend(rgb: [f32; 3], alpha: f32) -> StandardMaterial {
     }
 }
 
+fn weather_mist_blend(rgb: [f32; 3], alpha: f32) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgba(rgb[0], rgb[1], rgb[2], alpha),
+        emissive: LinearRgba::rgb(rgb[0] * 0.18, rgb[1] * 0.18, rgb[2] * 0.18),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
+        ..default()
+    }
+}
+
 fn ensure_ww1_pool(
     mut commands: Commands,
     meshes: Option<ResMut<Assets<Mesh>>>,
@@ -482,8 +502,8 @@ fn ensure_ww1_pool(
         mote: materials.add(unlit_blend([1.00, 0.93, 0.68], 0.82)),
         petal_lavender: materials.add(unlit_blend([0.86, 0.72, 1.00], 0.88)),
         petal_gold: materials.add(unlit_blend([1.00, 0.88, 0.62], 0.88)),
-        rain: materials.add(unlit_blend([0.78, 0.92, 1.00], 0.34)),
-        splash: materials.add(unlit_blend([0.82, 0.95, 1.00], 0.55)),
+        rain: materials.add(weather_mist_blend([0.62, 0.84, 0.98], RAIN_ALPHA)),
+        splash: materials.add(weather_mist_blend([0.56, 0.80, 0.98], SPLASH_ALPHA)),
     };
 
     let shore_in = meshes.add(ring_strip_mesh(
@@ -602,7 +622,7 @@ fn ensure_ww1_pool(
         });
     }
 
-    let rain_mesh = meshes.add(rain_streak_mesh(0.72, 0.008));
+    let rain_mesh = meshes.add(rain_streak_mesh(RAIN_LENGTH, RAIN_HALF_WIDTH));
     for slot in 0..MAX_RAIN {
         let id = spawn_ww1_mesh(
             &mut commands,
@@ -617,7 +637,7 @@ fn ensure_ww1_pool(
         });
     }
 
-    let splash_mesh = meshes.add(ring_strip_mesh(0.12, 0.24, 14, false));
+    let splash_mesh = meshes.add(ring_strip_mesh(SPLASH_INNER_R, SPLASH_OUTER_R, 18, false));
     for slot in 0..MAX_SPLASHES {
         let id = spawn_ww1_mesh(
             &mut commands,
@@ -1056,7 +1076,7 @@ fn update_water_weather(mut inp: Ww1Inputs, mut q: Ww1Queries) {
         let ox = (fract_pos(splash.seed * 6.31) - 0.5) * 18.0;
         let oz = (fract_pos(splash.seed * 8.87) - 0.5) * 18.0;
         tf.translation = Vec3::new(anchor.x + ox, PLAY_FLOOR_Y + 0.04, anchor.z + oz);
-        let radius_scale = 0.35 + phase * 1.65;
+        let radius_scale = 0.25 + phase * (SPLASH_MAX_SCALE - 0.25);
         tf.scale = Vec3::new(radius_scale, 1.0, radius_scale);
     }
 }
@@ -1344,5 +1364,51 @@ mod tests {
                 assert_eq!(*v, Visibility::Hidden, "realm {realm:?} must hide rain");
             }
         }
+    }
+
+    /// SANCTUARY-ART-PASS-2: SunShower rain threads and cobblestone splash ripples stay thin,
+    /// translucent, and compact so they never read as chalky white ground rings or sticks.
+    #[test]
+    fn sap2_sunshower_ripples_and_rain_stay_delicate() {
+        let splash = ring_strip_mesh(SPLASH_INNER_R, SPLASH_OUTER_R, 18, false);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(pts)) =
+            splash.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("splash ring positions");
+        };
+        let (mut r_min, mut r_max) = (f32::MAX, 0.0_f32);
+        for p in pts {
+            let r = p[0].hypot(p[2]);
+            r_min = r_min.min(r);
+            r_max = r_max.max(r);
+        }
+        assert!(
+            r_max - r_min <= 0.03,
+            "splash ripple band must stay crisp and thin: {}",
+            r_max - r_min
+        );
+        assert!(
+            r_max * SPLASH_MAX_SCALE <= 0.16,
+            "splash ripple max outer radius stays compact: {}",
+            r_max * SPLASH_MAX_SCALE
+        );
+        let rain = rain_streak_mesh(RAIN_LENGTH, RAIN_HALF_WIDTH);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(rpts)) =
+            rain.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("rain streak positions");
+        };
+        let max_half_w = rpts
+            .iter()
+            .map(|p| p[0].abs().max(p[2].abs()))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_half_w <= 0.0055,
+            "rain streak stays razor-fine: {max_half_w}"
+        );
+        let splash_mat = weather_mist_blend([0.56, 0.80, 0.98], SPLASH_ALPHA);
+        let rain_mat = weather_mist_blend([0.62, 0.84, 0.98], RAIN_ALPHA);
+        assert!(splash_mat.base_color.alpha() <= 0.25);
+        assert!(rain_mat.base_color.alpha() <= 0.20);
     }
 }

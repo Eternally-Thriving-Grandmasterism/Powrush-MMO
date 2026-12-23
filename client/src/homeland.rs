@@ -54,8 +54,11 @@ pub const GOLD: [f32; 3] = [1.0, 0.78, 0.16];
 pub const WHITE: [f32; 3] = [0.94, 0.96, 1.0];
 pub const DAWN_STONE: [f32; 3] = [0.66, 0.74, 0.90];
 pub const LIFT_CYAN: [f32; 3] = [0.30, 0.90, 1.0];
+/// SANCTUARY-ART-PASS-2: regal indigo-obsidian slate & royal purple for the Coalition Reach beacon monument.
+pub const OBSIDIAN_SLATE: [f32; 3] = [0.12, 0.15, 0.40];
+pub const ROYAL_PURPLE: [f32; 3] = [0.46, 0.14, 0.80];
 /// Every colour this dress paints, for the vivid check.
-pub const PALETTE: [[f32; 3]; 5] = [COBALT, GOLD, WHITE, DAWN_STONE, LIFT_CYAN];
+pub const PALETTE: [[f32; 3]; 7] = [COBALT, GOLD, WHITE, DAWN_STONE, LIFT_CYAN, OBSIDIAN_SLATE, ROYAL_PURPLE];
 
 /// The four steps of the first chain, then done.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -170,7 +173,200 @@ pub struct HomelandDress;
 #[derive(Component)]
 pub struct HomelandBanner;
 #[derive(Component)]
+pub struct HomelandBannerTrim;
+#[derive(Component)]
 pub struct HomelandLamp;
+
+/// Flat-shaded triangle-soup builder for sculpted Coalition Reach beacon monument parts.
+struct BeaconSoup {
+    pos: Vec<[f32; 3]>,
+    norm: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+}
+
+impl BeaconSoup {
+    fn new() -> Self {
+        Self { pos: Vec::new(), norm: Vec::new(), uv: Vec::new() }
+    }
+
+    fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3) {
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        for p in [a, b, c] {
+            self.pos.push(p.to_array());
+            self.norm.push(n.to_array());
+            self.uv.push([0.5, 0.5]);
+        }
+    }
+
+    fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
+        self.tri(a, b, c);
+        self.tri(a, c, d);
+    }
+
+    /// Outward-facing tapered octagonal (or N-sided) frustum prism from y0..y1 with radii r0..r1.
+    fn frustum(&mut self, y0: f32, y1: f32, r0: f32, r1: f32, sides: u32) {
+        let tau = std::f32::consts::TAU;
+        let top_c = Vec3::new(0.0, y1, 0.0);
+        let bot_c = Vec3::new(0.0, y0, 0.0);
+        for i in 0..sides {
+            let a0 = i as f32 * tau / sides as f32 + tau / (sides as f32 * 2.0);
+            let a1 = (i + 1) as f32 * tau / sides as f32 + tau / (sides as f32 * 2.0);
+            let b0 = Vec3::new(a0.cos() * r0, y0, a0.sin() * r0);
+            let b1 = Vec3::new(a1.cos() * r0, y0, a1.sin() * r0);
+            let t0 = Vec3::new(a0.cos() * r1, y1, a0.sin() * r1);
+            let t1 = Vec3::new(a1.cos() * r1, y1, a1.sin() * r1);
+            self.quad(b0, t0, t1, b1);
+            self.tri(top_c, t1, t0);
+            self.tri(bot_c, b0, b1);
+        }
+    }
+
+    /// Axis-aligned box centered at c with half-extents h.
+    fn box_at(&mut self, c: Vec3, h: Vec3) {
+        let x0 = c.x - h.x; let x1 = c.x + h.x;
+        let y0 = c.y - h.y; let y1 = c.y + h.y;
+        let z0 = c.z - h.z; let z1 = c.z + h.z;
+        let p = |x, y, z| Vec3::new(x, y, z);
+        self.quad(p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1)); // +Z
+        self.quad(p(x1, y0, z0), p(x0, y0, z0), p(x0, y1, z0), p(x1, y1, z0)); // -Z
+        self.quad(p(x1, y0, z1), p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1)); // +X
+        self.quad(p(x0, y0, z0), p(x0, y0, z1), p(x0, y1, z1), p(x0, y1, z0)); // -X
+        self.quad(p(x0, y1, z1), p(x1, y1, z1), p(x1, y1, z0), p(x0, y1, z0)); // +Y
+        self.quad(p(x0, y0, z0), p(x1, y0, z0), p(x1, y0, z1), p(x0, y0, z1)); // -Y
+    }
+
+    fn into_mesh(self) -> Mesh {
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.norm);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
+        mesh
+    }
+}
+
+fn beacon_buttresses_mesh() -> Mesh {
+    let mut s = BeaconSoup::new();
+    let tau = std::f32::consts::TAU;
+    for k in 0..4u32 {
+        let a = k as f32 * tau / 4.0 + std::f32::consts::FRAC_PI_4;
+        let dir = Vec3::new(a.cos(), 0.0, a.sin());
+        let side = Vec3::new(-dir.z, 0.0, dir.x) * 0.09;
+        let b_in = dir * 0.20 + Vec3::Y * 0.30;
+        let b_out = dir * 1.04 + Vec3::Y * 0.30;
+        let m_out = dir * 0.56 + Vec3::Y * 1.48;
+        let top = dir * 0.20 + Vec3::Y * 2.75;
+        let t_out = dir * 0.30 + Vec3::Y * 2.55;
+        for sign in [-1.0_f32, 1.0] {
+            let off = side * sign;
+            let (p0, p1, p2, p3, p4) = (b_in + off, b_out + off, m_out + off, t_out + off, top + off);
+            if sign > 0.0 {
+                s.quad(p0, p1, p2, p4);
+                s.tri(p2, p3, p4);
+            } else {
+                s.quad(p4, p2, p1, p0);
+                s.tri(p4, p3, p2);
+            }
+        }
+        // Outer sloped spine faces
+        s.quad(b_out - side, b_out + side, m_out + side, m_out - side);
+        s.quad(m_out - side, m_out + side, t_out + side, t_out - side);
+        s.quad(t_out - side, t_out + side, top + side, top - side);
+    }
+    s.into_mesh()
+}
+
+fn beacon_mid_collars_mesh() -> Mesh {
+    let mut s = BeaconSoup::new();
+    s.frustum(2.68, 2.90, 0.34, 0.26, 8);
+    s.frustum(5.05, 5.26, 0.28, 0.24, 8);
+    s.frustum(6.78, 6.96, 0.30, 0.42, 8);
+    s.into_mesh()
+}
+
+fn beacon_lantern_crown_mesh() -> Mesh {
+    let mut s = BeaconSoup::new();
+    // Base gallery floor & upper cornice ring
+    s.frustum(-0.56, -0.40, 0.38, 0.62, 8);
+    s.frustum(0.36, 0.52, 0.62, 0.42, 8);
+    // 4 sculpted corner ribs framing the glowing beacon crystal
+    let tau = std::f32::consts::TAU;
+    for k in 0..4u32 {
+        let a = k as f32 * tau / 4.0 + std::f32::consts::FRAC_PI_4;
+        let p = Vec3::new(a.cos() * 0.48, -0.02, a.sin() * 0.48);
+        s.box_at(p, Vec3::new(0.06, 0.42, 0.06));
+    }
+    s.into_mesh()
+}
+
+fn beacon_lantern_core_mesh() -> Mesh {
+    let mut s = BeaconSoup::new();
+    // Faceted octahedral Coalition beacon crystal inside the gilded lantern gallery
+    s.frustum(-0.34, 0.0, 0.06, 0.34, 8);
+    s.frustum(0.0, 0.34, 0.34, 0.06, 8);
+    s.into_mesh()
+}
+
+fn beacon_finial_ring_mesh() -> Mesh {
+    let mut s = BeaconSoup::new();
+    // Vertical gilded solar halo ring above the lantern spire (12 faceted segments)
+    let segs = 12u32;
+    let r_in = 0.28_f32;
+    let r_out = 0.39_f32;
+    let half_t = 0.045_f32;
+    let tau = std::f32::consts::TAU;
+    for i in 0..segs {
+        let a0 = i as f32 * tau / segs as f32;
+        let a1 = (i + 1) as f32 * tau / segs as f32;
+        let p = |r: f32, a: f32, x: f32| Vec3::new(x, r * a.sin(), r * a.cos());
+        let (i0f, i1f, o0f, o1f) = (p(r_in, a0, half_t), p(r_in, a1, half_t), p(r_out, a0, half_t), p(r_out, a1, half_t));
+        let (i0b, i1b, o0b, o1b) = (p(r_in, a0, -half_t), p(r_in, a1, -half_t), p(r_out, a0, -half_t), p(r_out, a1, -half_t));
+        s.quad(i0f, o0f, o1f, i1f);
+        s.quad(i1b, o1b, o0b, i0b);
+        s.quad(o0f, o0b, o1b, o1f);
+        s.quad(i0b, i0f, i1f, i1b);
+    }
+    s.into_mesh()
+}
+
+fn swallowtail_banner_mesh(half_w: f32, height: f32, thickness: f32) -> Mesh {
+    let mut s = BeaconSoup::new();
+    let hx = thickness * 0.5;
+    let y_top = height * 0.5;
+    let y_mid = -height * 0.22;
+    let y_bot = -height * 0.5;
+    // Left and right swallowtail tongues with a central V-notch
+    for sign in [-1.0_f32, 1.0] {
+        let x = hx * sign;
+        let tl = Vec3::new(x, y_top, -half_w);
+        let tr = Vec3::new(x, y_top, half_w);
+        let ml = Vec3::new(x, y_mid, -half_w);
+        let mr = Vec3::new(x, y_mid, half_w);
+        let mc = Vec3::new(x, y_mid + 0.08, 0.0);
+        let bl = Vec3::new(x, y_bot, -half_w * 0.85);
+        let br = Vec3::new(x, y_bot, half_w * 0.85);
+        if sign > 0.0 {
+            s.quad(tl, tr, mr, ml);
+            s.tri(ml, mc, bl);
+            s.tri(mc, mr, br);
+        } else {
+            s.quad(ml, mr, tr, tl);
+            s.tri(bl, mc, ml);
+            s.tri(br, mr, mc);
+        }
+    }
+    s.into_mesh()
+}
+
+fn banner_trim_mesh(half_w: f32, height: f32) -> Mesh {
+    let mut s = BeaconSoup::new();
+    let y_top = height * 0.5;
+    // Burnished-gold top bar, side trim rails, and central Coalition diamond crest
+    s.box_at(Vec3::new(0.0, y_top - 0.04, 0.0), Vec3::new(0.045, 0.055, half_w + 0.08));
+    s.box_at(Vec3::new(0.0, 0.14, -half_w + 0.03), Vec3::new(0.040, height * 0.36, 0.035));
+    s.box_at(Vec3::new(0.0, 0.14, half_w - 0.03), Vec3::new(0.040, height * 0.36, 0.035));
+    s.box_at(Vec3::new(0.0, 0.22, 0.0), Vec3::new(0.045, 0.24, 0.18));
+    s.into_mesh()
+}
 
 fn srgb(c: [f32; 3]) -> Color { Color::srgb(c[0], c[1], c[2]) }
 
@@ -179,12 +375,23 @@ pub fn dress_parts() -> Vec<(&'static str, Mesh, [f32; 3], bool, Transform)> {
     let [bx, bz] = BEACON_SPOT;
     let [gx, gz] = GATE_SPOT;
     let mut v: Vec<(&'static str, Mesh, [f32; 3], bool, Transform)> = vec![
-        ("HomelandBeaconBase", Cylinder::new(BEACON_BASE_R, 0.5).mesh().resolution(8).build(), COBALT, false, Transform::from_xyz(bx, 0.25, bz)),
+        ("HomelandBeaconBase", Cylinder::new(BEACON_BASE_R, 0.5).mesh().resolution(8).build(), OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.25, bz)),
+        ("HomelandBeaconPlinthLower", { let mut s = BeaconSoup::new(); s.frustum(0.0, 0.34, 1.38, 1.16, 8); s.into_mesh() }, OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.0, bz)),
+        ("HomelandBeaconPlinthUpper", { let mut s = BeaconSoup::new(); s.frustum(0.50, 1.26, 0.92, 0.68, 8); s.into_mesh() }, OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.0, bz)),
+        ("HomelandBeaconPlinthCollar", { let mut s = BeaconSoup::new(); s.frustum(1.26, 1.48, 0.78, 0.56, 8); s.into_mesh() }, GOLD, false, Transform::from_xyz(bx, 0.0, bz)),
+        ("HomelandBeaconButtresses", beacon_buttresses_mesh(), OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.0, bz)),
         ("HomelandBeaconRim", Torus::new(0.9, 1.08).mesh().build(), GOLD, false, Transform::from_xyz(bx, 0.52, bz)),
-        ("HomelandBeaconMast", Cylinder::new(0.12, MAST_HEIGHT).mesh().build(), GOLD, false, Transform::from_xyz(bx, MAST_HEIGHT * 0.5, bz)),
-        ("HomelandBeaconCap", Cone { radius: 0.34, height: 0.7 }.mesh().build(), GOLD, true, Transform::from_xyz(bx, MAST_HEIGHT + 0.35, bz)),
-        ("HomelandBeaconYard", Cuboid::new(0.08, 0.08, 1.5).mesh().build(), GOLD, false, Transform::from_xyz(bx, MAST_HEIGHT - 0.4, bz + 0.75)),
-        ("HomelandBanner", Cuboid::new(0.05, 2.0, 1.2).mesh().build(), COBALT, false, Transform::from_xyz(bx, BANNER_LOW, bz + 0.85)),
+        ("HomelandBeaconMast", Cylinder::new(0.16, MAST_HEIGHT).mesh().build(), OBSIDIAN_SLATE, false, Transform::from_xyz(bx, MAST_HEIGHT * 0.5, bz)),
+        ("HomelandBeaconMidCollars", beacon_mid_collars_mesh(), GOLD, false, Transform::from_xyz(bx, 0.0, bz)),
+        ("HomelandBeaconLanternCrown", beacon_lantern_crown_mesh(), GOLD, false, Transform::from_xyz(bx, MAST_HEIGHT - 0.05, bz)),
+        ("HomelandBeaconLanternCore", beacon_lantern_core_mesh(), GOLD, true, Transform::from_xyz(bx, MAST_HEIGHT - 0.05, bz)),
+        ("HomelandBeaconCap", Cone { radius: 0.42, height: 0.75 }.mesh().build(), GOLD, true, Transform::from_xyz(bx, MAST_HEIGHT + 0.80, bz)),
+        ("HomelandBeaconFinialRing", beacon_finial_ring_mesh(), GOLD, true, Transform::from_xyz(bx, MAST_HEIGHT + 1.42, bz)),
+        ("HomelandBeaconYard", Cuboid::new(0.09, 0.09, 1.7).mesh().build(), GOLD, false, Transform::from_xyz(bx, MAST_HEIGHT - 0.70, bz + 0.85)),
+        ("HomelandBeaconPennant", swallowtail_banner_mesh(0.62, 1.35, 0.05), ROYAL_PURPLE, false, Transform::from_xyz(bx, MAST_HEIGHT - 1.42, bz + 0.92)),
+        ("HomelandBeaconPennantTrim", banner_trim_mesh(0.62, 1.35), GOLD, false, Transform::from_xyz(bx, MAST_HEIGHT - 1.42, bz + 0.92)),
+        ("HomelandBanner", swallowtail_banner_mesh(0.65, 2.1, 0.06), ROYAL_PURPLE, false, Transform::from_xyz(bx, BANNER_LOW, bz + 0.88)),
+        ("HomelandBannerTrim", banner_trim_mesh(0.65, 2.1), GOLD, false, Transform::from_xyz(bx, BANNER_LOW, bz + 0.88)),
         ("HomelandRoad", Cuboid::new(gx - ROAD_START_X, 0.06, ROAD_HALF_WIDTH * 2.0).mesh().build(), DAWN_STONE, false,
             Transform::from_xyz((gx + ROAD_START_X) * 0.5, 0.03, gz)),
         ("HomelandRoadEdgeN", Cuboid::new(gx - ROAD_START_X, 0.08, 0.14).mesh().build(), COBALT, false,
@@ -224,7 +431,7 @@ fn spawn_dress(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
             ..default()
         });
         let mut e = commands.spawn((Name::new(name), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), tf, Visibility::Inherited, ChildOf(root)));
-        match name { "HomelandBanner" => { e.insert(HomelandBanner); } "HomelandLamp" => { e.insert(HomelandLamp); } _ => {} }
+        match name { "HomelandBanner" => { e.insert(HomelandBanner); } "HomelandBannerTrim" => { e.insert(HomelandBannerTrim); } "HomelandLamp" => { e.insert(HomelandLamp); } _ => {} }
     }
 }
 
@@ -285,11 +492,13 @@ fn homeland_tick(
     if let Some(l) = line { show_line(&mut epi, now, l); }
 }
 
+type BannerPartFilter = Or<(With<HomelandBanner>, With<HomelandBannerTrim>)>;
+
 fn homeland_look(
     time: Res<Time>,
     chain: Res<HomelandChain>,
     mut root: Query<&mut Visibility, With<HomelandDress>>,
-    mut banner: Query<&mut Transform, With<HomelandBanner>>,
+    mut banner: Query<&mut Transform, BannerPartFilter>,
     lamps: Query<&MeshMaterial3d<StandardMaterial>, With<HomelandLamp>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut solids: ResMut<HomelandSolids>,
@@ -595,5 +804,38 @@ mod tests {").next().unwrap().matches(walk).count();
             assert_eq!(app.world().resource::<HomelandChain>().step, Prowler, "{label:?}");
             assert_eq!(app.world().resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().pulse_line, want, "{label:?}");
         }
+    }
+
+    /// SANCTUARY-ART-PASS-2: HomelandBeaconMast is an architectural Coalition Reach monument with
+    /// a stepped obsidian-slate & burnished-gold plinth, gilded lantern crown & finial ring, and
+    /// royal-purple + gold Coalition banner & pennant.
+    #[test]
+    fn sap2_beacon_monument_has_plinth_lantern_crown_and_regal_banner() {
+        let parts = dress_parts();
+        let names: Vec<&str> = parts.iter().map(|p| p.0).collect();
+        for required in [
+            "HomelandBeaconBase",
+            "HomelandBeaconPlinthLower",
+            "HomelandBeaconPlinthUpper",
+            "HomelandBeaconPlinthCollar",
+            "HomelandBeaconButtresses",
+            "HomelandBeaconMast",
+            "HomelandBeaconMidCollars",
+            "HomelandBeaconLanternCrown",
+            "HomelandBeaconLanternCore",
+            "HomelandBeaconFinialRing",
+            "HomelandBeaconPennant",
+            "HomelandBeaconPennantTrim",
+            "HomelandBanner",
+            "HomelandBannerTrim",
+        ] {
+            assert!(names.contains(&required), "missing monument part {required}");
+        }
+        let banner = parts.iter().find(|p| p.0 == "HomelandBanner").unwrap();
+        assert_eq!(banner.2, ROYAL_PURPLE, "Coalition banner wears royal purple");
+        let core = parts.iter().find(|p| p.0 == "HomelandBeaconLanternCore").unwrap();
+        assert!(core.3 && core.2 == GOLD, "lantern core glows burnished gold");
+        let finial = parts.iter().find(|p| p.0 == "HomelandBeaconFinialRing").unwrap();
+        assert!(finial.4.translation.y > MAST_HEIGHT, "finial ring crowns the mast");
     }
 }

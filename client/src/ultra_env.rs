@@ -391,7 +391,7 @@ mod tests {
                     GraphicsPreset::Mobile => (1, 44, 11, 33, 3, 2, 2),
                     GraphicsPreset::Low => (1, 44, 11, 33, 3, 2, 2),
                     GraphicsPreset::Medium => (2, 44, 11, 33, 3, 2, 2),
-                    GraphicsPreset::High => (2, 175, 18, 157, 7, 5, FOLIAGE_MATERIALS),
+                    GraphicsPreset::High => (2, 174, 18, 156, 7, 5, FOLIAGE_MATERIALS),
                     GraphicsPreset::Ultra => (3, 301, 21, 280, 8, 6, FOLIAGE_MATERIALS),
                 }
             } else {
@@ -439,12 +439,12 @@ mod tests {
             assert_eq!(numbers(row(GraphicsPreset::Mobile, None, PlaceId::Sanctuary)), (4, 2, 2, 1, 45, 12, 33, 2));
             assert_eq!(numbers(row(GraphicsPreset::Low, Some(0), PlaceId::Depths)), (4, 2, 2, 1, 45, 12, 33, 2));
             assert_eq!(numbers(row(GraphicsPreset::Medium, None, PlaceId::Sanctuary)), (5, 2, 2, 1, 46, 13, 33, 2));
-            assert_eq!(numbers(row(GraphicsPreset::High, Some(0), PlaceId::Depths)), (9, 2, 4, 1, 177, 20, 157, 5));
+            assert_eq!(numbers(row(GraphicsPreset::High, Some(0), PlaceId::Depths)), (9, 2, 4, 1, 176, 20, 156, 5));
             assert_eq!(numbers(row(GraphicsPreset::Ultra, None, PlaceId::Sanctuary)), (11, 2, 4, 1, 304, 24, 280, 6));
             assert_eq!(numbers(row(GraphicsPreset::Mobile, Some(0), PlaceId::Heartwood)), (10, 8, 2, 1, 58, 25, 33, 2));
             assert_eq!(numbers(row(GraphicsPreset::Low, None, PlaceId::Heartwood)), (10, 8, 2, 1, 58, 25, 33, 2));
             assert_eq!(numbers(row(GraphicsPreset::Medium, Some(0), PlaceId::Heartwood)), (11, 8, 2, 1, 59, 26, 33, 2));
-            assert_eq!(numbers(row(GraphicsPreset::High, None, PlaceId::Heartwood)), (15, 8, 4, 1, 190, 33, 157, 5));
+            assert_eq!(numbers(row(GraphicsPreset::High, None, PlaceId::Heartwood)), (15, 8, 4, 1, 189, 33, 156, 5));
             assert_eq!(numbers(row(GraphicsPreset::Ultra, Some(0), PlaceId::Heartwood)), (17, 8, 4, 1, 317, 37, 280, 6));
             assert_eq!(numbers(row(GraphicsPreset::High, Some(1), PlaceId::Sanctuary)), (0, 0, 0, 1, 0, 0, 0, 0));
             assert_eq!(numbers(row(GraphicsPreset::Ultra, Some(1), PlaceId::Heartwood)), (6, 6, 0, 1, 13, 13, 0, 0));

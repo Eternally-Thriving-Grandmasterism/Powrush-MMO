@@ -471,29 +471,6 @@ fn limb(s: &mut Soup, base: Vec3, tip: Vec3, r_base: f32, r_tip: f32, sides: u32
     }
 }
 
-/// TREE-UPGRADE-1: a sculpted 3D folded foliage frond / bough plume with a creased midrib so flat normals catch directional light.
-fn frond(s: &mut Soup, base: Vec3, tip: Vec3, width: f32, lift: f32) {
-    let dir = tip - base;
-    if dir.length_squared() < 1e-6 { return; }
-    let fwd = dir.normalize();
-    let side = Vec3::new(-fwd.z, 0.0, fwd.x);
-    let side = if side.length_squared() > 1e-6 { side.normalize() } else { Vec3::X };
-    let up = side.cross(fwd).normalize();
-    let shoulder = base + dir * 0.42;
-    let left = shoulder - side * width - up * (lift * 0.25);
-    let right = shoulder + side * width - up * (lift * 0.25);
-    let ridge = shoulder + up * lift;
-    let under = shoulder - up * (lift * 0.55);
-    let ctr = shoulder - up * 0.02;
-    s.tri(base, left, ridge, ctr, false, [[0.5, 0.0], [0.0, 0.5], [0.5, 0.5]]);
-    s.tri(base, ridge, right, ctr, false, [[0.5, 0.0], [0.5, 0.5], [1.0, 0.5]]);
-    s.tri(left, tip, ridge, ctr, false, [[0.0, 0.5], [0.5, 1.0], [0.5, 0.5]]);
-    s.tri(ridge, tip, right, ctr, false, [[0.5, 0.5], [0.5, 1.0], [1.0, 0.5]]);
-    s.tri(base, under, left, ctr, false, [[0.5, 0.0], [0.5, 0.4], [0.0, 0.5]]);
-    s.tri(base, right, under, ctr, false, [[0.5, 0.0], [1.0, 0.5], [0.5, 0.4]]);
-    s.tri(left, under, tip, ctr, false, [[0.0, 0.5], [0.5, 0.4], [0.5, 1.0]]);
-    s.tri(under, right, tip, ctr, false, [[0.5, 0.4], [1.0, 0.5], [0.5, 1.0]]);
-}
 
 /// CARD YARD-TREES-1 — a fallen log: a tapered, slightly swelling trunk lying on its side along +Y (the caller turns it), with a ringed cut end.
 pub fn log_mesh(segments: u32) -> Mesh {
@@ -621,23 +598,25 @@ pub fn veg_mesh(part: VegPart, segments: u32) -> Mesh {
             s.into_mesh()
         }
         VegPart::Shrub => {
+            // SANCTUARY-ART-PASS-2: lush 7-lump layered rounded foliage cluster (replaces spiky star-ball fronds).
             let mut s = Soup::new();
             let seg = segments + 2;
-            // Compact multi-cluster foliage core (crest at ~0.98m even on coarse segments)
-            lump(&mut s, Vec3::new(0.0, 0.48, 0.0), (0.46, 0.50), (3 + segments / 4, seg), (0.12, 31));
-            lump(&mut s, Vec3::new(0.28, 0.34, 0.16), (0.34, 0.36), (3, seg), (0.12, 32));
-            lump(&mut s, Vec3::new(-0.26, 0.36, -0.18), (0.32, 0.35), (3, seg), (0.12, 33));
-            // Radiating sculpted 3D leaf fronds so shrubs read as leafy plants, not smooth balls
-            let leaves = (segments + 5).min(12);
-            for k in 0..leaves {
-                let ang = k as f32 / leaves as f32 * TAU + 0.25 * hash01(34, k, 1);
-                let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
-                let reach = 0.56 + 0.26 * hash01(34, k, 2);
-                let tip_y = 0.52 + 0.44 * hash01(34, k, 3);
-                let base = dir * 0.10 + Vec3::Y * (0.12 + 0.14 * hash01(34, k, 4));
-                let tip = dir * reach + Vec3::Y * tip_y.min(1.04);
-                frond(&mut s, base, tip, 0.16, 0.11);
+            let rings_core = 3 + segments / 4;
+            // Central fuller bush dome
+            lump(&mut s, Vec3::new(0.0, 0.44, 0.0), (0.44, 0.48), (rings_core, seg), (0.10, 31));
+            // Four staggered lower-skirt rounded foliage billows for a grounded, organic bush silhouette
+            let skirt: [(Vec3, (f32, f32), u32); 4] = [
+                (Vec3::new(0.36, 0.30, 0.16), (0.34, 0.30), 32),
+                (Vec3::new(-0.34, 0.32, 0.20), (0.33, 0.31), 33),
+                (Vec3::new(0.14, 0.28, -0.36), (0.34, 0.29), 34),
+                (Vec3::new(-0.26, 0.31, -0.28), (0.32, 0.30), 35),
+            ];
+            for (ctr, radii, seed) in skirt {
+                lump(&mut s, ctr, radii, (3, seg), (0.10, seed));
             }
+            // Two upper sunlit crown puffs (crest at ~1.00m..1.04m, strictly inside [0.95, 1.10])
+            lump(&mut s, Vec3::new(0.13, 0.62, 0.08), (0.30, 0.34), (3, seg), (0.09, 36));
+            lump(&mut s, Vec3::new(-0.14, 0.64, -0.10), (0.29, 0.34), (3, seg), (0.09, 37));
             s.into_mesh()
         }
         VegPart::Trunk => {
@@ -680,16 +659,19 @@ pub fn veg_mesh(part: VegPart, segments: u32) -> Mesh {
             s.into_mesh()
         }
         VegPart::Canopy => {
-            // Layered scalloped conifer spire with 3 distinct bough ledges + radiating drooping bough fronds
+            // SANCTUARY-ART-PASS-2: deeply scalloped 4-tier conifer spire + 3 staggered rings of layered
+            // low-poly bough pillows so conifers read as lush layered evergreens, never bare stacked cones.
             let mut s = lathe(
                 &[
                     (SPRUCE_R, 0.0),
-                    (0.56, 0.56),
-                    (0.74, 0.60),
-                    (0.40, 1.12),
-                    (0.54, 1.16),
-                    (0.24, 1.60),
-                    (0.32, 1.64),
+                    (0.50, 0.46),
+                    (0.76, 0.52),
+                    (0.40, 0.96),
+                    (0.60, 1.02),
+                    (0.28, 1.42),
+                    (0.42, 1.48),
+                    (0.16, 1.78),
+                    (0.22, 1.82),
                     (0.0, SPRUCE_H),
                 ],
                 segments * 2,
@@ -697,34 +679,36 @@ pub fn veg_mesh(part: VegPart, segments: u32) -> Mesh {
                 true,
                 13,
             );
-            // Two rings of sculpted drooping conifer bough fronds for an organic, feathery silhouette
-            let rings: [(f32, f32, f32, u32, f32); 2] = [
-                (0.46, 0.88, 0.24, (segments + 3).min(9), 0.16),
-                (1.04, 0.62, 0.82, (segments + 2).min(8), 0.14),
+            // Three staggered tiers of rounded foliage bough pillows rotated out of phase (staying <= SPRUCE_R - 0.01)
+            let bough_seg = (segments + 1).clamp(4, 8);
+            let tiers: [(f32, f32, f32, f32, u32, u32); 3] = [
+                (0.32, 0.54, 0.34, 0.20, (segments + 2).min(7), 14),
+                (0.86, 0.42, 0.29, 0.18, (segments + 1).min(6), 15),
+                (1.36, 0.26, 0.22, 0.15, (segments).clamp(4, 5), 16),
             ];
-            for (ring_i, (y0, reach, y1, count, w)) in rings.into_iter().enumerate() {
+            for (tier_i, (y, dist, rx, ry, count, seed_base)) in tiers.into_iter().enumerate() {
                 for k in 0..count {
-                    let ang = (k as f32 + ring_i as f32 * 0.5) / count as f32 * TAU + 0.18 * hash01(14, ring_i as u32, k);
-                    let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
-                    let r = reach * (0.90 + 0.10 * hash01(15, ring_i as u32, k));
-                    let base = dir * (r * 0.28) + Vec3::Y * y0;
-                    let tip = dir * r.min(SPRUCE_R - 0.02) + Vec3::Y * y1;
-                    frond(&mut s, base, tip, w, 0.09);
+                    let ang = (k as f32 + tier_i as f32 * 0.45) / count as f32 * TAU + 0.16 * hash01(seed_base, k, 1);
+                    let r_out = dist * (0.92 + 0.08 * hash01(seed_base, k, 2));
+                    let ctr = Vec3::new(ang.cos() * r_out, y + 0.04 * (hash01(seed_base, k, 3) - 0.5), ang.sin() * r_out);
+                    lump(&mut s, ctr, (rx, ry), (2, bough_seg), (0.08, seed_base * 10 + k));
                 }
             }
             s.into_mesh()
         }
         VegPart::Round => {
-            // Multi-cluster stylized broadleaf crown: 6 overlapping sculpted foliage billows inside the ROUND_* envelope
+            // SANCTUARY-ART-PASS-2: rich 8-billow asymmetrically layered broadleaf crown inside the ROUND_* envelope.
             let mut s = Soup::new();
             let r_rings = 3 + segments / 4;
             let r_seg = (segments * 2).max(6);
-            let clusters: [(Vec3, (f32, f32), u32); 6] = [
-                (Vec3::new(0.0, ROUND_CY + 0.06, 0.0), (0.66, 0.58), 21),
-                (Vec3::new(0.44, ROUND_CY - 0.04, 0.18), (0.48, 0.42), 22),
-                (Vec3::new(-0.42, ROUND_CY - 0.02, 0.22), (0.46, 0.42), 23),
-                (Vec3::new(0.14, ROUND_CY - 0.06, -0.44), (0.46, 0.40), 24),
-                (Vec3::new(-0.28, ROUND_CY + 0.14, -0.34), (0.44, 0.40), 25),
+            let clusters: [(Vec3, (f32, f32), u32); 8] = [
+                (Vec3::new(0.0, ROUND_CY + 0.06, 0.0), (0.64, 0.56), 21),
+                (Vec3::new(0.45, ROUND_CY - 0.05, 0.16), (0.47, 0.41), 22),
+                (Vec3::new(-0.43, ROUND_CY - 0.03, 0.20), (0.46, 0.41), 23),
+                (Vec3::new(0.16, ROUND_CY - 0.06, -0.45), (0.45, 0.39), 24),
+                (Vec3::new(-0.30, ROUND_CY + 0.12, -0.34), (0.44, 0.39), 25),
+                (Vec3::new(0.32, ROUND_CY + 0.22, -0.22), (0.40, 0.38), 27),
+                (Vec3::new(-0.22, ROUND_CY + 0.28, 0.24), (0.39, 0.37), 28),
                 (Vec3::new(0.04, ROUND_CY + 0.42, 0.02), (0.46, 0.47), 26),
             ];
             for (ctr, radii, seed) in clusters {
@@ -767,14 +751,17 @@ pub const TRUNK_RADIUS: f32 = 0.11;
 
 /// STONE-FOLIAGE-CLEAR-1 (t3543u): true iff a wild scattered plant clears Sanctuary's +-28m
 /// cobblestone plate (plus rim) and the Endgame Arena encounter floor pad.
-pub fn clears_hard_surfaces(p: &VegPlant) -> bool {
+/// Shared hard-surface clearance predicate (Sanctuary +-28m cobblestone plate + rim, and Endgame Arena pad).
+pub fn clears_hard_surfaces_xz(xz: Vec2, r: f32) -> bool {
     let outer = crate::terrain::PLAY_HALF + crate::climate_plane::PLATE_EDGE_T;
-    let xz = Vec2::new(p.x, p.z);
-    let r = footprint(p.kind, p.scale);
     let outside_plate = (xz.abs() - Vec2::splat(outer)).max(Vec2::ZERO).length() > r;
     let arena = Vec2::from_array(crate::endgame_arena::ARENA_CENTER);
     let outside_arena = xz.distance(arena) > crate::endgame_arena::ARENA_FLOOR_RADIUS + r;
     outside_plate && outside_arena
+}
+
+pub fn clears_hard_surfaces(p: &VegPlant) -> bool {
+    clears_hard_surfaces_xz(Vec2::new(p.x, p.z), footprint(p.kind, p.scale))
 }
 /// Deterministic field for `preset`. Same preset, same plants.
 pub fn vegetation_plants(preset: GraphicsPreset) -> Vec<VegPlant> {
@@ -1006,7 +993,7 @@ pub(crate) fn trunk_on_plate(x: f32, z: f32, scale: f32) -> bool {
 pub(crate) fn footprint(kind: VegKind, scale: f32) -> f32 {
     let (base, lean) = match kind {
         VegKind::Tuft => (0.38, 0.06),
-        VegKind::Shrub => (0.72, 0.06),
+        VegKind::Shrub => (0.75, 0.06),
         VegKind::Tree => (0.95, 0.06),
     };
     let foliage = base * scale * (1.0 + 0.04 + lean);
@@ -1031,12 +1018,25 @@ pub fn clears_sanctuary_props(xz: Vec2, reach: f32) -> bool {
     sanctuary_prop_keepouts().iter().all(|&(c, pad_r)| xz.distance(c) >= pad_r + reach + PROP_CLEAR_MARGIN)
 }
 
-fn place_ok(xz: Vec2, fp: f32, disk: &crate::wood_expedition::WoodClearance, inner: f32, outer: f32) -> bool {
+fn place_ok_with_hard(
+    xz: Vec2,
+    fp: f32,
+    disk: &crate::wood_expedition::WoodClearance,
+    inner: f32,
+    outer: f32,
+    must_clear_hard: bool,
+) -> bool {
     xz.distance(disk.center) >= disk.radius + fp
         && xz.distance(CAMERA_XZ) >= CAMERA_CLEAR + fp
         && clears_sanctuary_props(xz, fp)
+        && (!must_clear_hard || clears_hard_surfaces_xz(xz, fp))
         && xz.length() - fp >= inner
         && xz.length() + fp <= outer
+}
+
+#[cfg(test)]
+fn place_ok(xz: Vec2, fp: f32, disk: &crate::wood_expedition::WoodClearance, inner: f32, outer: f32) -> bool {
+    place_ok_with_hard(xz, fp, disk, inner, outer, false)
 }
 
 /// Scatter stays as it is. A clearance disk then moves only the plants whose
@@ -1049,6 +1049,7 @@ pub(crate) fn cleared_plants(preset: GraphicsPreset, disk: Option<&crate::wood_e
         let fp = footprint(plant.kind, plant.scale);
         let xz = Vec2::new(plant.x, plant.z);
         if xz.distance(disk.center) >= disk.radius + fp { continue; }
+        let must_clear_hard = clears_hard_surfaces(plant);
         let (inner, outer) = ring_for(&plan, plant.lod);
         let mut placed = None;
         for i in 0..32 {
@@ -1059,7 +1060,7 @@ pub(crate) fn cleared_plants(preset: GraphicsPreset, disk: Option<&crate::wood_e
                 let step = (i / 8) as f32;
                 disk.center + Vec2::new(angle.cos(), angle.sin()) * (disk.radius + fp + 0.02 + step * 0.25)
             };
-            if place_ok(pos, fp, disk, inner, outer) { placed = Some(pos); break; }
+            if place_ok_with_hard(pos, fp, disk, inner, outer, must_clear_hard) { placed = Some(pos); break; }
         }
         let Some(pos) = placed else { return None };
         plant.x = pos.x;
@@ -1953,7 +1954,7 @@ mod tests {
             ("grazer.rs", 1, "the grazer body sphere"),
             ("heartwood_lip.rs", 5, "the Heartwood walkway, rib, threshold node and pond"),
             ("heartwood_wards.rs", 1, "the ward posts"),
-            ("homeland.rs", 19, "the Coalition Reach beacon, banner, road, gate, lift pad, flag and lamp: one built structure"),
+            ("homeland.rs", 18, "the Coalition Reach beacon, road, gate, lift pad, flag and lamp (plinth, crown, finial and banners are sculpted meshes)"),
             ("human_presence.rs", 7, "the player person's capsule-and-sphere rig"),
             ("level_up.rs", 2, "the level-up light column and its sparks"),
             ("tend_feel.rs", 2, "the tend halo and its rising motes"),
@@ -2272,9 +2273,9 @@ mod tests {
         use GraphicsPreset::*;
         assert_eq!(got, [(Mobile, (0, 0)), (Low, (0, 0)), (Medium, (0, 0)), (High, (0, 0)), (Ultra, (0, 0))], "R-A moat, R-B riser bands (preset, (plants, trees))");
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [9497030826480837191_u64, 9497030826480837191, 9497030826480837191, 12068485773251946954, 11643353723278168417], "fnv per preset"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
+        assert_eq!(snaps, [9497030826480837191_u64, 9497030826480837191, 9497030826480837191, 13332889203727810893, 11643353723278168417], "fnv per preset"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
         #[cfg(target_os = "linux")]
-        assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [14695981039346656037_u64, 14695981039346656037, 14695981039346656037, 4480327628414218644, 1136779125581623835], "AF3 decor fnv"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
+        assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [14695981039346656037_u64, 14695981039346656037, 14695981039346656037, 15487136961982608655, 1136779125581623835], "AF3 decor fnv"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
     }
 
     /// CARD TREE-SEAT-1 (c) / WOOD-RELOC-BAND-1 — the fields after the wood
@@ -2300,9 +2301,9 @@ mod tests {
             }
         }
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [12068485773251946954_u64, 11643353723278168417, 12068485773251946954, 11643353723278168417, 12068485773251946954, 11643353723278168417, 12068485773251946954, 11643353723278168417], "fnv per site x {{High, Ultra}}"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
+        assert_eq!(snaps, [13332889203727810893_u64, 11643353723278168417, 13332889203727810893, 11643353723278168417, 13332889203727810893, 11643353723278168417, 13332889203727810893, 11643353723278168417], "fnv per site x {{High, Ultra}}"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps[2], 12068485773251946954, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // STONE-FOLIAGE-CLEAR-1: re-pinned
+        assert_eq!(snaps[2], 13332889203727810893, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // STONE-FOLIAGE-CLEAR-1: re-pinned
     }
 
     /// CARD AREA-FIXED-1 — scattered trees dropped because they are not fully outside the outer square.
@@ -2676,6 +2677,67 @@ mod tests {
             assert_eq!(lod_segments(plan, VegLodTier::Impostor), plan.coarse_segments);
             // Hook only: no preset spawns Impostor instances yet.
             assert!(vegetation_plants(preset).iter().all(|p| p.lod != VegLodTier::Impostor));
+        }
+    }
+
+    /// SANCTUARY-ART-PASS-2: Shrubs are fuller rounded multi-lump foliage clusters (no spiky star-ball
+    /// blades) and footprint(Shrub, 1.0) >= 0.82m cleanly encloses every shrub vertex.
+    #[test]
+    fn sap2_shrub_is_rounded_cluster_and_footprint_covers_leaf_reach() {
+        let fp = footprint(VegKind::Shrub, 1.0);
+        assert!(fp >= 0.82, "shrub footprint safety radius must be >= 0.82m, got {fp}");
+        for segments in [4, 5, 8, 12] {
+            let pts = mesh_points(&veg_mesh(VegPart::Shrub, segments));
+            let max_r = pts.iter().map(|p| p.x.hypot(p.z)).fold(0.0_f32, f32::max);
+            assert!(max_r <= fp, "shrub mesh reach {max_r} must stay within footprint {fp} (seg={segments})");
+            assert!(pts.len() >= 500, "layered rounded shrub cluster has rich geometry (seg={segments}): {}", pts.len());
+        }
+    }
+
+    /// SANCTUARY-ART-PASS-2: Layered conifer canopies and 8-billow broadleaf crowns stay within
+    /// locked reach/height bounds while carrying richer multi-tier silhouette geometry.
+    #[test]
+    fn sap2_layered_canopy_and_broadleaf_stay_within_bounds() {
+        for segments in [4, 5, 8, 12] {
+            let canopy = veg_mesh(VegPart::Canopy, segments);
+            let round = veg_mesh(VegPart::Round, segments);
+            assert!(canopy.count_vertices() >= 700, "layered conifer carries bough pillows (seg={segments}): {}", canopy.count_vertices());
+            assert!(round.count_vertices() >= 900, "8-billow broadleaf crown has rich geometry (seg={segments}): {}", round.count_vertices());
+            let (sr, st) = built_crown(false, segments, 1.0);
+            assert!(sr <= crown_reach(1.0, false) + 1e-4 && st <= crown_top(1.0, false) + 1e-4);
+            let (rr, rt) = built_crown(true, segments, 1.0);
+            assert!(rr <= crown_reach(1.0, true) + 1e-4 && rt <= crown_top(1.0, true) + 1e-4);
+        }
+    }
+
+    /// SANCTUARY-ART-PASS-2: cleared_plants relocation shares clears_hard_surfaces_xz so a clearance
+    /// disk near the cobblestone rim never pushes a wild plant onto Sanctuary's plate or the Arena pad.
+    #[test]
+    fn sap2_cleared_plants_relocation_respects_hard_surfaces() {
+        for preset in [GraphicsPreset::High, GraphicsPreset::Ultra] {
+            let raw = vegetation_plants(preset);
+            // Pick a wild off-plate plant closest to Sanctuary's +-28m plate rim and place a disk right outside it
+            let rim_plant = raw
+                .iter()
+                .filter(|p| clears_hard_surfaces(p))
+                .min_by(|a, b| a.x.hypot(a.z).total_cmp(&b.x.hypot(b.z)))
+                .expect("off-plate wild plant");
+            let dir = Vec2::new(rim_plant.x, rim_plant.z).normalize_or_zero();
+            let disk = crate::wood_expedition::WoodClearance {
+                center: Vec2::new(rim_plant.x, rim_plant.z) + dir * 0.4,
+                radius: 1.5,
+            };
+            let cleared = cleared_plants(preset, Some(&disk)).expect("relocation succeeds");
+            for (before, after) in raw.iter().zip(&cleared) {
+                if clears_hard_surfaces(before) {
+                    assert!(
+                        clears_hard_surfaces(after),
+                        "{preset:?} relocated wild plant drifted onto hard surface: ({}, {})",
+                        after.x,
+                        after.z
+                    );
+                }
+            }
         }
     }
 }

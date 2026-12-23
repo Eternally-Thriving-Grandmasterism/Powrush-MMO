@@ -290,6 +290,31 @@ fn ck1_the_lance_strip_is_declared_no_collide() {
     assert_declared(&mut app);
 }
 /// HOMELAND-PILOT-1 — every homeland mesh is declared: the road is Walkable, the beacon, flags and gate are NoCollide.
+/// SANCTUARY-ART-PASS-2: every new sculpted HomelandBeacon monument part and banner trim is declared NoCollide.
+#[test]
+fn sap2_beacon_monument_parts_declared_no_collide() {
+    let mut app = boot_with(|app| { app.add_plugins(crate::homeland::HomelandPlugin); });
+    for expected in [
+        "HomelandBeaconPlinthLower",
+        "HomelandBeaconPlinthUpper",
+        "HomelandBeaconPlinthCollar",
+        "HomelandBeaconButtresses",
+        "HomelandBeaconMidCollars",
+        "HomelandBeaconLanternCrown",
+        "HomelandBeaconLanternCore",
+        "HomelandBeaconFinialRing",
+        "HomelandBeaconPennant",
+        "HomelandBeaconPennantTrim",
+        "HomelandBannerTrim",
+    ] {
+        let id = mesh_ids(&mut app)
+            .into_iter()
+            .find(|&id| app.world().get::<Name>(id).is_some_and(|n| n.as_str() == expected))
+            .unwrap_or_else(|| panic!("missing spawned monument part {expected}"));
+        assert_eq!(policy(app.world(), id).ok(), Some(Policy::NoCollide), "{expected} must be NoCollide");
+    }
+}
+
 #[test]
 fn hp10_the_homeland_dress_is_declared() {
     let mut app = boot_with(|app| { app.add_plugins(crate::homeland::HomelandPlugin); });
