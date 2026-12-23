@@ -1970,7 +1970,9 @@ impl Gates<'_> {
 
     fn blocked(&self) -> bool {
         !self.in_yard()
-            || self.keybinds.as_deref().is_some_and(|k| k.open)
+            || self.keybinds.as_deref().is_some_and(|k| {
+                k.open && !matches!(k.capture, crate::keybind_remap::CaptureState::Idle)
+            })
             || self.quests.as_deref().is_some_and(|q| q.dialogue_open)
     }
 }
@@ -3204,10 +3206,20 @@ mod tests {
         assert!(!endgame_key_claimed(
             app.world().resource::<crate::keybind_remap::KeybindMap>()
         ));
+        // WORLD-ART-HERO-1: idle Keybinds panel is replaced by War & Endgame; active keybind capture still blocks.
         app.world_mut().resource_mut::<KeybindPanel>().open = true;
+        app.world_mut().resource_mut::<KeybindPanel>().capture =
+            crate::keybind_remap::CaptureState::Listening(
+                crate::keybind_remap::KeybindAction::ToggleKeybinds,
+            );
         app.update();
         tap(&mut app, ENDGAME_KEY);
         assert!(!app.world().resource::<EndgameState>().open);
+        app.world_mut().resource_mut::<KeybindPanel>().capture =
+            crate::keybind_remap::CaptureState::Idle;
+        app.update();
+        tap(&mut app, ENDGAME_KEY);
+        assert!(app.world().resource::<EndgameState>().open);
     }
 
     fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

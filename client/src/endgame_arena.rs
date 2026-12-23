@@ -709,9 +709,9 @@ fn spawn_arena_hud(mut commands: Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(14.0),
-                left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-270.0)),
-                width: Val::Px(540.0),
+                left: Val::Percent(40.0),
+                margin: UiRect::left(Val::Px(-250.0)),
+                width: Val::Px(500.0),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
                 row_gap: Val::Px(4.0),
@@ -780,9 +780,9 @@ fn spawn_arena_hud(mut commands: Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(16.0),
-                left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-310.0)),
-                width: Val::Px(620.0),
+                left: Val::Percent(40.0),
+                margin: UiRect::left(Val::Px(-250.0)),
+                width: Val::Px(500.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(Val::Px(16.0), Val::Px(10.0)),
@@ -2086,6 +2086,56 @@ mod tests {
     }
 
     /// Look-card helpers, the repo's own definitions (player_lineage pb1 / living_ecology ss1).
+    /// WAH1-7: EXPEDITION & VICTORY banners stay left of the JOURNEY panel on 1280x800.
+    #[test]
+    fn wah1_banners_clear_journey_panel_on_1280x800() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Startup, spawn_arena_hud);
+        crate::test_env::single_thread(&mut app);
+        app.update();
+
+        let screen_w = 1280.0_f32;
+        let journey_left_x = 840.0_f32;
+        for (label, node) in [
+            (
+                "ArenaHudRoot",
+                app.world_mut()
+                    .query_filtered::<&Node, With<ArenaHudRoot>>()
+                    .single(app.world())
+                    .unwrap()
+                    .clone(),
+            ),
+            (
+                "ArenaVictoryRoot",
+                app.world_mut()
+                    .query_filtered::<&Node, With<ArenaVictoryRoot>>()
+                    .single(app.world())
+                    .unwrap()
+                    .clone(),
+            ),
+        ] {
+            let left_px = match node.left {
+                Val::Percent(p) => screen_w * (p / 100.0),
+                Val::Px(px) => px,
+                other => panic!("{label}: unexpected left {other:?}"),
+            };
+            let margin_px = match node.margin.left {
+                Val::Px(px) => px,
+                _ => 0.0,
+            };
+            let width_px = match node.width {
+                Val::Px(px) => px,
+                other => panic!("{label}: unexpected width {other:?}"),
+            };
+            let right_edge = left_px + margin_px + width_px;
+            assert!(
+                right_edge <= journey_left_x,
+                "{label} right edge {right_edge}px must clear JOURNEY ({journey_left_x}px) on 1280x800"
+            );
+        }
+    }
+
     fn is_leaf_or_green_skin(c: Color) -> bool {
         let c = c.to_srgba();
         c.green > c.red + 0.08 && c.green > c.blue + 0.08

@@ -138,17 +138,17 @@ pub fn phase_for_mood(m: f32) -> AtmosPhase {
 fn sanctuary_keys() -> [AtmosKey; 3] {
     [
         AtmosKey {
-            zenith: [0.10, 0.34, 0.86],
-            mid: [0.30, 0.60, 0.95],
-            horizon: [1.00, 0.74, 0.36],
-            sun_disc: [1.00, 0.86, 0.45],
-            sun_color: [1.00, 0.93, 0.80],
-            sun_illuminance: 12_500.0,
-            sun_elevation_deg: 20.0,
-            ambient: [0.62, 0.76, 1.00],
-            ambient_brightness: 300.0,
-            fog_start: 60.0,
-            fog_end: 520.0,
+            zenith: [0.09, 0.24, 0.78],
+            mid: [0.32, 0.50, 0.94],
+            horizon: [1.00, 0.72, 0.34],
+            sun_disc: [1.00, 0.86, 0.42],
+            sun_color: [1.00, 0.92, 0.76],
+            sun_illuminance: 13_000.0,
+            sun_elevation_deg: 22.0,
+            ambient: [0.60, 0.68, 1.00],
+            ambient_brightness: 315.0,
+            fog_start: 64.0,
+            fog_end: 540.0,
         },
         AtmosKey {
             zenith: [0.16, 0.30, 0.78],

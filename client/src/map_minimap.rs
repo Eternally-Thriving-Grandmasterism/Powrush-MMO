@@ -1033,7 +1033,10 @@ impl Gates<'_> {
     }
 
     fn blocked(&self) -> bool {
-        !self.in_yard() || self.keybinds.as_deref().is_some_and(|k| k.open)
+        !self.in_yard()
+            || self.keybinds.as_deref().is_some_and(|k| {
+                k.open && !matches!(k.capture, crate::keybind_remap::CaptureState::Idle)
+            })
     }
 }
 

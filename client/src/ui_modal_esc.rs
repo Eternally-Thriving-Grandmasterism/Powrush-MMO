@@ -627,6 +627,42 @@ mod tests {
         }
     }
 
+    /// WAH1-6: opening WorldMap, Codex, Group, CommandDeck, WarEndgame, or HorizonSurvey
+    /// while Keybinds (O) is open replaces Keybinds cleanly and never stacks.
+    #[test]
+    fn wah1_panels_replace_keybinds_and_never_stack() {
+        let mut app = harness();
+        for (key, panel) in [
+            (crate::map_minimap::MAP_KEY, Modal::WorldMap),
+            (crate::codex_bestiary::CODEX_KEY, Modal::Codex),
+            (crate::guild_group::GROUP_KEY, Modal::Group),
+            (crate::endgame_loop::ENDGAME_KEY, Modal::WarEndgame),
+        ] {
+            press_key(&mut app, crate::keybind_remap::TOGGLE_DEFAULT);
+            assert_eq!(open_list(&app), vec![Modal::Keybinds]);
+
+            press_key(&mut app, key);
+            assert_eq!(
+                open_list(&app),
+                vec![panel],
+                "{panel:?} must replace Keybinds on keypress and never stack"
+            );
+
+            press_key(&mut app, KeyCode::Escape);
+            assert_eq!(open_list(&app), Vec::<Modal>::new());
+        }
+        // CommandDeck and HorizonSurvey also replace Keybinds when opened.
+        for panel in [Modal::CommandDeck, Modal::HorizonSurvey] {
+            set_open(&mut app, Modal::Keybinds, true);
+            app.update();
+            set_open(&mut app, panel, true);
+            app.update();
+            assert_eq!(open_list(&app), vec![panel]);
+            set_open(&mut app, panel, false);
+            app.update();
+        }
+    }
+
     #[test]
     fn cpp1_keybinds_is_exclusive_and_closes_on_esc() {
         // Inventory open, then O: Keybinds opens and Inventory closes.
@@ -650,9 +686,12 @@ mod tests {
         let mut app = harness();
         press_key(&mut app, crate::keybind_remap::TOGGLE_DEFAULT);
         press_key(&mut app, crate::map_minimap::MAP_KEY);
-        // The World Map still waits while Keybinds is open (its own guard), so
-        // Keybinds stays alone; either way the two never stack.
-        assert_eq!(open_list(&app), vec![Modal::Keybinds], "Y over Keybinds");
+        // WORLD-ART-HERO-1: World Map replaces idle Keybinds and never stacks.
+        assert_eq!(
+            open_list(&app),
+            vec![Modal::WorldMap],
+            "Y replaces Keybinds"
+        );
 
         // Keybinds opened directly over the Codex leaves only Keybinds.
         let mut app = harness();
