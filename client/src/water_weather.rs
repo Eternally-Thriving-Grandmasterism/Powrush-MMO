@@ -482,7 +482,7 @@ fn ensure_ww1_pool(
         mote: materials.add(unlit_blend([1.00, 0.93, 0.68], 0.82)),
         petal_lavender: materials.add(unlit_blend([0.86, 0.72, 1.00], 0.88)),
         petal_gold: materials.add(unlit_blend([1.00, 0.88, 0.62], 0.88)),
-        rain: materials.add(unlit_blend([0.78, 0.92, 1.00], 0.62)),
+        rain: materials.add(unlit_blend([0.78, 0.92, 1.00], 0.34)),
         splash: materials.add(unlit_blend([0.82, 0.95, 1.00], 0.55)),
     };
 
@@ -602,7 +602,7 @@ fn ensure_ww1_pool(
         });
     }
 
-    let rain_mesh = meshes.add(rain_streak_mesh(0.95, 0.016));
+    let rain_mesh = meshes.add(rain_streak_mesh(0.72, 0.008));
     for slot in 0..MAX_RAIN {
         let id = spawn_ww1_mesh(
             &mut commands,

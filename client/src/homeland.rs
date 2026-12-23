@@ -181,7 +181,7 @@ pub fn dress_parts() -> Vec<(&'static str, Mesh, [f32; 3], bool, Transform)> {
     let mut v: Vec<(&'static str, Mesh, [f32; 3], bool, Transform)> = vec![
         ("HomelandBeaconBase", Cylinder::new(BEACON_BASE_R, 0.5).mesh().resolution(8).build(), COBALT, false, Transform::from_xyz(bx, 0.25, bz)),
         ("HomelandBeaconRim", Torus::new(0.9, 1.08).mesh().build(), GOLD, false, Transform::from_xyz(bx, 0.52, bz)),
-        ("HomelandBeaconMast", Cylinder::new(0.12, MAST_HEIGHT).mesh().build(), WHITE, false, Transform::from_xyz(bx, MAST_HEIGHT * 0.5, bz)),
+        ("HomelandBeaconMast", Cylinder::new(0.12, MAST_HEIGHT).mesh().build(), GOLD, false, Transform::from_xyz(bx, MAST_HEIGHT * 0.5, bz)),
         ("HomelandBeaconCap", Cone { radius: 0.34, height: 0.7 }.mesh().build(), GOLD, true, Transform::from_xyz(bx, MAST_HEIGHT + 0.35, bz)),
         ("HomelandBeaconYard", Cuboid::new(0.08, 0.08, 1.5).mesh().build(), GOLD, false, Transform::from_xyz(bx, MAST_HEIGHT - 0.4, bz + 0.75)),
         ("HomelandBanner", Cuboid::new(0.05, 2.0, 1.2).mesh().build(), COBALT, false, Transform::from_xyz(bx, BANNER_LOW, bz + 0.85)),
@@ -205,7 +205,7 @@ pub fn dress_parts() -> Vec<(&'static str, Mesh, [f32; 3], bool, Transform)> {
         let side = if i % 2 == 0 { -1.0 } else { 1.0 };
         let z = gz + side * (ROAD_HALF_WIDTH + 0.6);
         let colour = if i % 2 == 0 { COBALT } else { GOLD };
-        v.push(("HomelandFlagPole", Cylinder::new(0.05, 2.6).mesh().build(), WHITE, false, Transform::from_xyz(x, 1.3, z)));
+        v.push(("HomelandFlagPole", Cylinder::new(0.05, 2.6).mesh().build(), GOLD, false, Transform::from_xyz(x, 1.3, z)));
         v.push(("HomelandFlag", Cuboid::new(0.7, 0.45, 0.03).mesh().build(), colour, false, Transform::from_xyz(x + 0.37, 2.3, z)));
         v.push(("HomelandLamp", Sphere::new(0.13).mesh().build(), GOLD, true, Transform::from_xyz(x, 2.72, z)));
     }

@@ -118,6 +118,8 @@ fn policy(world: &World, id: Entity) -> Result<Policy, String> {
             || world.get::<WallMark>(id).is_some() // BULWARK-WALL-MARK-1: telegraph dots, NoCollide
             || world.get::<crate::class_kits::LanceTell>(id).is_some() // CLASS-KIT-1: the lance strip is a ground telegraph, NoCollide
             || world.get::<HumanPresence>(id).is_some()
+            || world.get::<crate::hero_armour::HeroArmourPart>(id).is_some()
+            || world.get::<crate::hero_armour::SanctuaryLanternPart>(id).is_some()
     };
     if has(id) { return Ok(Policy::NoCollide); }
     // EC-1c: the belt is one merged mesh at the origin; `ec_1c_belt_trunks_stay_off_the_plate` is its R-C.
@@ -440,6 +442,7 @@ fn mesh3d_site_count_guard() {
         site!("tend_feel.rs", 2), site!("combat_vfx.rs", 9), site!("combat_feel_vfx.rs", 7), site!("cam_move_polish.rs", 1), site!("atmos_light_sky.rs", 2), site!("water_weather.rs", 1), site!("world_props.rs", 1), site!("starting_quests.rs", 20), site!("worker_droid.rs", 12),
         site!("aim_assist.rs", 3), // AIM-ASSIST-1: gold assist ring, gold aim line, violet/steel AutoAim ring
         site!("endgame_arena.rs", 19), // ENDGAME-ARENA-1: boundary pylons, perimeter markers, encounter targets & HP bars
+        site!("hero_armour.rs", 2), // WORLD-ART-HERO-1: sculpted hero armour kit & Sanctuary plaza torch lanterns
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();

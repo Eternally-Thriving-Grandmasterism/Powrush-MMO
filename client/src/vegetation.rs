@@ -1928,7 +1928,7 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 32] = [
+        const NOT_TREES: [(&str, usize, &str); 33] = [
             ("atmos_light_sky.rs", 1, "ATMOS-LIGHT-SKY-1: the luminous sun disc sphere on the sky dome"),
             ("aim_assist.rs", 1, "AIM-ASSIST-1: the thin gold aim line from the player to the assisted target"),
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
@@ -1952,7 +1952,8 @@ mod tests {
             ("mercy_harvest_nodes.rs", 0, "none: WORLD-PROPS-POLISH-1 replaced the sphere with a faceted crystal gem mesh"),
             ("sky_backdrop.rs", 2, "the sky dome sphere and the snow cap cone on a mountain peak, not a conifer"),
             ("stone_ground.rs", 1, "the stone ground tile plane"),
-            ("waypoint.rs", 1, "the waypoint pillar"),
+            ("waypoint.rs", 0, "none: WORLD-ART-HERO-1 replaced the waypoint cylinder shaft with a sculpted floating runestone beacon"),
+            ("hero_armour.rs", 0, "none: WORLD-ART-HERO-1 hero armour silhouette and Sanctuary plaza lanterns use sculpted flat-shaded meshes"),
             ("world_props.rs", 13, "WORLD-PROPS-POLISH-1: Forge pillars/arch/anvil/hammer, Ore Vein seams, and Vance banner crossbar/emblem (plinths, rings, embers, shards, shrines and pennant are sculpted meshes), not trees"),
             ("starting_quests.rs", 0, "none: CHARACTER-LOOK-1 replaced Warden Vance and the 3D !/? marker with sculpted flat-shaded meshes"),
             ("worker_droid.rs", 0, "none: CHARACTER-LOOK-1 replaced the Mining Worker Droid chassis, nacelles, visor, beam and sparks with sculpted meshes"),

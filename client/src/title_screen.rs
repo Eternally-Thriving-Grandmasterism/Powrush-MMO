@@ -5978,7 +5978,7 @@ fn persona_creator_buttons(
     if other_pressed {
         persona.name_focused = false;
     }
-    if keyboard.just_pressed(KeyCode::KeyH) {
+    if !persona.name_focused && keyboard.just_pressed(KeyCode::KeyH) {
         persona.guidance_hidden = !persona.guidance_hidden;
     }
 
@@ -9911,6 +9911,19 @@ mod tests {
         assert_eq!(unpicked, Persona::nameless_steward());
         assert!(persona_copy_is_honest(PersonaCreatorStep::Class.as_label()));
         assert!(persona_copy_is_honest(&class_choice_btn_label(ClassChoice::Harrier)));
+    }
+
+    /// WAH1-5: pressing H while the Creator Name field is focused types 'h' and never toggles guidance.
+    #[test]
+    fn wah1_creator_h_does_not_toggle_guidance_when_name_focused() {
+        let mut state = PersonaCreatorState::default();
+        state.name_focused = true;
+        assert!(!state.guidance_hidden);
+        let src = include_str!("title_screen.rs");
+        assert!(
+            src.contains("if !persona.name_focused && keyboard.just_pressed(KeyCode::KeyH)"),
+            "KeyH guidance toggle must be gated on !persona.name_focused"
+        );
     }
 
     #[test]

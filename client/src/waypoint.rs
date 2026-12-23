@@ -20,7 +20,8 @@ use crate::title_screen::LaunchDoor;
 use crate::wood_expedition::{OwnedTree, WoodView};
 
 /// COUNCIL CHOICE: the pillar's total height (m), its radius, and the ground ring (inner, outer radius).
-pub const PILLAR_HEIGHT: f32 = 15.0;
+/// WORLD-ART-HERO-1: compact floating runestone beacon height (replaces the 15m untextured shaft).
+pub const PILLAR_HEIGHT: f32 = 2.6;
 pub const PILLAR_RADIUS: f32 = 0.14;
 pub const RING_INNER: f32 = 0.8;
 pub const RING_OUTER: f32 = 1.15;
@@ -225,10 +226,22 @@ fn draw_waypoint(
             if let (Some(ms), Some(mats)) = (meshes.as_mut(), materials.as_mut()) { e.insert((Mesh3d(ms.add(mesh)), MeshMaterial3d(mats.add(pillar_material(rgb))))); }
         };
         part(RING_ALPHA, Annulus::new(RING_INNER, RING_OUTER).mesh().resolution(if segs == 1 { 16 } else { 32 }).build(), Transform::from_xyz(0.0, 0.06, 0.0).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)));
-        let seg_h = PILLAR_HEIGHT / segs as f32;
-        let peaks: Vec<f32> = if segs == 1 { vec![LOW_ALPHA] } else { SEGMENT_ALPHAS.to_vec() };
-        for (i, peak) in peaks.into_iter().enumerate() {
-            part(peak, Cylinder::new(PILLAR_RADIUS, seg_h).mesh().resolution(if segs == 1 { 8 } else { 14 }).build(), Transform::from_xyz(0.0, seg_h * (i as f32 + 0.5), 0.0));
+        // WORLD-ART-HERO-1: cohesive floating Powrush runestone beacon (zero tall untextured cylinder shaft).
+        let crystal = crate::prop_shapes::faceted_gem_mesh(0.22, 0.34);
+        if segs == 1 {
+            part(LOW_ALPHA, crystal, Transform::from_xyz(0.0, 1.85, 0.0));
+        } else {
+            part(
+                SEGMENT_ALPHAS[0],
+                crate::prop_shapes::octagonal_ring_mesh(0.30, 0.37, 0.045),
+                Transform::from_xyz(0.0, 1.38, 0.0).with_rotation(Quat::from_rotation_x(0.18)),
+            );
+            part(SEGMENT_ALPHAS[1], crystal, Transform::from_xyz(0.0, 1.88, 0.0));
+            part(
+                SEGMENT_ALPHAS[2],
+                crate::prop_shapes::octagonal_ring_mesh(0.24, 0.30, 0.04),
+                Transform::from_xyz(0.0, 2.34, 0.0).with_rotation(Quat::from_rotation_z(-0.16)),
+            );
         }
     });
 }
@@ -517,6 +530,16 @@ mod tests {
         app.world_mut().resource_mut::<FirstSessionGuidance>().dismissed = true;
         tick(&mut app, 0.1);
         assert!(roots(&mut app).is_empty());
+    }
+
+    /// WAH1-4 — waypoint beacon is compact (<= 3.0m) with sculpted meshes, never a tall untextured shaft.
+    #[test]
+    fn wah1_waypoint_replaces_tall_shaft_with_floating_runestone_beacon() {
+        assert!(PILLAR_HEIGHT <= 3.0, "beacon must stay compact, not a sky-piercing shaft");
+        let src = include_str!("waypoint.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(!prod.contains("Cylinder::new("), "waypoint must not build a tall cylinder shaft");
+        assert!(prod.contains("faceted_gem_mesh("), "waypoint uses sculpted runestone gem");
     }
 
     /// WP12 — registered once in lib.rs; look only: it spawns no text, no UI node and writes no guidance, settings or save.
