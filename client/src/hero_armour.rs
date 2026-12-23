@@ -204,6 +204,8 @@ struct HeroBodyRoots<'w, 's> {
             Without<AuthoredBodyRoot>,
         ),
     >,
+    // CREATOR-PREVIEW-1: the creator's preview body wears the same hero armour kit.
+    preview: Query<'w, 's, Entity, With<crate::creator_preview::CreatorPreviewDress>>,
 }
 
 /// Attaches the sculpted hero armour kit as a child of the player's body root once spawned.
@@ -221,6 +223,7 @@ fn attach_hero_armour(
     let Some(root) = roots
         .roots
         .iter()
+        .chain(roots.preview.iter())
         .find(|r| !dressed.iter().any(|c| c.parent() == *r))
     else {
         return;
@@ -515,7 +518,10 @@ fn attach_hero_armour(
 fn sync_hero_lineage_cloth(
     lineage: Option<Res<PlayerLineage>>,
     mut painted: ResMut<PaintedHeroLineage>,
-    cloth_parts: Query<&MeshMaterial3d<StandardMaterial>, With<HeroLineageCloth>>,
+    cloth_parts: Query<
+        &MeshMaterial3d<StandardMaterial>,
+        (With<HeroLineageCloth>, Without<crate::creator_preview::CreatorPreviewCloth>),
+    >,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let Some(lin) = lineage.as_deref().map(|l| l.current) else {

@@ -963,7 +963,7 @@ pub(crate) struct DressSkipBtn;
 #[derive(Component)]
 pub(crate) struct TitlePersonaBtn;
 #[derive(Component)]
-struct PersonaCreatorRoot;
+pub(crate) struct PersonaCreatorRoot;
 #[derive(Component)]
 struct PersonaCreatorBodyText;
 #[derive(Component)]
@@ -2781,6 +2781,8 @@ fn spawn_persona_creator_panel(mut commands: Commands) {
                     height: Val::Percent(100.0),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
+                // CREATOR-PREVIEW-1: menu and live character preview sit side by side.
+                flex_direction: FlexDirection::Row,
                     ..default()
                 },
                 BackgroundColor(TITLE_DIM_BG),
