@@ -488,7 +488,7 @@ fn mesh3d_site_count_guard() {
         site!("wood_expedition.rs", 1), site!("yard_regrowth.rs", 0), site!("class_kits.rs", 1), site!("homeland.rs", 1), site!("level_up.rs", 2), site!("fight_end.rs", 4), site!("hunt_skin.rs", 2), site!("ore_vein.rs", 1), site!("forge.rs", 0),
         site!("tend_feel.rs", 2), site!("combat_vfx.rs", 9), site!("combat_feel_vfx.rs", 7), site!("cam_move_polish.rs", 1), site!("atmos_light_sky.rs", 2), site!("water_weather.rs", 1), site!("world_props.rs", 1), site!("starting_quests.rs", 20), site!("worker_droid.rs", 12),
         site!("aim_assist.rs", 3), // AIM-ASSIST-1: gold assist ring, gold aim line, violet/steel AutoAim ring
-        site!("endgame_arena.rs", 19), // ENDGAME-ARENA-1: boundary pylons, perimeter markers, encounter targets & HP bars
+        site!("endgame_arena.rs", 33), // ENDGAME-ARENA-1 + ARENA-ART-PASS-1: boundary pylons, perimeter markers, encounter targets & HP bars, dressed clearing, canon Prowler / Sentry bodies, cover
         site!("hero_armour.rs", 2), // WORLD-ART-HERO-1: sculpted hero armour kit & Sanctuary plaza torch lanterns
         site!("stone_foliage_clear.rs", 3), // STONE-FOLIAGE-CLEAR-1: sculpted courtyard tree stone planters
     ];
