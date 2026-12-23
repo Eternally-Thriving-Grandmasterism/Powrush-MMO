@@ -10,9 +10,11 @@
 //! Everything spawned here is despawned when the creator closes, so nothing leaks into the world.
 //!
 //! The preview shows the same body the world shows: the rig's outfit painted with the player's
-//! lineage tint and the hero armour with its lineage cloth. Today no creator choice (Peoples,
-//! Heritage, Appearance, Class) changes the in-world body, so the preview follows the draft but
-//! keeps the canon look. That gap is reported, not filled with invented looks.
+//! lineage tint and the hero armour with its lineage cloth. The preview follows the draft
+//! Peoples choice, and CREATOR-PREVIEW-1 r2 makes the in-world body match it: a committed
+//! character, and a returning saved character on launch, wear the lineage of their Peoples.
+//! Heritage, Appearance and Class still have no in-world visual, so the preview keeps the
+//! canon look for them. That gap is reported, not filled with invented looks.
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget};
@@ -72,6 +74,42 @@ pub fn preview_lineage(race: shared::persona::MechanicalRace) -> crate::player_l
     }
 }
 
+/// CREATOR-PREVIEW-1 r2: set the in-world lineage to the lineage of `race`, the same mapping
+/// the preview paints with ([`preview_lineage`]). Does nothing when the lineage is not present.
+fn wear_peoples(lineage: Option<&mut crate::player_lineage::PlayerLineage>, race: shared::persona::MechanicalRace) {
+    if let Some(lineage) = lineage {
+        let want = preview_lineage(race);
+        if lineage.current != want {
+            lineage.current = want;
+        }
+    }
+}
+
+/// CREATOR-PREVIEW-1 r2: on launch, a returning saved character wears the lineage of its saved
+/// Peoples. With no saved character the lineage keeps its default.
+fn wear_saved_peoples_lineage(lineage: Option<ResMut<crate::player_lineage::PlayerLineage>>) {
+    let Some(mut lineage) = lineage else { return };
+    if let Some(saved) = shared::persona::PersonaCommit::load_or_none() {
+        wear_peoples(Some(&mut lineage), saved.persona.mechanical_race);
+    }
+}
+
+/// CREATOR-PREVIEW-1 r2: when a character is committed from the creator, the in-world body
+/// takes the lineage of the committed Peoples, so the world shows what the preview showed.
+/// Runs once per commit; the C cycle stays in place afterwards.
+fn wear_committed_peoples_lineage(
+    persona: Res<PersonaCreatorState>,
+    mut lineage: Option<ResMut<crate::player_lineage::PlayerLineage>>,
+    mut was_committed: Local<bool>,
+) {
+    let committed_now = persona.committed && !persona.open;
+    let just_committed = committed_now && !*was_committed;
+    *was_committed = committed_now;
+    if just_committed {
+        wear_peoples(lineage.as_deref_mut(), persona.draft.mechanical_race);
+    }
+}
+
 /// CREATOR-PREVIEW-1: hero cloth on the preview body, painted from the draft Peoples choice and
 /// left alone by the world lineage sync.
 #[derive(Component, Debug)]
@@ -97,7 +135,9 @@ pub struct CreatorPreviewPlugin;
 
 impl Plugin for CreatorPreviewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CreatorPreviewState>().add_systems(
+        app.init_resource::<CreatorPreviewState>()
+            .add_systems(Startup, wear_saved_peoples_lineage)
+            .add_systems(
             Update,
             (
                 sync_creator_preview,
@@ -106,6 +146,7 @@ impl Plugin for CreatorPreviewPlugin {
                 paint_preview_cloth,
                 turn_creator_preview,
                 hold_preview_camera,
+                wear_committed_peoples_lineage,
             )
                 .chain(),
         );
@@ -621,5 +662,40 @@ mod tests {
             assert_eq!(app.world().get::<RenderLayers>(k), Some(&want), "stage child on the preview layer");
         }
         assert_ne!(PREVIEW_LAYER, 0);
+    }
+
+    #[test]
+    fn creator_preview_1_r2_committed_peoples_becomes_the_in_world_lineage() {
+        use crate::player_lineage::{Lineage, PlayerLineage};
+        use shared::persona::MechanicalRace as R;
+        let mut app = app();
+        app.init_resource::<PlayerLineage>();
+        app.update();
+        assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human, "no saved character keeps the default");
+        {
+            let mut p = app.world_mut().resource_mut::<PersonaCreatorState>();
+            p.open = true;
+            p.draft.mechanical_race = R::Draek;
+        }
+        app.update();
+        assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human, "an open draft does not touch the world yet");
+        {
+            let mut p = app.world_mut().resource_mut::<PersonaCreatorState>();
+            p.committed = true;
+            p.open = false;
+        }
+        app.update();
+        assert_eq!(app.world().resource::<PlayerLineage>().current, preview_lineage(R::Draek), "the committed Peoples becomes the in-world lineage");
+        assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Draek);
+        // The C cycle stays in place after the commit.
+        app.world_mut().resource_mut::<PlayerLineage>().current = Lineage::Draek.next();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Draek.next(), "later frames do not undo a C cycle");
+        for r in [R::Human, R::Cydruid, R::Quellorian, R::Draek, R::Ambrosian] {
+            let mut l = PlayerLineage::default();
+            wear_peoples(Some(&mut l), r);
+            assert_eq!(l.current, preview_lineage(r), "saved Peoples {r:?} is worn on launch");
+        }
     }
 }
