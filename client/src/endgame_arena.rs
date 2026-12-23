@@ -97,6 +97,26 @@ pub const ARENA_LOG_WOOD: Color = Color::srgb(
     crate::living_ecology::LOG_WOOD_SRGB[1],
     crate::living_ecology::LOG_WOOD_SRGB[2],
 );
+/// ARENA-ART-PASS-1 r3: outer radius and wobble of the feathered stone skirt.
+/// Narrower than r2 (ARENA_FLOOR_RADIUS + 4.6, wobble 1.8) so the lair logs and stumps
+/// fit on shelf grass beyond the stone while staying on the second terrace shelf.
+pub const ARENA_SKIRT_OUTER: f32 = ARENA_FLOOR_RADIUS + 0.9;
+pub const ARENA_SKIRT_WOBBLE: f32 = 0.8;
+/// ARENA-ART-PASS-1 r3: Prowler-lair fallen logs (even k) and stumps (odd k) as
+/// (angle, radius from ARENA_CENTER, yaw). Moved out from the r2 spots at radius
+/// 7.5-7.9 on the stone, onto the shelf grass on the north side of the clearing,
+/// between the north rim stones and standing stone. That grass band stays in the
+/// default arena view; the east, west and south grass mostly falls into shadow or
+/// past the frame edges. Each footprint stays off every stone surface and on the
+/// second terrace shelf.
+pub const LAIR_COVER_SPOTS: [(f32, f32, f32); 6] = [
+    (3.90, 10.5, 0.0),
+    (4.25, 10.15, 0.0),
+    (4.60, 10.5, 0.0),
+    (4.95, 10.15, 0.0),
+    (5.28, 10.5, 0.0),
+    (5.50, 10.2, 0.0),
+];
 /// Warm lantern glow on the boundary standing stones (expeditions).
 pub const ARENA_LANTERN: Color = Color::srgb(0.98, 0.74, 0.36);
 /// Threshold Sentry dark joint / frame tone.
@@ -840,7 +860,7 @@ fn spawn_arena_hud(mut commands: Commands) {
 
 
 /// ARENA-ART-PASS-1 r2: a feathered skirt around the clearing. Inner edge sits inside the
-/// packed floor (alpha 1), outer edge fades to alpha 0 out on the shelf grass, with a
+/// stone floor (alpha 1), outer edge fades to alpha 0 out on the shelf grass, with a
 /// wobbling outer radius, so the clearing rim dissolves into the terrace instead of a hard
 /// disc edge. Vertex colours carry the fade.
 pub fn clearing_skirt_mesh(inner: f32, outer: f32, wobble: f32, seed: u32) -> Mesh {
@@ -992,11 +1012,12 @@ fn spawn_arena_world_entities(
     // inside ARENA_FLOOR_RADIUS (the hard-surface clearance that keeps grass and foliage
     // off the clearing).
     let floor_y = terrace_height(cx, cz);
-    // Feathered skirt: packed-earth tone fading out over the shelf grass.
+    // Feathered skirt: cool slate stone fading out over the shelf grass. r3: the skirt
+    // ends sooner, so the Prowler-lair logs and stumps fit on shelf grass beyond it.
     let skirt_mesh = meshes.add(clearing_skirt_mesh(
         ARENA_FLOOR_RADIUS - 2.6,
-        ARENA_FLOOR_RADIUS + 4.6,
-        1.8,
+        ARENA_SKIRT_OUTER,
+        ARENA_SKIRT_WOBBLE,
         5,
     ));
     let mut skirt_mat = crate::climate_plane::ambientcg_tiled_pbr(
@@ -1019,8 +1040,8 @@ fn spawn_arena_world_entities(
         MeshMaterial3d(skirt_mat),
         Transform::from_xyz(cx, floor_y + 0.008, cz),
     ));
-    // Worn-earth spill patches: small faded dirt patches scattered just outside the rim at
-    // uneven distances, so the transition reads as trodden ground spreading onto the shelf.
+    // Worn-stone spill patches: small faded cool stone patches scattered just outside the
+    // rim at uneven distances, so the transition reads as worn stone spreading onto the shelf.
     let spill_mesh = meshes.add(clearing_skirt_mesh(0.05, 1.0, 0.35, 9));
     let mut spill_mat = crate::climate_plane::ambientcg_tiled_pbr(
         ARENA_FRINGE,
@@ -1045,11 +1066,11 @@ fn spawn_arena_world_entities(
             (x & 0xFFFF) as f32 / 65535.0
         };
         let a = (i as f32 + 0.5 * f(1)) / 18.0 * std::f32::consts::TAU;
-        let rr = ARENA_FLOOR_RADIUS + 0.6 + 2.6 * f(2);
+        let rr = ARENA_FLOOR_RADIUS - 0.6 + 0.6 * f(2);
         let sx = cx + rr * a.cos();
         let sz = cz + rr * a.sin();
         let sy = terrace_height(sx, sz);
-        let sc = 0.8 + 1.1 * f(3);
+        let sc = 0.6 + 0.45 * f(3);
         commands.spawn((
             ArenaWorldEntity,
             Mesh3d(spill_mesh.clone()),
@@ -1120,7 +1141,7 @@ fn spawn_arena_world_entities(
         Transform::from_xyz(cx + 0.3, floor_y + 0.042, cz - 0.2),
     ));
 
-    // Scattered worn flagstones set into the packed earth (flat, never walk blockers).
+    // Scattered worn flagstones set into the cool stone floor (flat, never walk blockers).
     let slab_mesh = meshes.add(crate::prop_shapes::step_stone_mesh(0.62, 0.07));
     // r2: cool slate flagstones (were warm grey-brown in the live stills).
     let mut slab_mat = crate::climate_plane::ambientcg_tiled_pbr(
@@ -1201,8 +1222,12 @@ fn spawn_arena_world_entities(
 
     // Encounter cover, by encounter: weathered fallen logs where the Prowler packs lair,
     // and broken hull plates and scrap where the Threshold Sentry vault was breached.
-    // Cover sits on the packed clearing or the shelf grass, never on paving, and never
-    // carries foliage. Visual only: no colliders, so deploy, bounds and reach are unchanged.
+    // r3 (Core RETURN): the Prowler-lair fallen logs and stumps sit on the shelf grass
+    // beyond every stone clearing surface (floor, fringe, skirt, spill, flagstones, rim
+    // stones, standing stones and plinths), never on the cool stone clearing
+    // (WORLD_BIOMES_INSTANCES_AND_WARS.md section 6, t3543u), and never carry foliage.
+    // The Threshold Sentry vault's hull plates and scrap are metal and keep their spots.
+    // Visual only: no colliders, so deploy, bounds and reach are unchanged.
     let log_mesh = meshes.add({
         let mut m = crate::vegetation::log_mesh(8);
         m.translate_by(Vec3::new(0.0, -1.1, 0.0));
@@ -1236,6 +1261,11 @@ fn spawn_arena_world_entities(
         (6.00, 7.9, 0.2),
     ];
     for (k, (a, rr, yaw)) in cover_spots.into_iter().enumerate() {
+        let (a, rr, yaw) = if sentry_encounter {
+            (a, rr, yaw)
+        } else {
+            LAIR_COVER_SPOTS[k]
+        };
         let x = cx + rr * a.cos();
         let z = cz + rr * a.sin();
         let y = terrace_height(x, z);
@@ -1270,6 +1300,9 @@ fn spawn_arena_world_entities(
                 }
             }
         } else if k % 2 == 0 {
+            // r3: lay the log along the clearing rim (tangent), so it stays close to
+            // the stone edge on shelf grass and reads from the arena camera.
+            let log_yaw = std::f32::consts::FRAC_PI_2 - a;
             commands.spawn((
                 ArenaWorldEntity,
                 Mesh3d(log_mesh.clone()),
@@ -1277,7 +1310,8 @@ fn spawn_arena_world_entities(
                 Transform::from_xyz(x, y + 0.36, z)
                     .with_scale(Vec3::new(1.5, 1.25, 1.5))
                     .with_rotation(
-                    Quat::from_rotation_y(yaw) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                    Quat::from_rotation_y(log_yaw)
+                        * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
                 ),
             ));
         } else {
@@ -2999,6 +3033,196 @@ mod tests {
         for p in sp.iter().skip(1).step_by(2) {
             let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
             assert!((13.0 - 1.8 - 1e-3..=13.0 + 1.8 + 1e-3).contains(&r), "{r}");
+        }
+    }
+
+    /// ARENA-ART-PASS-1 r3 (Core RETURN): Prowler-lair fallen logs and stumps never rest on
+    /// any stone clearing surface (WORLD_BIOMES_INSTANCES_AND_WARS.md section 6, t3543u).
+    /// Walks the spawned arena meshes, takes each one's XZ footprint triangles, and checks
+    /// every log / stump footprint against every other arena mesh footprint (floor, fringe,
+    /// worn centre, skirt, spill, flagstones, rim stones, standing stones and plinths).
+    /// Also checks the footprints stay on the second terrace shelf (70-110 m).
+    #[test]
+    fn arena_art_pass_1_r3_lair_logs_and_stumps_rest_off_every_stone_surface() {
+        use bevy::mesh::VertexAttributeValues;
+        type Tri = [[f32; 2]; 3];
+        fn cross(o: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        }
+        fn in_tri(p: [f32; 2], t: &Tri) -> bool {
+            let (d1, d2, d3) = (cross(t[0], t[1], p), cross(t[1], t[2], p), cross(t[2], t[0], p));
+            let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+            let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+            !(neg && pos)
+        }
+        fn seg_hit(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> bool {
+            let (d1, d2) = (cross(c, d, a), cross(c, d, b));
+            let (d3, d4) = (cross(a, b, c), cross(a, b, d));
+            ((d1 > 0.0) != (d2 > 0.0)) && ((d3 > 0.0) != (d4 > 0.0))
+        }
+        fn tri_hit(a: &Tri, b: &Tri) -> bool {
+            // Skip degenerate (vertical) faces.
+            if cross(a[0], a[1], a[2]).abs() < 1e-7 || cross(b[0], b[1], b[2]).abs() < 1e-7 {
+                return false;
+            }
+            if a.iter().any(|p| in_tri(*p, b)) || b.iter().any(|p| in_tri(*p, a)) {
+                return true;
+            }
+            (0..3).any(|i| (0..3).any(|j| seg_hit(a[i], a[(i + 1) % 3], b[j], b[(j + 1) % 3])))
+        }
+        fn footprint_tris(mesh: &Mesh, tf: &Transform) -> Vec<Tri> {
+            let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                return Vec::new();
+            };
+            let world: Vec<[f32; 2]> = pos
+                .iter()
+                .map(|p| {
+                    let w = tf.transform_point(Vec3::from_array(*p));
+                    [w.x, w.z]
+                })
+                .collect();
+            let idx: Vec<usize> = match mesh.indices() {
+                Some(bevy::mesh::Indices::U32(v)) => v.iter().map(|&i| i as usize).collect(),
+                Some(bevy::mesh::Indices::U16(v)) => v.iter().map(|&i| i as usize).collect(),
+                None => (0..world.len()).collect(),
+            };
+            idx.as_chunks::<3>()
+                .0
+                .iter()
+                .map(|c| [world[c[0]], world[c[1]], world[c[2]]])
+                .collect()
+        }
+        fn hits_stone(fp: &[Tri], stone: &[(String, Vec<Tri>)]) -> Option<String> {
+            for (name, st) in stone {
+                if fp.iter().any(|a| st.iter().any(|b| tri_hit(a, b))) {
+                    return Some(name.clone());
+                }
+            }
+            None
+        }
+        fn on_shelf(fp: &[Tri]) -> bool {
+            fp.iter().flatten().all(|p| {
+                let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                r > 70.0 && r < 110.0
+            })
+        }
+
+        let kinds: Vec<(&str, ArenaEncounterKind)> = vec![
+            ("Stavehold", ArenaEncounterKind::Expedition(ExpeditionId::StaveholdPackHunt)),
+            ("Heartwood", ArenaEncounterKind::Expedition(ExpeditionId::HeartwoodCanopyBreach)),
+            ("SentryVault", ArenaEncounterKind::Expedition(ExpeditionId::ThresholdSentryVault)),
+            ("StaveholdGate", ArenaEncounterKind::Stronghold(StrongholdId::StaveholdGate)),
+            ("RelayShelf", ArenaEncounterKind::Stronghold(StrongholdId::ThresholdRelayShelf)),
+            ("Citadel", ArenaEncounterKind::Stronghold(StrongholdId::CrystalSpiresCitadel)),
+        ];
+        for (label, kind) in kinds {
+            let mut app = arena_harness();
+            app.add_plugins(AssetPlugin::default())
+                .init_asset::<Mesh>()
+                .init_asset::<StandardMaterial>();
+            unlock_via_muster(&mut app);
+            {
+                let mut st = app.world_mut().resource_mut::<EndgameArenaState>();
+                let ok = match kind {
+                    ArenaEncounterKind::Expedition(id) => st.deploy_expedition(id, Vec3::ZERO),
+                    ArenaEncounterKind::Stronghold(id) => st.deploy_stronghold(id, Vec3::ZERO),
+                };
+                assert!(ok, "{label}: deploy");
+            }
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            // Every arena mesh, including child meshes of the standing stones.
+            let mut q = world.query::<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, &Transform, Option<&ChildOf>)>();
+            let rows: Vec<_> = q
+                .iter(world)
+                .map(|(e, m, mt, t, c)| (e, m.0.clone(), mt.map(|m| m.0.clone()), *t, c.map(|c| c.0)))
+                .collect();
+            let mut wood: Vec<(Transform, Handle<Mesh>, bool)> = Vec::new();
+            let mut stone: Vec<(String, Vec<Tri>)> = Vec::new();
+            let mut wood_meshes: Vec<(Handle<Mesh>, bool)> = Vec::new();
+            for (e, mh, mth, t, parent) in &rows {
+                let arena_owned = world.get::<ArenaWorldEntity>(*e).is_some()
+                    || parent.is_some_and(|p| world.get::<ArenaWorldEntity>(p).is_some());
+                if !arena_owned {
+                    continue;
+                }
+                let tf = match parent {
+                    Some(p) => world.get::<Transform>(*p).map(|pt| pt.mul_transform(*t)).unwrap_or(*t),
+                    None => *t,
+                };
+                let is_wood = mth
+                    .as_ref()
+                    .and_then(|h| world.resource::<Assets<StandardMaterial>>().get(h))
+                    .is_some_and(|m| m.base_color == ARENA_LOG_WOOD);
+                let Some(mesh) = world.resource::<Assets<Mesh>>().get(mh) else { continue };
+                let verts = mesh.count_vertices();
+                if is_wood {
+                    wood.push((tf, mh.clone(), verts == 130));
+                    wood_meshes.push((mh.clone(), verts == 130));
+                } else {
+                    let tris = footprint_tris(mesh, &tf);
+                    stone.push((format!("{e:?} ({verts} verts)"), tris));
+                }
+            }
+            let stone_tris: usize = stone.iter().map(|(_, t)| t.len()).sum();
+            assert!(stone.len() >= 40 && stone_tris > 500, "{label}: stone surfaces {}", stone.len());
+            let sentry = label == "SentryVault";
+            if sentry {
+                assert_eq!(wood.len(), 0, "{label}: sentry vault uses metal debris");
+                continue;
+            }
+            assert_eq!(wood.len(), 6, "{label}: three logs and three stumps");
+            assert_eq!(wood.iter().filter(|w| w.2).count(), 3, "{label}: three stumps");
+            let meshes = world.resource::<Assets<Mesh>>();
+            for (tf, mh, stump) in &wood {
+                let fp = footprint_tris(meshes.get(mh).unwrap(), tf);
+                assert!(!fp.is_empty());
+                let what = if *stump { "stump" } else { "log" };
+                if let Some(hit) = hits_stone(&fp, &stone) {
+                    panic!("{label}: lair {what} at {:?} rests on stone {hit}", tf.translation);
+                }
+                assert!(on_shelf(&fp), "{label}: lair {what} at {:?} leaves the second shelf", tf.translation);
+                let d = Vec2::new(tf.translation.x, tf.translation.z)
+                    .distance(Vec2::from_array(ARENA_CENTER));
+                assert!(d > ARENA_FLOOR_RADIUS, "{label}: lair {what} inside the clearing");
+            }
+
+            // The r2 placement (cover spots at radius 7.5-7.9 on the stone, old skirt and
+            // spill) must fail this check: put the same log and stump meshes back there.
+            let r2_spots: [(f32, f32, f32); 6] = [
+                (0.95, 7.6, 0.4),
+                (1.95, 7.9, 1.9),
+                (2.95, 7.5, 0.9),
+                (4.05, 7.8, 2.6),
+                (5.05, 7.6, 1.2),
+                (6.00, 7.9, 0.2),
+            ];
+            let [cx, cz] = ARENA_CENTER;
+            let mut r2_fail = 0;
+            for (k, (a, rr, yaw)) in r2_spots.into_iter().enumerate() {
+                let (x, z) = (cx + rr * a.cos(), cz + rr * a.sin());
+                let y = crate::terrain::terrace_height(x, z);
+                let stump = k % 2 == 1;
+                let (_, mh, _) = wood.iter().find(|w| w.2 == stump).expect("mesh");
+                let tf = if stump {
+                    Transform::from_xyz(x, y + 0.40, z).with_scale(Vec3::new(1.5, 1.45, 1.5))
+                } else {
+                    Transform::from_xyz(x, y + 0.36, z)
+                        .with_scale(Vec3::new(1.5, 1.25, 1.5))
+                        .with_rotation(
+                            Quat::from_rotation_y(yaw)
+                                * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                        )
+                };
+                let fp = footprint_tris(meshes.get(mh).unwrap(), &tf);
+                if hits_stone(&fp, &stone).is_some() {
+                    r2_fail += 1;
+                }
+            }
+            assert_eq!(r2_fail, 6, "{label}: r2 placement must fail the off-stone check");
         }
     }
 
