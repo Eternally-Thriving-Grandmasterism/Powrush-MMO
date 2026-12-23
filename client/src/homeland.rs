@@ -32,7 +32,11 @@ pub const SPOT_REACH: f32 = 2.6;
 /// Gate pylons stand this far (m) north and south of the road's centre line; the opening between them stays walkable.
 pub const PYLON_OFFSET: f32 = 2.1;
 /// Solid footprints (m): the beacon base is the 1 m cylinder, a pylon is the 0.6 m square post (its corner reaches 0.42 m).
-pub const BEACON_SOLID_R: f32 = 1.0;
+/// HUD-FIRST-RUN-POLISH-1: the disc covers the lower plinth step (radius 1.38 m, 0.34 m tall),
+/// so a player can no longer clip into that step.
+pub const BEACON_SOLID_R: f32 = 1.38;
+/// Lower plinth step radius (m), the visible footprint the solid disc matches.
+pub const BEACON_PLINTH_LOWER_R: f32 = 1.38;
 pub const PYLON_SOLID_R: f32 = 0.45;
 /// The meshes those footprints stand for: the pylon is a square post this wide, the beacon base a cylinder this radius.
 pub const PYLON_SIDE: f32 = 0.6;
@@ -203,6 +207,39 @@ impl BeaconSoup {
         self.tri(a, c, d);
     }
 
+    /// HUD-FIRST-RUN-POLISH-1: a box turned 45 degrees about X (the banner's normal),
+    /// so the square crest on the banner face reads as a true diamond.
+    fn diamond_at(&mut self, c: Vec3, h: Vec3) {
+        let k = std::f32::consts::FRAC_1_SQRT_2;
+        let p = |sx: f32, sy: f32, sz: f32| {
+            let (y0, z0) = (sy * h.y, sz * h.z);
+            c + Vec3::new(sx * h.x, (y0 - z0) * k, (y0 + z0) * k)
+        };
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        self.quad(
+            p(1.0, -1.0, -1.0),
+            p(1.0, 1.0, -1.0),
+            p(1.0, 1.0, 1.0),
+            p(1.0, -1.0, 1.0),
+        );
+        self.quad(
+            p(-1.0, -1.0, 1.0),
+            p(-1.0, 1.0, 1.0),
+            p(-1.0, 1.0, -1.0),
+            p(-1.0, -1.0, -1.0),
+        );
+        for i in 0..4 {
+            let (ay, az) = corners[i];
+            let (by, bz) = corners[(i + 1) % 4];
+            self.quad(
+                p(-1.0, ay, az),
+                p(1.0, ay, az),
+                p(1.0, by, bz),
+                p(-1.0, by, bz),
+            );
+        }
+    }
+
     /// Outward-facing tapered octagonal (or N-sided) frustum prism from y0..y1 with radii r0..r1.
     fn frustum(&mut self, y0: f32, y1: f32, r0: f32, r1: f32, sides: u32) {
         let tau = std::f32::consts::TAU;
@@ -364,7 +401,7 @@ fn banner_trim_mesh(half_w: f32, height: f32) -> Mesh {
     s.box_at(Vec3::new(0.0, y_top - 0.04, 0.0), Vec3::new(0.045, 0.055, half_w + 0.08));
     s.box_at(Vec3::new(0.0, 0.14, -half_w + 0.03), Vec3::new(0.040, height * 0.36, 0.035));
     s.box_at(Vec3::new(0.0, 0.14, half_w - 0.03), Vec3::new(0.040, height * 0.36, 0.035));
-    s.box_at(Vec3::new(0.0, 0.22, 0.0), Vec3::new(0.045, 0.24, 0.18));
+    s.diamond_at(Vec3::new(0.0, 0.22, 0.0), Vec3::new(0.045, 0.17, 0.17));
     s.into_mesh()
 }
 
@@ -376,7 +413,7 @@ pub fn dress_parts() -> Vec<(&'static str, Mesh, [f32; 3], bool, Transform)> {
     let [gx, gz] = GATE_SPOT;
     let mut v: Vec<(&'static str, Mesh, [f32; 3], bool, Transform)> = vec![
         ("HomelandBeaconBase", Cylinder::new(BEACON_BASE_R, 0.5).mesh().resolution(8).build(), OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.25, bz)),
-        ("HomelandBeaconPlinthLower", { let mut s = BeaconSoup::new(); s.frustum(0.0, 0.34, 1.38, 1.16, 8); s.into_mesh() }, OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.0, bz)),
+        ("HomelandBeaconPlinthLower", { let mut s = BeaconSoup::new(); s.frustum(0.0, 0.34, BEACON_PLINTH_LOWER_R, 1.16, 8); s.into_mesh() }, OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.0, bz)),
         ("HomelandBeaconPlinthUpper", { let mut s = BeaconSoup::new(); s.frustum(0.50, 1.26, 0.92, 0.68, 8); s.into_mesh() }, OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.0, bz)),
         ("HomelandBeaconPlinthCollar", { let mut s = BeaconSoup::new(); s.frustum(1.26, 1.48, 0.78, 0.56, 8); s.into_mesh() }, GOLD, false, Transform::from_xyz(bx, 0.0, bz)),
         ("HomelandBeaconButtresses", beacon_buttresses_mesh(), OBSIDIAN_SLATE, false, Transform::from_xyz(bx, 0.0, bz)),
@@ -695,7 +732,8 @@ mod tests {
         assert_eq!(discs[0], (at("HomelandBeaconBase"), BEACON_SOLID_R));
         assert_eq!(discs[1], (at("HomelandGatePylonN"), PYLON_SOLID_R));
         assert_eq!(discs[2], (at("HomelandGatePylonS"), PYLON_SOLID_R));
-        assert_eq!(BEACON_SOLID_R, BEACON_BASE_R, "the beacon disc is the base's own radius");
+        assert_eq!(BEACON_SOLID_R, BEACON_PLINTH_LOWER_R, "the beacon disc is the lower plinth step's radius");
+        const { assert!(BEACON_SOLID_R >= BEACON_BASE_R) };
         const { assert!(PYLON_SOLID_R >= PYLON_SIDE * std::f32::consts::FRAC_1_SQRT_2 && PYLON_SOLID_R <= PYLON_SIDE, "the pylon disc covers the post's corner and no more") };
         let walk = "trees.4.iter().flat_map(|h| h.0.iter().copied())";
         let prod = |s: &'static str| s.split("
@@ -837,5 +875,56 @@ mod tests {").next().unwrap().matches(walk).count();
         assert!(core.3 && core.2 == GOLD, "lantern core glows burnished gold");
         let finial = parts.iter().find(|p| p.0 == "HomelandBeaconFinialRing").unwrap();
         assert!(finial.4.translation.y > MAST_HEIGHT, "finial ring crowns the mast");
+    }
+
+    /// HUD-FIRST-RUN-POLISH-1: the beacon plinth solid disc covers the 1.38 m lower step,
+    /// and the banner crest is a true diamond (turned 45 degrees about the banner normal).
+    #[test]
+    fn hfr1_beacon_plinth_disc_covers_lower_step_and_crest_is_diamond() {
+        const {
+            assert!(
+                BEACON_SOLID_R >= 1.38,
+                "plinth disc must cover the lower step"
+            )
+        };
+        let lower = dress_parts()
+            .into_iter()
+            .find(|p| p.0 == "HomelandBeaconPlinthLower")
+            .unwrap();
+        let max_r = match lower.1.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v
+                .iter()
+                .map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt())
+                .fold(0.0_f32, f32::max),
+            _ => panic!("plinth positions"),
+        };
+        assert!(
+            BEACON_SOLID_R >= max_r - 1e-3,
+            "disc {BEACON_SOLID_R} < plinth {max_r}"
+        );
+
+        // Crest vertices sit around the crest centre (0, 0.22, 0) in the banner plane.
+        let trim = banner_trim_mesh(0.65, 2.1);
+        let pts: Vec<[f32; 3]> = match trim.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
+            _ => panic!("trim positions"),
+        };
+        let crest: Vec<(f32, f32)> = pts
+            .iter()
+            .filter(|p| (p[1] - 0.22).abs() < 0.3 && p[2].abs() < 0.3)
+            .map(|p| (p[1] - 0.22, p[2]))
+            .collect();
+        assert!(!crest.is_empty(), "crest vertices found");
+        let on_axis = crest
+            .iter()
+            .any(|(y, z)| (y.abs() < 1e-3 && z.abs() > 0.2) || (z.abs() < 1e-3 && y.abs() > 0.2));
+        let corner = crest
+            .iter()
+            .any(|(y, z)| (y.abs() - 0.17).abs() < 1e-3 && (z.abs() - 0.17).abs() < 1e-3);
+        assert!(
+            on_axis,
+            "diamond points lie on the vertical and horizontal axes"
+        );
+        assert!(!corner, "no upright-square corner remains");
     }
 }

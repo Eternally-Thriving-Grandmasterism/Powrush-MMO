@@ -460,6 +460,13 @@ pub struct LocalSettings {
         deserialize_with = "deserialize_salvage_double_confirm"
     )]
     pub salvage_double_confirm: String,
+    /// HUD-FIRST-RUN-POLISH-1. Right-rail system shortcuts:
+    /// "auto" (default) | "always" | "never". Missing or unknown → "auto".
+    #[serde(
+        default = "default_system_shortcuts",
+        deserialize_with = "deserialize_system_shortcuts"
+    )]
+    pub system_shortcuts: String,
 }
 
 fn default_mouse_look() -> bool {
@@ -574,6 +581,31 @@ fn default_salvage_double_confirm() -> String {
     "high_quality".into()
 }
 
+fn default_system_shortcuts() -> String {
+    "auto".into()
+}
+
+/// "auto" | "always" | "never". Anything else becomes "auto".
+pub fn canonical_system_shortcuts(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "always" => "always".into(),
+        "never" => "never".into(),
+        _ => "auto".into(),
+    }
+}
+
+fn deserialize_system_shortcuts<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let raw = match value {
+        serde_json::Value::String(text) => text,
+        _ => String::new(),
+    };
+    Ok(canonical_system_shortcuts(&raw))
+}
+
 /// "high_quality" | "all_plus" | "off". Anything else becomes "high_quality".
 pub fn canonical_salvage_double_confirm(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -667,6 +699,7 @@ impl Default for LocalSettings {
             combat_layout: combat_layout_default(),
             combat_tip_shown: false,
             salvage_double_confirm: default_salvage_double_confirm(),
+            system_shortcuts: default_system_shortcuts(),
         }
     }
 }
@@ -828,6 +861,24 @@ impl LocalSettings {
             "off" => "Off",
             _ => "High quality",
         }
+    }
+
+    /// Settings row face for the right-rail system shortcuts.
+    pub fn system_shortcuts_face(&self) -> &'static str {
+        match canonical_system_shortcuts(&self.system_shortcuts).as_str() {
+            "always" => "Always",
+            "never" => "Never",
+            _ => "Auto",
+        }
+    }
+
+    /// Auto → Always → Never → Auto.
+    pub fn cycle_system_shortcuts(&mut self) {
+        self.system_shortcuts = match canonical_system_shortcuts(&self.system_shortcuts).as_str() {
+            "auto" => "always".into(),
+            "always" => "never".into(),
+            _ => "auto".into(),
+        };
     }
 
     /// High quality → All +N → Off → High quality.

@@ -216,3 +216,30 @@ Shared rules for every start:
    section 7.
 6. Remaining first-hour HUD copy ("Tend three glows", "Walk to a glow") and
    "+harmony" reward lines outside CANON-POLISH-1's files.
+
+## 9. Endgame expedition & stronghold foes
+
+HUD-FIRST-RUN-POLISH-1: every War & Endgame (`=`) expedition and stronghold
+target uses a canon creature or office word tied to its canon place. Rosters
+live in `client/src/endgame_arena.rs` (`build_encounter_targets`); boss labels
+live in `client/src/endgame_loop.rs`.
+
+| Target name | Encounter | Canon grounding |
+|---|---|---|
+| Alpha Prowler | Stavehold Pack Hunt | Prowler pack at the Stavehold gate (§3) |
+| Stavehold Prowler | Stavehold Pack Hunt | Prowler of the Stavehold pack |
+| Prowler Pack Leader | Stavehold Pack Hunt | Leader of the Stavehold Prowler pack |
+| Alpha Prowler Pack | Stavehold Pack Hunt (Expeditions tab boss label) | The pack led by the Alpha Prowler |
+| Heartwood Prowler | Heartwood Canopy Breach | Heartwood Prowler (§3, §5) |
+| Heartwood Canopy Prowler | Heartwood Canopy Breach | Heartwood Prowler hunting in the canopy |
+| Elder Heartwood Prowler | Heartwood Canopy Breach; Expeditions tab boss label | Eldest Heartwood Prowler of the canopy |
+| Threshold Sentry | Threshold Sentry Vault | Threshold Sentry droid (§3, §6) |
+| Threshold Sentry Guard | Threshold Sentry Vault | Sentry droid guarding the vault |
+| Sentry Command Unit | Threshold Sentry Vault | Command droid of the Threshold Sentry |
+| Threshold Sentry Command Unit | Threshold Sentry Vault (Expeditions tab boss label) | Same command droid, full name |
+| Rival Gate Warden | Stavehold Gate assault | Opposing guild's gate warden |
+| Rival Relay Guard | Threshold Relay Shelf assault | Opposing guild's relay guard |
+| Rival Citadel Warden | Crystal Spires Citadel assault | Opposing guild's citadel warden |
+
+"Rival" always means another guild's defenders in a guild war, never a new
+people or faction.

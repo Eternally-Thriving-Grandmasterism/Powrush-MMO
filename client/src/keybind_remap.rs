@@ -1430,7 +1430,8 @@ fn sync_inventory_legend(map: Res<KeybindMap>, mut legend: Query<&mut Text, With
     }
 }
 
-/// Replace legend key tokens (`I close`, `4 equip`, `5 combine`, `6 salvage`, `B bandage`, `R allocate`)
+/// Replace legend key tokens (`I close`, `4 equip`, `5 combine`, `6 salvage`, `B bandage`,
+/// `R allocate`, `R share with the yard`)
 /// with the current labels. Idempotent: works from default or already-relabelled text.
 pub fn legend_with_binds(line: &str, map: &KeybindMap) -> String {
     let parts: Vec<String> = line
@@ -1449,6 +1450,7 @@ pub fn legend_with_binds(line: &str, map: &KeybindMap) -> String {
                 .or_else(|| repl(" bandage", KeybindAction::Bandage))
                 .or_else(|| {
                     repl(" allocate", KeybindAction::Allocate)
+                        .or_else(|| repl(" share with the yard", KeybindAction::Allocate))
                         .filter(|_| !part.starts_with("D-pad"))
                 })
                 .unwrap_or_else(|| part.to_string())
@@ -1932,6 +1934,30 @@ mod tests {
         assert_eq!(legend_with_binds(pad, &m), "D-pad Down close · 1–3 highlight · D-pad Up allocate · 4 equip · 8 combine · 6 salvage · X bandage");
         m.rebind(KeybindAction::Inventory, KeyCode::KeyY);
         assert!(legend_with_binds(legend, &m).starts_with("Y close"));
+    }
+
+    #[test]
+    fn hfr1_inventory_footer_share_wording_follows_remapped_allocate() {
+        let legend =
+            "I close · 1–3 choose · R share with the yard · 4 equip · 5 combine · 6 salvage · B bandage";
+        let pad = "D-pad Down close · 1–3 choose · D-pad Up share with the yard · 4 equip · 5 combine · 6 salvage · B bandage";
+        let mut m = KeybindMap::default();
+        assert_eq!(
+            legend_with_binds(legend, &m),
+            legend,
+            "defaults keep the exact legend"
+        );
+        assert_eq!(legend_with_binds(pad, &m), pad);
+        m.rebind(KeybindAction::Allocate, KeyCode::KeyX);
+        let want =
+            "I close · 1–3 choose · X share with the yard · 4 equip · 5 combine · 6 salvage · B bandage";
+        assert_eq!(legend_with_binds(legend, &m), want);
+        assert_eq!(legend_with_binds(want, &m), want, "idempotent");
+        assert_eq!(
+            legend_with_binds(pad, &m),
+            pad,
+            "controller legend keeps D-pad Up"
+        );
     }
 
     #[test]

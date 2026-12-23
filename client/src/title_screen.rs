@@ -841,6 +841,11 @@ pub(crate) struct SettingsHudLayoutBtn;
 /// SALVAGE-1: HUD tab — cycles salvage double-confirm threshold (High quality / All +N / Off).
 #[derive(Component)]
 pub(crate) struct SettingsSalvageConfirmBtn;
+/// HUD-FIRST-RUN-POLISH-1: HUD tab, cycles right-rail system shortcuts (Auto / Always / Never).
+#[derive(Component)]
+pub(crate) struct SettingsSystemShortcutsBtn;
+#[derive(Component)]
+struct SettingsSystemShortcutsLabel;
 #[derive(Component)]
 struct SettingsSalvageConfirmLabel;
 #[derive(Component)]
@@ -1709,6 +1714,7 @@ impl Plugin for TitleScreenPlugin {
             .add_systems(Update, combat_text_settings_clicks.before(crate::hud_presets::apply_hud_layout_commands))
             .add_message::<HudLayoutCommand>()
             .add_systems(Update, refresh_hud_layout_label)
+            .add_systems(Update, refresh_system_shortcuts_label)
             .add_systems(Update, refresh_guide_want_line)
             // Same-frame as Places row Pressed: hide Comfort before soft-GPU composites.
             .add_systems(
@@ -2476,6 +2482,12 @@ TextColor(TITLE_TEXT_PRIMARY),
                     "Salvage confirm · High quality",
                     SettingsSalvageConfirmBtn,
                     SettingsSalvageConfirmLabel,
+                );
+                spawn_settings_row(
+                    hud,
+                    "System shortcuts · Auto",
+                    SettingsSystemShortcutsBtn,
+                    SettingsSystemShortcutsLabel,
                 );
                 spawn_settings_row(hud, "Edit HUD", SettingsHudEditBtn, SettingsHudEditLabel);
                 spawn_settings_row(hud, "Reset UI", SettingsHudResetBtn, SettingsHudResetLabel);
@@ -3945,6 +3957,26 @@ fn refresh_hud_layout_label(
     }
     for (mut text, mut font_face) in &mut salvage_texts {
         set_btn_section_text(&mut text, &salvage_face);
+        set_btn_section_font(&mut font_face, font);
+    }
+}
+
+/// HUD-FIRST-RUN-POLISH-1: keeps the HUD tab row reading "System shortcuts · Auto / Always / Never".
+fn refresh_system_shortcuts_label(
+    label: Res<HouseLabel>,
+    settings: Res<crate::local_settings::LocalSettingsState>,
+    mut texts: Query<(&mut Text, &mut TextFont), With<SettingsSystemShortcutsLabel>>,
+) {
+    if !label.settings_open {
+        return;
+    }
+    let face = format!(
+        "System shortcuts · {}",
+        settings.inner.system_shortcuts_face()
+    );
+    let font = (15.0 * settings.inner.text_scale).clamp(11.0, 22.0);
+    for (mut text, mut font_face) in &mut texts {
+        set_btn_section_text(&mut text, &face);
         set_btn_section_font(&mut font_face, font);
     }
 }

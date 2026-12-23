@@ -394,7 +394,7 @@ impl ExpeditionId {
     pub const fn boss_name(self) -> &'static str {
         match self {
             Self::StaveholdPackHunt => "Alpha Prowler Pack",
-            Self::HeartwoodCanopyBreach => "Heartwood Prowler Matriarch",
+            Self::HeartwoodCanopyBreach => "Elder Heartwood Prowler",
             Self::ThresholdSentryVault => "Threshold Sentry Command Unit",
         }
     }
@@ -443,7 +443,7 @@ impl ExpeditionId {
                 "{group_name} cleared the Reach perimeter, broke the Prowler flank, and felled the Alpha Prowler Pack."
             ),
             Self::HeartwoodCanopyBreach => format!(
-                "{group_name} pushed through the Heartwood canopy, parried the lunges, and downed the Heartwood Prowler Matriarch."
+                "{group_name} pushed through the Heartwood canopy, parried the lunges, and downed the Elder Heartwood Prowler."
             ),
             Self::ThresholdSentryVault => format!(
                 "{group_name} sheltered through Sentry volleys, closed the shelf, and dismantled the Threshold Sentry Command Unit."

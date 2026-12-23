@@ -142,7 +142,7 @@ impl ArenaEncounterKind {
     pub fn objective_noun(self) -> &'static str {
         match self {
             Self::Expedition(ExpeditionId::StaveholdPackHunt) => "Packs Cleared",
-            Self::Expedition(ExpeditionId::HeartwoodCanopyBreach) => "Stalkers Cleared",
+            Self::Expedition(ExpeditionId::HeartwoodCanopyBreach) => "Prowlers Cleared",
             Self::Expedition(ExpeditionId::ThresholdSentryVault) => "Sentries Dismantled",
             Self::Stronghold(_) => "Objectives Breached",
         }
@@ -198,7 +198,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 1,
-                name: "Stavehold Flanker",
+                name: "Stavehold Prowler",
                 archetype: ArenaTargetArchetype::AlphaProwler,
                 home: [cx - 2.3, cz - 0.8],
                 max_hp: 32,
@@ -210,7 +210,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 2,
-                name: "Alpha Pack Leader",
+                name: "Prowler Pack Leader",
                 archetype: ArenaTargetArchetype::AlphaProwler,
                 home: [cx + 2.3, cz - 0.8],
                 max_hp: 40,
@@ -224,7 +224,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
         ArenaEncounterKind::Expedition(ExpeditionId::HeartwoodCanopyBreach) => vec![
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE,
-                name: "Heartwood Stalker",
+                name: "Heartwood Prowler",
                 archetype: ArenaTargetArchetype::HeartwoodProwler,
                 home: [cx, cz + 0.8],
                 max_hp: 40,
@@ -236,7 +236,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 1,
-                name: "Canopy Lurker",
+                name: "Heartwood Canopy Prowler",
                 archetype: ArenaTargetArchetype::HeartwoodProwler,
                 home: [cx - 2.3, cz - 0.8],
                 max_hp: 40,
@@ -248,7 +248,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 2,
-                name: "Heartwood Matriarch",
+                name: "Elder Heartwood Prowler",
                 archetype: ArenaTargetArchetype::HeartwoodProwler,
                 home: [cx + 2.3, cz - 0.8],
                 max_hp: 48,
@@ -274,7 +274,7 @@ pub fn build_encounter_targets(kind: ArenaEncounterKind) -> Vec<ArenaTargetSpec>
             },
             ArenaTargetSpec {
                 id: ARENA_TARGET_ID_BASE + 1,
-                name: "Vault Sentinel",
+                name: "Threshold Sentry Guard",
                 archetype: ArenaTargetArchetype::ThresholdSentry,
                 home: [cx - 2.3, cz - 0.8],
                 max_hp: 48,
@@ -2435,5 +2435,55 @@ mod tests {
         app.update();
         let p = app.world().resource::<SoftPresence>().position;
         assert!((p.x - (c.x + 20.0)).abs() < 1e-3, "{p}");
+    }
+
+    /// HUD-FIRST-RUN-POLISH-1: every Merge 99 roster target name and Expeditions
+    /// boss label is a row of the canon "Endgame expedition & stronghold foes" table.
+    #[test]
+    fn hfr1_every_endgame_roster_name_matches_canon_table() {
+        let doc = include_str!("../../docs/design/STARTING_AREAS_GDD.md");
+        let start = doc
+            .find("## 9. Endgame expedition & stronghold foes")
+            .expect("canon table heading");
+        let table = &doc[start..];
+        let rows: Vec<&str> = table
+            .lines()
+            .filter(|l| l.starts_with("| ") && !l.starts_with("| Target name"))
+            .filter_map(|l| l.split('|').nth(1).map(str::trim))
+            .collect();
+        assert!(rows.len() >= 14, "canon table rows: {rows:?}");
+        let mut names: Vec<&'static str> = Vec::new();
+        for id in crate::endgame_loop::ExpeditionId::ALL {
+            for t in build_encounter_targets(ArenaEncounterKind::Expedition(id)) {
+                if !t.name.ends_with("Pillar") {
+                    names.push(t.name);
+                }
+            }
+            names.push(id.boss_name());
+        }
+        for sh in StrongholdId::ALL {
+            for t in build_encounter_targets(ArenaEncounterKind::Stronghold(sh)) {
+                if !t.name.ends_with("Pillar") {
+                    names.push(t.name);
+                }
+            }
+        }
+        assert!(names.len() >= 15, "{names:?}");
+        for n in &names {
+            assert!(
+                rows.contains(n),
+                "roster name {n:?} missing from the canon table"
+            );
+            for bad in ["Flanker", "Stalker", "Lurker", "Matriarch", "Sentinel"] {
+                assert!(
+                    !n.contains(bad),
+                    "undocumented creature word {bad} in {n:?}"
+                );
+            }
+        }
+        let canopy = ArenaEncounterKind::Expedition(
+            crate::endgame_loop::ExpeditionId::HeartwoodCanopyBreach,
+        );
+        assert!(!canopy.objective_noun().contains("Stalker"));
     }
 }
