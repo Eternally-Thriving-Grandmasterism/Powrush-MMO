@@ -70,11 +70,33 @@ pub const STRONGHOLD_WARDEN_BODY: Color = Color::srgb(0.28, 0.14, 0.22);
 pub const STRONGHOLD_PILLAR_CREST: Color = Color::srgb(0.90, 0.24, 0.26);
 /// ARENA-ART-PASS-1: boundary standing stones and boulders, weathered terrace rock.
 pub const ARENA_STONE: Color = Color::srgb(0.40, 0.41, 0.45);
-/// ARENA-ART-PASS-1: the encounter clearing floor is packed terrace earth and worn rock
-/// (was the flat obsidian-purple pad), matching the terrace shelf the clearing sits on.
-pub const ARENA_FLOOR: Color = Color::srgb(0.36, 0.34, 0.31);
-/// Dry terrace turf fringe where the packed clearing meets the shelf grass.
-pub const ARENA_FRINGE: Color = Color::srgb(0.33, 0.36, 0.20);
+/// ARENA-ART-PASS-1 r2: the encounter clearing floor is cool slate-indigo terrace stone
+/// (was the flat obsidian-purple pad). Cool, never brown, beige, khaki or tan earth
+/// (ART_BIBLE: no brown or beige earth). Used when the stone texture is not on disk.
+pub const ARENA_FLOOR: Color = Color::srgb(0.30, 0.31, 0.40);
+/// Cool slate fringe where the stone clearing meets the shelf grass (flat fallback).
+pub const ARENA_FRINGE: Color = Color::srgb(0.27, 0.29, 0.38);
+/// ARENA-ART-PASS-1 r2: cool grey stone texture for the clearing (mean sRGB about
+/// 0.35, 0.35, 0.34), replacing the olive-khaki Ground037.
+pub const ARENA_CLEARING_TEX: &str = "Rock050";
+/// Cool tints multiplied over the clearing stone texture: fringe, skirt and spill, floor, worn centre.
+pub const ARENA_FRINGE_TINT: Color = Color::srgb(0.70, 0.74, 0.98);
+pub const ARENA_SKIRT_TINT: Color = Color::srgb(0.72, 0.76, 1.00);
+pub const ARENA_FLOOR_TINT: Color = Color::srgb(0.78, 0.80, 1.00);
+pub const ARENA_WORN_TINT: Color = Color::srgb(0.62, 0.64, 0.86);
+/// Cool slate flagstones set into the clearing (flat fallback), and the tint over Rock022.
+/// Worn stone centre of the clearing (flat fallback).
+pub const ARENA_WORN: Color = Color::srgb(0.25, 0.26, 0.34);
+pub const ARENA_SLAB: Color = Color::srgb(0.36, 0.37, 0.46);
+pub const ARENA_SLAB_TINT: Color = Color::srgb(0.66, 0.70, 0.98);
+/// ARENA-ART-PASS-1 r2: fallen logs and stumps in deep plum-wine yard wood
+/// (living_ecology LOG_WOOD_SRGB), never bark-brown (ART_BIBLE: a wood prop is never
+/// bark-brown). Flat colour, no bark texture.
+pub const ARENA_LOG_WOOD: Color = Color::srgb(
+    crate::living_ecology::LOG_WOOD_SRGB[0],
+    crate::living_ecology::LOG_WOOD_SRGB[1],
+    crate::living_ecology::LOG_WOOD_SRGB[2],
+);
 /// Warm lantern glow on the boundary standing stones (expeditions).
 pub const ARENA_LANTERN: Color = Color::srgb(0.98, 0.74, 0.36);
 /// Threshold Sentry dark joint / frame tone.
@@ -965,8 +987,8 @@ fn spawn_arena_world_entities(
         ..default()
     });
     // ARENA-ART-PASS-1: dressed terrace clearing instead of the flat purple pad.
-    // Three irregular, textured ground patches blend the clearing into the shelf: a dry
-    // turf fringe (Ground037), packed terrace earth, and worn rock in the middle. All stay
+    // Three irregular, textured ground patches blend the clearing into the shelf: a cool slate
+    // fringe, slate-indigo stone floor, and worn stone in the middle. All stay
     // inside ARENA_FLOOR_RADIUS (the hard-surface clearance that keeps grass and foliage
     // off the clearing).
     let floor_y = terrace_height(cx, cz);
@@ -980,14 +1002,14 @@ fn spawn_arena_world_entities(
     let mut skirt_mat = crate::climate_plane::ambientcg_tiled_pbr(
         ARENA_FRINGE,
         0.95,
-        "Ground037",
+        ARENA_CLEARING_TEX,
         Vec2::splat(0.45),
         false,
         assets.as_deref(),
         tex_cache.as_deref_mut(),
     );
     if skirt_mat.base_color_texture.is_some() {
-        skirt_mat.base_color = Color::srgb(0.72, 0.70, 0.52);
+        skirt_mat.base_color = ARENA_SKIRT_TINT;
     }
     skirt_mat.alpha_mode = AlphaMode::Blend;
     let skirt_mat = materials.add(skirt_mat);
@@ -1003,14 +1025,14 @@ fn spawn_arena_world_entities(
     let mut spill_mat = crate::climate_plane::ambientcg_tiled_pbr(
         ARENA_FRINGE,
         0.95,
-        "Ground037",
+        ARENA_CLEARING_TEX,
         Vec2::splat(0.45),
         false,
         assets.as_deref(),
         tex_cache.as_deref_mut(),
     );
     if spill_mat.base_color_texture.is_some() {
-        spill_mat.base_color = Color::srgb(0.74, 0.70, 0.52);
+        spill_mat.base_color = ARENA_SKIRT_TINT;
     }
     spill_mat.alpha_mode = AlphaMode::Blend;
     let spill_mat = materials.add(spill_mat);
@@ -1038,15 +1060,19 @@ fn spawn_arena_world_entities(
         ));
     }
     let fringe_mesh = meshes.add(clearing_patch_mesh(ARENA_FLOOR_RADIUS, 1.2, 11));
-    let fringe_mat = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
+    let mut fringe_mat = crate::climate_plane::ambientcg_tiled_pbr(
         ARENA_FRINGE,
         0.95,
-        "Ground037",
+        ARENA_CLEARING_TEX,
         Vec2::splat(0.45),
         false,
         assets.as_deref(),
         tex_cache.as_deref_mut(),
-    ));
+    );
+    if fringe_mat.base_color_texture.is_some() {
+        fringe_mat.base_color = ARENA_FRINGE_TINT;
+    }
+    let fringe_mat = materials.add(fringe_mat);
     commands.spawn((
         ArenaWorldEntity,
         Mesh3d(fringe_mesh),
@@ -1057,14 +1083,14 @@ fn spawn_arena_world_entities(
     let mut floor_mat = crate::climate_plane::ambientcg_tiled_pbr(
         ARENA_FLOOR,
         0.95,
-        "Ground037",
+        ARENA_CLEARING_TEX,
         Vec2::splat(0.55),
         false,
         assets.as_deref(),
         tex_cache.as_deref_mut(),
     );
     if floor_mat.base_color_texture.is_some() {
-        floor_mat.base_color = Color::srgb(0.86, 0.80, 0.66);
+        floor_mat.base_color = ARENA_FLOOR_TINT;
     }
     let floor_mat = materials.add(floor_mat);
     commands.spawn((
@@ -1075,16 +1101,16 @@ fn spawn_arena_world_entities(
     ));
     let worn_mesh = meshes.add(clearing_patch_mesh(ARENA_FLOOR_RADIUS - 3.6, 1.3, 37));
     let mut worn_mat = crate::climate_plane::ambientcg_tiled_pbr(
-        Color::srgb(0.40, 0.39, 0.37),
+        ARENA_WORN,
         0.95,
-        "Ground037",
+        ARENA_CLEARING_TEX,
         Vec2::splat(0.35),
         false,
         assets.as_deref(),
         tex_cache.as_deref_mut(),
     );
     if worn_mat.base_color_texture.is_some() {
-        worn_mat.base_color = Color::srgb(0.72, 0.69, 0.60);
+        worn_mat.base_color = ARENA_WORN_TINT;
     }
     let worn_mat = materials.add(worn_mat);
     commands.spawn((
@@ -1096,15 +1122,20 @@ fn spawn_arena_world_entities(
 
     // Scattered worn flagstones set into the packed earth (flat, never walk blockers).
     let slab_mesh = meshes.add(crate::prop_shapes::step_stone_mesh(0.62, 0.07));
-    let slab_mat = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
-        Color::srgb(0.42, 0.41, 0.39),
+    // r2: cool slate flagstones (were warm grey-brown in the live stills).
+    let mut slab_mat = crate::climate_plane::ambientcg_tiled_pbr(
+        ARENA_SLAB,
         0.9,
         "Rock022",
         Vec2::splat(0.8),
         true,
         assets.as_deref(),
         tex_cache.as_deref_mut(),
-    ));
+    );
+    if slab_mat.base_color_texture.is_some() {
+        slab_mat.base_color = ARENA_SLAB_TINT;
+    }
+    let slab_mat = materials.add(slab_mat);
     for i in 0..14 {
         let a = (i as f32) * 2.399_963_2;
         let rr = 1.4 + 5.4 * ((i as f32 * 0.37) % 1.0);
@@ -1177,15 +1208,12 @@ fn spawn_arena_world_entities(
         m.translate_by(Vec3::new(0.0, -1.1, 0.0));
         m
     });
-    let log_mat = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
-        Color::srgb(0.36, 0.30, 0.34),
-        0.85,
-        "Bark012",
-        Vec2::splat(1.0),
-        false,
-        assets.as_deref(),
-        tex_cache.as_deref_mut(),
-    ));
+    // r2: plum-wine yard wood, flat; Bark012 read tan in the live stills.
+    let log_mat = materials.add(StandardMaterial {
+        base_color: ARENA_LOG_WOOD,
+        perceptual_roughness: 0.85,
+        ..default()
+    });
     let stump_mesh = meshes.add(Cylinder::new(0.34, 0.55));
     let plate_mesh = meshes.add(Cuboid::new(0.9, 0.08, 0.62));
     let scrap_mesh = meshes.add(crate::prop_shapes::rock_mesh(0.32));
@@ -2756,6 +2784,9 @@ mod tests {
         let prod = &src[..src.find("mod tests {").unwrap()];
         assert!(prod.contains("base_color: HEARTWOOD_PROWLER_BODY,"));
         assert!(!prod.contains("0.18, 0.42, 0.28"));
+        // ARENA-ART-PASS-1 r2: the Threshold Sentry frame / joint tone is checked too.
+        assert!(!is_leaf_or_green_skin(SENTRY_FRAME) && !is_bark(SENTRY_FRAME));
+        assert!(prod.contains("base_color: SENTRY_FRAME,"));
         // Floor pad and stone are not green either.
         for c in [ARENA_FLOOR, ARENA_STONE] {
             assert!(!is_leaf_or_green_skin(c) && !is_bark(c));
@@ -2969,5 +3000,183 @@ mod tests {
             let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
             assert!((13.0 - 1.8 - 1e-3..=13.0 + 1.8 + 1e-3).contains(&r), "{r}");
         }
+    }
+
+    /// ARENA-ART-PASS-1 r2 (Clerk RETURN): the spawned clearing surfaces and the logs /
+    /// stumps are never in the banned brown / beige family. When a material carries a
+    /// texture, the check uses the texture's mean colour multiplied by the tint, so a cool
+    /// tint over an olive-khaki texture cannot pass falsely.
+    #[test]
+    fn arena_art_pass_1_r2_spawned_clearing_and_logs_are_never_brown_beige() {
+        use bevy::mesh::VertexAttributeValues;
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets");
+        for id in [ExpeditionId::StaveholdPackHunt, ExpeditionId::ThresholdSentryVault] {
+            let mut app = arena_harness();
+            app.add_plugins((
+                AssetPlugin {
+                    file_path: root.to_string_lossy().into_owned(),
+                    watch_for_changes_override: Some(false),
+                    use_asset_processor_override: Some(false),
+                    ..AssetPlugin::default()
+                },
+                bevy::image::ImagePlugin::default(),
+            ))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<crate::climate_plane::AmbientcgTexCache>();
+            unlock_via_muster(&mut app);
+            app.world_mut()
+                .resource_mut::<EndgameArenaState>()
+                .deploy_expedition(id, Vec3::ZERO);
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let mut q = world.query_filtered::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>), With<ArenaWorldEntity>>();
+            let rows: Vec<(Handle<Mesh>, Handle<StandardMaterial>)> =
+                q.iter(world).map(|(m, mat)| (m.0.clone(), mat.0.clone())).collect();
+            let meshes = world.resource::<Assets<Mesh>>();
+            let mats = world.resource::<Assets<StandardMaterial>>();
+            let mut clearing = 0;
+            let mut logs = 0;
+            for (mh, math) in rows {
+                let Some(mat) = mats.get(&math) else { continue };
+                let mesh = meshes.get(&mh);
+                let is_skirt = mesh
+                    .and_then(|m| m.attribute(Mesh::ATTRIBUTE_COLOR))
+                    .is_some_and(|a| matches!(a, VertexAttributeValues::Float32x4(_)));
+                let is_log = mat.base_color == ARENA_LOG_WOOD;
+                // Flat ground patches: clearing patch meshes carry planar UVs in metres.
+                let is_patch = mesh.is_some_and(|m| {
+                    matches!(m.attribute(Mesh::ATTRIBUTE_UV_0), Some(VertexAttributeValues::Float32x2(uv)) if uv.len() == 97)
+                });
+                let is_slab = mat.base_color == ARENA_SLAB
+                    || (mat.base_color_texture.is_some() && mat.base_color == ARENA_SLAB_TINT);
+                if !(is_skirt || is_log || is_patch || is_slab) {
+                    continue;
+                }
+                if is_log {
+                    logs += 1;
+                } else {
+                    clearing += 1;
+                }
+                let mut c = mat.base_color.to_srgba();
+                if mat.base_color_texture.is_some() {
+                    // Mean sRGB of the texture's colour map, read from disk.
+                    let path = root.join(format!(
+                        "textures/ambientcg/{}/color.png",
+                        if is_slab { "Rock022" } else { ARENA_CLEARING_TEX }
+                    ));
+                    let img = bevy::image::Image::from_buffer(
+                        &std::fs::read(&path).expect("texture colour map on disk"),
+                        bevy::image::ImageType::Extension("png"),
+                        bevy::image::CompressedImageFormats::NONE,
+                        true,
+                        bevy::image::ImageSampler::Default,
+                        bevy::asset::RenderAssetUsages::default(),
+                    )
+                    .expect("decode texture")
+                    .convert(bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb)
+                    .expect("rgba8");
+                    let data = img.data.as_ref().expect("texture pixels");
+                    let n = (data.len() / 4) as f32;
+                    let mut mean = [0.0f32; 3];
+                    for px in data.as_chunks::<4>().0 {
+                        for (m, v) in mean.iter_mut().zip(px.iter()) {
+                            *m += *v as f32 / 255.0;
+                        }
+                    }
+                    for m in mean.iter_mut() {
+                        *m /= n;
+                    }
+                    c.red *= mean[0];
+                    c.green *= mean[1];
+                    c.blue *= mean[2];
+                }
+                let eff = Color::srgb(c.red, c.green, c.blue);
+                assert!(
+                    !crate::climate_plane::is_brown_beige_family(eff),
+                    "{id:?}: spawned {} material is brown/beige: {eff:?} (tint {:?}, textured {})",
+                    if is_log { "log/stump" } else { "clearing" },
+                    mat.base_color.to_srgba(),
+                    mat.base_color_texture.is_some()
+                );
+                if !is_log {
+                    assert!(
+                        c.blue >= c.red,
+                        "{id:?}: spawned clearing material must read cool (blue >= red): {eff:?}"
+                    );
+                }
+            }
+            assert!(clearing >= 5, "{id:?}: clearing surfaces checked: {clearing}");
+            if id == ExpeditionId::StaveholdPackHunt {
+                assert!(logs >= 1, "stavehold logs/stumps checked: {logs}");
+            }
+        }
+        // Textured path, checked from the constants so it holds even when the texture
+        // maps are not found from the test's asset root: each cool tint times its
+        // texture's mean colour must be cool and outside the banned family.
+        let mean_of = |id: &str| -> [f32; 3] {
+            let path = root.join(format!("textures/ambientcg/{id}/color.png"));
+            let img = bevy::image::Image::from_buffer(
+                &std::fs::read(&path).expect("texture colour map on disk"),
+                bevy::image::ImageType::Extension("png"),
+                bevy::image::CompressedImageFormats::NONE,
+                true,
+                bevy::image::ImageSampler::Default,
+                bevy::asset::RenderAssetUsages::default(),
+            )
+            .expect("decode texture")
+            .convert(bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb)
+            .expect("rgba8");
+            let data = img.data.expect("texture pixels");
+            let n = (data.len() / 4) as f32;
+            let mut mean = [0.0f32; 3];
+            for px in data.as_chunks::<4>().0 {
+                for (m, v) in mean.iter_mut().zip(px.iter()) {
+                    *m += *v as f32 / 255.0;
+                }
+            }
+            for m in mean.iter_mut() {
+                *m /= n;
+            }
+            mean
+        };
+        let stone = mean_of(ARENA_CLEARING_TEX);
+        let rock = mean_of("Rock022");
+        for (what, tint, mean) in [
+            ("fringe", ARENA_FRINGE_TINT, stone),
+            ("skirt/spill", ARENA_SKIRT_TINT, stone),
+            ("floor", ARENA_FLOOR_TINT, stone),
+            ("worn centre", ARENA_WORN_TINT, stone),
+            ("flagstones", ARENA_SLAB_TINT, rock),
+        ] {
+            let t = tint.to_srgba();
+            let eff = Color::srgb(t.red * mean[0], t.green * mean[1], t.blue * mean[2]);
+            assert!(
+                !crate::climate_plane::is_brown_beige_family(eff),
+                "{what}: tint over texture mean is brown/beige: {eff:?}"
+            );
+            assert!(eff.to_srgba().blue >= eff.to_srgba().red, "{what} must read cool: {eff:?}");
+        }
+        for (what, c) in [
+            ("floor fallback", ARENA_FLOOR),
+            ("fringe fallback", ARENA_FRINGE),
+            ("worn fallback", ARENA_WORN),
+            ("slab fallback", ARENA_SLAB),
+            ("logs/stumps", ARENA_LOG_WOOD),
+        ] {
+            assert!(
+                !crate::climate_plane::is_brown_beige_family(c),
+                "{what} is brown/beige: {:?}",
+                c.to_srgba()
+            );
+        }
+        // The olive-khaki Ground037 mean under the r1 warm tint would trip the check.
+        assert!(crate::climate_plane::is_brown_beige_family(Color::srgb(
+            0.598 * 0.86,
+            0.576 * 0.80,
+            0.343 * 0.66
+        )));
     }
 }
