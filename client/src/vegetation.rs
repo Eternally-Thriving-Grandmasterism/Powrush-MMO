@@ -1948,7 +1948,7 @@ mod tests {
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
             ("depths_landing.rs", 5, "the Depths landing disc, node sphere, crystal vein cone, bulb and glow sphere"),
             ("droid.rs", 4, "the droid body block and its telegraph discs"),
-            ("endgame_arena.rs", 16, "ENDGAME-ARENA-1: arena floor pad, boundary pylons, perimeter stones, sentry/warden/pillar meshes and overhead HP bars"),
+            ("endgame_arena.rs", 12, "ENDGAME-ARENA-1 + ARENA-ART-PASS-1: arena floor pad, boundary pylons, perimeter stones, sentry/warden/pillar meshes and overhead HP bars"),
             ("fight_end.rs", 2, "the defeat ring and the find gem"),
             ("flow_weather.rs", 2, "the weather motes"),
             ("grazer.rs", 1, "the grazer body sphere"),

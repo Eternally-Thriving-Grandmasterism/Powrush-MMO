@@ -58,16 +58,27 @@ pub const ARENA_FLOOR_RADIUS: f32 = ARENA_RADIUS + 0.9;
 
 // Creature body and accent colours for every encounter archetype (look-card rule: never leaf,
 // bark or green skin).
-pub const ALPHA_PROWLER_BODY: Color = Color::srgb(0.46, 0.20, 0.18);
+/// ARENA-ART-PASS-1: the Stavehold pack wears the yard Prowler's own tint (the same sRGB
+/// value as the yard predator colour in `combat_core`), so arena Prowlers read as the same
+/// canon creature instead of the red block builds PLAYTEST-JUDGE-1 flagged.
+pub const ALPHA_PROWLER_BODY: Color = Color::srgb(0.22, 0.06, 0.34);
 /// Heartwood stalkers: deep royal violet, never the leaf green they wore in r1.
 pub const HEARTWOOD_PROWLER_BODY: Color = Color::srgb(0.40, 0.17, 0.64);
 pub const SENTRY_HULL: Color = Color::srgb(0.36, 0.40, 0.48);
 pub const SENTRY_CORE: Color = Color::srgb(0.98, 0.62, 0.16);
 pub const STRONGHOLD_WARDEN_BODY: Color = Color::srgb(0.28, 0.14, 0.22);
 pub const STRONGHOLD_PILLAR_CREST: Color = Color::srgb(0.90, 0.24, 0.26);
-pub const ARENA_STONE: Color = Color::srgb(0.24, 0.22, 0.28);
-/// Encounter floor pad: dark obsidian-indigo flagstone, distinct from court cobblestone.
-pub const ARENA_FLOOR: Color = Color::srgb(0.17, 0.15, 0.27);
+/// ARENA-ART-PASS-1: boundary standing stones and boulders, weathered terrace rock.
+pub const ARENA_STONE: Color = Color::srgb(0.40, 0.41, 0.45);
+/// ARENA-ART-PASS-1: the encounter clearing floor is packed terrace earth and worn rock
+/// (was the flat obsidian-purple pad), matching the terrace shelf the clearing sits on.
+pub const ARENA_FLOOR: Color = Color::srgb(0.36, 0.34, 0.31);
+/// Dry terrace turf fringe where the packed clearing meets the shelf grass.
+pub const ARENA_FRINGE: Color = Color::srgb(0.33, 0.36, 0.20);
+/// Warm lantern glow on the boundary standing stones (expeditions).
+pub const ARENA_LANTERN: Color = Color::srgb(0.98, 0.74, 0.36);
+/// Threshold Sentry dark joint / frame tone.
+pub const SENTRY_FRAME: Color = Color::srgb(0.20, 0.22, 0.27);
 /// Player strike reach against live encounter targets (metres, XZ).
 pub const ARENA_STRIKE_REACH: f32 = 4.8;
 /// Distance within which alive encounter hostiles retaliate (metres, XZ).
@@ -805,6 +816,109 @@ fn spawn_arena_hud(mut commands: Commands) {
         });
 }
 
+
+/// ARENA-ART-PASS-1 r2: a feathered skirt around the clearing. Inner edge sits inside the
+/// packed floor (alpha 1), outer edge fades to alpha 0 out on the shelf grass, with a
+/// wobbling outer radius, so the clearing rim dissolves into the terrace instead of a hard
+/// disc edge. Vertex colours carry the fade.
+pub fn clearing_skirt_mesh(inner: f32, outer: f32, wobble: f32, seed: u32) -> Mesh {
+    const SEG: usize = 128;
+    let h = |k: u32| -> f32 {
+        let mut x = k.wrapping_mul(0x9E37_79B1) ^ seed.wrapping_mul(0x85EB_CA6B);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x2C1B_3C6D);
+        x ^= x >> 12;
+        (x & 0xFFFF) as f32 / 65535.0
+    };
+    let wob = |a: f32| -> f32 {
+        let mut w = 0.0;
+        for (k, f) in [(1u32, 2.0f32), (2, 5.0), (3, 9.0), (4, 14.0)] {
+            w += (a * f + h(k) * std::f32::consts::TAU).sin() / (k as f32).sqrt();
+        }
+        (w / 2.2).clamp(-1.0, 1.0)
+    };
+    let mut pos: Vec<[f32; 3]> = Vec::new();
+    let mut uv: Vec<[f32; 2]> = Vec::new();
+    let mut nrm: Vec<[f32; 3]> = Vec::new();
+    let mut col: Vec<[f32; 4]> = Vec::new();
+    for i in 0..=SEG {
+        let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
+        let ro = outer + wobble * wob(a);
+        let ri = inner + 0.25 * wob(a + 1.3);
+        for (r, alpha) in [(ri, 1.0f32), (ro, 0.0f32)] {
+            let (x, z) = (r * a.cos(), r * a.sin());
+            pos.push([x, 0.0, z]);
+            uv.push([x, z]);
+            nrm.push([0.0, 1.0, 0.0]);
+            col.push([1.0, 1.0, 1.0, alpha]);
+        }
+    }
+    let mut idx: Vec<u32> = Vec::new();
+    for i in 0..SEG as u32 {
+        let (i0, o0, i1, o1) = (2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3);
+        idx.extend_from_slice(&[i0, i1, o0, i1, o1, o0]);
+    }
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nrm);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
+    mesh.insert_indices(bevy::mesh::Indices::U32(idx));
+    mesh
+}
+
+/// ARENA-ART-PASS-1: a flat, irregular ground patch (triangle fan) whose rim radius wobbles
+/// between `radius - wobble` and `radius`, so the clearing edge never reads as a hard disc.
+/// Planar UVs (1 unit = 1 m) so a tiled ground texture shows its grain. Top faces +Y.
+pub fn clearing_patch_mesh(radius: f32, wobble: f32, seed: u32) -> Mesh {
+    const SEG: usize = 96;
+    let h = |i: usize, k: u32| -> f32 {
+        let mut x = (i as u32).wrapping_mul(0x9E37_79B1) ^ seed.wrapping_mul(0x85EB_CA6B) ^ k.wrapping_mul(0xC2B2_AE35);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x2C1B_3C6D);
+        x ^= x >> 12;
+        (x & 0xFFFF) as f32 / 65535.0
+    };
+    // Smooth low-frequency wobble from a few harmonics with seeded phases.
+    let rim = |a: f32| -> f32 {
+        let mut w = 0.0;
+        for (k, f) in [(1u32, 3.0f32), (2, 5.0), (3, 8.0), (4, 13.0)] {
+            w += (a * f + h(k as usize, 7) * std::f32::consts::TAU).sin() / (k as f32).sqrt();
+        }
+        radius - wobble * (0.5 - 0.5 * (w / 2.2).clamp(-1.0, 1.0))
+    };
+    let mut pos: Vec<[f32; 3]> = vec![[0.0, 0.0, 0.0]];
+    let mut uv: Vec<[f32; 2]> = vec![[0.0, 0.0]];
+    let mut nrm: Vec<[f32; 3]> = vec![[0.0, 1.0, 0.0]];
+    for i in 0..SEG {
+        let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
+        let r = rim(a);
+        let (x, z) = (r * a.cos(), r * a.sin());
+        pos.push([x, 0.0, z]);
+        uv.push([x, z]);
+        nrm.push([0.0, 1.0, 0.0]);
+    }
+    let mut idx: Vec<u32> = Vec::new();
+    for i in 0..SEG {
+        let b = 1 + i as u32;
+        let c = 1 + ((i + 1) % SEG) as u32;
+        // Winding so the face points up.
+        idx.extend_from_slice(&[0, c, b]);
+    }
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nrm);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    mesh.insert_indices(bevy::mesh::Indices::U32(idx));
+    mesh
+}
+
 // --- 3D Arena World Spawning & Despawning --------------------------------------------------------
 
 fn spawn_arena_world_entities(
@@ -813,6 +927,8 @@ fn spawn_arena_world_entities(
     existing: Query<Entity, With<ArenaWorldEntity>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    assets: Option<Res<AssetServer>>,
+    mut tex_cache: Option<ResMut<crate::climate_plane::AmbientcgTexCache>>,
 ) {
     if arena.pending_despawn {
         for e in &existing {
@@ -848,36 +964,326 @@ fn spawn_arena_world_entities(
         perceptual_roughness: 0.85,
         ..default()
     });
-    let beacon_color = if is_stronghold {
-        Color::srgb(0.95, 0.62, 0.18)
-    } else {
-        Color::srgb(0.68, 0.44, 0.96)
-    };
-    let beacon_mat = materials.add(StandardMaterial {
-        base_color: beacon_color,
-        emissive: LinearRgba::from(beacon_color) * 2.4,
-        ..default()
-    });
-
-    // Dedicated encounter floor pad under the hex pylon ring
-    let floor_mesh = meshes.add(Cylinder::new(ARENA_FLOOR_RADIUS, 0.06));
-    let floor_mat = materials.add(StandardMaterial {
-        base_color: ARENA_FLOOR,
-        perceptual_roughness: 0.9,
-        ..default()
-    });
+    // ARENA-ART-PASS-1: dressed terrace clearing instead of the flat purple pad.
+    // Three irregular, textured ground patches blend the clearing into the shelf: a dry
+    // turf fringe (Ground037), packed terrace earth, and worn rock in the middle. All stay
+    // inside ARENA_FLOOR_RADIUS (the hard-surface clearance that keeps grass and foliage
+    // off the clearing).
+    let floor_y = terrace_height(cx, cz);
+    // Feathered skirt: packed-earth tone fading out over the shelf grass.
+    let skirt_mesh = meshes.add(clearing_skirt_mesh(
+        ARENA_FLOOR_RADIUS - 2.6,
+        ARENA_FLOOR_RADIUS + 4.6,
+        1.8,
+        5,
+    ));
+    let mut skirt_mat = crate::climate_plane::ambientcg_tiled_pbr(
+        ARENA_FRINGE,
+        0.95,
+        "Ground037",
+        Vec2::splat(0.45),
+        false,
+        assets.as_deref(),
+        tex_cache.as_deref_mut(),
+    );
+    if skirt_mat.base_color_texture.is_some() {
+        skirt_mat.base_color = Color::srgb(0.72, 0.70, 0.52);
+    }
+    skirt_mat.alpha_mode = AlphaMode::Blend;
+    let skirt_mat = materials.add(skirt_mat);
+    commands.spawn((
+        ArenaWorldEntity,
+        Mesh3d(skirt_mesh),
+        MeshMaterial3d(skirt_mat),
+        Transform::from_xyz(cx, floor_y + 0.008, cz),
+    ));
+    // Worn-earth spill patches: small faded dirt patches scattered just outside the rim at
+    // uneven distances, so the transition reads as trodden ground spreading onto the shelf.
+    let spill_mesh = meshes.add(clearing_skirt_mesh(0.05, 1.0, 0.35, 9));
+    let mut spill_mat = crate::climate_plane::ambientcg_tiled_pbr(
+        ARENA_FRINGE,
+        0.95,
+        "Ground037",
+        Vec2::splat(0.45),
+        false,
+        assets.as_deref(),
+        tex_cache.as_deref_mut(),
+    );
+    if spill_mat.base_color_texture.is_some() {
+        spill_mat.base_color = Color::srgb(0.74, 0.70, 0.52);
+    }
+    spill_mat.alpha_mode = AlphaMode::Blend;
+    let spill_mat = materials.add(spill_mat);
+    for i in 0..18u32 {
+        let f = |k: u32| -> f32 {
+            let mut x = (i + 1).wrapping_mul(0x9E37_79B1) ^ k.wrapping_mul(0x85EB_CA6B);
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x2C1B_3C6D);
+            x ^= x >> 12;
+            (x & 0xFFFF) as f32 / 65535.0
+        };
+        let a = (i as f32 + 0.5 * f(1)) / 18.0 * std::f32::consts::TAU;
+        let rr = ARENA_FLOOR_RADIUS + 0.6 + 2.6 * f(2);
+        let sx = cx + rr * a.cos();
+        let sz = cz + rr * a.sin();
+        let sy = terrace_height(sx, sz);
+        let sc = 0.8 + 1.1 * f(3);
+        commands.spawn((
+            ArenaWorldEntity,
+            Mesh3d(spill_mesh.clone()),
+            MeshMaterial3d(spill_mat.clone()),
+            Transform::from_xyz(sx, sy + 0.006, sz)
+                .with_rotation(Quat::from_rotation_y(f(4) * std::f32::consts::TAU))
+                .with_scale(Vec3::new(sc, 1.0, sc * (0.7 + 0.5 * f(5)))),
+        ));
+    }
+    let fringe_mesh = meshes.add(clearing_patch_mesh(ARENA_FLOOR_RADIUS, 1.2, 11));
+    let fringe_mat = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
+        ARENA_FRINGE,
+        0.95,
+        "Ground037",
+        Vec2::splat(0.45),
+        false,
+        assets.as_deref(),
+        tex_cache.as_deref_mut(),
+    ));
+    commands.spawn((
+        ArenaWorldEntity,
+        Mesh3d(fringe_mesh),
+        MeshMaterial3d(fringe_mat),
+        Transform::from_xyz(cx, floor_y + 0.015, cz),
+    ));
+    let floor_mesh = meshes.add(clearing_patch_mesh(ARENA_FLOOR_RADIUS - 0.9, 1.4, 23));
+    let mut floor_mat = crate::climate_plane::ambientcg_tiled_pbr(
+        ARENA_FLOOR,
+        0.95,
+        "Ground037",
+        Vec2::splat(0.55),
+        false,
+        assets.as_deref(),
+        tex_cache.as_deref_mut(),
+    );
+    if floor_mat.base_color_texture.is_some() {
+        floor_mat.base_color = Color::srgb(0.86, 0.80, 0.66);
+    }
+    let floor_mat = materials.add(floor_mat);
     commands.spawn((
         ArenaWorldEntity,
         Mesh3d(floor_mesh),
         MeshMaterial3d(floor_mat),
-        Transform::from_xyz(cx, terrace_height(cx, cz) + 0.03, cz),
+        Transform::from_xyz(cx, floor_y + 0.03, cz),
+    ));
+    let worn_mesh = meshes.add(clearing_patch_mesh(ARENA_FLOOR_RADIUS - 3.6, 1.3, 37));
+    let mut worn_mat = crate::climate_plane::ambientcg_tiled_pbr(
+        Color::srgb(0.40, 0.39, 0.37),
+        0.95,
+        "Ground037",
+        Vec2::splat(0.35),
+        false,
+        assets.as_deref(),
+        tex_cache.as_deref_mut(),
+    );
+    if worn_mat.base_color_texture.is_some() {
+        worn_mat.base_color = Color::srgb(0.72, 0.69, 0.60);
+    }
+    let worn_mat = materials.add(worn_mat);
+    commands.spawn((
+        ArenaWorldEntity,
+        Mesh3d(worn_mesh),
+        MeshMaterial3d(worn_mat),
+        Transform::from_xyz(cx + 0.3, floor_y + 0.042, cz - 0.2),
     ));
 
-    // 6 hexagonal arena boundary pylons + 12 perimeter glow stones
-    let plinth_mesh = meshes.add(Cuboid::new(0.95, 0.45, 0.95));
-    let shaft_mesh = meshes.add(Cylinder::new(0.26, 2.7));
-    let crystal_mesh = meshes.add(Cuboid::new(0.42, 0.72, 0.42));
-    let marker_mesh = meshes.add(Cylinder::new(0.22, 0.14));
+    // Scattered worn flagstones set into the packed earth (flat, never walk blockers).
+    let slab_mesh = meshes.add(crate::prop_shapes::step_stone_mesh(0.62, 0.07));
+    let slab_mat = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
+        Color::srgb(0.42, 0.41, 0.39),
+        0.9,
+        "Rock022",
+        Vec2::splat(0.8),
+        true,
+        assets.as_deref(),
+        tex_cache.as_deref_mut(),
+    ));
+    for i in 0..14 {
+        let a = (i as f32) * 2.399_963_2;
+        let rr = 1.4 + 5.4 * ((i as f32 * 0.37) % 1.0);
+        let sx = cx + rr * a.cos();
+        let sz = cz + rr * a.sin();
+        commands.spawn((
+            ArenaWorldEntity,
+            Mesh3d(slab_mesh.clone()),
+            MeshMaterial3d(slab_mat.clone()),
+            Transform::from_xyz(sx, floor_y + 0.046, sz)
+                .with_rotation(Quat::from_rotation_y(a * 1.7))
+                .with_scale(Vec3::new(
+                    1.0 + 0.3 * ((i % 3) as f32),
+                    1.0,
+                    0.85 + 0.2 * ((i % 2) as f32),
+                )),
+        ));
+    }
+
+    // Rim cover: terrace boulders and flat stones straddling the clearing edge, breaking the
+    // disc outline into the surrounding shelf. Stones only, no foliage.
+    let rim_rock = meshes.add(crate::prop_shapes::rock_mesh(0.5));
+    let rim_flat = meshes.add(crate::prop_shapes::step_stone_mesh(0.55, 0.12));
+    let rim_rock_mat = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
+        Color::srgb(0.36, 0.36, 0.37),
+        0.95,
+        "Rock022",
+        Vec2::ONE,
+        false,
+        assets.as_deref(),
+        tex_cache.as_deref_mut(),
+    ));
+    for i in 0..22 {
+        let a = (i as f32) * std::f32::consts::TAU / 22.0 + 0.13 * ((i * 7) % 5) as f32;
+        // Keep clear of the six standing stones.
+        let near_pylon = (0..6).any(|k| {
+            let pa = k as f32 * std::f32::consts::TAU / 6.0 + std::f32::consts::FRAC_PI_6;
+            let d = (a - pa).rem_euclid(std::f32::consts::TAU);
+            d.min(std::f32::consts::TAU - d) < 0.16
+        });
+        if near_pylon {
+            continue;
+        }
+        let rr = ARENA_FLOOR_RADIUS - 0.35 + 0.9 * ((i * 3) % 4) as f32 / 3.0;
+        let rx = cx + rr * a.cos();
+        let rz = cz + rr * a.sin();
+        let ry = terrace_height(rx, rz);
+        let flat = i % 3 == 1;
+        let sc = 0.55 + 0.5 * ((i * 5) % 4) as f32 / 3.0;
+        commands.spawn((
+            ArenaWorldEntity,
+            Mesh3d(if flat { rim_flat.clone() } else { rim_rock.clone() }),
+            MeshMaterial3d(rim_rock_mat.clone()),
+            Transform::from_xyz(rx, ry, rz)
+                .with_rotation(Quat::from_rotation_y(a * 2.3))
+                .with_scale(if flat {
+                    Vec3::new(sc * 1.3, 1.0, sc)
+                } else {
+                    Vec3::new(sc, sc * 0.55, sc * 0.85)
+                }),
+        ));
+    }
+
+    // Encounter cover, by encounter: weathered fallen logs where the Prowler packs lair,
+    // and broken hull plates and scrap where the Threshold Sentry vault was breached.
+    // Cover sits on the packed clearing or the shelf grass, never on paving, and never
+    // carries foliage. Visual only: no colliders, so deploy, bounds and reach are unchanged.
+    let log_mesh = meshes.add({
+        let mut m = crate::vegetation::log_mesh(8);
+        m.translate_by(Vec3::new(0.0, -1.1, 0.0));
+        m
+    });
+    let log_mat = materials.add(crate::climate_plane::ambientcg_tiled_pbr(
+        Color::srgb(0.36, 0.30, 0.34),
+        0.85,
+        "Bark012",
+        Vec2::splat(1.0),
+        false,
+        assets.as_deref(),
+        tex_cache.as_deref_mut(),
+    ));
+    let stump_mesh = meshes.add(Cylinder::new(0.34, 0.55));
+    let plate_mesh = meshes.add(Cuboid::new(0.9, 0.08, 0.62));
+    let scrap_mesh = meshes.add(crate::prop_shapes::rock_mesh(0.32));
+    let hull_mat = materials.add(StandardMaterial {
+        base_color: SENTRY_HULL,
+        metallic: 0.55,
+        perceptual_roughness: 0.5,
+        ..default()
+    });
+    let sentry_encounter = matches!(
+        enc.kind,
+        ArenaEncounterKind::Expedition(ExpeditionId::ThresholdSentryVault)
+    );
+    let cover_spots: [(f32, f32, f32); 6] = [
+        (0.95, 7.6, 0.4),
+        (1.95, 7.9, 1.9),
+        (2.95, 7.5, 0.9),
+        (4.05, 7.8, 2.6),
+        (5.05, 7.6, 1.2),
+        (6.00, 7.9, 0.2),
+    ];
+    for (k, (a, rr, yaw)) in cover_spots.into_iter().enumerate() {
+        let x = cx + rr * a.cos();
+        let z = cz + rr * a.sin();
+        let y = terrace_height(x, z);
+        if sentry_encounter {
+            if k % 2 == 0 {
+                commands.spawn((
+                    ArenaWorldEntity,
+                    Mesh3d(plate_mesh.clone()),
+                    MeshMaterial3d(hull_mat.clone()),
+                    Transform::from_xyz(x, y + 0.06, z)
+                        .with_scale(Vec3::splat(1.4))
+                        .with_rotation(
+                            Quat::from_rotation_y(yaw)
+                                * Quat::from_rotation_z(0.10)
+                                * Quat::from_rotation_x(0.06),
+                        ),
+                ));
+            } else {
+                for (j, (dx, dz, sc)) in
+                    [(0.0f32, 0.0f32, 1.0f32), (0.45, 0.25, 0.7), (-0.35, 0.3, 0.55)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    commands.spawn((
+                        ArenaWorldEntity,
+                        Mesh3d(scrap_mesh.clone()),
+                        MeshMaterial3d(hull_mat.clone()),
+                        Transform::from_xyz(x + dx, y, z + dz)
+                            .with_scale(Vec3::new(sc, sc * 0.6, sc))
+                            .with_rotation(Quat::from_rotation_y(yaw + j as f32)),
+                    ));
+                }
+            }
+        } else if k % 2 == 0 {
+            commands.spawn((
+                ArenaWorldEntity,
+                Mesh3d(log_mesh.clone()),
+                MeshMaterial3d(log_mat.clone()),
+                Transform::from_xyz(x, y + 0.36, z)
+                    .with_scale(Vec3::new(1.5, 1.25, 1.5))
+                    .with_rotation(
+                    Quat::from_rotation_y(yaw) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                ),
+            ));
+        } else {
+            commands.spawn((
+                ArenaWorldEntity,
+                Mesh3d(stump_mesh.clone()),
+                MeshMaterial3d(log_mat.clone()),
+                Transform::from_xyz(x, y + 0.40, z).with_scale(Vec3::new(1.5, 1.45, 1.5)),
+            ));
+        }
+    }
+
+    // 6 boundary standing stones (weathered terrace rock) with a small lantern cap,
+    // boulders at their feet, and flat boundary stones between them.
+    let plinth_mesh = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(0.62, 0.40, 0.08));
+    let shaft_mesh = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(0.36, 2.25, 0.07));
+    let lantern_mesh = meshes.add(crate::prop_shapes::faceted_gem_mesh(0.17, 0.30));
+    let boulder_mesh = meshes.add(crate::prop_shapes::rock_mesh(0.55));
+    let marker_mesh = meshes.add(crate::prop_shapes::step_stone_mesh(0.34, 0.10));
+    let lantern_color = if is_stronghold {
+        Color::srgb(0.95, 0.62, 0.18)
+    } else {
+        ARENA_LANTERN
+    };
+    let beacon_mat = materials.add(StandardMaterial {
+        base_color: lantern_color,
+        emissive: LinearRgba::from(lantern_color) * 1.6,
+        ..default()
+    });
+    let boulder_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.34, 0.35, 0.38),
+        perceptual_roughness: 0.95,
+        ..default()
+    });
 
     for i in 0..6 {
         let angle = (i as f32) * std::f32::consts::TAU / 6.0 + std::f32::consts::FRAC_PI_6;
@@ -895,19 +1301,29 @@ fn spawn_arena_world_entities(
                 p.spawn((
                     Mesh3d(plinth_mesh.clone()),
                     MeshMaterial3d(stone_mat.clone()),
-                    Transform::from_xyz(0.0, 0.22, 0.0),
+                    Transform::from_xyz(0.0, 0.0, 0.0),
                 ));
                 p.spawn((
                     Mesh3d(shaft_mesh.clone()),
                     MeshMaterial3d(stone_mat.clone()),
-                    Transform::from_xyz(0.0, 1.6, 0.0),
+                    Transform::from_xyz(0.0, 0.36, 0.0)
+                        .with_rotation(Quat::from_rotation_y(angle + 0.2 * (i as f32))),
                 ));
                 p.spawn((
-                    Mesh3d(crystal_mesh.clone()),
+                    Mesh3d(lantern_mesh.clone()),
                     MeshMaterial3d(beacon_mat.clone()),
-                    Transform::from_xyz(0.0, 3.3, 0.0)
-                        .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4)),
+                    Transform::from_xyz(0.0, 2.74, 0.0),
                 ));
+                for (k, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
+                    let t = angle + std::f32::consts::FRAC_PI_2;
+                    p.spawn((
+                        Mesh3d(boulder_mesh.clone()),
+                        MeshMaterial3d(boulder_mat.clone()),
+                        Transform::from_xyz(side * 0.85 * t.cos(), 0.0, side * 0.85 * t.sin())
+                            .with_scale(Vec3::new(1.0, 0.62 - 0.12 * k as f32, 0.9))
+                            .with_rotation(Quat::from_rotation_y(angle * 2.0 + side)),
+                    ));
+                }
             });
     }
 
@@ -919,8 +1335,8 @@ fn spawn_arena_world_entities(
         commands.spawn((
             ArenaWorldEntity,
             Mesh3d(marker_mesh.clone()),
-            MeshMaterial3d(beacon_mat.clone()),
-            Transform::from_xyz(mx, my + 0.08, mz),
+            MeshMaterial3d(slab_mat.clone()),
+            Transform::from_xyz(mx, my + 0.03, mz).with_rotation(Quat::from_rotation_y(angle)),
         ));
     }
 
@@ -974,9 +1390,23 @@ fn spawn_arena_world_entities(
         ..default()
     });
 
-    let sentry_body = meshes.add(Cuboid::new(0.92, 1.25, 0.78));
-    let sentry_pod = meshes.add(Cuboid::new(0.36, 0.52, 0.48));
-    let sentry_visor = meshes.add(Cuboid::new(0.62, 0.22, 0.14));
+    // ARENA-ART-PASS-1: Threshold Sentry body built from the repo's sculpted droid parts
+    // (CHARACTER-LOOK-1 Mining Droid chassis family), recoloured to the Sentry hull and core.
+    // COUNCIL CHOICE: no dedicated Threshold Sentry model exists (the world Sentry is a plain
+    // cuboid), so the nearest canon sibling droid chassis stands in.
+    let sentry_body = meshes.add(crate::character_shapes::droid_hull_mesh());
+    let sentry_crown = meshes.add(crate::character_shapes::droid_canopy_mesh());
+    let sentry_pod = meshes.add(crate::character_shapes::droid_nacelle_mesh());
+    let sentry_visor = meshes.add(crate::character_shapes::droid_visor_mesh());
+    let sentry_collar = meshes.add(crate::prop_shapes::octagonal_ring_mesh(0.36, 0.46, 0.07));
+    let sentry_leg = meshes.add(Cylinder::new(0.11, 0.62));
+    let sentry_foot = meshes.add(Cuboid::new(0.30, 0.12, 0.44));
+    let sentry_frame_mat = materials.add(StandardMaterial {
+        base_color: SENTRY_FRAME,
+        metallic: 0.6,
+        perceptual_roughness: 0.45,
+        ..default()
+    });
     let warden_torso = meshes.add(Cuboid::new(0.76, 1.15, 0.48));
     let warden_helm = meshes.add(Cuboid::new(0.46, 0.46, 0.46));
     let warden_shield = meshes.add(Cuboid::new(0.18, 0.96, 0.62));
@@ -1032,22 +1462,44 @@ fn spawn_arena_world_entities(
                         root.spawn((
                             Mesh3d(sentry_body.clone()),
                             MeshMaterial3d(sentry_hull_mat.clone()),
-                            Transform::from_xyz(0.0, 1.05, 0.0),
+                            Transform::from_xyz(0.0, 1.30, 0.0)
+                                .with_scale(Vec3::new(1.35, 1.9, 1.25)),
                         ));
                         root.spawn((
-                            Mesh3d(sentry_pod.clone()),
-                            MeshMaterial3d(sentry_hull_mat.clone()),
-                            Transform::from_xyz(-0.66, 1.35, 0.0),
+                            Mesh3d(sentry_collar.clone()),
+                            MeshMaterial3d(sentry_frame_mat.clone()),
+                            Transform::from_xyz(0.0, 1.30, 0.0),
                         ));
                         root.spawn((
-                            Mesh3d(sentry_pod.clone()),
+                            Mesh3d(sentry_crown.clone()),
                             MeshMaterial3d(sentry_hull_mat.clone()),
-                            Transform::from_xyz(0.66, 1.35, 0.0),
+                            Transform::from_xyz(0.0, 1.78, 0.0)
+                                .with_scale(Vec3::new(1.35, 1.5, 1.3)),
                         ));
+                        for side in [-1.0_f32, 1.0] {
+                            root.spawn((
+                                Mesh3d(sentry_pod.clone()),
+                                MeshMaterial3d(sentry_hull_mat.clone()),
+                                Transform::from_xyz(side * 0.66, 1.36, 0.0)
+                                    .with_scale(Vec3::splat(1.35)),
+                            ));
+                            root.spawn((
+                                Mesh3d(sentry_leg.clone()),
+                                MeshMaterial3d(sentry_frame_mat.clone()),
+                                Transform::from_xyz(side * 0.24, 0.40, 0.0),
+                            ));
+                            root.spawn((
+                                Mesh3d(sentry_foot.clone()),
+                                MeshMaterial3d(sentry_hull_mat.clone()),
+                                Transform::from_xyz(side * 0.24, 0.06, 0.06),
+                            ));
+                        }
                         root.spawn((
                             Mesh3d(sentry_visor.clone()),
                             MeshMaterial3d(sentry_core_mat.clone()),
-                            Transform::from_xyz(0.0, 1.32, 0.42),
+                            Transform::from_xyz(0.0, 1.40, 0.44)
+                                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
+                                .with_scale(Vec3::splat(1.25)),
                         ));
                     }
                     ArenaTargetArchetype::StrongholdDefender => {
@@ -2485,5 +2937,37 @@ mod tests {
             crate::endgame_loop::ExpeditionId::HeartwoodCanopyBreach,
         );
         assert!(!canopy.objective_noun().contains("Stalker"));
+    }
+
+    #[test]
+    fn arena_art_pass_1_clearing_meshes_blend_the_rim() {
+        use bevy::mesh::VertexAttributeValues;
+        // Patch rim wobbles inward only, never past its radius.
+        let patch = clearing_patch_mesh(8.4, 1.2, 11);
+        let Some(VertexAttributeValues::Float32x3(pos)) = patch.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("patch positions");
+        };
+        let radii: Vec<f32> = pos[1..].iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).collect();
+        assert!(radii.iter().all(|r| *r <= 8.4 + 1e-3 && *r >= 8.4 - 1.2 - 1e-3));
+        let (lo, hi) = radii.iter().fold((f32::MAX, 0.0f32), |(l, h), r| (l.min(*r), h.max(*r)));
+        assert!(hi - lo > 0.3, "rim should be irregular: {lo}..{hi}");
+        // Skirt fades from opaque inside to transparent outside.
+        let skirt = clearing_skirt_mesh(6.0, 13.0, 1.8, 5);
+        let Some(VertexAttributeValues::Float32x4(col)) = skirt.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("skirt colours");
+        };
+        for (i, c) in col.iter().enumerate() {
+            assert_eq!(c[3], if i % 2 == 0 { 1.0 } else { 0.0 });
+        }
+        let Some(VertexAttributeValues::Float32x3(sp)) = skirt.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("skirt positions");
+        };
+        for p in sp.iter().skip(1).step_by(2) {
+            let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
+            assert!((13.0 - 1.8 - 1e-3..=13.0 + 1.8 + 1e-3).contains(&r), "{r}");
+        }
     }
 }

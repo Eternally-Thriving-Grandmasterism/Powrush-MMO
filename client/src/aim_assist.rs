@@ -814,12 +814,24 @@ fn show_reticles(
         (&mut Transform, &mut Visibility),
         (With<AutoRing>, Without<AssistRing>, Without<AssistLine>),
     >,
+    travel: Option<Res<HexTravelState>>,
 ) {
     let flat = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    // ARENA-ART-PASS-1: the ground ring and direction line sit on the drawn terrace tread.
+    // They were fixed at court height (y 0.05), so on the lower terrace shelf where the
+    // encounter clearing sits they floated about 2.9 m up and the line read as a bare pole.
+    let ground = |x: f32, z: f32| -> f32 {
+        let realm = travel.as_deref().map(|t| t.current);
+        if crate::terrain::terrace_shown(realm.map(|p| p as u8)) {
+            crate::terrain::shelf_offset(x, z)
+        } else {
+            0.0
+        }
+    };
     for (mut t, mut v) in &mut rings {
         match state.lock {
             Some(l) => {
-                t.translation = Vec3::new(l.pos.x, 0.05, l.pos.y);
+                t.translation = Vec3::new(l.pos.x, 0.05 + ground(l.pos.x, l.pos.y), l.pos.y);
                 t.rotation = flat;
                 v.set_if_neq(Visibility::Visible);
             }
@@ -836,7 +848,7 @@ fn show_reticles(
                 let len = (d.length() - 1.0).max(0.1);
                 let dir = d.normalize_or_zero();
                 let mid = from + dir * (len * 0.5 + 0.4);
-                *t = Transform::from_xyz(mid.x, 0.05, mid.y)
+                *t = Transform::from_xyz(mid.x, 0.05 + ground(mid.x, mid.y), mid.y)
                     .with_rotation(Quat::from_rotation_y(dir.x.atan2(dir.y)))
                     .with_scale(Vec3::new(1.0, 1.0, len));
                 v.set_if_neq(Visibility::Visible);
@@ -849,7 +861,7 @@ fn show_reticles(
     for (mut t, mut v) in &mut autos {
         match state.auto_target {
             Some(p) if state.lock.is_none_or(|l| l.pos != p) => {
-                t.translation = Vec3::new(p.x, 0.045, p.y);
+                t.translation = Vec3::new(p.x, 0.045 + ground(p.x, p.y), p.y);
                 t.rotation = flat;
                 v.set_if_neq(Visibility::Visible);
             }
