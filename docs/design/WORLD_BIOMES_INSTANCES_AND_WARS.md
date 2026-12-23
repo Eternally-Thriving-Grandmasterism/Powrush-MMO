@@ -133,4 +133,13 @@ These older lines are kept as written (so line-pinned doc tests stay green). Rea
 | [GDD_LOGISTICS_SOCIETY](GDD_LOGISTICS_SOCIETY.md) AL8 (:162) | Offline droids and drones stay refused | Sherif lifted it (2026-12-13, t3136u): offline work is allowed while the server is running. Guild-owned droids follow t3255u |
 | `shared/fabricator.rs:7` (code comment) | "Recipes are not +DPS." | Smithed weapons and armour add fight power inside the class kit (t3251u, "1a"). Not edited by this docs card |
 
+---
+
+## 6. Hard-surface foliage realism and strategic resource belts (Dec 22, 2026)
+
+Two standing world-building rules locked by Sherif on 2026-12-22 apply across every biome and zone:
+
+1. **Hard-Surface Foliage Realism (t3543u).** Zero wild grass tufts, shrubs, foliage, or forest debris (such as fallen logs) may grow through or rest across stones, cobblestone paving, masonry, foundations, encounter pads, or other hard surfaces in any biome. Intentional courtyard trees standing on paved stone sit inside sculpted raised stone-curbed soil planter beds so foliage meets earth rather than raw paving.
+2. **Strategic Resource Belts (t3544u, t3545u).** Pair World of Warcraft-style biome-logical habitats and rewarding travel routes with modern SimCity / Cities: Skylines-style strategic resource belts. Rich ore ridges, timber stands, fertile basins, and shoreline deposits are sited as meaningful regional clusters that reward settlement placement, supply lines, and guild infrastructure decisions rather than uniform noise.
+
 Still in force, unchanged: no Battle Power and no P2W ([GDD_IMMERSION_REVISION](../GDD_IMMERSION_REVISION.md) :58-59), Sanctuary Domes safe, and Online grey until `"online yes"`.

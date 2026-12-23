@@ -385,16 +385,17 @@ mod tests {
 
         fn expect(cell: Cell, image_live: bool) -> Expect {
             let shown = matches!(cell.realm, None | Some(0));
-            let (draws, instances, trees, plants, veg_meshes, ramp) = if shown {
+            // STONE-FOLIAGE-CLEAR-1: wild tufts/shrubs cleared off Sanctuary's +-28m cobblestone plate.
+            let (draws, instances, trees, plants, veg_meshes, ramp, foliage_mats) = if shown {
                 match cell.preset {
-                    GraphicsPreset::Mobile => (1, 64, 11, 53, 5, 4), // YARD-TREES-1: was (_, 4, 3); the broadleaf crown is one more mesh and one more ramp
-                    GraphicsPreset::Low => (1, 76, 11, 65, 5, 4),
-                    GraphicsPreset::Medium => (2, 96, 11, 85, 5, 4),
-                    GraphicsPreset::High => (2, 424, 18, 406, 9, 7), // YARD-TREES-1: was (_, 8, 6)
-                    GraphicsPreset::Ultra => (3, 724, 21, 703, 10, 8), // YARD-TREES-1: was (_, 8, 6)
+                    GraphicsPreset::Mobile => (1, 44, 11, 33, 3, 2, 2),
+                    GraphicsPreset::Low => (1, 44, 11, 33, 3, 2, 2),
+                    GraphicsPreset::Medium => (2, 44, 11, 33, 3, 2, 2),
+                    GraphicsPreset::High => (2, 175, 18, 157, 7, 5, FOLIAGE_MATERIALS),
+                    GraphicsPreset::Ultra => (3, 301, 21, 280, 8, 6, FOLIAGE_MATERIALS),
                 }
             } else {
-                (0, 0, 0, 0, 0, 0)
+                (0, 0, 0, 0, 0, 0, 0)
             };
             let heartwood = cell.place == PlaceId::Heartwood;
             let hw_meshes = if heartwood { LIP_MESHES + WARD_MESHES } else { 0 };
@@ -407,7 +408,7 @@ mod tests {
             Expect {
                 meshes: draws + veg_meshes + hw_meshes,
                 standard: water_and_trunk + hw_meshes,
-                painterly: if shown { FOLIAGE_MATERIALS } else { 0 },
+                painterly: foliage_mats,
                 image: usize::from(image_live),
                 mesh_entities: draws + instances + hw_entities,
                 standard_holders: draws + trees + hw_entities,
@@ -434,16 +435,17 @@ mod tests {
                     expect.ramp,
                 )
             };
-            assert_eq!(numbers(row(GraphicsPreset::Mobile, None, PlaceId::Sanctuary)), (6, 2, 4, 1, 65, 12, 53, 4)); // YARD-TREES-1: was (5, 2, 3, _, _, _, _, 3)
-            assert_eq!(numbers(row(GraphicsPreset::Low, Some(0), PlaceId::Depths)), (6, 2, 4, 1, 77, 12, 65, 4)); // YARD-TREES-1: was (5, 2, 3, _, _, _, _, 3)
-            assert_eq!(numbers(row(GraphicsPreset::Medium, None, PlaceId::Sanctuary)), (7, 2, 4, 1, 98, 13, 85, 4)); // YARD-TREES-1: was (6, 2, 3, _, _, _, _, 3)
-            assert_eq!(numbers(row(GraphicsPreset::High, Some(0), PlaceId::Depths)), (11, 2, 4, 1, 426, 20, 406, 7)); // YARD-TREES-1: was (10, 2, 3, _, _, _, _, 6)
-            assert_eq!(numbers(row(GraphicsPreset::Ultra, None, PlaceId::Sanctuary)), (13, 2, 4, 1, 727, 24, 703, 8)); // YARD-TREES-1: was (11, 2, 3, _, _, _, _, 6)
-            assert_eq!(numbers(row(GraphicsPreset::Mobile, Some(0), PlaceId::Heartwood)), (12, 8, 4, 1, 78, 25, 53, 4)); // YARD-TREES-1: was (11, 8, 3, _, _, _, _, 3)
-            assert_eq!(numbers(row(GraphicsPreset::Low, None, PlaceId::Heartwood)), (12, 8, 4, 1, 90, 25, 65, 4)); // YARD-TREES-1: was (11, 8, 3, _, _, _, _, 3)
-            assert_eq!(numbers(row(GraphicsPreset::Medium, Some(0), PlaceId::Heartwood)), (13, 8, 4, 1, 111, 26, 85, 4)); // YARD-TREES-1: was (12, 8, 3, _, _, _, _, 3)
-            assert_eq!(numbers(row(GraphicsPreset::High, None, PlaceId::Heartwood)), (17, 8, 4, 1, 439, 33, 406, 7)); // YARD-TREES-1: was (16, 8, 3, _, _, _, _, 6)
-            assert_eq!(numbers(row(GraphicsPreset::Ultra, Some(0), PlaceId::Heartwood)), (19, 8, 4, 1, 740, 37, 703, 8)); // YARD-TREES-1: was (17, 8, 3, _, _, _, _, 6)
+            // STONE-FOLIAGE-CLEAR-1: updated for hard-surface foliage clearance off Sanctuary's +-28m plate
+            assert_eq!(numbers(row(GraphicsPreset::Mobile, None, PlaceId::Sanctuary)), (4, 2, 2, 1, 45, 12, 33, 2));
+            assert_eq!(numbers(row(GraphicsPreset::Low, Some(0), PlaceId::Depths)), (4, 2, 2, 1, 45, 12, 33, 2));
+            assert_eq!(numbers(row(GraphicsPreset::Medium, None, PlaceId::Sanctuary)), (5, 2, 2, 1, 46, 13, 33, 2));
+            assert_eq!(numbers(row(GraphicsPreset::High, Some(0), PlaceId::Depths)), (9, 2, 4, 1, 177, 20, 157, 5));
+            assert_eq!(numbers(row(GraphicsPreset::Ultra, None, PlaceId::Sanctuary)), (11, 2, 4, 1, 304, 24, 280, 6));
+            assert_eq!(numbers(row(GraphicsPreset::Mobile, Some(0), PlaceId::Heartwood)), (10, 8, 2, 1, 58, 25, 33, 2));
+            assert_eq!(numbers(row(GraphicsPreset::Low, None, PlaceId::Heartwood)), (10, 8, 2, 1, 58, 25, 33, 2));
+            assert_eq!(numbers(row(GraphicsPreset::Medium, Some(0), PlaceId::Heartwood)), (11, 8, 2, 1, 59, 26, 33, 2));
+            assert_eq!(numbers(row(GraphicsPreset::High, None, PlaceId::Heartwood)), (15, 8, 4, 1, 190, 33, 157, 5));
+            assert_eq!(numbers(row(GraphicsPreset::Ultra, Some(0), PlaceId::Heartwood)), (17, 8, 4, 1, 317, 37, 280, 6));
             assert_eq!(numbers(row(GraphicsPreset::High, Some(1), PlaceId::Sanctuary)), (0, 0, 0, 1, 0, 0, 0, 0));
             assert_eq!(numbers(row(GraphicsPreset::Ultra, Some(1), PlaceId::Heartwood)), (6, 6, 0, 1, 13, 13, 0, 0));
             assert_eq!(expect(Cell {

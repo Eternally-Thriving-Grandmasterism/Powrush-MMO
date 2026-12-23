@@ -9926,6 +9926,64 @@ mod tests {
         );
     }
 
+    /// SFC1-5 (Clerk Merge 100 nit): real Bevy App simulation pressing KeyCode::KeyH while
+    /// name_focused is true types 'h' into name_draft and leaves guidance_hidden false;
+    /// once unfocused, KeyCode::KeyH toggles guidance_hidden cleanly.
+    #[test]
+    fn sfc1_creator_key_h_types_into_focused_name_without_toggling_guidance() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<KeyboardInput>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(PersonaCreatorState {
+                open: true,
+                name_focused: true,
+                ..default()
+            })
+            .add_systems(
+                Update,
+                (persona_creator_text_input, persona_creator_buttons).chain(),
+            );
+
+        // Press KeyH while Name is focused.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyH);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyH,
+            logical_key: Key::Character("h".into()),
+            state: ButtonState::Pressed,
+            text: Some("h".into()),
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+
+        let state = app.world().resource::<PersonaCreatorState>();
+        assert_eq!(state.name_draft, "h", "focused Name must receive typed 'h'");
+        assert!(
+            !state.guidance_hidden,
+            "KeyH must not toggle guidance while Name is focused"
+        );
+
+        // Reset KeyH state, unfocus Name, then press KeyH again -> guidance toggles.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset(KeyCode::KeyH);
+        app.world_mut()
+            .resource_mut::<PersonaCreatorState>()
+            .name_focused = false;
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyH);
+        app.update();
+        assert!(
+            app.world().resource::<PersonaCreatorState>().guidance_hidden,
+            "KeyH must toggle guidance when Name is not focused"
+        );
+    }
+
     #[test]
     fn class_kit_label_names_the_kit_only_when_its_own_kit_equips() {
         let all = [ClassChoice::Unset, ClassChoice::Legionnaire, ClassChoice::Arcblade, ClassChoice::Vaultlance, ClassChoice::Resonator, ClassChoice::Harrier, ClassChoice::Hearthkeeper];

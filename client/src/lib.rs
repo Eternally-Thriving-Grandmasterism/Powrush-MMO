@@ -62,6 +62,7 @@ pub mod rbe_allocate_choice;
 pub mod thriving_moments;
 pub mod human_soft_panels;
 pub mod hero_armour;
+pub mod stone_foliage_clear;
 pub mod human_presence;
 pub mod first_whisper;
 pub mod local_human_sim;
@@ -544,6 +545,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(mercy_transporters::MercyTransportersPlugin);
         app.add_plugins(human_presence::HumanPresencePlugin);
         app.add_plugins(hero_armour::HeroArmourPlugin); // WORLD-ART-HERO-1
+        app.add_plugins(stone_foliage_clear::StoneFoliageClearPlugin); // STONE-FOLIAGE-CLEAR-1
         app.add_plugins(collide::CreatureBodyPlugin);
         app.add_plugins(heartwood_lip::HeartwoodLipPlugin);
         app.add_plugins(heartwood_wards::HeartwoodWardsPlugin);

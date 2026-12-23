@@ -484,9 +484,11 @@ const MINIMAL_ANCHORS: [HudAnchor; 5] = [
         occupants: &MINIMAL_TOP_TOAST,
         share: HudShare::Yield,
     }),
+    // STONE-FOLIAGE-CLEAR-1: anchored TopLeft so status slabs (including Well / Compass)
+    // stay completely clear of the top-right Sanctuary minimap across all viewports.
     anchor(AnchorFields {
         id: "EDGE_STATUS",
-        corner: HudCorner::TopRight,
+        corner: HudCorner::TopLeft,
         x: 16.0,
         y: TOUCH_COLUMN_CLEAR_Y,
         width: 520.0,
@@ -2259,6 +2261,7 @@ mod tests {
                 26,
                 37,
             ),
+            // STONE-FOLIAGE-CLEAR-1: EDGE_STATUS moved TopRight -> TopLeft to clear minimap (fewer R4 covers with WINDOW).
             (
                 HudPresetId::Minimal,
                 1024.0,
@@ -2266,7 +2269,7 @@ mod tests {
                 HudHeightModel::A,
                 4,
                 76,
-                62,
+                35,
                 56,
             ),
             (
@@ -2276,7 +2279,7 @@ mod tests {
                 HudHeightModel::B,
                 4,
                 76,
-                62,
+                35,
                 56,
             ),
             (
@@ -2286,7 +2289,7 @@ mod tests {
                 HudHeightModel::A,
                 3,
                 76,
-                51,
+                24,
                 38,
             ),
             (
@@ -2296,7 +2299,7 @@ mod tests {
                 HudHeightModel::B,
                 3,
                 76,
-                51,
+                24,
                 39,
             ),
             (
@@ -2369,8 +2372,8 @@ mod tests {
         match (id, view_w as i32, view_h as i32) {
             (HudPresetId::Classic, 1280, 720) => (3, 33, 26, 35 + 6 * b),
             (HudPresetId::Classic, 1920, 1080) => (3, 33, 10, 12),
-            (HudPresetId::Minimal, 1280, 720) => (3, 76, 51, 40 + 3 * b),
-            (HudPresetId::Minimal, 1920, 1080) => (3, 76, 27, 14),
+            (HudPresetId::Minimal, 1280, 720) => (3, 76, 24, 40 + 3 * b),
+            (HudPresetId::Minimal, 1920, 1080) => (3, 76, 0, 14),
             (HudPresetId::Management, 1280, 720) => (3, 40, 6, 35 + 8 * b),
             (HudPresetId::Management, 1920, 1080) => (3, 40, 0, 10 + b),
             _ => panic!("unknown t1 §3.5 cell {id:?} {view_w}x{view_h}"),
@@ -2634,6 +2637,24 @@ mod tests {
         assert_eq!(MANAGEMENT.anchor("LIST_1").offset.y, TOUCH_COLUMN_CLEAR_Y);
         assert_eq!(EDGE_MARGIN_PX, 16);
         assert_eq!(ANCHOR_GAP_PX, 8);
+    }
+
+    /// SFC1-6: MINIMAL EDGE_STATUS (including Well / Compass) stays completely clear of the
+    /// top-right Sanctuary minimap (right: 14..238, top: 12..306) across common viewports.
+    #[test]
+    fn sfc1_minimal_edge_status_clears_minimap() {
+        let edge = MINIMAL.anchor("EDGE_STATUS");
+        assert_eq!(edge.corner, HudCorner::TopLeft);
+        for (vw, vh) in [(1024.0_f32, 768.0_f32), (1280.0, 800.0), (1920.0, 1080.0)] {
+            let well = placed_rect(edge.corner, edge.offset, 420.0, 52.0, vw, vh);
+            let mini_left = vw as i32 - 14 - 224;
+            let mini_bottom = 12 + 294;
+            let overlaps = well.x1 > mini_left && well.y0 < mini_bottom;
+            assert!(
+                !overlaps,
+                "MINIMAL Well rect {well:?} must not overlap minimap (x>={mini_left}, y<={mini_bottom}) at {vw}x{vh}"
+            );
+        }
     }
 
     #[test]
@@ -3053,40 +3074,40 @@ mod tests {
                 &[
                     (
                         ID_FACTORY,
-                        rect(488, 180, 1008, 232),
-                        rect(744, 180, 1264, 232),
+                        rect(16, 180, 536, 232),
+                        rect(16, 180, 536, 232),
                     ),
                     (ID_VOICE, rect(388, 16, 948, 68), rect(644, 16, 1204, 68)),
                     (
                         ID_SPILL,
-                        rect(488, 180, 1008, 232),
-                        rect(744, 180, 1264, 232),
+                        rect(16, 180, 536, 232),
+                        rect(16, 180, 536, 232),
                     ),
-                    (ID_FAB, rect(488, 180, 1008, 232), rect(744, 180, 1264, 232)),
+                    (ID_FAB, rect(16, 180, 536, 232), rect(16, 180, 536, 232)),
                     (
                         ID_EMBASSY,
-                        rect(588, 180, 1008, 232),
-                        rect(844, 180, 1264, 232),
+                        rect(16, 180, 436, 232),
+                        rect(16, 180, 436, 232),
                     ),
                     (
                         ID_REDEMPTION,
-                        rect(588, 180, 1008, 232),
-                        rect(844, 180, 1264, 232),
+                        rect(16, 180, 436, 232),
+                        rect(16, 180, 436, 232),
                     ),
                     (
                         ID_HYBRID,
-                        rect(588, 180, 1008, 232),
-                        rect(844, 180, 1264, 232),
+                        rect(16, 180, 436, 232),
+                        rect(16, 180, 436, 232),
                     ),
                     (
                         ID_COMPASS,
-                        rect(588, 180, 1008, 232),
-                        rect(844, 180, 1264, 232),
+                        rect(16, 180, 436, 232),
+                        rect(16, 180, 436, 232),
                     ),
                     (
                         ID_WELL,
-                        rect(588, 180, 1008, 232),
-                        rect(844, 180, 1264, 232),
+                        rect(16, 180, 436, 232),
+                        rect(16, 180, 436, 232),
                     ),
                     (
                         ID_GUIDANCE,
@@ -3107,8 +3128,8 @@ mod tests {
                     ),
                     (
                         ID_CLIMATE_STATE,
-                        rect(588, 180, 1008, 232),
-                        rect(844, 180, 1264, 232),
+                        rect(16, 180, 436, 232),
+                        rect(16, 180, 436, 232),
                     ),
                     (
                         ID_WATCH,
@@ -3427,8 +3448,8 @@ child_style.clone(),
                 .1;
             let style = app.world().get::<Node>(factory).expect("factory style");
             assert_eq!(style.top, Val::Px(180.0));
-            assert_eq!(style.right, Val::Px(16.0));
-            assert_eq!(style.left, Val::Auto);
+            assert_eq!(style.left, Val::Px(16.0));
+            assert_eq!(style.right, Val::Auto);
             assert_eq!(style.bottom, Val::Auto);
             assert_eq!(style.margin.left, Val::Auto);
             assert_eq!(style.width, Val::Px(520.0));
@@ -4251,7 +4272,7 @@ child_style.clone(),
             assert!(hud_save_allowed(&MINIMAL, view_w, view_h));
             let moved = over(
                 "CORNER",
-                HudLayoutCorner::TopRight,
+                HudLayoutCorner::TopLeft,
                 16.0,
                 180.0,
                 340.0,
