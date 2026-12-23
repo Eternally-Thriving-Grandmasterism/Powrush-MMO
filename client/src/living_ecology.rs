@@ -274,9 +274,11 @@ pub const GROVE_EDGE_DECOR: [(f32, f32, f32); 7] = [
     (-10.0, -6.5, 1.7),
     (-9.0, 8.5, 2.9),
     (10.5, 8.0, 4.2),
-    (7.0, -11.0, 0.6),
-    (-7.5, -11.5, 2.4),
-    (12.5, -5.5, 1.2),
+    // STONE-FOLIAGE-CLEAR-1 (t3543u): fallen logs rest in the natural forest verge outside
+    // Sanctuary's +-28m cobblestone plate rather than lying across paved stone.
+    (32.5, -14.0, 0.6),
+    (-33.0, -15.5, 2.4),
+    (34.5, -7.5, 1.2),
 ];
 /// LEVEL-DRESS-1: tags the grove-edge rocks and logs.
 #[derive(Component)]
@@ -465,7 +467,8 @@ fn spawn_ecology(
         let is_log = i >= GROVE_EDGE_ROCKS;
         let (mesh, mat, tf) = if is_log {
             let turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-            (log_mesh.clone(), log_wood.clone(), Transform::from_xyz(x, 0.26, z).with_rotation(turn))
+            let y = crate::terrain::terrace_height(x, z) + 0.28;
+            (log_mesh.clone(), log_wood.clone(), Transform::from_xyz(x, y, z).with_rotation(turn))
         } else {
             (rock.clone(), decor_stone.clone(), Transform::from_xyz(x, 0.18, z).with_scale(YARD_ROCK_SCALE * 0.8).with_rotation(Quat::from_rotation_y(yaw)))
         };

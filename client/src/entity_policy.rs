@@ -120,6 +120,7 @@ fn policy(world: &World, id: Entity) -> Result<Policy, String> {
             || world.get::<HumanPresence>(id).is_some()
             || world.get::<crate::hero_armour::HeroArmourPart>(id).is_some()
             || world.get::<crate::hero_armour::SanctuaryLanternPart>(id).is_some()
+            || world.get::<crate::stone_foliage_clear::TreePlanterPart>(id).is_some()
     };
     if has(id) { return Ok(Policy::NoCollide); }
     // EC-1c: the belt is one merged mesh at the origin; `ec_1c_belt_trunks_stay_off_the_plate` is its R-C.
@@ -429,6 +430,27 @@ macro_rules! site {
     ($path:literal, $n:literal) => { ($path, include_str!($path).matches(MESH3D).count(), $n as usize) };
 }
 
+/// STONE-FOLIAGE-CLEAR-1: every sculpted courtyard tree planter part is declared NoCollide.
+#[test]
+fn sfc1_planter_parts_declared_no_collide() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .insert_resource(SoftPlayerRealm { current: Some(0) })
+        .add_plugins(crate::stone_foliage_clear::StoneFoliageClearPlugin);
+    app.update();
+    let ids: Vec<Entity> = app
+        .world_mut()
+        .query_filtered::<Entity, With<crate::stone_foliage_clear::TreePlanterPart>>()
+        .iter(app.world())
+        .collect();
+    assert_eq!(ids.len(), (crate::living_ecology::YARD_TREE_SPOTS.len() + crate::vegetation::FIELD_TREES.len()) * 3);
+    for id in ids {
+        assert_eq!(policy(app.world(), id).ok(), Some(Policy::NoCollide));
+    }
+}
+
 #[test]
 fn mesh3d_site_count_guard() {
     let rows = [
@@ -443,6 +465,7 @@ fn mesh3d_site_count_guard() {
         site!("aim_assist.rs", 3), // AIM-ASSIST-1: gold assist ring, gold aim line, violet/steel AutoAim ring
         site!("endgame_arena.rs", 19), // ENDGAME-ARENA-1: boundary pylons, perimeter markers, encounter targets & HP bars
         site!("hero_armour.rs", 2), // WORLD-ART-HERO-1: sculpted hero armour kit & Sanctuary plaza torch lanterns
+        site!("stone_foliage_clear.rs", 3), // STONE-FOLIAGE-CLEAR-1: sculpted courtyard tree stone planters
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();

@@ -764,6 +764,18 @@ pub fn prototype_mesh(part: VegPart, segments: u32, preset: GraphicsPreset) -> M
 
 /// CARD PT-COLLIDE-1 — field trunk radius at scale 1, same as `VegPart::Trunk` in `veg_mesh`.
 pub const TRUNK_RADIUS: f32 = 0.11;
+
+/// STONE-FOLIAGE-CLEAR-1 (t3543u): true iff a wild scattered plant clears Sanctuary's +-28m
+/// cobblestone plate (plus rim) and the Endgame Arena encounter floor pad.
+pub fn clears_hard_surfaces(p: &VegPlant) -> bool {
+    let outer = crate::terrain::PLAY_HALF + crate::climate_plane::PLATE_EDGE_T;
+    let xz = Vec2::new(p.x, p.z);
+    let r = footprint(p.kind, p.scale);
+    let outside_plate = (xz.abs() - Vec2::splat(outer)).max(Vec2::ZERO).length() > r;
+    let arena = Vec2::from_array(crate::endgame_arena::ARENA_CENTER);
+    let outside_arena = xz.distance(arena) > crate::endgame_arena::ARENA_FLOOR_RADIUS + r;
+    outside_plate && outside_arena
+}
 /// Deterministic field for `preset`. Same preset, same plants.
 pub fn vegetation_plants(preset: GraphicsPreset) -> Vec<VegPlant> {
     let plan = vegetation_plan(preset);
@@ -793,13 +805,10 @@ pub fn vegetation_plants(preset: GraphicsPreset) -> Vec<VegPlant> {
         plan.fine_trees,
         &plan,
     );
-    // CARD AREA-FIXED-1 — a scattered tree stays only when its footprint is fully outside the outer square.
-    // Tufts, shrubs and those off-plate trees keep their bits. On-plate solids come from FIELD_TREES.
-    let outer = crate::terrain::PLAY_HALF + crate::climate_plane::PLATE_EDGE_T;
-    out.retain(|p| {
-        let (c, r) = (Vec2::new(p.x, p.z).abs(), footprint(p.kind, p.scale));
-        p.kind != VegKind::Tree || (c - Vec2::splat(outer)).max(Vec2::ZERO).length() > r
-    });
+    // CARD AREA-FIXED-1 + STONE-FOLIAGE-CLEAR-1 (t3543u) — zero wild scattered tufts, shrubs, or trees
+    // may overlap Sanctuary's +-28m cobblestone plate or the Endgame Arena floor pad.
+    // On-plate courtyard trees come solely from FIELD_TREES (seated in sculpted stone planters).
+    out.retain(clears_hard_surfaces);
     for (x, z, scale, yaw) in FIELD_TREES {
         let r = Vec2::new(x, z).length();
         out.push(VegPlant { kind: VegKind::Tree, lod: if plan.dense && r < plan.near_radius { VegLodTier::Fine } else { VegLodTier::Coarse }, x, z, scale, yaw });
@@ -994,7 +1003,7 @@ pub(crate) fn trunk_on_plate(x: f32, z: f32, scale: f32) -> bool {
     Vec2::new(x, z).abs().max_element() + footprint(VegKind::Tree, scale) < crate::terrain::PLAY_HALF
 }
 
-fn footprint(kind: VegKind, scale: f32) -> f32 {
+pub(crate) fn footprint(kind: VegKind, scale: f32) -> f32 {
     let (base, lean) = match kind {
         VegKind::Tuft => (0.38, 0.06),
         VegKind::Shrub => (0.72, 0.06),
@@ -1389,9 +1398,10 @@ mod tests {
             assert!(plan.instances() <= CHEAP_INSTANCE_CAP, "{preset:?}");
             assert!(plan.instances() < medium.instances() * DENSE_MIN_FACTOR);
             let instances = field(preset);
-            assert!(instances.len() as u32 <= CHEAP_INSTANCE_CAP && instances.len() as u32 == plan.instances() - (1 + CANOPY_TIERS) * rim_drop(preset) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32, "{preset:?}");
+            assert!(instances.len() as u32 <= CHEAP_INSTANCE_CAP && instances.len() as u32 == expected_instances(preset), "{preset:?}");
             assert!(instances.iter().all(|inst| inst.lod == VegLodTier::Coarse));
-            assert_eq!(draws(preset), 5, "{preset:?}"); // YARD-TREES-1: was 4; the broadleaf crown is a fifth batch
+            // STONE-FOLIAGE-CLEAR-1: Mobile/Low/Medium reach <= 28m cobblestone plate, so 0 wild tufts/shrubs spawn inside; 3 tree parts (Trunk, Canopy, Round).
+            assert_eq!(draws(preset), 3, "{preset:?}");
         }
         assert!(
             vegetation_plan(GraphicsPreset::Mobile).instances()
@@ -1429,10 +1439,11 @@ mod tests {
         assert!(ultra.instances() > high.instances());
         assert!(ultra.fine_segments > high.fine_segments);
         assert!(ultra.reach > high.reach);
-        assert_eq!(field(GraphicsPreset::High).len() as u32, high.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::High) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32);
-        assert_eq!(field(GraphicsPreset::Ultra).len() as u32, ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32);
-        assert_eq!(draws(GraphicsPreset::High), 9); // YARD-TREES-1: was 8; the broadleaf crown is one more batch
-        assert_eq!(draws(GraphicsPreset::Ultra), 10); // YARD-TREES-1: was 8; five parts at two detail levels
+        assert_eq!(field(GraphicsPreset::High).len() as u32, expected_instances(GraphicsPreset::High));
+        assert_eq!(field(GraphicsPreset::Ultra).len() as u32, expected_instances(GraphicsPreset::Ultra));
+        // STONE-FOLIAGE-CLEAR-1: Fine-LOD tufts/shrubs inside near_radius (< 28m stone plate) are cleared; Coarse off-plate tufts/shrubs remain.
+        assert_eq!(draws(GraphicsPreset::High), 7);
+        assert_eq!(draws(GraphicsPreset::Ultra), 8);
         let high_field = field(GraphicsPreset::High);
         assert!(high_field.iter().any(|inst| inst.lod == VegLodTier::Fine));
         assert!(high_field.iter().any(|inst| inst.lod == VegLodTier::Coarse));
@@ -1596,7 +1607,7 @@ mod tests {
         for preset in GraphicsPreset::ALL {
             let plants = vegetation_plants(preset);
             let instances = vegetation_instances(&plants);
-            assert_eq!(instances.len() as u32, vegetation_plan(preset).instances() - (1 + CANOPY_TIERS) * rim_drop(preset) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32);
+            assert_eq!(instances.len() as u32, expected_instances(preset));
             for inst in &instances {
                 let ground = seated_y(inst.translation.x, inst.translation.z);
                 match inst.part {
@@ -1735,10 +1746,10 @@ mod tests {
 
         let mut app = boot(GraphicsPreset::Low);
         app.update();
-        let low_plan = vegetation_plan(GraphicsPreset::Low);
-        assert_eq!(tally(&mut app), ((low_plan.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Low) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize, 5, 5)); // YARD-TREES-1: was (_, 4, 4); the broadleaf crown adds one mesh and one material
+        // STONE-FOLIAGE-CLEAR-1: Low reach <= 28m cobblestone plate, so only the 3 tree parts spawn (0 tufts/shrubs on paving).
+        assert_eq!(tally(&mut app), (expected_instances(GraphicsPreset::Low) as usize, 3, 3));
         app.update();
-        assert_eq!(tally(&mut app).0, (low_plan.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Low) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize);
+        assert_eq!(tally(&mut app).0, expected_instances(GraphicsPreset::Low) as usize);
 
         app.world_mut()
             .resource_mut::<LocalSettingsState>()
@@ -1746,7 +1757,7 @@ mod tests {
             .set_graphics_preset(GraphicsPreset::Ultra);
         app.update();
         let ultra = vegetation_plan(GraphicsPreset::Ultra);
-        assert_eq!(tally(&mut app), ((ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize, 10, 5)); // YARD-TREES-1: was (_, 8, 4)
+        assert_eq!(tally(&mut app), (expected_instances(GraphicsPreset::Ultra) as usize, 8, 5)); // STONE-FOLIAGE-CLEAR-1: 5 Coarse + 3 Fine tree meshes (0 Fine tufts/shrubs on cobblestone)
 
         let world = app.world_mut();
         let rows = veg_rows(world);
@@ -1768,7 +1779,7 @@ mod tests {
                 material_by_part.insert(mark.part, *material);
             }
         }
-        assert_eq!(mesh_by_key.len(), 10); // YARD-TREES-1: was 8
+        assert_eq!(mesh_by_key.len(), 8); // STONE-FOLIAGE-CLEAR-1: 5 Coarse + 3 Fine tree meshes
         assert_eq!(material_by_part.len(), 5); // YARD-TREES-1: was 4
         assert_ne!(
             mesh_by_key[&VegBatchKey {
@@ -1806,7 +1817,7 @@ mod tests {
         assert_eq!(tally(&mut app).0, 0);
         app.world_mut().resource_mut::<SoftPlayerRealm>().current = Some(0);
         app.update();
-        assert_eq!(tally(&mut app).0, (ultra.instances() - (1 + CANOPY_TIERS) * rim_drop(GraphicsPreset::Ultra) + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32) as usize);
+        assert_eq!(tally(&mut app).0, expected_instances(GraphicsPreset::Ultra) as usize);
     }
 
     #[test]
@@ -1928,7 +1939,7 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 33] = [
+        const NOT_TREES: [(&str, usize, &str); 34] = [
             ("atmos_light_sky.rs", 1, "ATMOS-LIGHT-SKY-1: the luminous sun disc sphere on the sky dome"),
             ("aim_assist.rs", 1, "AIM-ASSIST-1: the thin gold aim line from the player to the assisted target"),
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
@@ -1951,6 +1962,7 @@ mod tests {
             ("loot_glow.rs", 2, "the loot disc and pillar"),
             ("mercy_harvest_nodes.rs", 0, "none: WORLD-PROPS-POLISH-1 replaced the sphere with a faceted crystal gem mesh"),
             ("sky_backdrop.rs", 2, "the sky dome sphere and the snow cap cone on a mountain peak, not a conifer"),
+            ("stone_foliage_clear.rs", 3, "STONE-FOLIAGE-CLEAR-1: sculpted octagonal stone-curbed soil planters for courtyard trees"),
             ("stone_ground.rs", 1, "the stone ground tile plane"),
             ("waypoint.rs", 0, "none: WORLD-ART-HERO-1 replaced the waypoint cylinder shaft with a sculpted floating runestone beacon"),
             ("hero_armour.rs", 0, "none: WORLD-ART-HERO-1 hero armour silhouette and Sanctuary plaza lanterns use sculpted flat-shaded meshes"),
@@ -2234,7 +2246,8 @@ mod tests {
         for preset in GraphicsPreset::ALL {
             let (plan, plants) = (vegetation_plan(preset), vegetation_plants(preset));
             let count = |kind| plants.iter().filter(|p| p.kind == kind).count() as u32;
-            assert_eq!((count(VegKind::Tuft), count(VegKind::Shrub), count(VegKind::Tree)), (plan.tufts, plan.shrubs, plan.trees - rim_drop(preset) + FIELD_TREES.len() as u32), "{preset:?}");
+            let (dt, ds, dr) = hard_surface_drop(preset);
+            assert_eq!((count(VegKind::Tuft), count(VegKind::Shrub), count(VegKind::Tree)), (plan.tufts - dt, plan.shrubs - ds, plan.trees - dr + FIELD_TREES.len() as u32), "{preset:?}");
             let mut rng = Rng::new(VEG_SEED);
             for p in plants.iter().filter(|p| !plan.dense && p.kind != VegKind::Tree) {
                 let (lo, hi) = (YARD_CLEAR * YARD_CLEAR, plan.reach * plan.reach);
@@ -2259,9 +2272,9 @@ mod tests {
         use GraphicsPreset::*;
         assert_eq!(got, [(Mobile, (0, 0)), (Low, (0, 0)), (Medium, (0, 0)), (High, (0, 0)), (Ultra, (0, 0))], "R-A moat, R-B riser bands (preset, (plants, trees))");
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [16228845435674445784_u64, 1962364415299668556, 12072261236465132239, 5391184882061055382, 2790889981901571614], "fnv per preset"); // TREE-UPGRADE-1: re-pinned after Sanctuary Forge/Ore Vein pad keep-out clearance
+        assert_eq!(snaps, [9497030826480837191_u64, 9497030826480837191, 9497030826480837191, 12068485773251946954, 11643353723278168417], "fnv per preset"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
         #[cfg(target_os = "linux")]
-        assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [9993103940504762214_u64, 5041084472529478754, 18132092677452773117, 13200616644847972152, 1937776916775533808], "AF3 decor fnv"); // TREE-UPGRADE-1: re-pinned after Sanctuary Forge/Ore Vein pad keep-out clearance
+        assert_eq!(GraphicsPreset::ALL.map(|preset| vegetation_plants(preset).into_iter().filter(|p| p.kind != VegKind::Tree || decor_outside(p)).flat_map(|p| [p.x, p.z, p.scale, p.yaw]).fold(0xcbf2_9ce4_8422_2325_u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3))), [14695981039346656037_u64, 14695981039346656037, 14695981039346656037, 4480327628414218644, 1136779125581623835], "AF3 decor fnv"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
     }
 
     /// CARD TREE-SEAT-1 (c) / WOOD-RELOC-BAND-1 — the fields after the wood
@@ -2279,7 +2292,7 @@ mod tests {
         for &(site, preset) in &combos {
             let disk = crate::wood_expedition::WoodClearance::reserve(site);
             let plants = cleared_plants(preset, Some(&disk)).unwrap();
-            assert_eq!(plants.len() as u32, vegetation_plan(preset).plants() - rim_drop(preset) + FIELD_TREES.len() as u32, "{preset:?}");
+            assert_eq!(plants.len() as u32, expected_plants(preset), "{preset:?}");
             assert_eq!(banded(&plants), (0, 0), "{preset:?} after the wood clearance (plants, trees)");
             assert!(!plants.iter().any(&rim_hit), "{site:?} {preset:?} relocated tree touches the rim strip");
             if matches!(preset, GraphicsPreset::High | GraphicsPreset::Ultra) {
@@ -2287,14 +2300,39 @@ mod tests {
             }
         }
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps, [5391184882061055382_u64, 2790889981901571614, 5391184882061055382, 1569988599084829305, 5391184882061055382, 11587759569301489642, 5391184882061055382, 2790889981901571614], "fnv per site x {{High, Ultra}}"); // TREE-UPGRADE-1: re-pinned after Sanctuary Forge/Ore Vein pad keep-out clearance
+        assert_eq!(snaps, [12068485773251946954_u64, 11643353723278168417, 12068485773251946954, 11643353723278168417, 12068485773251946954, 11643353723278168417, 12068485773251946954, 11643353723278168417], "fnv per site x {{High, Ultra}}"); // STONE-FOLIAGE-CLEAR-1: re-pinned after hard-surface foliage clearance
         #[cfg(target_os = "linux")]
-        assert_eq!(snaps[2], 5391184882061055382, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // TREE-UPGRADE-1: re-pinned
+        assert_eq!(snaps[2], 12068485773251946954, "SITES[1] High cross-check == TREE-SEAT-1 High pin"); // STONE-FOLIAGE-CLEAR-1: re-pinned
     }
 
     /// CARD AREA-FIXED-1 — scattered trees dropped because they are not fully outside the outer square.
     fn rim_drop(preset: GraphicsPreset) -> u32 {
         [2, 4, 6, 21, 38][GraphicsPreset::ALL.iter().position(|p| *p == preset).unwrap()]
+    }
+
+    /// STONE-FOLIAGE-CLEAR-1 — scattered (tufts, shrubs, trees) dropped because their footprint
+    /// overlaps Sanctuary's +-28m cobblestone plate or the Endgame Arena floor pad.
+    fn hard_surface_drop(preset: GraphicsPreset) -> (u32, u32, u32) {
+        let plan = vegetation_plan(preset);
+        let mut rng = Rng::new(VEG_SEED);
+        let mut raw = Vec::with_capacity(plan.plants() as usize);
+        scatter(&mut rng, &mut raw, VegKind::Tuft, plan.tufts, plan.fine_tufts, &plan);
+        scatter(&mut rng, &mut raw, VegKind::Shrub, plan.shrubs, plan.fine_shrubs, &plan);
+        scatter(&mut rng, &mut raw, VegKind::Tree, plan.trees, plan.fine_trees, &plan);
+        let dropped = |kind| raw.iter().filter(|p| p.kind == kind && !clears_hard_surfaces(p)).count() as u32;
+        (dropped(VegKind::Tuft), dropped(VegKind::Shrub), dropped(VegKind::Tree))
+    }
+
+    fn expected_instances(preset: GraphicsPreset) -> u32 {
+        let plan = vegetation_plan(preset);
+        let (dt, ds, dr) = hard_surface_drop(preset);
+        plan.instances() - dt - ds - (1 + CANOPY_TIERS) * dr + (1 + CANOPY_TIERS) * FIELD_TREES.len() as u32
+    }
+
+    fn expected_plants(preset: GraphicsPreset) -> u32 {
+        let plan = vegetation_plan(preset);
+        let (dt, ds, dr) = hard_surface_drop(preset);
+        plan.plants() - dt - ds - dr + FIELD_TREES.len() as u32
     }
 
     /// CARD PLATE-EDGE-CUE-1 V1 — trees per tier are [`FIELD_TREES`] plus the off-plate scatter; no trunk disc meets a rail.
