@@ -1008,6 +1008,14 @@ struct PersonaBackBtn;
 struct PersonaKeepDraftBtn;
 #[derive(Component)]
 struct PersonaCommitBtn;
+/// FIRST-RUN-FLOW-1: an optional or advanced creator row, folded away until "More options" is pressed.
+#[derive(Component)]
+struct PersonaAdvancedRow;
+/// FIRST-RUN-FLOW-1: folds the optional creator rows in or out.
+#[derive(Component)]
+struct PersonaMoreOptionsBtn;
+#[derive(Component)]
+struct PersonaMoreOptionsLabel;
 #[derive(Component)]
 struct PersonaHideGuidanceBtn;
 
@@ -1165,6 +1173,15 @@ pub const PERSONA_CLASS_HINT: &str = "Pick a class first: press the Class button
 pub const PERSONA_HEADING: &str = "Create your character · choose a class";
 pub const PERSONA_KEEP_LABEL: &str = "Save for later";
 pub const PERSONA_COMMIT_LABEL: &str = "Enter the Reach";
+/// FIRST-RUN-FLOW-1: the creator shows the rows a new player needs; this row unfolds the rest.
+pub const PERSONA_MORE_OPTIONS_LABEL: &str = "More options";
+pub const PERSONA_FEWER_OPTIONS_LABEL: &str = "Fewer options";
+
+/// FIRST-RUN-FLOW-1: whether the optional creator rows are unfolded. Starts folded each run.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct PersonaMoreOptions {
+    pub open: bool,
+}
 pub const PERSONA_FOOTER: &str = "Online play is off. Nothing here gives you power over other players.";
 
 /// FIRST-DOOR-1: the guidance line the plate shows. The class hint wins, even when guidance is hidden with H.
@@ -1665,6 +1682,8 @@ impl Plugin for TitleScreenPlugin {
             .init_resource::<SettingsNotice>()
             .init_resource::<PeaceRebindState>()
             .init_resource::<PersonaCreatorState>()
+            .init_resource::<PersonaMoreOptions>()
+            .init_resource::<PersonaMorePadPress>()
             .add_systems(
                 Startup,
                 (
@@ -1736,6 +1755,10 @@ impl Plugin for TitleScreenPlugin {
                 (
                     persona_creator_text_input.before(name_house_text_input).before(title_keyboard_shortcuts),
                     persona_creator_buttons,
+                    first_run_commit_enters_yard,
+                    tag_persona_advanced_rows,
+                    persona_more_options_click,
+                    sync_persona_advanced_rows,
                     refresh_persona_creator_labels,
                     paint_persona_guidance,
                     paint_persona_name_field,
@@ -2889,6 +2912,7 @@ TextColor(TITLE_TEXT_SECONDARY),
                     PersonaClassBtn,
                     PersonaClassLabel,
                 );
+                spawn_menu_btn(p, PERSONA_MORE_OPTIONS_LABEL, PersonaMoreOptionsBtn, true);
                 spawn_persona_cycle_btn(p, "Armour fit · follows your build", PersonaGearCutBtn, PersonaGearCutLabel);
                 spawn_menu_btn(p, "Back", PersonaBackBtn, true);
                 spawn_menu_btn(p, "Next", PersonaNextBtn, true);
@@ -3851,6 +3875,17 @@ fn pause_pad_nav(
 #[derive(Resource, Default)]
 struct PersonaFocus { at: Option<Entity>, pressed: Option<Entity>, was_open: bool }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct PersonaPadRows<'w, 's> {
+    roots: Query<'w, 's, Entity, With<PersonaCreatorRoot>>,
+    more_rows: Query<'w, 's, (), With<PersonaMoreOptionsBtn>>,
+    more_pad: Option<ResMut<'w, PersonaMorePadPress>>,
+}
+
+/// FIRST-RUN-FLOW-1: set for the frame a pad's South press lands on the "More options" row.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+struct PersonaMorePadPress(bool);
+
 #[allow(deprecated)]
 fn persona_pad_nav(
     mut pads: Query<&mut Gamepad>,
@@ -3861,15 +3896,20 @@ fn persona_pad_nav(
     nodes: Query<&Node>,
     mut clicks: Query<&mut Interaction>,
     skip: Query<(), Or<(With<PersonaStoryAiStubBtn>, With<PersonaOnlinePickerBtn>)>>,
-    roots: Query<Entity, With<PersonaCreatorRoot>>,
+    mut rows: PersonaPadRows,
 ) {
+    if let Some(m) = rows.more_pad.as_deref_mut() {
+        if m.0 {
+            m.0 = false;
+        }
+    }
     if let Some(e) = focus.pressed.take() {
         if let Ok(mut click) = clicks.get_mut(e) { if *click == Interaction::Pressed { *click = Interaction::None; } }
     }
     let live = persona.open && PERSONA_CREATOR_ENABLED && *door == LaunchDoor::Title;
     if !live { focus.was_open = false; return; }
     let mut ring = Vec::new();
-    if let Ok(root) = roots.single() {
+    if let Ok(root) = rows.roots.single() {
         pause_focus_ring(root, &children, &nodes, &|e| clicks.get(e).is_ok() && skip.get(e).is_err(), &mut ring);
     }
     let (down, up, south) = (pads.iter().any(|g| g.just_pressed(GamepadButton::DPadDown)), pads.iter().any(|g| g.just_pressed(GamepadButton::DPadUp)), pads.iter().any(|g| g.just_pressed(GamepadButton::South)));
@@ -3881,6 +3921,11 @@ fn persona_pad_nav(
     }) {
         focus.at = Some(next);
         if south { if let Ok(mut click) = clicks.get_mut(next) { *click = Interaction::Pressed; focus.pressed = Some(next); } }
+        if south && rows.more_rows.contains(next) {
+            if let Some(m) = rows.more_pad.as_deref_mut() {
+                m.0 = true;
+            }
+        }
     }
     for mut pad in &mut pads {
         let buttons = pad.digital_mut();
@@ -5897,6 +5942,140 @@ fn persona_creator_text_input(
 }
 
 /// CREATOR-PLAYER-POLISH-1: lights the Name field while it has focus.
+/// FIRST-RUN-FLOW-1: tags the optional creator rows once they spawn, and puts the label marker
+/// on the "More options" row text.
+#[derive(bevy::ecs::system::SystemParam)]
+struct PersonaAdvancedRowQueries<'w, 's> {
+    heritage: Query<'w, 's, Entity, (Added<PersonaPeopleBtn>, Without<PersonaAdvancedRow>)>,
+    look: Query<'w, 's, Entity, (Added<PersonaPhenotypeBtn>, Without<PersonaAdvancedRow>)>,
+    share: Query<'w, 's, Entity, (Added<PersonaStoryShareBtn>, Without<PersonaAdvancedRow>)>,
+    story: Query<'w, 's, Entity, (Added<PersonaStoryAiStubBtn>, Without<PersonaAdvancedRow>)>,
+    online: Query<'w, 's, Entity, (Added<PersonaOnlinePickerBtn>, Without<PersonaAdvancedRow>)>,
+    fit: Query<'w, 's, Entity, (Added<PersonaGearCutBtn>, Without<PersonaAdvancedRow>)>,
+    back: Query<'w, 's, Entity, (Added<PersonaBackBtn>, Without<PersonaAdvancedRow>)>,
+    next: Query<'w, 's, Entity, (Added<PersonaNextBtn>, Without<PersonaAdvancedRow>)>,
+    keep: Query<'w, 's, Entity, (Added<PersonaKeepDraftBtn>, Without<PersonaAdvancedRow>)>,
+    hide: Query<'w, 's, Entity, (Added<PersonaHideGuidanceBtn>, Without<PersonaAdvancedRow>)>,
+}
+
+fn tag_persona_advanced_rows(
+    mut commands: Commands,
+    rows: PersonaAdvancedRowQueries,
+    more: Query<&Children, Added<PersonaMoreOptionsBtn>>,
+    texts: Query<(), With<Text>>,
+) {
+    for e in rows
+        .heritage
+        .iter()
+        .chain(rows.look.iter())
+        .chain(rows.share.iter())
+        .chain(rows.story.iter())
+        .chain(rows.online.iter())
+        .chain(rows.fit.iter())
+        .chain(rows.back.iter())
+        .chain(rows.next.iter())
+        .chain(rows.keep.iter())
+        .chain(rows.hide.iter())
+    {
+        commands.entity(e).insert(PersonaAdvancedRow);
+    }
+    for kids in &more {
+        for c in kids.iter() {
+            if texts.contains(c) {
+                commands.entity(c).insert(PersonaMoreOptionsLabel);
+            }
+        }
+    }
+}
+
+/// FIRST-RUN-FLOW-1: pressing "More options" unfolds or folds the optional creator rows.
+fn persona_more_options_click(
+    persona: Res<PersonaCreatorState>,
+    more: Option<ResMut<PersonaMoreOptions>>,
+    pressed: Query<(), (Added<bevy::ui::Pressed>, With<PersonaMoreOptionsBtn>)>,
+    pad: Option<Res<PersonaMorePadPress>>,
+) {
+    if !persona.open {
+        return;
+    }
+    let pad_pressed = pad.is_some_and(|p| p.0);
+    if !pressed.is_empty() || pad_pressed {
+        if let Some(mut more) = more {
+            more.open = !more.open;
+        }
+    }
+}
+
+/// FIRST-RUN-FLOW-1: shows the optional rows only while they are unfolded, and labels the toggle.
+fn sync_persona_advanced_rows(
+    more: Option<Res<PersonaMoreOptions>>,
+    mut rows: Query<&mut Node, With<PersonaAdvancedRow>>,
+    mut labels: Query<&mut Text, With<PersonaMoreOptionsLabel>>,
+) {
+    let open = more.is_some_and(|m| m.open);
+    let want = if open { Display::Flex } else { Display::None };
+    for mut n in &mut rows {
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    let text = if open {
+        PERSONA_FEWER_OPTIONS_LABEL
+    } else {
+        PERSONA_MORE_OPTIONS_LABEL
+    };
+    for mut t in &mut labels {
+        if t.0 != text {
+            t.0 = text.to_string();
+        }
+    }
+}
+
+/// FIRST-RUN-FLOW-1: when a new character (no saved yard yet) commits with Enter the Reach,
+/// the creator closes and the same Play boot runs, so the player lands straight in the
+/// Sanctuary yard instead of the title menu. A returning character (saved yard) keeps the
+/// title menu. Save for later never enters the yard.
+#[derive(bevy::ecs::system::SystemParam)]
+struct FirstRunYardEntry<'w> {
+    door: Option<ResMut<'w, LaunchDoor>>,
+    label: Option<ResMut<'w, HouseLabel>>,
+    travel: Option<ResMut<'w, HexTravelState>>,
+    bind: Option<ResMut<'w, LivedHourBind>>,
+    hour: Option<Res<'w, HourSacred>>,
+    embassy: Option<ResMut<'w, EmbassyYard>>,
+}
+
+fn first_run_commit_enters_yard(
+    persona: Res<PersonaCreatorState>,
+    mut yard: FirstRunYardEntry,
+    mut was_committed: Local<bool>,
+) {
+    let committed_now = persona.committed && !persona.open;
+    let just_committed = committed_now && !*was_committed;
+    *was_committed = committed_now;
+    let FirstRunYardEntry {
+        door,
+        label,
+        travel,
+        bind,
+        hour,
+        embassy,
+    } = &mut yard;
+    let (Some(door), Some(label)) = (door.as_deref_mut(), label.as_deref_mut()) else {
+        return;
+    };
+    if just_committed && !label.persist_present && *door == LaunchDoor::Title {
+        play_and_enter_yard(
+            door,
+            label,
+            travel.as_deref_mut(),
+            bind.as_deref_mut(),
+            hour.as_deref(),
+            embassy.as_deref_mut(),
+        );
+    }
+}
+
 fn paint_persona_name_field(
     persona: Res<PersonaCreatorState>,
     mut fields: Query<&mut BackgroundColor, With<PersonaNameFieldBtn>>,
@@ -12619,11 +12798,12 @@ mod tests {
         let _dir = NameRiteUserDir::new("pp2");
         let mut app = pf_boot(true);
         pp_open(&mut app);
-        for _ in 0..4 { pf_tap(&mut app, GamepadButton::DPadDown); }
+        // FIRST-RUN-FLOW-1: folded creator, ring is Peoples, Class, More options, Enter the Reach.
+        pf_tap(&mut app, GamepadButton::DPadDown);
         assert_eq!(pf_bg::<PersonaClassBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P2 class row");
         pf_tap(&mut app, GamepadButton::South);
         assert_eq!(app.world().resource::<PersonaCreatorState>().draft.presentation.class, ClassChoice::Legionnaire, "P2 one step");
-        for _ in 0..5 { pf_tap(&mut app, GamepadButton::DPadDown); }
+        for _ in 0..2 { pf_tap(&mut app, GamepadButton::DPadDown); }
         assert_eq!(pf_bg::<PersonaCommitBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P2 commit row");
         pf_tap(&mut app, GamepadButton::South);
         assert!(!app.world().resource::<PersonaCreatorState>().open, "P2 closed");
@@ -12634,7 +12814,8 @@ mod tests {
         let _dir = NameRiteUserDir::new("pp3");
         let mut app = pf_boot(true);
         pp_open(&mut app);
-        for i in 1..=11 {
+        // FIRST-RUN-FLOW-1: folded creator has a 4-row pad ring.
+        for i in 1..=4 {
             pf_tap(&mut app, GamepadButton::DPadDown);
             assert_ne!(pf_bg::<PersonaStoryAiStubBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 stub {i}");
             assert_ne!(pf_bg::<PersonaOnlinePickerBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 picker {i}");
@@ -12643,8 +12824,128 @@ mod tests {
         assert_eq!(pf_bg::<PersonaOnlinePickerBtn>(&mut app), TITLE_BTN_DISABLED_BG, "P3 picker paint");
         assert_eq!(pf_bg::<PersonaModuleBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 wrap");
         pf_tap(&mut app, GamepadButton::DPadUp);
-        assert_eq!(pf_bg::<PersonaHideGuidanceBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 up");
+        assert_eq!(pf_bg::<PersonaCommitBtn>(&mut app), TITLE_BTN_ACTIVE_BG, "P3 up");
     }
+    fn frf1_display<T: Component>(app: &mut App) -> Display {
+        let e = app.world_mut().query_filtered::<Entity, With<T>>().iter(app.world()).next().unwrap();
+        app.world().get::<Node>(e).unwrap().display
+    }
+    /// Picks a class from the Class row with the pad (South steps the class).
+    fn frf1_pick_class(app: &mut App) {
+        frf1_pad_to::<PersonaClassBtn>(app);
+    }
+    /// Moves pad focus down to row `T`, then presses South on it.
+    fn frf1_pad_to<T: Component>(app: &mut App) {
+        for _ in 0..16 {
+            let target = pf_ent::<T>(app);
+            if app.world().resource::<PersonaFocus>().at == Some(target) {
+                break;
+            }
+            pf_tap(app, GamepadButton::DPadDown);
+        }
+        let target = pf_ent::<T>(app);
+        assert_eq!(app.world().resource::<PersonaFocus>().at, Some(target), "pad reached row");
+        pf_tap(app, GamepadButton::South);
+    }
+    /// Presses "More options" the way the Button widget does on a mouse press: adds `Pressed`.
+    fn frf1_press_more(app: &mut App) {
+        let e = pf_ent::<PersonaMoreOptionsBtn>(app);
+        app.world_mut().entity_mut(e).insert(bevy::ui::Pressed);
+        app.update();
+        app.world_mut().entity_mut(e).remove::<bevy::ui::Pressed>();
+        app.update();
+    }
+    #[test]
+    fn first_run_flow_1_creator_folds_optional_rows_behind_more_options() {
+        let _dir = NameRiteUserDir::new("frf1a");
+        let mut app = pf_boot(true);
+        pp_open(&mut app);
+        app.update();
+        // Rows a new player needs stay visible.
+        for d in [
+            frf1_display::<PersonaModuleBtn>(&mut app),
+            frf1_display::<PersonaClassBtn>(&mut app),
+            frf1_display::<PersonaMoreOptionsBtn>(&mut app),
+            frf1_display::<PersonaCommitBtn>(&mut app),
+        ] {
+            assert_eq!(d, Display::Flex, "needed row visible");
+        }
+        let advanced = |app: &mut App| {
+            [
+                frf1_display::<PersonaPeopleBtn>(app),
+                frf1_display::<PersonaPhenotypeBtn>(app),
+                frf1_display::<PersonaStoryShareBtn>(app),
+                frf1_display::<PersonaStoryAiStubBtn>(app),
+                frf1_display::<PersonaOnlinePickerBtn>(app),
+                frf1_display::<PersonaGearCutBtn>(app),
+                frf1_display::<PersonaBackBtn>(app),
+                frf1_display::<PersonaNextBtn>(app),
+                frf1_display::<PersonaKeepDraftBtn>(app),
+                frf1_display::<PersonaHideGuidanceBtn>(app),
+            ]
+        };
+        let folded = advanced(&mut app);
+        assert_eq!(folded.len(), 10);
+        assert!(folded.iter().all(|d| *d == Display::None), "optional rows folded: {folded:?}");
+        frf1_press_more(&mut app);
+        let unfolded = advanced(&mut app);
+        assert!(unfolded.iter().all(|d| *d == Display::Flex), "optional rows unfold: {unfolded:?}");
+        assert!(app.world().resource::<PersonaMoreOptions>().open);
+        // The optional rows still work when unfolded: Armour fit cycles.
+        let before = app.world().resource::<PersonaCreatorState>().draft.presentation.gear_cut;
+        frf1_pad_to::<PersonaGearCutBtn>(&mut app);
+        assert_ne!(app.world().resource::<PersonaCreatorState>().draft.presentation.gear_cut, before);
+        frf1_press_more(&mut app);
+        assert!(advanced(&mut app).iter().all(|d| *d == Display::None), "folds again");
+        let label = app
+            .world_mut()
+            .query_filtered::<&Text, With<PersonaMoreOptionsLabel>>()
+            .iter(app.world())
+            .next()
+            .map(|t| t.0.clone());
+        assert_eq!(label.as_deref(), Some(PERSONA_MORE_OPTIONS_LABEL));
+    }
+
+    #[test]
+    fn first_run_flow_1_new_character_enter_the_reach_goes_straight_to_the_yard() {
+        let _dir = NameRiteUserDir::new("frf1b");
+        let mut app = pf_boot(true);
+        pp_open(&mut app);
+        assert!(!app.world().resource::<HouseLabel>().persist_present, "new character");
+        frf1_pick_class(&mut app);
+        assert_ne!(app.world().resource::<PersonaCreatorState>().draft.presentation.class, ClassChoice::Unset);
+        frf1_pad_to::<PersonaCommitBtn>(&mut app);
+        let state = app.world().resource::<PersonaCreatorState>();
+        assert!(state.committed && !state.open, "committed and closed");
+        assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::InYard, "straight into the yard");
+    }
+
+    #[test]
+    fn first_run_flow_1_returning_character_commit_keeps_the_title_menu() {
+        let _dir = NameRiteUserDir::new("frf1c");
+        let mut app = pf_boot(true);
+        app.world_mut().resource_mut::<HouseLabel>().persist_present = true;
+        pp_open(&mut app);
+        frf1_pick_class(&mut app);
+        frf1_pad_to::<PersonaCommitBtn>(&mut app);
+        let state = app.world().resource::<PersonaCreatorState>();
+        assert!(state.committed && !state.open, "committed and closed");
+        assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title, "title menu stays");
+    }
+
+    #[test]
+    fn first_run_flow_1_save_for_later_does_not_enter_the_yard() {
+        let _dir = NameRiteUserDir::new("frf1d");
+        let mut app = pf_boot(true);
+        pp_open(&mut app);
+        frf1_pick_class(&mut app);
+        app.world_mut().resource_mut::<PersonaMoreOptions>().open = true;
+        app.update();
+        frf1_pad_to::<PersonaKeepDraftBtn>(&mut app);
+        assert!(!app.world().resource::<PersonaCreatorState>().open, "saved and closed");
+        assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title, "Save for later stays on title");
+    }
+
     #[test]
     fn persona_pad_1_p4_closed_creator_is_untouched() {
         let _dir = NameRiteUserDir::new("pp4");
@@ -12915,6 +13216,10 @@ mod tests {
                 (
                     persona_creator_text_input,
                     persona_creator_buttons,
+                    first_run_commit_enters_yard,
+                    tag_persona_advanced_rows,
+                    persona_more_options_click,
+                    sync_persona_advanced_rows,
                     refresh_persona_creator_labels,
                 )
                     .chain(),
