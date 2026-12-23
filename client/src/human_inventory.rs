@@ -230,7 +230,8 @@ pub const INVENTORY_BOTTOM: Val = Val::Percent(11.0);
 
 /// HUD-FIRST-RUN-POLISH-1: plain in-world line above the highlighted item's hint.
 const INVENTORY_KEPT_LINE: &str = "Everything you gather is kept here, ready when you need it.";
-const SATCHEL_LEGEND: &str = "I close · 1–3 choose · R allocate · 4 equip · 5 combine · 6 salvage · B bandage";
+const SATCHEL_LEGEND: &str =
+    "I close · 1–3 choose · R share with the yard · 4 equip · 5 combine · 6 salvage · B bandage";
 #[derive(Component)]
 pub(crate) struct SatchelLegend;
 
@@ -2467,7 +2468,7 @@ mod tests {
         let mut app = satchel_app();
         hold(&mut app, GamepadButton::DPadDown, 1);
         let line = g_legend(&mut app);
-        assert_eq!(line, "D-pad Down close · 1–3 choose · D-pad Up allocate · 4 equip · 5 combine · 6 salvage · B bandage");
+        assert_eq!(line, "D-pad Down close · 1–3 choose · D-pad Up share with the yard · 4 equip · 5 combine · 6 salvage · B bandage");
         assert!(line.contains("1–3 choose") && line.contains("4 equip") && line.contains("B bandage"), "{line}");
     }
     /// PAD-PROMPTS-2b G5. Tooltip (E) becomes (A) and R becomes D-pad Up. south_use off keeps (E).
@@ -2515,7 +2516,7 @@ mod tests {
         app.update();
         let line = g_legend(&mut app);
         let tip = body(&mut app);
-        assert_eq!(line, "D-pad Down close · 1–3 choose · D-pad Up allocate · 4 equip · 5 combine · 6 salvage · B bandage");
+        assert_eq!(line, "D-pad Down close · 1–3 choose · D-pad Up share with the yard · 4 equip · 5 combine · 6 salvage · B bandage");
         assert!(line.contains("1–3 choose") && line.contains("4 equip") && line.contains("B bandage"), "{line}");
         assert!(!line.contains("I close") && !line.contains("R allocate") && !line.contains("Upeserve") && !line.contains("Upight"), "{line}");
         assert!(
@@ -2975,10 +2976,16 @@ mod tests {
             INVENTORY_KEPT_LINE,
             "Everything you gather is kept here, ready when you need it."
         );
+        // The footer legend uses the same plain wording as the slot lines.
+        assert!(
+            SATCHEL_LEGEND.contains("R share with the yard"),
+            "{SATCHEL_LEGEND}"
+        );
+        assert!(!SATCHEL_LEGEND.contains("allocate"), "{SATCHEL_LEGEND}");
         for token in [
             "I close",
             "1\u{2013}3 choose",
-            "R allocate",
+            "R share with the yard",
             "4 equip",
             "5 combine",
             "6 salvage",
