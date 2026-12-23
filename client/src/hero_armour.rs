@@ -20,7 +20,9 @@ use crate::character_shapes::{
     marshal_pauldron_mesh, marshal_staff_mesh,
 };
 use crate::hex_travel::HexTravelState;
-use crate::human_presence::{SoftPresence, TravelerBodyRoot, STAND_HEIGHT};
+#[cfg(test)]
+use crate::human_presence::TravelerBodyRoot;
+use crate::human_presence::{AuthoredBodyRoot, HumanPresence, SoftPresence, STAND_HEIGHT};
 use crate::living_practice_loop::SoftPlayerRealm;
 use crate::player_lineage::{Lineage, PlayerLineage};
 use crate::prop_shapes::{
@@ -68,6 +70,17 @@ pub struct HeroCapePart;
 /// Marker on cloth pieces (cape + tabard) that carry the player's lineage tint.
 #[derive(Component, Debug)]
 pub struct HeroLineageCloth;
+
+/// HERO-READABILITY-1: burnished-gold hem along the bottom of the heraldic cape, so the cape
+/// edge reads against the paving from the back at the default camera.
+#[derive(Component, Debug)]
+pub struct HeroCapeHem;
+
+/// HERO-READABILITY-1: the heraldic cape size (was 0.40 x 0.86 in WORLD-ART-HERO-1).
+pub const HERO_CAPE_WIDTH: f32 = 0.74;
+pub const HERO_CAPE_HEIGHT: f32 = 0.98;
+/// HERO-READABILITY-1: pauldron scale (was 0.86).
+pub const HERO_PAULDRON_SCALE: f32 = 1.08;
 
 /// Marker on the Sanctuary Plaza Torch Lantern roots (shown in Sanctuary only).
 #[derive(Component, Debug)]
@@ -146,7 +159,7 @@ fn spawn_part(
     transform: Transform,
     extra_cape: bool,
     extra_cloth: bool,
-) {
+) -> Entity {
     let mut e = parent.spawn((
         Name::new(name),
         HeroArmourPart,
@@ -161,24 +174,55 @@ fn spawn_part(
     if extra_cloth {
         e.insert(HeroLineageCloth);
     }
+    e.id()
+}
+
+/// HERO-READABILITY-1: a gold cape hem or edge trim, spawned through `spawn_part`.
+fn spawn_cape_gold(
+    parent: &mut ChildSpawnerCommands,
+    name: &'static str,
+    mesh: Handle<Mesh>,
+    mat: Handle<StandardMaterial>,
+    transform: Transform,
+) {
+    let e = spawn_part(parent, name, mesh, mat, transform, false, false);
+    parent.commands().entity(e).insert(HeroCapeHem);
 }
 
 // ---- Systems ------------------------------------------------------------------------------------
 
-/// Attaches the sculpted hero armour kit as a child of `TravelerBodyRoot` once spawned.
+/// HERO-READABILITY-1: the player's body root: the licensed rig, or the no-file fallback
+/// body. The private authored UAL1 body is left alone.
+#[derive(bevy::ecs::system::SystemParam)]
+struct HeroBodyRoots<'w, 's> {
+    roots: Query<
+        'w,
+        's,
+        Entity,
+        (
+            With<HumanPresence>,
+            Without<AuthoredBodyRoot>,
+        ),
+    >,
+}
+
+/// Attaches the sculpted hero armour kit as a child of the player's body root once spawned.
 fn attach_hero_armour(
     mut commands: Commands,
-    roots: Query<Entity, With<TravelerBodyRoot>>,
-    existing: Query<Entity, With<HeroArmourRoot>>,
+    // HERO-READABILITY-1: the licensed rig, or the no-file fallback body (the HumanPresence
+    // root that carries its own hip mesh). The private authored UAL1 body is left alone.
+    roots: HeroBodyRoots,
+    dressed: Query<&ChildOf, With<HeroArmourRoot>>,
     lineage: Option<Res<PlayerLineage>>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut painted: ResMut<PaintedHeroLineage>,
 ) {
-    if !existing.is_empty() {
-        return;
-    }
-    let Some(root) = roots.iter().next() else {
+    let Some(root) = roots
+        .roots
+        .iter()
+        .find(|r| !dressed.iter().any(|c| c.parent() == *r))
+    else {
         return;
     };
     let (Some(mut meshes), Some(mut mats)) = (meshes, materials) else {
@@ -201,6 +245,17 @@ fn attach_hero_armour(
     let crest_gem = mats.add(emissive_mat(ARMOUR_ROYAL_PURPLE, 1.35, 0.25));
     let ruby_gem = mats.add(emissive_mat(WEAPON_RUBY, 1.45, 0.25));
     let steel = mats.add(armour_mat(WEAPON_STEEL, 0.92, 0.18));
+    let cape_stripe = mats.add(StandardMaterial {
+        base_color: Color::srgb(
+            ARMOUR_ROYAL_PURPLE[0],
+            ARMOUR_ROYAL_PURPLE[1],
+            ARMOUR_ROYAL_PURPLE[2],
+        ),
+        metallic: 0.10,
+        perceptual_roughness: 0.66,
+        cull_mode: None,
+        ..default()
+    });
 
     let cuirass_m = meshes.add(marshal_cuirass_mesh(0.46));
     let gorget_m = meshes.add(octagonal_ring_mesh(0.125, 0.175, 0.045));
@@ -208,7 +263,10 @@ fn attach_hero_armour(
     let pauldron_l_m = meshes.add(marshal_pauldron_mesh(-1.0));
     let pauldron_r_m = meshes.add(marshal_pauldron_mesh(1.0));
     let pauldron_trim_m = meshes.add(octagonal_ring_mesh(0.09, 0.135, 0.032));
-    let cape_m = meshes.add(marshal_cape_mesh(0.40, 0.86));
+    let cape_m = meshes.add(marshal_cape_mesh(HERO_CAPE_WIDTH, HERO_CAPE_HEIGHT));
+    let cape_hem_m = meshes.add(banner_cloth_mesh(HERO_CAPE_WIDTH * 0.72, 0.06, 0.012));
+    let cape_trim_m = meshes.add(banner_cloth_mesh(0.06, HERO_CAPE_HEIGHT * 0.98, 0.012));
+    let cape_stripe_m = meshes.add(banner_cloth_mesh(0.07, HERO_CAPE_HEIGHT * 0.80, 0.012));
     let belt_m = meshes.add(marshal_belt_mesh(0.185, 0.145, 0.085));
     let buckle_m = meshes.add(faceted_gem_mesh(0.055, 0.045));
     let tabard_m = meshes.add(banner_cloth_mesh(0.17, 0.38, 0.018));
@@ -262,7 +320,7 @@ fn attach_hero_armour(
                     "HeroArmourPauldronL",
                     pauldron_l_m,
                     obsidian.clone(),
-                    Transform::from_xyz(-0.23, 1.37, 0.0).with_scale(Vec3::splat(0.86)),
+                    Transform::from_xyz(-0.25, 1.37, 0.0).with_scale(Vec3::splat(HERO_PAULDRON_SCALE)),
                     false,
                     false,
                 );
@@ -271,7 +329,7 @@ fn attach_hero_armour(
                     "HeroArmourPauldronR",
                     pauldron_r_m,
                     obsidian.clone(),
-                    Transform::from_xyz(0.23, 1.37, 0.0).with_scale(Vec3::splat(0.86)),
+                    Transform::from_xyz(0.25, 1.37, 0.0).with_scale(Vec3::splat(HERO_PAULDRON_SCALE)),
                     false,
                     false,
                 );
@@ -280,8 +338,9 @@ fn attach_hero_armour(
                     "HeroArmourPauldronTrimL",
                     pauldron_trim_m.clone(),
                     gold.clone(),
-                    Transform::from_xyz(-0.25, 1.40, 0.0)
-                        .with_rotation(Quat::from_rotation_z(0.32)),
+                    Transform::from_xyz(-0.275, 1.41, 0.0)
+                        .with_rotation(Quat::from_rotation_z(0.32))
+                        .with_scale(Vec3::splat(HERO_PAULDRON_SCALE)),
                     false,
                     false,
                 );
@@ -290,22 +349,64 @@ fn attach_hero_armour(
                     "HeroArmourPauldronTrimR",
                     pauldron_trim_m,
                     gold.clone(),
-                    Transform::from_xyz(0.25, 1.40, 0.0)
-                        .with_rotation(Quat::from_rotation_z(-0.32)),
+                    Transform::from_xyz(0.275, 1.41, 0.0)
+                        .with_rotation(Quat::from_rotation_z(-0.32))
+                        .with_scale(Vec3::splat(HERO_PAULDRON_SCALE)),
                     false,
                     false,
                 );
 
                 // Flowing lineage-tinted heraldic cape / mantle on the back
-                spawn_part(
+                let cape = spawn_part(
                     armour,
                     "HeroArmourCape",
                     cape_m,
                     cloth.clone(),
-                    Transform::from_xyz(0.0, 1.38, -0.145),
+                    Transform::from_xyz(0.0, 1.40, -0.17),
                     true,
                     true,
                 );
+                armour
+                    .commands()
+                    .entity(cape)
+                    .with_children(|c| {
+                        // Gold hem along the cape bottom and gold trim down both cape edges.
+                        spawn_cape_gold(
+                            c,
+                            "HeroArmourCapeHem",
+                            cape_hem_m,
+                            gold.clone(),
+                            Transform::from_xyz(0.0, -HERO_CAPE_HEIGHT, -0.275)
+                                .with_rotation(Quat::from_rotation_x(-0.12)),
+                        );
+                        for (name, sx) in [
+                            ("HeroArmourCapeTrimL", -1.0_f32),
+                            ("HeroArmourCapeTrimR", 1.0),
+                        ] {
+                            spawn_cape_gold(
+                                c,
+                                name,
+                                cape_trim_m.clone(),
+                                gold.clone(),
+                                Transform::from_xyz(
+                                    sx * HERO_CAPE_WIDTH * 0.60,
+                                    -HERO_CAPE_HEIGHT * 0.50,
+                                    -0.19,
+                                )
+                                .with_rotation(Quat::from_rotation_z(sx * 0.13)),
+                            );
+                        }
+                        // Royal-purple stripe down the middle of the cape back.
+                        spawn_part(
+                            c,
+                            "HeroArmourCapeStripe",
+                            cape_stripe_m,
+                            cape_stripe.clone(),
+                            Transform::from_xyz(0.0, -HERO_CAPE_HEIGHT * 0.50, -0.215),
+                            false,
+                            false,
+                        );
+                    });
 
                 // Buckled belt, gold clasp, and front heraldic tabard
                 spawn_part(
@@ -775,5 +876,144 @@ mod tests {
         app.update();
         let v1 = vis_list(&mut app);
         assert!(v1.iter().all(|v| *v == Visibility::Hidden));
+    }
+
+    fn hr1_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(PlayerLineage {
+                current: Lineage::Human,
+            })
+            .add_plugins(HeroArmourPlugin);
+        crate::test_env::single_thread(&mut app);
+        app
+    }
+
+    fn cape_entity(app: &mut App) -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<HeroCapePart>>()
+            .single(app.world())
+            .unwrap()
+    }
+
+    fn hr1_armour_roots_under(app: &mut App, root: Entity) -> usize {
+        app.world_mut()
+            .query::<(&HeroArmourRoot, &ChildOf)>()
+            .iter(app.world())
+            .filter(|(_, c)| c.parent() == root)
+            .count()
+    }
+
+    /// HERO-READABILITY-1: the no-file fallback body (HumanPresence root with its own hip
+    /// Mesh3d) wears the same hero armour kit as the licensed rig, attached once.
+    #[test]
+    fn hero_readability_1_fallback_body_wears_the_hero_armour() {
+        let mut app = hr1_app();
+        let root = app
+            .world_mut()
+            .spawn((
+                HumanPresence,
+                Transform::from_xyz(0.0, STAND_HEIGHT, 0.0),
+                Visibility::Visible,
+            ))
+            .id();
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(
+            hr1_armour_roots_under(&mut app, root),
+            1,
+            "fallback body must wear exactly one hero armour kit"
+        );
+        let parts = app
+            .world_mut()
+            .query::<&HeroArmourPart>()
+            .iter(app.world())
+            .count();
+        assert!(parts >= 14, "full hero armour kit on the fallback body (got {parts})");
+        let capes = app
+            .world_mut()
+            .query::<&HeroCapePart>()
+            .iter(app.world())
+            .count();
+        assert_eq!(capes, 1, "one heraldic cape on the fallback body");
+    }
+
+    /// HERO-READABILITY-1: the private authored UAL1 body is not dressed by this card.
+    #[test]
+    fn hero_readability_1_authored_ual1_body_is_left_alone() {
+        let mut app = hr1_app();
+        let root = app
+            .world_mut()
+            .spawn((
+                HumanPresence,
+                AuthoredBodyRoot,
+                Transform::from_xyz(0.0, STAND_HEIGHT, 0.0),
+                Visibility::Visible,
+            ))
+            .id();
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(hr1_armour_roots_under(&mut app, root), 0);
+    }
+
+    /// HERO-READABILITY-1: the licensed rig keeps one kit, the cape is wider than the
+    /// WORLD-ART-HERO-1 cape (0.40), and the cape carries a gold hem and edge trim.
+    #[test]
+    fn hero_readability_1_rig_cape_is_wider_and_hemmed_once() {
+        let mut app = hr1_app();
+        let root = app
+            .world_mut()
+            .spawn((
+                HumanPresence,
+                TravelerBodyRoot,
+                Transform::from_xyz(0.0, STAND_HEIGHT, 0.0),
+                Visibility::Visible,
+            ))
+            .id();
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(hr1_armour_roots_under(&mut app, root), 1, "one kit on the rig");
+        // The spawned cape mesh must be wider than the WORLD-ART-HERO-1 cape (0.40 wide).
+        let cape = cape_entity(&mut app);
+        let cape_mesh = app.world().get::<Mesh3d>(cape).unwrap().0.clone();
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        let xs = meshes
+            .get(&cape_mesh)
+            .unwrap()
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .iter()
+            .map(|p| p[0])
+            .collect::<Vec<f32>>();
+        let width = xs.iter().cloned().fold(f32::MIN, f32::max)
+            - xs.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(
+            width > 0.40 * 0.72 * 2.0 + 0.01,
+            "spawned cape wider than the WORLD-ART-HERO-1 cape (got {width})"
+        );
+        let hems = app
+            .world_mut()
+            .query::<&HeroCapeHem>()
+            .iter(app.world())
+            .count();
+        assert_eq!(hems, 3, "gold hem plus two gold edge trims");
+        let cape = app
+            .world_mut()
+            .query_filtered::<Entity, With<HeroCapePart>>()
+            .single(app.world())
+            .unwrap();
+        let hem_parents_ok = app
+            .world_mut()
+            .query_filtered::<&ChildOf, With<HeroCapeHem>>()
+            .iter(app.world())
+            .all(|c| c.parent() == cape);
+        assert!(hem_parents_ok, "hem and trim ride the cape so they billow with it");
     }
 }

@@ -237,7 +237,7 @@ pub struct HumanPresence;
 
 /// Medium/High authored UAL1 body root — no PersonPart children, so pose_person is empty.
 #[derive(Component)]
-struct AuthoredBodyRoot;
+pub(crate) struct AuthoredBodyRoot;
 
 /// Child that holds the UAL1 `WorldAssetRoot` scene (Bevy 0.20 SceneRoot rename).
 #[derive(Component)]
