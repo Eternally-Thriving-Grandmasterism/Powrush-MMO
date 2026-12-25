@@ -61,6 +61,7 @@ pub mod living_practice_loop;
 pub mod rbe_allocate_choice;
 pub mod thriving_moments;
 pub mod human_soft_panels;
+pub mod creator_preview;
 pub mod hero_armour;
 pub mod stone_foliage_clear;
 pub mod hud_first_run; // HUD-FIRST-RUN-POLISH-1
@@ -546,6 +547,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(mercy_transporters::MercyTransportersPlugin);
         app.add_plugins(human_presence::HumanPresencePlugin);
         app.add_plugins(hero_armour::HeroArmourPlugin); // WORLD-ART-HERO-1
+        app.add_plugins(creator_preview::CreatorPreviewPlugin); // CREATOR-PREVIEW-1
         app.add_plugins(stone_foliage_clear::StoneFoliageClearPlugin); // STONE-FOLIAGE-CLEAR-1
         app.add_plugins(hud_first_run::HudFirstRunPlugin); // HUD-FIRST-RUN-POLISH-1
         app.add_plugins(collide::CreatureBodyPlugin);

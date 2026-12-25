@@ -1,0 +1,701 @@
+//! CREATOR-PREVIEW-1 — the character creator shows the character the player will wear.
+//!
+//! Sherif, 2026-12-23 11:24 AM ET: "Character creator requires visible character to see
+//! changes live as they're made for preview before confirmation." / "World of Warcraft does it well".
+//!
+//! While the creator is open, the licensed Quaternius rig wearing the Merge 106 hero armour kit
+//! stands on a small stage, rendered by its own camera on its own render layer into an offscreen
+//! image. That image is shown beside the creator menu. The stage lives far below the world and on
+//! render layer 1, so neither the world camera nor the preview camera sees the other's scene.
+//! Everything spawned here is despawned when the creator closes, so nothing leaks into the world.
+//!
+//! The preview shows the same body the world shows: the rig's outfit painted with the player's
+//! lineage tint and the hero armour with its lineage cloth. The preview follows the draft
+//! Peoples choice, and CREATOR-PREVIEW-1 r2 makes the in-world body match it: a committed
+//! character, and a returning saved character on launch, wear the lineage of their Peoples.
+//! Heritage, Appearance and Class still have no in-world visual, so the preview keeps the
+//! canon look for them. That gap is reported, not filled with invented looks.
+
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{ImageRenderTarget, RenderTarget};
+use bevy::gltf::GltfMaterialName;
+use bevy::prelude::*;
+use bevy::render::render_resource::{TextureFormat, TextureUsages};
+
+use crate::human_presence::{
+    traveler_body_lane, PLAYER_BODY_GLB, STAND_HEIGHT,
+};
+use crate::player_lineage::{outfit_color, outfit_for_material};
+use crate::title_screen::{PersonaCreatorRoot, PersonaCreatorState};
+
+/// Render layer used only by the creator preview stage, camera and lights.
+pub const PREVIEW_LAYER: usize = 1;
+/// Offscreen preview image size in pixels (portrait, so the figure reads large).
+pub const PREVIEW_W: u32 = 420;
+pub const PREVIEW_H: u32 = 620;
+/// The stage sits far below the world, so even a stray layer-0 view never frames it.
+const STAGE_Y: f32 = 0.0;
+/// Radians per second the preview turns while a rotate button is held.
+const TURN_RATE: f32 = 1.6;
+/// Radians per pixel of horizontal drag on the preview.
+const DRAG_RATE: f32 = 0.012;
+
+/// Root of everything the preview spawns in the 3D world (stage, body, camera, lights).
+#[derive(Component, Debug)]
+pub struct CreatorPreviewStage;
+
+/// The preview body root, turned by drag or the rotate buttons.
+#[derive(Component, Debug)]
+pub struct CreatorPreviewBody;
+
+/// The UI image that shows the preview render.
+#[derive(Component, Debug)]
+pub struct CreatorPreviewImage;
+
+/// Rotate buttons under the preview: `-1.0` turns one way, `1.0` the other.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct CreatorPreviewTurnBtn(pub f32);
+
+/// Marks the preview camera so it can be held on the stage.
+#[derive(Component, Debug)]
+pub struct CreatorPreviewCamera;
+
+/// CREATOR-PREVIEW-1: the existing in-world lineage look for a creator Peoples choice. The five
+/// Peoples are the five lineages, and each lineage already has its own outfit and hero cloth tint.
+pub fn preview_lineage(race: shared::persona::MechanicalRace) -> crate::player_lineage::Lineage {
+    use crate::player_lineage::Lineage;
+    use shared::persona::MechanicalRace as R;
+    match race {
+        R::Human => Lineage::Human,
+        R::Cydruid => Lineage::Cydruid,
+        R::Quellorian => Lineage::Quellorian,
+        R::Draek => Lineage::Draek,
+        R::Ambrosian => Lineage::Ambrosian,
+    }
+}
+
+/// CREATOR-PREVIEW-1 r2: set the in-world lineage to the lineage of `race`, the same mapping
+/// the preview paints with ([`preview_lineage`]). Does nothing when the lineage is not present.
+fn wear_peoples(lineage: Option<&mut crate::player_lineage::PlayerLineage>, race: shared::persona::MechanicalRace) {
+    if let Some(lineage) = lineage {
+        let want = preview_lineage(race);
+        if lineage.current != want {
+            lineage.current = want;
+        }
+    }
+}
+
+/// CREATOR-PREVIEW-1 r2: on launch, a returning saved character wears the lineage of its saved
+/// Peoples. With no saved character the lineage keeps its default.
+fn wear_saved_peoples_lineage(lineage: Option<ResMut<crate::player_lineage::PlayerLineage>>) {
+    let Some(mut lineage) = lineage else { return };
+    if let Some(saved) = shared::persona::PersonaCommit::load_or_none() {
+        wear_peoples(Some(&mut lineage), saved.persona.mechanical_race);
+    }
+}
+
+/// CREATOR-PREVIEW-1 r2: when a character is committed from the creator, the in-world body
+/// takes the lineage of the committed Peoples, so the world shows what the preview showed.
+/// Runs once per commit; the C cycle stays in place afterwards.
+fn wear_committed_peoples_lineage(
+    persona: Res<PersonaCreatorState>,
+    mut lineage: Option<ResMut<crate::player_lineage::PlayerLineage>>,
+    mut was_committed: Local<bool>,
+) {
+    let committed_now = persona.committed && !persona.open;
+    let just_committed = committed_now && !*was_committed;
+    *was_committed = committed_now;
+    if just_committed {
+        wear_peoples(lineage.as_deref_mut(), persona.draft.mechanical_race);
+    }
+}
+
+/// CREATOR-PREVIEW-1: hero cloth on the preview body, painted from the draft Peoples choice and
+/// left alone by the world lineage sync.
+#[derive(Component, Debug)]
+pub struct CreatorPreviewCloth;
+
+/// Marks a preview outfit mesh that already wears its own cloned, lineage-painted material.
+#[derive(Component, Debug)]
+struct PreviewOutfitPainted(crate::player_lineage::Lineage);
+
+/// The glTF material a preview outfit mesh started with, so a Peoples change repaints from the original.
+#[derive(Component, Debug)]
+struct PreviewOutfitSource(Handle<StandardMaterial>);
+
+#[derive(Resource, Default)]
+pub struct CreatorPreviewState {
+    image: Option<Handle<Image>>,
+    yaw: f32,
+    dragging: bool,
+    last_cursor_x: f32,
+}
+
+pub struct CreatorPreviewPlugin;
+
+impl Plugin for CreatorPreviewPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<CreatorPreviewState>()
+            .add_systems(Startup, wear_saved_peoples_lineage)
+            .add_systems(
+            Update,
+            (
+                sync_creator_preview,
+                tag_preview_layers,
+                paint_preview_outfit,
+                paint_preview_cloth,
+                turn_creator_preview,
+                hold_preview_camera,
+                wear_committed_peoples_lineage,
+            )
+                .chain(),
+        );
+    }
+}
+
+fn creator_open(persona: &PersonaCreatorState) -> bool {
+    persona.open && shared::persona::PERSONA_CREATOR_ENABLED
+}
+
+fn preview_layers() -> RenderLayers {
+    RenderLayers::layer(PREVIEW_LAYER)
+}
+
+/// Assets the preview stage is built from.
+#[derive(bevy::ecs::system::SystemParam)]
+struct PreviewSpawnAssets<'w> {
+    images: Option<ResMut<'w, Assets<Image>>>,
+    meshes: Option<ResMut<'w, Assets<Mesh>>>,
+    materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
+    asset_server: Option<Res<'w, AssetServer>>,
+}
+
+/// Spawns the stage while the creator is open and removes all of it when the creator closes.
+fn sync_creator_preview(
+    mut commands: Commands,
+    persona: Res<PersonaCreatorState>,
+    mut state: ResMut<CreatorPreviewState>,
+    stages: Query<Entity, With<CreatorPreviewStage>>,
+    preview_ui: Query<Entity, With<CreatorPreviewImage>>,
+    creator_roots: Query<Entity, With<PersonaCreatorRoot>>,
+    assets: PreviewSpawnAssets,
+) {
+    let PreviewSpawnAssets {
+        images,
+        meshes,
+        materials,
+        asset_server,
+    } = assets;
+    let want = creator_open(&persona);
+    let have = !stages.is_empty();
+    if !want {
+        if have {
+            for e in &stages {
+                commands.entity(e).despawn();
+            }
+            for e in &preview_ui {
+                commands.entity(e).despawn();
+            }
+            info!(target: "powrush::creator_preview", "creator preview removed");
+        }
+        state.dragging = false;
+        return;
+    }
+    if have {
+        return;
+    }
+    let (Some(mut images), Some(mut meshes), Some(mut materials), Some(asset_server)) =
+        (images, meshes, materials, asset_server)
+    else {
+        return;
+    };
+    let Some(creator_root) = creator_roots.iter().next() else {
+        return;
+    };
+
+    let mut image = Image::new_target_texture(
+        PREVIEW_W,
+        PREVIEW_H,
+        TextureFormat::Rgba8UnormSrgb,
+        None,
+    );
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let image = images.add(image);
+    state.image = Some(image.clone());
+    state.yaw = 0.0;
+
+    // UI: the preview image beside the menu, with two plain rotate buttons under it.
+    let ui = commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(8.0),
+                margin: UiRect::left(Val::Px(28.0)),
+                ..default()
+            },
+            CreatorPreviewImage,
+            ChildOf(creator_root),
+        ))
+        .with_children(|col| {
+            col.spawn((
+                Node {
+                    width: Val::Px(PREVIEW_W as f32),
+                    height: Val::Px(PREVIEW_H as f32),
+                    border: UiRect::all(Val::Px(1.5)),
+                    ..default()
+                },
+                BorderColor::all(crate::ui_kit::TITLE_BORDER),
+                ImageNode::new(image.clone()),
+                CreatorPreviewDragArea,
+            ));
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(10.0),
+                ..default()
+            })
+            .with_children(|row| {
+                for (glyph, dir) in [("\u{2039}", -1.0_f32), ("\u{203A}", 1.0_f32)] {
+                    row.spawn((
+                        bevy::ui_widgets::Button,
+                        Node {
+                            padding: UiRect::axes(Val::Px(18.0), Val::Px(4.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BorderColor::all(crate::ui_kit::TITLE_BORDER),
+                        BackgroundColor(crate::ui_kit::TITLE_BTN_BG),
+                        CreatorPreviewTurnBtn(dir),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(glyph),
+                            TextFont {
+                                font_size: FontSize::Px(16.0 / 1.2),
+                                ..default()
+                            },
+                            TextColor(crate::ui_kit::TITLE_TEXT_PRIMARY),
+                        ));
+                    });
+                }
+            });
+        })
+        .id();
+    let _ = ui;
+
+    // 3D stage on the preview layer.
+    let stage = commands
+        .spawn((
+            Transform::from_xyz(0.0, STAGE_Y, 0.0),
+            Visibility::default(),
+            CreatorPreviewStage,
+            preview_layers(),
+            Name::new("CreatorPreviewStage"),
+        ))
+        .id();
+
+    let rig = traveler_body_lane(
+        asset_present(PLAYER_BODY_GLB),
+        true,
+        false,
+    );
+    let body = if rig {
+        let c = commands.spawn((
+            Transform::from_xyz(0.0, STAND_HEIGHT, 0.0)
+                .with_rotation(Quat::from_rotation_y(state.yaw)),
+            Visibility::default(),
+            CreatorPreviewBody,
+            ChildOf(stage),
+            Name::new("CreatorPreviewBody"),
+        ));
+        let body = c.id();
+        commands.spawn((
+            WorldAssetRoot(
+                asset_server.load(GltfAssetLabel::Scene(0).from_asset(PLAYER_BODY_GLB)),
+            ),
+            Transform::from_xyz(0.0, -STAND_HEIGHT, 0.0),
+            Visibility::default(),
+            ChildOf(body),
+            Name::new("CreatorPreviewBodyScene"),
+        ));
+        info!(target: "powrush::creator_preview", "creator preview wears the licensed Quaternius rig");
+        body
+    } else {
+        // No-file fallback: the plain body the world falls back to, dressed by the hero armour.
+        let mat = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.14, 0.34, 0.80),
+            perceptual_roughness: 0.7,
+            ..default()
+        });
+        let hips = meshes.add(Capsule3d::new(0.17, 0.34));
+        let head = meshes.add(Sphere::new(0.15));
+        let body = commands
+            .spawn((
+                Mesh3d(hips),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, STAND_HEIGHT, 0.0)
+                    .with_rotation(Quat::from_rotation_y(state.yaw)),
+                Visibility::default(),
+                CreatorPreviewBody,
+                ChildOf(stage),
+                Name::new("CreatorPreviewBody"),
+            ))
+            .id();
+        commands.spawn((
+            Mesh3d(head),
+            MeshMaterial3d(mat),
+            Transform::from_xyz(0.0, 0.66, 0.0),
+            Visibility::default(),
+            ChildOf(body),
+        ));
+        body
+    };
+    commands.entity(body).insert(CreatorPreviewDress);
+
+    // Grounded stage: a round stone plinth with a gold rim.
+    let plinth = meshes.add(Cylinder::new(0.95, 0.10));
+    let rim = meshes.add(Cylinder::new(1.0, 0.04));
+    let stone = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.30, 0.30, 0.40),
+        perceptual_roughness: 0.85,
+        ..default()
+    });
+    let gold = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.84, 0.69, 0.32),
+        metallic: 0.8,
+        perceptual_roughness: 0.3,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(rim),
+        MeshMaterial3d(gold),
+        Transform::from_xyz(0.0, 0.02, 0.0),
+        ChildOf(stage),
+        Name::new("CreatorPreviewStageRim"),
+    ));
+    commands.spawn((
+        Mesh3d(plinth),
+        MeshMaterial3d(stone),
+        Transform::from_xyz(0.0, 0.08, 0.0),
+        ChildOf(stage),
+        Name::new("CreatorPreviewStagePlinth"),
+    ));
+
+    // Camera and lights on the preview layer only.
+    commands.spawn((
+        Camera3d::default(),
+        Camera {
+            order: -1,
+            clear_color: ClearColorConfig::Custom(Color::srgb(0.07, 0.05, 0.11)),
+            ..default()
+        },
+        RenderTarget::Image(ImageRenderTarget {
+            handle: image,
+            scale_factor: 1.0,
+        }),
+        crate::climate_plane::WORLD_TONEMAPPING,
+        crate::climate_plane::world_color_grading(),
+        Transform::from_xyz(0.0, STAGE_Y + 2.9, 4.0).looking_at(Vec3::new(0.0, STAGE_Y + 0.85, 0.0), Vec3::Y),
+        bevy::render::view::Msaa::Off,
+        preview_layers(),
+        CreatorPreviewCamera,
+        ChildOf(stage),
+        Name::new("CreatorPreviewCamera"),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 9_000.0,
+            ..default()
+        },
+        Transform::from_xyz(2.0, STAGE_Y + 4.0, 3.0).looking_at(Vec3::new(0.0, STAGE_Y + 1.0, 0.0), Vec3::Y),
+        preview_layers(),
+        ChildOf(stage),
+        Name::new("CreatorPreviewKeyLight"),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 3_500.0,
+            color: Color::srgb(0.75, 0.78, 1.0),
+            ..default()
+        },
+        Transform::from_xyz(-2.5, STAGE_Y + 2.5, -3.0).looking_at(Vec3::new(0.0, STAGE_Y + 1.0, 0.0), Vec3::Y),
+        preview_layers(),
+        ChildOf(stage),
+        Name::new("CreatorPreviewRimLight"),
+    ));
+}
+
+/// The preview image area accepts a horizontal drag to turn the character.
+#[derive(Component, Debug)]
+pub struct CreatorPreviewDragArea;
+
+/// Marks the preview body so the hero armour kit dresses it like the world body.
+#[derive(Component, Debug)]
+pub struct CreatorPreviewDress;
+
+fn asset_present(path: &str) -> bool {
+    crate::title_screen::gltf_integration::asset_file_present(path)
+}
+
+/// Render layers are not inherited, so every descendant of the stage joins the preview layer.
+fn tag_preview_layers(
+    mut commands: Commands,
+    stages: Query<Entity, With<CreatorPreviewStage>>,
+    children: Query<&Children>,
+    layers: Query<Option<&RenderLayers>>,
+) {
+    let want = preview_layers();
+    for stage in &stages {
+        for e in children.iter_descendants(stage) {
+            if layers.get(e).ok().flatten() != Some(&want) {
+                commands.entity(e).insert(want.clone());
+            }
+        }
+    }
+}
+
+/// Paints the preview rig's outfit with the player's lineage tint, on its own cloned materials,
+/// exactly as `paint_traveler_outfit` paints the world body.
+fn paint_preview_outfit(
+    mut commands: Commands,
+    persona: Res<PersonaCreatorState>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    bodies: Query<Entity, With<CreatorPreviewBody>>,
+    children: Query<&Children>,
+    cloth: Query<(&GltfMaterialName, &MeshMaterial3d<StandardMaterial>)>,
+    marks: Query<(Option<&PreviewOutfitPainted>, Option<&PreviewOutfitSource>)>,
+) {
+    let lin = preview_lineage(persona.draft.mechanical_race);
+    for body in &bodies {
+        for desc in children.iter_descendants(body) {
+            let Ok((name, handle)) = cloth.get(desc) else { continue };
+            let Some(part) = outfit_for_material(&name.0) else { continue };
+            let (painted, shared_src) = marks.get(desc).unwrap_or((None, None));
+            if painted.is_some_and(|p| p.0 == lin) {
+                continue;
+            }
+            let src = shared_src.map_or_else(|| handle.0.clone(), |s| s.0.clone());
+            let Some(base) = materials.get(&src).cloned() else { continue };
+            let want = outfit_color(part, lin, false);
+            let mine = materials.add(StandardMaterial { base_color: want, ..base });
+            commands.entity(desc).insert((
+                MeshMaterial3d(mine),
+                part,
+                PreviewOutfitPainted(lin),
+                PreviewOutfitSource(src),
+            ));
+        }
+    }
+}
+
+/// Turns the preview: drag across the image, or hold a rotate button.
+fn turn_creator_preview(
+    persona: Res<PersonaCreatorState>,
+    (time, buttons): (Res<Time>, Res<ButtonInput<MouseButton>>),
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    area: Query<Option<&bevy::picking::hover::Hovered>, With<CreatorPreviewDragArea>>,
+    turns: Query<(&CreatorPreviewTurnBtn, Has<bevy::ui::Pressed>)>,
+    mut state: ResMut<CreatorPreviewState>,
+    mut bodies: Query<&mut Transform, With<CreatorPreviewBody>>,
+) {
+    if !creator_open(&persona) {
+        return;
+    }
+    let mut delta = 0.0;
+    for (t, pressed) in &turns {
+        if pressed {
+            delta += t.0 * TURN_RATE * time.delta_secs();
+        }
+    }
+    let cursor_x = windows.iter().next().and_then(|w| w.cursor_position()).map(|p| p.x);
+    let over = area.iter().any(|h| h.is_some_and(|h| h.get()));
+    if buttons.just_pressed(MouseButton::Left) && over {
+        state.dragging = true;
+        state.last_cursor_x = cursor_x.unwrap_or(state.last_cursor_x);
+    }
+    if !buttons.pressed(MouseButton::Left) {
+        state.dragging = false;
+    }
+    if state.dragging {
+        if let Some(x) = cursor_x {
+            delta += (x - state.last_cursor_x) * DRAG_RATE;
+            state.last_cursor_x = x;
+        }
+    }
+    if delta != 0.0 {
+        state.yaw += delta;
+        for mut tf in &mut bodies {
+            tf.rotation = Quat::from_rotation_y(state.yaw);
+        }
+    }
+}
+
+/// The world's follow-camera systems move every Camera3d. Keep the preview camera framed on its stage.
+fn hold_preview_camera(mut cams: Query<&mut Transform, With<CreatorPreviewCamera>>) {
+    let want = Transform::from_xyz(0.0, STAGE_Y + 2.9, 4.0)
+        .looking_at(Vec3::new(0.0, STAGE_Y + 0.85, 0.0), Vec3::Y);
+    for mut tf in &mut cams {
+        if *tf != want {
+            *tf = want;
+        }
+    }
+}
+
+/// Paints the preview's hero cape and tabard with the draft Peoples lineage cloth colour.
+fn paint_preview_cloth(
+    mut commands: Commands,
+    persona: Res<PersonaCreatorState>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    bodies: Query<Entity, With<CreatorPreviewBody>>,
+    children: Query<&Children>,
+    cloth: Query<
+        (&MeshMaterial3d<StandardMaterial>, Has<CreatorPreviewCloth>),
+        With<crate::hero_armour::HeroLineageCloth>,
+    >,
+    mut last: Local<Option<crate::player_lineage::Lineage>>,
+) {
+    let lin = preview_lineage(persona.draft.mechanical_race);
+    let want = crate::hero_armour::hero_cloth_color(lin);
+    for body in &bodies {
+        for desc in children.iter_descendants(body) {
+            let Ok((h, marked)) = cloth.get(desc) else {
+                continue;
+            };
+            if !marked || *last != Some(lin) {
+                if let Some(mut m) = materials.get_mut(&h.0) {
+                    m.base_color = want;
+                }
+            }
+            if !marked {
+                commands.entity(desc).insert(CreatorPreviewCloth);
+            }
+        }
+    }
+    *last = Some(lin);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::human_presence::{HumanPresence, TravelerBodyRoot};
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<PersonaCreatorState>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_plugins(CreatorPreviewPlugin);
+        app.world_mut().spawn((Node::default(), PersonaCreatorRoot));
+        app
+    }
+
+    #[test]
+    fn creator_preview_1_peoples_map_to_the_existing_lineage_looks() {
+        use crate::player_lineage::Lineage;
+        use shared::persona::MechanicalRace as R;
+        let pairs = [
+            (R::Human, Lineage::Human),
+            (R::Cydruid, Lineage::Cydruid),
+            (R::Quellorian, Lineage::Quellorian),
+            (R::Draek, Lineage::Draek),
+            (R::Ambrosian, Lineage::Ambrosian),
+        ];
+        for (r, l) in pairs {
+            assert_eq!(preview_lineage(r), l);
+        }
+        let cloths: Vec<_> = pairs.iter().map(|(_, l)| crate::hero_armour::hero_cloth_color(*l).to_srgba()).collect();
+        for i in 0..cloths.len() {
+            for j in i + 1..cloths.len() {
+                assert_ne!(cloths[i], cloths[j], "each Peoples shows its own existing cloth tint");
+            }
+        }
+    }
+
+    fn count<T: Component>(app: &mut App) -> usize {
+        app.world_mut().query_filtered::<Entity, With<T>>().iter(app.world()).count()
+    }
+
+    #[test]
+    fn creator_preview_1_shows_only_while_the_creator_is_open_and_cleans_up() {
+        let mut app = app();
+        app.update();
+        assert_eq!(count::<CreatorPreviewStage>(&mut app), 0, "closed creator spawns no preview");
+        app.world_mut().resource_mut::<PersonaCreatorState>().open = true;
+        app.update();
+        app.update();
+        assert_eq!(count::<CreatorPreviewStage>(&mut app), 1, "open creator shows one preview stage");
+        assert_eq!(count::<CreatorPreviewBody>(&mut app), 1, "one preview body");
+        assert_eq!(count::<CreatorPreviewImage>(&mut app), 1, "one preview image beside the menu");
+        app.world_mut().resource_mut::<PersonaCreatorState>().open = false;
+        app.update();
+        app.update();
+        assert_eq!(count::<CreatorPreviewStage>(&mut app), 0, "closing removes the stage");
+        assert_eq!(count::<CreatorPreviewImage>(&mut app), 0, "closing removes the preview image");
+        assert_eq!(count::<CreatorPreviewBody>(&mut app), 0, "closing removes the preview body");
+    }
+
+    #[test]
+    fn creator_preview_1_preview_is_never_the_world_player() {
+        let mut app = app();
+        app.world_mut().resource_mut::<PersonaCreatorState>().open = true;
+        app.update();
+        app.update();
+        let mut q = app.world_mut().query_filtered::<Entity, Or<(With<HumanPresence>, With<TravelerBodyRoot>)>>();
+        assert_eq!(q.iter(app.world()).count(), 0, "preview carries no world player markers");
+    }
+
+    #[test]
+    fn creator_preview_1_stage_and_its_children_use_the_preview_layer() {
+        let mut app = app();
+        app.world_mut().resource_mut::<PersonaCreatorState>().open = true;
+        app.update();
+        app.update();
+        app.update();
+        let want = RenderLayers::layer(PREVIEW_LAYER);
+        let stage = app.world_mut().query_filtered::<Entity, With<CreatorPreviewStage>>().single(app.world()).unwrap();
+        let kids: Vec<Entity> = app.world().get::<Children>(stage).map(|c| c.iter().collect()).unwrap_or_default();
+        assert!(!kids.is_empty());
+        for k in kids {
+            assert_eq!(app.world().get::<RenderLayers>(k), Some(&want), "stage child on the preview layer");
+        }
+        assert_ne!(PREVIEW_LAYER, 0);
+    }
+
+    #[test]
+    fn creator_preview_1_r2_committed_peoples_becomes_the_in_world_lineage() {
+        use crate::player_lineage::{Lineage, PlayerLineage};
+        use shared::persona::MechanicalRace as R;
+        let mut app = app();
+        app.init_resource::<PlayerLineage>();
+        app.update();
+        assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human, "no saved character keeps the default");
+        {
+            let mut p = app.world_mut().resource_mut::<PersonaCreatorState>();
+            p.open = true;
+            p.draft.mechanical_race = R::Draek;
+        }
+        app.update();
+        assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human, "an open draft does not touch the world yet");
+        {
+            let mut p = app.world_mut().resource_mut::<PersonaCreatorState>();
+            p.committed = true;
+            p.open = false;
+        }
+        app.update();
+        assert_eq!(app.world().resource::<PlayerLineage>().current, preview_lineage(R::Draek), "the committed Peoples becomes the in-world lineage");
+        assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Draek);
+        // The C cycle stays in place after the commit.
+        app.world_mut().resource_mut::<PlayerLineage>().current = Lineage::Draek.next();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Draek.next(), "later frames do not undo a C cycle");
+        for r in [R::Human, R::Cydruid, R::Quellorian, R::Draek, R::Ambrosian] {
+            let mut l = PlayerLineage::default();
+            wear_peoples(Some(&mut l), r);
+            assert_eq!(l.current, preview_lineage(r), "saved Peoples {r:?} is worn on launch");
+        }
+    }
+}
