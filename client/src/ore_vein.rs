@@ -36,7 +36,9 @@ pub const TIRED_SCALE: f32 = 0.3;
 
 /// Where the veins stand (x, z): a few in Sanctuary and in Heartwood (LOOP-PLAN.md:104), clear of the spawn seat, the fight homes and
 /// the Sentry. None in Depths, whose three "vein" crystals are DEPTHS-PURPOSE-1's tended lantern veins.
-pub const SANCTUARY_VEINS: [[f32; 2]; 3] = [[4.5, -4.0], [-5.0, -5.0], [7.0, -9.0]];
+/// SANCTUARY-ORE-OUTCROPS-1: Sanctuary starter veins stand on the rocky court rim outside the 56 m cobblestone plate
+/// (docs/design/STARTING_AREAS_GDD.md:85-88, "No wild resources on the plaza"), on shelf 0 so they stay grounded.
+pub const SANCTUARY_VEINS: [[f32; 2]; 3] = [[34.0, 0.0], [-34.0, 0.0], [0.0, 34.0]];
 pub const HEARTWOOD_VEINS: [[f32; 2]; 3] = [[4.5, -4.0], [-5.0, -5.0], [7.0, -9.0]];
 pub fn vein_spots(place: PlaceId) -> &'static [[f32; 2]] {
     match place {
@@ -448,5 +450,24 @@ mod tests {
         assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 0, bandages: 0 }).as_deref(), Some("Hide 3 · Scrap 1"), "no Ore: the old line");
         assert_eq!(materials_line(&Materials::default()), None);
         let _ = HIDE;
+    }
+
+    /// SANCTUARY-ORE-OUTCROPS-1: every Sanctuary Ore Vein sits outside the paved 56 m cobblestone plate,
+    /// on the rocky court rim (shelf 0), and Heartwood keeps its own yard spots.
+    #[test]
+    fn sanctuary_ore_outcrops_1_veins_sit_off_the_paved_plate_on_the_rocky_rim() {
+        let plate = crate::terrain::PLAY_HALF;
+        let rim = crate::terrain::COURT_RADIUS;
+        // Vein rubble reaches about 1.3 m from the centre; keep the whole cluster off the plate edge.
+        let cluster = 1.6;
+        for [x, z] in SANCTUARY_VEINS {
+            let outside_plate = x.abs() > plate + cluster || z.abs() > plate + cluster;
+            assert!(outside_plate, "Sanctuary vein [{x}, {z}] is on the paved plate");
+            let r = (x * x + z * z).sqrt();
+            assert!(r + cluster < rim, "Sanctuary vein [{x}, {z}] leaves the court rim (r {r})");
+            assert_eq!(crate::terrain::terrace_shelf(x, z), 0, "vein [{x}, {z}] is not on shelf 0");
+            assert!((crate::terrain::terrace_height(x, z) - crate::terrain::PLAY_FLOOR_Y).abs() < 1e-4);
+        }
+        assert_eq!(HEARTWOOD_VEINS, [[4.5, -4.0], [-5.0, -5.0], [7.0, -9.0]]);
     }
 }

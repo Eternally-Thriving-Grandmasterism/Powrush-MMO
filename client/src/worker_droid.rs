@@ -35,7 +35,6 @@ use crate::local_settings::MasterMuteGain;
 use crate::ore_vein::{OreVein, REGROW_SECS, SANCTUARY_VEINS};
 use crate::skill_xp::{SkillXp, SMITHING};
 use crate::starting_quests::QUEST_GIVER_SPOT;
-use crate::terrain::PLAY_HALF;
 use crate::title_screen::{HouseLabel, LaunchDoor};
 use crate::ui_above_world::{LivedUiCamera, LivedUiPlate, LIVED_UI_Z_LEDGER};
 use crate::ui_kit;
@@ -71,8 +70,9 @@ pub const DROID_FORGE_RANGE: f32 = 1.55;
 pub const DROID_MINE_SECS: f32 = 2.6;
 pub const DROID_DEPOSIT_SECS: f32 = 0.65;
 pub const DROID_BODY_R: f32 = 0.45;
-/// Hard Sanctuary bounds clamp (1.5 m inside PLAY_HALF = 28.0 m).
-pub const SANCTUARY_BOUNDS: f32 = PLAY_HALF - 1.5;
+/// Hard Sanctuary bounds clamp. SANCTUARY-ORE-OUTCROPS-1: the mining droid may leave the paved plate
+/// to reach starter Ore Veins on the rocky court rim, and stays 1.5 m inside COURT_RADIUS (42 m).
+pub const SANCTUARY_BOUNDS: f32 = crate::terrain::COURT_RADIUS - 1.5;
 
 // ---- Vivid regal palette (zero brown/beige/mud, zero foliage-green leaks) ----
 pub const DROID_CHASSIS: [f32; 3] = [0.14, 0.28, 0.62];
@@ -308,12 +308,14 @@ pub fn steer_step(
     (clamped, yaw)
 }
 
-/// Clamps any XZ point strictly inside Sanctuary bounds.
+/// Clamps any XZ point strictly inside the Sanctuary court rim.
 pub fn clamp_sanctuary(p: Vec2) -> Vec2 {
-    Vec2::new(
-        p.x.clamp(-SANCTUARY_BOUNDS, SANCTUARY_BOUNDS),
-        p.y.clamp(-SANCTUARY_BOUNDS, SANCTUARY_BOUNDS),
-    )
+    let r = p.length();
+    if r > SANCTUARY_BOUNDS {
+        p * (SANCTUARY_BOUNDS / r)
+    } else {
+        p
+    }
 }
 
 /// Selects the nearest ready Ore Vein index from pos given each vein tired timer.
@@ -1441,7 +1443,7 @@ mod tests {
                 break;
             }
             assert!(
-                state.pos.x.abs() <= SANCTUARY_BOUNDS && state.pos.y.abs() <= SANCTUARY_BOUNDS,
+                state.pos.length() <= SANCTUARY_BOUNDS + 1e-3,
                 "droid stayed within Sanctuary bounds"
             );
         }
@@ -1485,7 +1487,7 @@ mod tests {
             let (next, _) = steer_step(pos, goal, 0.05, &obstacles, &mut watchdog);
             pos = next;
             assert!(
-                pos.x.abs() <= SANCTUARY_BOUNDS && pos.y.abs() <= SANCTUARY_BOUNDS,
+                pos.length() <= SANCTUARY_BOUNDS + 1e-3,
                 "never leaves Sanctuary bounds: {pos:?}"
             );
             for obs in &obstacles {
