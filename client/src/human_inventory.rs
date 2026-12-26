@@ -124,7 +124,7 @@ pub fn valid_inventory_actions(
     if crate::loot_plus::can_combine(finds, crafted, plus) {
         actions.push(InventoryAction::Combine);
     }
-    if crate::salvage::can_salvage(crafted, plus) {
+    if crate::salvage::can_salvage(crafted, plus, finds) {
         actions.push(InventoryAction::Salvage);
         actions.push(InventoryAction::SalvageGuard);
     }
@@ -780,31 +780,51 @@ fn emit_inventory_toast(time: &Time, inv: &mut HumanInventory, epi: Option<&mut 
     }
 }
 
-fn run_salvage_step(sw: &mut SalvageWrite) {
+fn run_salvage_step(sw: &mut SalvageWrite, mut finds: Option<&mut FoundFinds>) {
     let Some(confirm) = sw.confirm.as_deref_mut() else { return };
     let mode = salvage_mode(sw.settings.as_deref());
     let target = match &confirm.stage {
         crate::salvage::SalvagePromptStage::Step1(t)
         | crate::salvage::SalvagePromptStage::Step2HighQuality(t) => t.clone(),
         crate::salvage::SalvagePromptStage::Idle => {
-            let Some(t) = crate::salvage::next_salvage_target(sw.crafted.as_deref(), sw.plus.as_deref()) else {
+            let Some(t) = crate::salvage::next_salvage_target(
+                sw.crafted.as_deref(),
+                sw.plus.as_deref(),
+                finds.as_deref(),
+            ) else {
                 return;
             };
             t
         }
     };
-    if !crate::salvage::target_still_owned(&target, sw.crafted.as_deref(), sw.plus.as_deref()) {
+    if !crate::salvage::target_still_owned(
+        &target,
+        sw.crafted.as_deref(),
+        sw.plus.as_deref(),
+        finds.as_deref(),
+    ) {
         confirm.cancel();
         return;
     }
     if let Some(exec_target) = confirm.step_request(target, mode) {
         let Some(mats) = sw.materials.as_deref_mut() else { return };
-        match crate::salvage::execute_salvage(
+        let named = matches!(
+            exec_target,
+            crate::salvage::SalvageTarget::NamedFind { .. }
+        );
+        let outcome = crate::salvage::execute_salvage(
             &exec_target,
             sw.crafted.as_deref_mut(),
             sw.plus.as_deref_mut(),
+            finds.as_deref_mut(),
             mats,
-        ) {
+        );
+        if named && matches!(outcome, crate::salvage::SalvageOutcome::Salvaged(_)) {
+            if let Some(f) = finds.as_deref() {
+                save_finds(f);
+            }
+        }
+        match outcome {
             crate::salvage::SalvageOutcome::Salvaged(y) => {
                 emit_inventory_toast(&sw.time, &mut sw.inv, sw.epi.as_deref_mut(), crate::salvage::salvaged_line(y));
             }
@@ -822,6 +842,7 @@ pub(crate) fn salvage_when_open(
     allocate: Res<RbeAllocateChoice>,
     label: Res<HouseLabel>,
     mut sw: SalvageWrite,
+    mut finds: Option<ResMut<FoundFinds>>,
     mut salvage_esc: Option<ResMut<crate::ui_modal_esc::SalvageEscAnswered>>,
 ) {
     if !sw.inv.open || panels.realm_open || allocate.panel_open || label.settings_open {
@@ -842,7 +863,7 @@ pub(crate) fn salvage_when_open(
         return;
     }
     if keyboard.just_pressed(KeyCode::Digit6) {
-        run_salvage_step(&mut sw);
+        run_salvage_step(&mut sw, finds.as_deref_mut());
     }
 }
 
@@ -988,7 +1009,7 @@ fn inventory_action_buttons(
                         }
                     }
                     InventoryAction::Salvage => {
-                        run_salvage_step(&mut sw);
+                        run_salvage_step(&mut sw, finds.as_deref_mut());
                     }
                     InventoryAction::SalvageGuard => {
                         if let Some(c) = sw.confirm.as_deref_mut() { c.cancel(); }
@@ -1023,6 +1044,7 @@ fn salvage_confirm_buttons(
     panels: Res<HumanSoftPanels>,
     allocate: Res<RbeAllocateChoice>,
     label: Res<HouseLabel>,
+    mut finds: Option<ResMut<FoundFinds>>,
     mut sw: SalvageWrite,
     proceed_q: Query<&Interaction, (Changed<Interaction>, With<InventorySalvageProceedBtn>, Without<InventorySalvageCancelBtn>)>,
     cancel_q: Query<&Interaction, (Changed<Interaction>, With<InventorySalvageCancelBtn>, Without<InventorySalvageProceedBtn>)>,
@@ -1043,7 +1065,7 @@ fn salvage_confirm_buttons(
     }
     for interaction in &proceed_q {
         if *interaction == Interaction::Pressed {
-            run_salvage_step(&mut sw);
+            run_salvage_step(&mut sw, finds.as_deref_mut());
         }
     }
 }
@@ -1460,6 +1482,7 @@ fn update_salvage_confirm_box(
     inv: Res<HumanInventory>,
     crafted: Option<Res<crate::forge::CraftedGear>>,
     plus: Option<Res<crate::loot_plus::LootPlusState>>,
+    finds: Option<Res<FoundFinds>>,
     settings: Option<Res<LocalSettingsState>>,
     mut confirm: ResMut<crate::salvage::SalvageConfirmState>,
     mut views: SalvageBoxViews,
@@ -1485,7 +1508,12 @@ fn update_salvage_confirm_box(
         crate::salvage::SalvagePromptStage::Idle => true,
         crate::salvage::SalvagePromptStage::Step1(t)
         | crate::salvage::SalvagePromptStage::Step2HighQuality(t) => {
-            crate::salvage::target_still_owned(t, crafted.as_deref(), plus.as_deref())
+            crate::salvage::target_still_owned(
+                t,
+                crafted.as_deref(),
+                plus.as_deref(),
+                finds.as_deref(),
+            )
         }
     };
     if !still_valid {
@@ -2572,7 +2600,7 @@ mod tests {
             let mut app = dir_satchel(dir, None, Some(two()));
             app.add_systems(Update, inventory_action_buttons.before(update_satchel));
             app.update();
-            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None, None, None, None), vec![InventoryAction::Equip]);
+            assert_eq!(valid_inventory_actions(Some(app.world().resource::<FoundFinds>()), None, None, None, None), vec![InventoryAction::Equip, InventoryAction::Salvage, InventoryAction::SalvageGuard]);
             {
                 let w = app.world_mut();
                 assert_eq!(w.query_filtered::<&Node, With<InventoryActionRow>>().single(w).unwrap().display, Display::Flex);

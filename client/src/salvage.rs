@@ -67,6 +67,15 @@ pub enum SalvageTarget {
         temper: u8,
         equipped: bool,
     },
+    /// Owned named find (SALVAGE-NAMED-1). High-quality under the default guard.
+    /// temper drives the yield (base Temper plus any saved lift). shown_temper
+    /// is the +N Inventory prints for this find (0 when the row shows no +N).
+    NamedFind {
+        name: String,
+        temper: u8,
+        shown_temper: u8,
+        equipped: bool,
+    },
 }
 
 impl SalvageTarget {
@@ -75,6 +84,7 @@ impl SalvageTarget {
         match self {
             Self::PlusDrop(tier) => drop_label(*tier),
             Self::Crafted { name, temper, .. } => gear_display_name(name, *temper),
+            Self::NamedFind { name, shown_temper, .. } => gear_display_name(name, *shown_temper),
         }
     }
 
@@ -84,6 +94,7 @@ impl SalvageTarget {
         match self {
             Self::PlusDrop(tier) => *tier >= 2,
             Self::Crafted { .. } => true,
+            Self::NamedFind { .. } => true,
         }
     }
 
@@ -126,6 +137,12 @@ pub fn salvage_yield(target: &SalvageTarget) -> SalvageYield {
             scrap: 1 + (u32::from(*temper) / 3).min(2),
             bandages: 1,
         },
+        // Same Scrap + Bandage table as crafted gear. Named finds are not crafted
+        // from Ore or Hide, and salvage never returns Ore or Hide.
+        SalvageTarget::NamedFind { temper, .. } => SalvageYield {
+            scrap: 1 + (u32::from(*temper) / 3).min(2),
+            bandages: 1,
+        },
     }
 }
 
@@ -147,9 +164,32 @@ pub fn pulse_line_is_salvage(line: &str) -> bool {
 /// 2. Plain Blade +2 (valuable +2 drop)
 /// 3. Unequipped / surplus crafted gear
 /// 4. Equipped crafted gear
+fn named_find_target(
+    finds: &crate::loot_drops::FoundFinds,
+    plus: Option<&LootPlusState>,
+    name: &'static str,
+    equipped: bool,
+) -> SalvageTarget {
+    let base = shared::temper::NAMED_FINDS
+        .iter()
+        .find(|f| f.name == name)
+        .map_or(0, |f| f.temper);
+    let temper = base
+        .saturating_add(finds.lift_of(name))
+        .min(shared::temper::TEMPER_MAX);
+    let shown_temper = plus.map_or(0, |p| p.temper_of(name));
+    SalvageTarget::NamedFind {
+        name: name.to_string(),
+        temper,
+        shown_temper,
+        equipped,
+    }
+}
+
 pub fn next_salvage_target(
     crafted: Option<&CraftedGear>,
     plus: Option<&LootPlusState>,
+    finds: Option<&crate::loot_drops::FoundFinds>,
 ) -> Option<SalvageTarget> {
     if let Some(p) = plus {
         if p.plus1_drops > 0 {
@@ -159,34 +199,56 @@ pub fn next_salvage_target(
             return Some(SalvageTarget::PlusDrop(2));
         }
     }
-    let crafted = crafted?;
-    let equipped_name = crafted.equipped_name();
-    // Prefer surplus/unequipped crafted gear before touching the currently equipped piece.
-    for name in crafted.distinct_names() {
-        let is_eq = equipped_name == Some(name);
-        if !is_eq || crafted.count(name) > 1 {
+    if let Some(crafted) = crafted {
+        let equipped_name = crafted.equipped_name();
+        // Prefer surplus/unequipped crafted gear before touching the currently equipped piece.
+        for name in crafted.distinct_names() {
+            let is_eq = equipped_name == Some(name);
+            if !is_eq || crafted.count(name) > 1 {
+                let temper = plus.map_or(0, |p| p.temper_of(name));
+                return Some(SalvageTarget::Crafted {
+                    name: name.to_string(),
+                    temper,
+                    equipped: false,
+                });
+            }
+        }
+    }
+    // Unequipped named finds before any equipped piece, lowest table order first.
+    if let Some(finds) = finds {
+        for f in shared::temper::NAMED_FINDS {
+            if finds.names.contains(&f.name) && finds.equipped != Some(f.name) {
+                return Some(named_find_target(finds, plus, f.name, false));
+            }
+        }
+    }
+    if let Some(crafted) = crafted {
+        if let Some(name) = crafted.equipped_name() {
             let temper = plus.map_or(0, |p| p.temper_of(name));
             return Some(SalvageTarget::Crafted {
                 name: name.to_string(),
                 temper,
-                equipped: false,
+                equipped: true,
             });
         }
     }
-    if let Some(name) = equipped_name {
-        let temper = plus.map_or(0, |p| p.temper_of(name));
-        return Some(SalvageTarget::Crafted {
-            name: name.to_string(),
-            temper,
-            equipped: true,
-        });
+    if let Some(finds) = finds {
+        if let Some(name) = finds.equipped {
+            if finds.names.contains(&name) {
+                return Some(named_find_target(finds, plus, name, true));
+            }
+        }
     }
     None
 }
 
 /// Zero-greyed-buttons gate for Inventory's Salvage action.
-pub fn can_salvage(crafted: Option<&CraftedGear>, plus: Option<&LootPlusState>) -> bool {
-    next_salvage_target(crafted, plus).is_some()
+pub fn can_salvage(
+    crafted: Option<&CraftedGear>,
+    plus: Option<&LootPlusState>,
+    finds: Option<&crate::loot_drops::FoundFinds>,
+) -> bool {
+    next_salvage_target(crafted, plus, finds).is_some()
 }
 
 /// Verifies a staged confirmation target is still carried by the player.
@@ -194,12 +256,16 @@ pub fn target_still_owned(
     target: &SalvageTarget,
     crafted: Option<&CraftedGear>,
     plus: Option<&LootPlusState>,
+    finds: Option<&crate::loot_drops::FoundFinds>,
 ) -> bool {
     match target {
         SalvageTarget::PlusDrop(1) => plus.is_some_and(|p| p.plus1_drops > 0),
         SalvageTarget::PlusDrop(2) => plus.is_some_and(|p| p.plus2_drops > 0),
         SalvageTarget::PlusDrop(_) => false,
         SalvageTarget::Crafted { name, .. } => crafted.is_some_and(|c| c.count(name) > 0),
+        SalvageTarget::NamedFind { name, .. } => {
+            finds.is_some_and(|f| f.names.iter().any(|n| *n == name))
+        }
     }
 }
 
@@ -217,6 +283,7 @@ pub fn execute_salvage(
     target: &SalvageTarget,
     crafted: Option<&mut CraftedGear>,
     plus: Option<&mut LootPlusState>,
+    finds: Option<&mut crate::loot_drops::FoundFinds>,
     materials: &mut Materials,
 ) -> SalvageOutcome {
     let y = salvage_yield(target);
@@ -252,6 +319,22 @@ pub fn execute_salvage(
                 if let Some(p) = plus {
                     p.gear_temper.remove(name);
                 }
+            }
+        }
+        SalvageTarget::NamedFind { name, .. } => {
+            let Some(f) = finds else {
+                return SalvageOutcome::NothingToSalvage;
+            };
+            let Some(pos) = f.names.iter().position(|n| *n == name) else {
+                return SalvageOutcome::NothingToSalvage;
+            };
+            f.names.remove(pos);
+            f.lift.retain(|k, _| *k != name.as_str());
+            if f.equipped == Some(name.as_str()) {
+                f.equipped = None;
+            }
+            if let Some(p) = plus {
+                p.gear_temper.remove(name);
             }
         }
     }
@@ -429,14 +512,14 @@ mod tests {
         let mut mats = Materials::default();
         let mut confirm = SalvageConfirmState::default();
 
-        let target = next_salvage_target(None, Some(&plus)).expect("plus1 target");
+        let target = next_salvage_target(None, Some(&plus), None).expect("plus1 target");
         assert_eq!(target, SalvageTarget::PlusDrop(1));
         assert!(!target.is_high_quality());
         let ready = confirm.step_request(target, SalvageConfirmMode::HighQuality);
         assert_eq!(ready, Some(SalvageTarget::PlusDrop(1)), "low-tier +1 salvages in 1 click");
         assert!(!confirm.is_open());
 
-        let out = execute_salvage(&ready.unwrap(), None, Some(&mut plus), &mut mats);
+        let out = execute_salvage(&ready.unwrap(), None, Some(&mut plus), None, &mut mats);
         assert_eq!(out, SalvageOutcome::Salvaged(SalvageYield { scrap: 1, bandages: 0 }));
         assert_eq!(plus.plus1_drops, 1);
         assert_eq!(mats.scrap, 1);
@@ -454,7 +537,7 @@ mod tests {
         let mut mats = Materials::default();
         let mut confirm = SalvageConfirmState::default();
 
-        let target = next_salvage_target(Some(&crafted), Some(&plus)).expect("forged blade target");
+        let target = next_salvage_target(Some(&crafted), Some(&plus), None).expect("forged blade target");
         assert!(target.is_high_quality());
         assert_eq!(target.display_name(), "Forged Blade +3");
 
@@ -475,7 +558,7 @@ mod tests {
         // Final confirm executes salvage and clears equipped + temper when last copy is gone.
         let exec = confirm.step_request(target, SalvageConfirmMode::HighQuality).expect("step 2 executes");
         assert!(!confirm.is_open());
-        let out = execute_salvage(&exec, Some(&mut crafted), Some(&mut plus), &mut mats);
+        let out = execute_salvage(&exec, Some(&mut crafted), Some(&mut plus), None, &mut mats);
         assert_eq!(out, SalvageOutcome::Salvaged(SalvageYield { scrap: 2, bandages: 1 }));
         assert_eq!(crafted.count(FORGED_BLADE), 0);
         assert_eq!(crafted.equipped_name(), None);
@@ -520,7 +603,7 @@ mod tests {
     fn sv1_cap_full_does_not_consume_item_and_toasts_pass_clean_hud() {
         let mut plus = LootPlusState { plus1_drops: 1, ..Default::default() };
         let mut mats = Materials { scrap: MATERIAL_CAP, ..Default::default() };
-        let out = execute_salvage(&SalvageTarget::PlusDrop(1), None, Some(&mut plus), &mut mats);
+        let out = execute_salvage(&SalvageTarget::PlusDrop(1), None, Some(&mut plus), None, &mut mats);
         assert_eq!(out, SalvageOutcome::InventoryFull);
         assert_eq!(plus.plus1_drops, 1, "item must not be destroyed when supplies are full");
 
@@ -537,19 +620,19 @@ mod tests {
 
     #[test]
     fn sv1_zero_greyed_buttons_gate_and_priority_order() {
-        assert!(!can_salvage(None, None));
+        assert!(!can_salvage(None, None, None));
         let mut crafted = CraftedGear::default();
         crafted.add(FORGED_BLADE);
         crafted.equip(FORGED_BLADE);
         let mut plus = LootPlusState { plus1_drops: 1, plus2_drops: 1, ..Default::default() };
-        assert!(can_salvage(Some(&crafted), Some(&plus)));
+        assert!(can_salvage(Some(&crafted), Some(&plus), None));
         // Priority: +1 -> +2 -> crafted.
-        assert_eq!(next_salvage_target(Some(&crafted), Some(&plus)), Some(SalvageTarget::PlusDrop(1)));
+        assert_eq!(next_salvage_target(Some(&crafted), Some(&plus), None), Some(SalvageTarget::PlusDrop(1)));
         plus.plus1_drops = 0;
-        assert_eq!(next_salvage_target(Some(&crafted), Some(&plus)), Some(SalvageTarget::PlusDrop(2)));
+        assert_eq!(next_salvage_target(Some(&crafted), Some(&plus), None), Some(SalvageTarget::PlusDrop(2)));
         plus.plus2_drops = 0;
         assert_eq!(
-            next_salvage_target(Some(&crafted), Some(&plus)),
+            next_salvage_target(Some(&crafted), Some(&plus), None),
             Some(SalvageTarget::Crafted { name: FORGED_BLADE.into(), temper: 0, equipped: true })
         );
     }
@@ -615,7 +698,7 @@ mod tests {
         let mut mats = Materials { scrap: MATERIAL_CAP, bandages: 0, ..Default::default() };
         let target = SalvageTarget::Crafted { name: FORGED_BLADE.into(), temper: 0, equipped: false };
         assert_eq!(
-            execute_salvage(&target, Some(&mut crafted), None, &mut mats),
+            execute_salvage(&target, Some(&mut crafted), None, None, &mut mats),
             SalvageOutcome::InventoryFull
         );
         assert_eq!(crafted.count(FORGED_BLADE), 1, "gear must not be destroyed on partial cap");
@@ -626,9 +709,138 @@ mod tests {
         let mut plus = LootPlusState { plus2_drops: 1, ..Default::default() };
         mats.scrap = MATERIAL_CAP - 1;
         assert_eq!(
-            execute_salvage(&SalvageTarget::PlusDrop(2), None, Some(&mut plus), &mut mats),
+            execute_salvage(&SalvageTarget::PlusDrop(2), None, Some(&mut plus), None, &mut mats),
             SalvageOutcome::InventoryFull
         );
         assert_eq!(plus.plus2_drops, 1, "+2 drop must not be destroyed when scrap would overflow");
+    }
+
+    fn finds_with(names: &[&'static str], equipped: Option<&'static str>) -> crate::loot_drops::FoundFinds {
+        crate::loot_drops::FoundFinds {
+            names: names.to_vec(),
+            pending: None,
+            equipped,
+            dry: 0,
+            lift: Default::default(),
+        }
+    }
+
+    #[test]
+    fn sn1_named_find_is_salvageable_and_yields_scrap_and_bandage() {
+        let pick = shared::temper::NAMED_FINDS[1].name;
+        let mut finds = finds_with(&[pick], None);
+        let mut mats = Materials::default();
+        assert!(can_salvage(None, None, Some(&finds)));
+        let target = next_salvage_target(None, None, Some(&finds)).expect("named find");
+        assert_eq!(
+            target,
+            SalvageTarget::NamedFind {
+                name: pick.to_string(),
+                temper: shared::temper::NAMED_FINDS[1].temper,
+                shown_temper: 0,
+                equipped: false,
+            }
+        );
+        assert!(target.is_high_quality());
+        assert_eq!(target.display_name(), pick);
+        let y = salvage_yield(&target);
+        assert_eq!(y, SalvageYield { scrap: 2, bandages: 1 });
+        let out = execute_salvage(&target, None, None, Some(&mut finds), &mut mats);
+        assert_eq!(out, SalvageOutcome::Salvaged(y));
+        assert!(finds.names.is_empty());
+        assert_eq!((mats.scrap, mats.bandages), (2, 1));
+        assert!(!can_salvage(None, None, Some(&finds)));
+    }
+
+    #[test]
+    fn sn1_named_find_uses_two_step_guard_except_when_off() {
+        let pick = shared::temper::NAMED_FINDS[1].name;
+        let finds = finds_with(&[pick], None);
+        let target = next_salvage_target(None, None, Some(&finds)).unwrap();
+
+        for mode in [SalvageConfirmMode::HighQuality, SalvageConfirmMode::AllPlus] {
+            let mut confirm = SalvageConfirmState::default();
+            assert!(confirm.step_request(target.clone(), mode).is_none());
+            assert_eq!(confirm.stage, SalvagePromptStage::Step1(target.clone()));
+            assert!(confirm.step_request(target.clone(), mode).is_none());
+            assert_eq!(
+                confirm.stage,
+                SalvagePromptStage::Step2HighQuality(target.clone())
+            );
+            assert_eq!(confirm.step_request(target.clone(), mode), Some(target.clone()));
+            assert!(!confirm.is_open());
+        }
+
+        let mut off = SalvageConfirmState::default();
+        assert_eq!(
+            off.step_request(target.clone(), SalvageConfirmMode::Off),
+            Some(target)
+        );
+        assert!(!off.is_open());
+    }
+
+    #[test]
+    fn sn1_cancel_at_either_step_keeps_the_named_find() {
+        let pick = shared::temper::NAMED_FINDS[1].name;
+        let finds = finds_with(&[pick], Some(pick));
+        let target = next_salvage_target(None, None, Some(&finds)).unwrap();
+        assert!(matches!(
+            target,
+            SalvageTarget::NamedFind { equipped: true, .. }
+        ));
+
+        let mut confirm = SalvageConfirmState::default();
+        assert!(confirm
+            .step_request(target.clone(), SalvageConfirmMode::HighQuality)
+            .is_none());
+        confirm.cancel();
+        assert!(!confirm.is_open());
+        assert_eq!(finds.names, vec![pick]);
+        assert_eq!(finds.equipped, Some(pick));
+
+        assert!(confirm
+            .step_request(target.clone(), SalvageConfirmMode::HighQuality)
+            .is_none());
+        assert!(confirm
+            .step_request(target.clone(), SalvageConfirmMode::HighQuality)
+            .is_none());
+        assert_eq!(
+            confirm.stage,
+            SalvagePromptStage::Step2HighQuality(target.clone())
+        );
+        confirm.cancel();
+        assert!(!confirm.is_open());
+        assert_eq!(finds.names, vec![pick]);
+        assert_eq!(finds.equipped, Some(pick));
+    }
+
+    #[test]
+    fn sn1_equipped_named_find_unequips_when_salvaged_after_spare_gear() {
+        let pick = shared::temper::NAMED_FINDS[4].name;
+        let mut finds = finds_with(&[pick], Some(pick));
+        let mut crafted = CraftedGear::default();
+        crafted.add(FORGED_BLADE);
+        crafted.equip(FORGED_BLADE);
+        // Equipped crafted gear is preferred over the equipped named find? No:
+        // unequipped finds come first, then equipped crafted, then equipped find.
+        let first = next_salvage_target(Some(&crafted), None, Some(&finds)).unwrap();
+        assert!(matches!(first, SalvageTarget::Crafted { equipped: true, .. }));
+
+        let mut mats = Materials::default();
+        assert_eq!(
+            execute_salvage(&first, Some(&mut crafted), None, Some(&mut finds), &mut mats),
+            SalvageOutcome::Salvaged(salvage_yield(&first))
+        );
+        let next = next_salvage_target(Some(&crafted), None, Some(&finds)).unwrap();
+        assert!(matches!(
+            next,
+            SalvageTarget::NamedFind { equipped: true, .. }
+        ));
+        assert_eq!(
+            execute_salvage(&next, Some(&mut crafted), None, Some(&mut finds), &mut mats),
+            SalvageOutcome::Salvaged(salvage_yield(&next))
+        );
+        assert!(finds.names.is_empty());
+        assert!(finds.equipped.is_none());
     }
 }
