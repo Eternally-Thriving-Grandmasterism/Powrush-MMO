@@ -1016,9 +1016,6 @@ pub fn sanctuary_prop_keepouts() -> [(Vec2, f32); 4] {
 /// TREE-UPGRADE-1: true when a plant with horizontal reach `reach` at `xz` stays clear of the Forge and every Ore Vein pad.
 pub fn clears_sanctuary_props(xz: Vec2, reach: f32) -> bool {
     sanctuary_prop_keepouts().iter().all(|&(c, pad_r)| xz.distance(c) >= pad_r + reach + PROP_CLEAR_MARGIN)
-        && crate::ore_vein::HEARTWOOD_VEINS.iter().all(|[x, z]| {
-            xz.distance(Vec2::new(*x, *z)) >= VEIN_PAD_RADIUS + reach + PROP_CLEAR_MARGIN
-        })
 }
 
 fn place_ok_with_hard(
