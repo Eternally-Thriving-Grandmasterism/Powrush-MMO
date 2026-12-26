@@ -926,6 +926,8 @@ pub(crate) fn update_world_care_prompt(
     let now = time.elapsed_secs_f64();
     let foe_in_reach = matches!(&foe, (Some(t), Some(p), Some(c), d) if crate::droid::any_foe_in_reach(t.current, c, d.as_deref(), p.position.x, p.position.z)); // SENTRY-FIGHT-1: the Sentry's reach too
     let guidance_hidden = bind.as_ref().is_some_and(|bind| bind.guidance_hidden);
+    // TIPS-OPT-IN-1: the bottom-right care tip stays off until gameplay tips are opted in.
+    let tips_off = settings.as_ref().is_some_and(|s| !s.inner.gameplay_tips_enabled());
     let (_care_strip, mut show) = action_bar_prompts_showing(
         care.as_deref(),
         Some(state.as_ref()),
@@ -940,6 +942,9 @@ pub(crate) fn update_world_care_prompt(
         foe.0.as_deref(),
         Some(nearby.as_ref()),
     ) {
+        show = false;
+    }
+    if tips_off {
         show = false;
     }
     for mut vis in &mut root {

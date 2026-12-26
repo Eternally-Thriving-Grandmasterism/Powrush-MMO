@@ -467,6 +467,13 @@ pub struct LocalSettings {
         deserialize_with = "deserialize_system_shortcuts"
     )]
     pub system_shortcuts: String,
+    /// TIPS-OPT-IN-1 (Sherif t3585u). Gameplay tips are off until the player opts in.
+    /// None is a fresh launch that has not chosen yet: tips stay off, and the title
+    /// plate offers the choice once. Some(true) shows tips. Some(false) keeps them off.
+    /// A settings file written before this card has no key, so it loads as Some(true)
+    /// and returning players keep the tips they already had.
+    #[serde(default = "legacy_show_gameplay_tips")]
+    pub show_gameplay_tips: Option<bool>,
 }
 
 fn default_mouse_look() -> bool {
@@ -650,6 +657,12 @@ where
     Ok(canonical_hud_preset(&raw))
 }
 
+/// TIPS-OPT-IN-1. A saved settings file with no show_gameplay_tips key is a returning
+/// player from before tips became opt-in, so tips stay on for them.
+fn legacy_show_gameplay_tips() -> Option<bool> {
+    Some(true)
+}
+
 impl Default for LocalSettings {
     fn default() -> Self {
         Self {
@@ -700,6 +713,7 @@ impl Default for LocalSettings {
             combat_tip_shown: false,
             salvage_double_confirm: default_salvage_double_confirm(),
             system_shortcuts: default_system_shortcuts(),
+            show_gameplay_tips: None,
         }
     }
 }
@@ -707,6 +721,28 @@ impl Default for LocalSettings {
 impl LocalSettings {
     pub fn peace_defaults() -> Self {
         Self::default()
+    }
+
+    /// TIPS-OPT-IN-1. Tips show only after the player opts in, or on a save from before this card.
+    pub fn gameplay_tips_enabled(&self) -> bool {
+        self.show_gameplay_tips == Some(true)
+    }
+
+    /// TIPS-OPT-IN-1. The first-launch row stays up until the player chooses, or presses Play.
+    pub fn gameplay_tips_choice_pending(&self) -> bool {
+        self.show_gameplay_tips.is_none()
+    }
+
+    /// TIPS-OPT-IN-1. Record the first-launch choice.
+    pub fn choose_gameplay_tips(&mut self, on: bool) {
+        self.show_gameplay_tips = Some(on);
+    }
+
+    /// TIPS-OPT-IN-1. Leaving the title without choosing keeps the fresh default: tips off.
+    pub fn settle_gameplay_tips_choice(&mut self) {
+        if self.show_gameplay_tips.is_none() {
+            self.show_gameplay_tips = Some(false);
+        }
     }
 
     /// True for a stranger/legacy settings file that has never opted into a remap.
@@ -2328,7 +2364,14 @@ mod tests {
         assert_eq!((s.nintendo_face.as_str(), s.sprint_mode.as_str(), s.sprint_cycled, s.show_use_prompt), ("auto", "trigger", false, true));
         let mut later = serde_json::to_value(LocalSettings::default()).unwrap();
         for (k, v) in serde_json::from_str::<serde_json::Value>(raw).unwrap().as_object().unwrap() { later[k] = v.clone(); }
-        assert_eq!(serde_json::to_value(&s).unwrap(), serde_json::to_value(LocalSettings::from_json(&later.to_string()).unwrap()).unwrap(), "added fields default");
+        // TIPS-OPT-IN-1: a file from before this card has no show_gameplay_tips key, so it keeps tips on.
+        // Today's fresh default is unset (tips off), so compare every other added field.
+        let mut loaded = serde_json::to_value(&s).unwrap();
+        let mut rebuilt = serde_json::to_value(LocalSettings::from_json(&later.to_string()).unwrap()).unwrap();
+        assert_eq!(loaded.get("show_gameplay_tips").and_then(|v| v.as_bool()), Some(true), "legacy save keeps gameplay tips");
+        loaded.as_object_mut().unwrap().remove("show_gameplay_tips");
+        rebuilt.as_object_mut().unwrap().remove("show_gameplay_tips");
+        assert_eq!(loaded, rebuilt, "added fields default");
     }
 
     /// SETTINGS-LOAD-LENIENT-1 (SL1): one bad field must not reset the whole settings file.
