@@ -52,6 +52,7 @@ pub mod shard_climate;
 pub mod net_mode;
 pub mod climate_script;
 pub mod human_inventory;
+pub mod item_link;
 pub mod local_session_persist;
 pub mod wood_expedition;
 pub mod yard_regrowth;
@@ -493,6 +494,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(sfx_core::SfxCorePlugin); // SFX-CORE-1
         app.add_plugins(feel_move::FeelMovePlugin);
         app.add_plugins(human_inventory::HumanInventoryPlugin);
+        app.add_plugins(item_link::ItemLinkPlugin);
         app.add_plugins(local_session_persist::LocalSessionPersistPlugin);
         app.add_plugins(wood_expedition::WoodExpeditionPlugin);
         app.add_plugins(difficulty::DifficultyPlugin);

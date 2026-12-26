@@ -429,7 +429,7 @@ pub const CANCEL_LABEL: &str = "Cancel";
 pub fn step1_prompt_line(target: &SalvageTarget) -> String {
     format!(
         "Salvage {} → {}?",
-        target.display_name(),
+        crate::item_link::bracketed_item_link(&target.display_name()),
         salvage_yield(target).summary()
     )
 }
@@ -438,7 +438,7 @@ pub fn step1_prompt_line(target: &SalvageTarget) -> String {
 pub fn step2_prompt_line(target: &SalvageTarget) -> String {
     format!(
         "Destroy {} permanently for {}?",
-        target.display_name(),
+        crate::item_link::bracketed_item_link(&target.display_name()),
         salvage_yield(target).summary()
     )
 }
