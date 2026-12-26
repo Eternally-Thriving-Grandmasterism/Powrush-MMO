@@ -249,7 +249,9 @@ fn sync_creator_preview(
                 BorderColor::all(crate::ui_kit::TITLE_BORDER),
                 ImageNode::new(image.clone()),
                 CreatorPreviewDragArea,
-            ));
+                crate::ui_theme::RaceChrome,
+            ))
+            .with_child(crate::ui_theme::class_trim_bar());
             col.spawn(Node {
                 flex_direction: FlexDirection::Row,
                 column_gap: Val::Px(10.0),

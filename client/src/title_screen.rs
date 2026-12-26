@@ -989,7 +989,7 @@ struct PersonaStoryShareBtn;
 #[derive(Component)]
 struct PersonaStoryShareLabel;
 #[derive(Component)]
-struct PersonaClassBtn;
+pub(crate) struct PersonaClassBtn;
 #[derive(Component)]
 struct PersonaClassLabel;
 #[derive(Component)] struct PersonaGearCutBtn;
@@ -3003,6 +3003,7 @@ GlobalZIndex(142),
                 },
                 BackgroundColor(TITLE_PLATE_BG),
                 BorderColor::all(TITLE_BORDER),
+                crate::ui_theme::RaceChrome,
             ))
             .with_children(|p| {
                 p.spawn((

@@ -322,6 +322,8 @@ TextColor(TITLE_TEXT_PRIMARY),
 ),
                 ClimateStateText,
             ));
+            p.spawn(crate::ui_theme::race_trim_bar());
+            p.spawn(crate::ui_theme::class_trim_bar());
         });
 }
 

@@ -837,6 +837,7 @@ pub(crate) fn spawn_guidance_strip(mut commands: Commands) {
                 Visibility::Visible,
             ),
             FirstSessionGuidanceStrip,
+            crate::ui_theme::RaceChrome,
             HudSlab(ID_GUIDANCE),
         ))
         .with_children(|parent| {
