@@ -2489,7 +2489,7 @@ mod tests {
         use crate::title_screen::{
             l2_title_chrome_holds, TITLE_CHROME_CONTINUE, TITLE_CHROME_PLAY, TITLE_CHROME_SETTINGS,
         };
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
@@ -2681,7 +2681,7 @@ mod tests {
         use crate::title_screen::{
             l2_title_chrome_holds, TITLE_CHROME_CONTINUE, TITLE_CHROME_PLAY, TITLE_CHROME_SETTINGS,
         };
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
@@ -2904,7 +2904,7 @@ mod tests {
         use shared::persona::STEWARD_ONLINE_YES;
         use shared::title_house_proof::{online_row_is_honest_disabled, ONLINE_STUB_LABEL};
 
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
@@ -3027,7 +3027,7 @@ mod tests {
             PeopleLanding::SanctuaryWellFromAbove.place_id(),
             PlaceId::Sanctuary
         );
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
@@ -3233,7 +3233,7 @@ mod tests {
         use shared::persona::STEWARD_ONLINE_YES;
         use shared::title_house_proof::{online_row_is_honest_disabled, ONLINE_STUB_LABEL};
 
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
@@ -3502,7 +3502,7 @@ mod tests {
         assert!(!crate::title_screen::title_has_race_portraits());
         assert_eq!(
             crate::title_screen::TITLE_CHROME_PLAY,
-            "Play — first Hands"
+            "Play"
         );
         assert_eq!(
             cross_is_possible(&ready),
