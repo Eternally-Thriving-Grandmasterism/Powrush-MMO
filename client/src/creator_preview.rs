@@ -13,8 +13,8 @@
 //! lineage tint and the hero armour with its lineage cloth. The preview follows the draft
 //! Peoples choice, and CREATOR-PREVIEW-1 r2 makes the in-world body match it: a committed
 //! character, and a returning saved character on launch, wear the lineage of their Peoples.
-//! Heritage, Appearance and Class still have no in-world visual, so the preview keeps the
-//! canon look for them. That gap is reported, not filled with invented looks.
+//! Peoples, Class, and Appearance (skin tone, freckles, hair curl) preview live.
+//! Heritage is an optional ancestry tag with no colour-coding (docs/CHARACTER_IDENTITY.md).
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget};

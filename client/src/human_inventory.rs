@@ -678,6 +678,11 @@ TextColor(TITLE_TEXT_PRIMARY),
         });
 }
 
+/// INVENTORY-COPY-CLEANUP-1: first-open line while nothing has been harvested this session.
+/// Names the materials the unified Inventory actually lists: Ore, Hide, and Scrap.
+pub const INVENTORY_READY_LINE: &str =
+    "Inventory is ready — mine Ore, skin Hide, or gather Scrap";
+
 fn toggle_satchel(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut inv: ResMut<HumanInventory>,
@@ -694,7 +699,7 @@ fn toggle_satchel(
     if inv.open {
         inv.first_open_lived = true;
         if harvest.harvests_this_session == 0 {
-            inv.pickup_line = "Inventory is ready — harvest a glow to fill it".into();
+            inv.pickup_line = INVENTORY_READY_LINE.into();
             inv.pickup_until = 9999.0;
         }
     }
@@ -2993,5 +2998,20 @@ mod tests {
         ] {
             assert!(SATCHEL_LEGEND.contains(token), "legend missing {token}");
         }
+    }
+
+    /// INVENTORY-COPY-CLEANUP-1: the empty-inventory ready line names real materials,
+    /// and does not use the old glow placeholder.
+    #[test]
+    fn inventory_copy_cleanup_1_ready_line_drops_harvest_a_glow() {
+        assert!(!INVENTORY_READY_LINE.contains("harvest a glow"));
+        assert!(!INVENTORY_READY_LINE.contains("tend a glow"));
+        assert!(INVENTORY_READY_LINE.contains("Ore"));
+        assert!(INVENTORY_READY_LINE.contains("Hide"));
+        assert!(INVENTORY_READY_LINE.contains("Scrap"));
+        assert_eq!(
+            INVENTORY_READY_LINE,
+            "Inventory is ready — mine Ore, skin Hide, or gather Scrap"
+        );
     }
 }
