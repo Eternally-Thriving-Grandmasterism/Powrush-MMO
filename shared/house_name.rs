@@ -99,12 +99,10 @@ impl HouseName {
     }
 
     pub fn confirm(&mut self, raw: &str) {
-        let t = raw.trim();
-        self.name = if t.is_empty() {
-            String::new()
-        } else {
-            t.chars().take(32).collect()
-        };
+        self.name = crate::cache_sandbox::sanitize_ugc_line(
+            raw,
+            crate::cache_sandbox::HOUSE_NAME_MAX_CHARS,
+        );
         self.resolved = true;
     }
 
@@ -115,12 +113,10 @@ impl HouseName {
 
     /// House rename after founded / skip-named. Keeps seals + heritage.
     pub fn rename(&mut self, raw: &str) {
-        let t = raw.trim();
-        self.name = if t.is_empty() {
-            String::new()
-        } else {
-            t.chars().take(32).collect()
-        };
+        self.name = crate::cache_sandbox::sanitize_ugc_line(
+            raw,
+            crate::cache_sandbox::HOUSE_NAME_MAX_CHARS,
+        );
         self.resolved = true;
     }
 
@@ -303,6 +299,10 @@ impl HouseName {
             .cloned()
             .collect();
         h.seals = cleaned;
+        h.name = crate::cache_sandbox::sanitize_ugc_line(
+            &h.name,
+            crate::cache_sandbox::HOUSE_NAME_MAX_CHARS,
+        );
         Ok(h)
     }
 
@@ -358,7 +358,11 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn read_valid_house(path: &Path) -> Option<HouseName> {
-    let raw = fs::read_to_string(path).ok()?;
+    let raw = crate::cache_sandbox::read_bounded_json_file(
+        path,
+        crate::cache_sandbox::SAVE_MAX_BYTES,
+    )
+    .ok()?;
     HouseName::from_json(&raw).ok()
 }
 
