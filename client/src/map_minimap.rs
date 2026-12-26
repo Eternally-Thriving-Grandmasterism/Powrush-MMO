@@ -683,6 +683,7 @@ fn spawn_maps(mut commands: Commands) {
             },
             BackgroundColor(FRAME_BG),
             BorderColor::all(GOLD),
+            crate::ui_theme::RaceChrome,
             GlobalZIndex(40),
             Visibility::Hidden,
         ))
