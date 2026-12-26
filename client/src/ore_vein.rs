@@ -263,6 +263,131 @@ fn spawn_sanctuary_outcrops(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats:
     }
 }
 
+
+/// Root of one Heartwood yard rock outcrop. Same hill-foot layout as the Sanctuary rim.
+#[derive(Component, Debug)]
+pub struct HeartwoodOreOutcrop {
+    pub x: f32,
+    pub z: f32,
+    pub radius: f32,
+}
+
+pub fn heartwood_outcrop_spots() -> [[f32; 2]; 3] {
+    HEARTWOOD_VEINS
+}
+
+/// Heartwood uses the Sanctuary hill-foot layout, oriented toward the open yard
+/// at the origin so the glowing seam and the front mining reach stay clear.
+pub fn heartwood_outcrop_layout(x: f32, z: f32) -> Vec<OutcropPiece> {
+    sanctuary_outcrop_layout(x, z)
+}
+
+/// Solid disks for the core and back rock of each Heartwood yard outcrop.
+/// Low scree and embedded ore seams stay walkable.
+pub fn heartwood_outcrop_solids() -> Vec<(Vec2, f32)> {
+    let mut out = Vec::new();
+    for [x, z] in HEARTWOOD_VEINS {
+        for piece in heartwood_outcrop_layout(x, z) {
+            if !matches!(piece.kind, OutcropKind::Ledge | OutcropKind::Boulder) {
+                continue;
+            }
+            let local = Vec2::new(piece.x, piece.z);
+            let radius = (piece.reach - local.length()).max(0.05);
+            out.push((Vec2::new(x + piece.x, z + piece.z), radius));
+        }
+        let away = Vec2::new(x, z).normalize_or_zero();
+        let back = OUTCROP_CORE_RADIUS - OUTCROP_CORE_PLAZA_EDGE;
+        let center = Vec2::new(x, z) + away * back;
+        out.push((center, OUTCROP_CORE_RADIUS));
+    }
+    out
+}
+
+fn spawn_heartwood_outcrops(
+    cmd: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+) {
+    let ledge = meshes.add(crate::prop_shapes::rock_mesh(0.72));
+    let boulder = meshes.add(crate::prop_shapes::rock_mesh(0.46));
+    let scree = meshes.add(crate::prop_shapes::rock_mesh(0.22));
+    let seam = meshes.add(crate::prop_shapes::rock_mesh(0.16));
+    // Mossy slate and forest granite: cool slate with a green-grey cast, never brown.
+    let moss = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.24, 0.36, 0.38),
+        metallic: 0.06,
+        perceptual_roughness: 0.90,
+        ..default()
+    });
+    let granite = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.30, 0.36, 0.46),
+        metallic: 0.10,
+        perceptual_roughness: 0.78,
+        ..default()
+    });
+    let deep = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.16, 0.22, 0.32),
+        metallic: 0.16,
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let gold = mats.add(StandardMaterial {
+        base_color: Color::srgb(
+            crate::world_props::SEAM_GOLD[0],
+            crate::world_props::SEAM_GOLD[1],
+            crate::world_props::SEAM_GOLD[2],
+        ),
+        emissive: LinearRgba::rgb(1.4, 0.95, 0.18),
+        metallic: 0.45,
+        perceptual_roughness: 0.35,
+        ..default()
+    });
+    for [x, z] in heartwood_outcrop_spots() {
+        let ground = crate::terrain::terrace_height(x, z);
+        cmd.spawn((
+            HeartwoodOreOutcrop {
+                x,
+                z,
+                radius: OUTCROP_RADIUS,
+            },
+            Name::new("HeartwoodOreOutcrop"),
+            Transform::from_xyz(x, ground, z),
+            Visibility::Visible,
+            crate::human_presence::CamSeeThrough,
+        ))
+        .with_children(|c| {
+            for (i, piece) in heartwood_outcrop_layout(x, z).into_iter().enumerate() {
+                let (mesh, mat) = match piece.kind {
+                    OutcropKind::Ledge => (
+                        ledge.clone(),
+                        if i % 2 == 0 { moss.clone() } else { granite.clone() },
+                    ),
+                    OutcropKind::Boulder => (
+                        boulder.clone(),
+                        if i % 3 == 0 {
+                            deep.clone()
+                        } else if i % 2 == 0 {
+                            granite.clone()
+                        } else {
+                            moss.clone()
+                        },
+                    ),
+                    OutcropKind::Scree => (scree.clone(), moss.clone()),
+                    OutcropKind::Seam => (seam.clone(), gold.clone()),
+                };
+                crate::world_props::part(
+                    c,
+                    mesh,
+                    mat,
+                    Transform::from_xyz(piece.x, piece.y, piece.z)
+                        .with_rotation(Quat::from_rotation_y(piece.yaw))
+                        .with_scale(piece.scale),
+                );
+            }
+        });
+    }
+}
+
 /// An ore vein: mine is how long E has been held on it; tired counts down the seconds until it regrows (0 = ready).
 #[derive(Component, Debug, Default)]
 pub struct OreVein { pub mine: f32, pub tired: f32 }
@@ -301,6 +426,7 @@ fn place_veins(
     mut placed: ResMut<VeinsPlaced>,
     old: Query<Entity, With<OreVein>>,
     old_rock: Query<Entity, With<SanctuaryOreOutcrop>>,
+    old_heartwood_rock: Query<Entity, With<HeartwoodOreOutcrop>>,
     (meshes, mats): Assets3d,
 ) {
     let Some(travel) = travel else { return };
@@ -309,6 +435,7 @@ fn place_veins(
     placed.0 = Some(place);
     for e in &old { cmd.entity(e).despawn(); }
     for e in &old_rock { cmd.entity(e).despawn(); }
+    for e in &old_heartwood_rock { cmd.entity(e).despawn(); }
     let (Some(mut meshes), Some(mut mats)) = (meshes, mats) else { return };
     let kit = crate::world_props::VeinKit::build(&mut meshes, &mut mats);
     for [x, z] in vein_spots(place) {
@@ -324,6 +451,9 @@ fn place_veins(
     }
     if place == PlaceId::Sanctuary {
         spawn_sanctuary_outcrops(&mut cmd, &mut meshes, &mut mats);
+    }
+    if place == PlaceId::Heartwood {
+        spawn_heartwood_outcrops(&mut cmd, &mut meshes, &mut mats);
     }
 }
 
@@ -914,6 +1044,90 @@ mod tests {
                 vein_gets_e(dist, 0.0, true, false),
                 "Hold E Mine not available at stop {dist} for [{x}, {z}]"
             );
+        }
+    }
+
+    fn hw_ore_outcrops(app: &mut App) -> Vec<(f32, f32)> {
+        let mut v: Vec<_> = app
+            .world_mut()
+            .query::<&HeartwoodOreOutcrop>()
+            .iter(app.world())
+            .map(|o| (o.x, o.z))
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    }
+
+    #[test]
+    fn hw_ore_three_heartwood_outcrops_spawn_and_despawn_on_leaving() {
+        let mut app = vein_app(PlaceId::Heartwood);
+        let mut got = hw_ore_outcrops(&mut app);
+        let mut want: Vec<_> = HEARTWOOD_VEINS.iter().map(|[x, z]| (*x, *z)).collect();
+        want.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(got, want);
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        tick(&mut app, 0.016);
+        got = hw_ore_outcrops(&mut app);
+        assert!(got.is_empty(), "Heartwood outcrops stayed after leaving: {got:?}");
+        let sanctuary = app
+            .world_mut()
+            .query::<&SanctuaryOreOutcrop>()
+            .iter(app.world())
+            .count();
+        assert_eq!(sanctuary, 3);
+    }
+
+    #[test]
+    fn hw_ore_solids_block_core_and_keep_front_mining_reach_clear() {
+        let solids = heartwood_outcrop_solids();
+        assert!(!solids.is_empty());
+        for [x, z] in HEARTWOOD_VEINS {
+            let toward = Vec2::new(-x, -z).normalize_or_zero();
+            let front = Vec2::new(x, z) + toward * 1.35;
+            assert!(
+                solids
+                    .iter()
+                    .all(|(c, r)| front.distance(*c) > *r + 0.15),
+                "front mining reach blocked at [{x}, {z}]"
+            );
+            let back = Vec2::new(x, z) - toward * 0.8;
+            assert!(
+                solids.iter().any(|(c, r)| back.distance(*c) <= *r),
+                "core not solid behind [{x}, {z}]"
+            );
+            let layout = heartwood_outcrop_layout(x, z);
+            for piece in layout.iter().filter(|p| p.kind == OutcropKind::Scree) {
+                let at = Vec2::new(x + piece.x, z + piece.z);
+                assert!(
+                    solids.iter().all(|(c, _)| c.distance(at) > 0.01),
+                    "scree registered as solid at [{x}, {z}]"
+                );
+            }
+        }
+        let origin = Vec2::ZERO;
+        assert!(
+            solids.iter().all(|(c, r)| origin.distance(*c) > *r + 0.4),
+            "spawn landing blocked"
+        );
+    }
+
+    #[test]
+    fn hw_ore_foliage_stays_clear_of_heartwood_outcrop_aprons() {
+        use shared::local_settings::GraphicsPreset;
+        for preset in GraphicsPreset::ALL {
+            let plants = crate::vegetation::vegetation_plants(preset);
+            for plant in &plants {
+                let reach = crate::vegetation::footprint(plant.kind, plant.scale);
+                let at = Vec2::new(plant.x, plant.z);
+                for [x, z] in HEARTWOOD_VEINS {
+                    let d = at.distance(Vec2::new(x, z));
+                    assert!(
+                        d >= OUTCROP_RADIUS + reach,
+                        "{preset:?} {:?} overlaps Heartwood outcrop [{x}, {z}]",
+                        plant.kind
+                    );
+                }
+            }
         }
     }
 }
