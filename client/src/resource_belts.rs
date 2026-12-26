@@ -6,6 +6,11 @@
 //! Sanctuary, Heartwood and Depths, and belt labels use existing map words
 //! (Ore Vein, Forest groves, Moat water, Rocky rim).
 //!
+//! Ore belts follow ore_vein vein spots. Depths has no mineable ore
+//! (vein_spots for Depths is empty; its crystals are tended lantern veins),
+//! so Depths carries no ore-seam belts. Markers stay hidden on unexplored
+//! World Map fog, the same rule as World Map landmarks.
+//!
 //! The World Map (Y / click minimap) gains a Resource Belts toggle. It starts
 //! OFF so the default map stays uncluttered. When ON, colour-coded geometric
 //! Node markers (no font glyphs) mark each belt, and a dark legend card
@@ -17,7 +22,8 @@ use bevy::ui::UiTransform;
 use bevy::ui_widgets::Button;
 use shared::hex_travel::PlaceId;
 
-use crate::map_minimap::{terrain_at, MapState, MapView, Terrain, WorldCloseBtn};
+use crate::map_minimap::{terrain_at, MapState, MapView, Terrain, WorldCloseBtn, WorldMapFog};
+use crate::ore_vein::vein_spots;
 use crate::ui_kit;
 
 /// Density tier, Cities: Skylines / WoW style.
@@ -114,15 +120,85 @@ impl ResourceBelt {
         }
     }
 
-    /// Live map terrain under the belt centre matches its habitat.
+    /// Ground under the belt centre matches its habitat, checked against
+    /// that realm's own layout rather than Sanctuary's painter alone.
     pub fn terrain_fits(self) -> bool {
-        let t = terrain_at(self.center[0], self.center[1]);
-        match self.habitat {
-            BeltHabitat::RockyRidge | BeltHabitat::HighlandSlope => t == Terrain::Rock,
-            BeltHabitat::SubmergedShelf => t == Terrain::Water,
-            BeltHabitat::ForestCanopy | BeltHabitat::ShadedGlade => t == Terrain::Forest,
+        match self.place {
+            PlaceId::Sanctuary => sanctuary_terrain_fits(self),
+            PlaceId::Heartwood => heartwood_terrain_fits(self),
+            // Depths is one wet-stone landing with no mineable ore and no
+            // authored groves, so no Depths belt can fit.
+            PlaceId::Depths => false,
         }
     }
+}
+
+
+fn near(center: [f32; 2], spots: &[[f32; 2]], radius: f32) -> bool {
+    spots.iter().any(|s| {
+        let dx = center[0] - s[0];
+        let dz = center[1] - s[1];
+        (dx * dx + dz * dz).sqrt() <= radius
+    })
+}
+
+fn sanctuary_terrain_fits(b: ResourceBelt) -> bool {
+    let t = terrain_at(b.center[0], b.center[1]);
+    match b.habitat {
+        BeltHabitat::RockyRidge | BeltHabitat::HighlandSlope => t == Terrain::Rock,
+        BeltHabitat::SubmergedShelf => t == Terrain::Water,
+        BeltHabitat::ForestCanopy | BeltHabitat::ShadedGlade => t == Terrain::Forest,
+    }
+}
+
+/// Heartwood is Verdant Heartwood canopy. Ore sits on its own yard vein
+/// spots, not on Sanctuary's rocky rim. Groves sit on canopy or shaded
+/// glade, off the pond, the lamp disk and the vein rocks.
+fn heartwood_terrain_fits(b: ResourceBelt) -> bool {
+    let [x, z] = b.center;
+    match b.habitat {
+        BeltHabitat::RockyRidge | BeltHabitat::HighlandSlope => {
+            near(b.center, vein_spots(PlaceId::Heartwood), 2.5)
+        }
+        BeltHabitat::SubmergedShelf => shared::heartwood_lamp::in_disk(
+            x,
+            z,
+            shared::heartwood_lamp::WATER_POND_CENTER,
+            shared::heartwood_lamp::WATER_POND_RADIUS,
+        ),
+        BeltHabitat::ForestCanopy | BeltHabitat::ShadedGlade => {
+            let on_pond = shared::heartwood_lamp::in_disk(
+                x,
+                z,
+                shared::heartwood_lamp::WATER_POND_CENTER,
+                shared::heartwood_lamp::WATER_POND_RADIUS,
+            );
+            let on_lamp = shared::heartwood_lamp::in_disk(
+                x,
+                z,
+                shared::heartwood_lamp::LAMP_DISK_CENTER,
+                shared::heartwood_lamp::LAMP_DISK_RADIUS,
+            );
+            let on_vein = near(b.center, vein_spots(PlaceId::Heartwood), 2.5);
+            !on_pond && !on_lamp && !on_vein
+        }
+    }
+}
+
+/// A belt marker draws only while the overlay is on, the World Map is
+/// open, the belt belongs to the current place, and its cell is revealed.
+/// Unexplored fog hides the belt, matching World Map landmarks.
+pub fn belt_marker_visible(
+    world_open: bool,
+    overlay_on: bool,
+    place: PlaceId,
+    belt: &ResourceBelt,
+    fog: &WorldMapFog,
+) -> bool {
+    world_open
+        && overlay_on
+        && belt.place == place
+        && fog.is_revealed(belt.center[0], belt.center[1])
 }
 
 const fn belt(
@@ -234,37 +310,28 @@ pub const RESOURCE_BELTS: &[ResourceBelt] = &[
         PlaceId::Heartwood,
         BeltKind::OreSeam,
         BeltHabitat::RockyRidge,
-        BeltDensity::Sparse,
-        [34.0, 0.0],
-        4.5,
-        "Heartwood rocky ridge: sparse ore on the east rim",
-    ),
-    belt(
-        PlaceId::Depths,
-        BeltKind::OreSeam,
-        BeltHabitat::SubmergedShelf,
-        BeltDensity::StrategicBelt,
-        [40.0, -40.0],
-        6.0,
-        "Depths submerged shelf: strategic seam on the shore supply line",
-    ),
-    belt(
-        PlaceId::Depths,
-        BeltKind::OreSeam,
-        BeltHabitat::SubmergedShelf,
         BeltDensity::Rich,
-        [-40.0, 40.0],
-        6.0,
-        "Depths submerged shelf: rich mineral seam",
+        [4.5, -4.0],
+        3.0,
+        "Heartwood yard vein: ore beside the lamp, short haul to the Lip",
     ),
     belt(
-        PlaceId::Depths,
+        PlaceId::Heartwood,
         BeltKind::OreSeam,
         BeltHabitat::RockyRidge,
-        BeltDensity::Sparse,
-        [-34.0, 0.0],
-        4.5,
-        "Depths rocky ridge: sparse ore above the shelf",
+        BeltDensity::Rich,
+        [-5.0, -5.0],
+        3.0,
+        "Heartwood yard vein: ore on the west yard supply path",
+    ),
+    belt(
+        PlaceId::Heartwood,
+        BeltKind::OreSeam,
+        BeltHabitat::RockyRidge,
+        BeltDensity::StrategicBelt,
+        [7.0, -9.0],
+        3.0,
+        "Heartwood yard vein: strategic ore where the supply path leaves the yard",
     ),
 ];
 
@@ -488,18 +555,18 @@ fn toggle_belts(
 fn sync_belts(
     state: Res<MapState>,
     overlay: Res<ResourceBeltsOverlay>,
+    fog: Res<WorldMapFog>,
     mut markers: Query<(&BeltMarker, &mut Node), Without<BeltsLegend>>,
     mut legend: Query<&mut Node, (With<BeltsLegend>, Without<BeltMarker>)>,
     mut label: Query<&mut Text, With<BeltsToggleLabel>>,
 ) {
-    let show = state.world_open && overlay.on;
     for (marker, mut node) in &mut markers {
         let belt = &RESOURCE_BELTS[marker.0];
-        let visible = show && belt.place == state.place;
+        let visible = belt_marker_visible(state.world_open, overlay.on, state.place, belt, &fog);
         node.display = if visible { Display::Flex } else { Display::None };
     }
     for mut node in &mut legend {
-        node.display = if show { Display::Flex } else { Display::None };
+        node.display = if state.world_open && overlay.on { Display::Flex } else { Display::None };
     }
     let want = if overlay.on {
         "Resource Belts: On"
@@ -558,9 +625,10 @@ mod tests {
                 "{note}"
             );
         }
-        for place in [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths] {
+        for place in [PlaceId::Sanctuary, PlaceId::Heartwood] {
             assert!(belts_for(place).count() >= 2, "{place:?}");
         }
+        assert_eq!(belts_for(PlaceId::Depths).count(), 0);
     }
 
     #[test]
@@ -577,5 +645,96 @@ mod tests {
             assert!(name.is_ascii() && detail.is_ascii());
         }
         assert!(TOGGLE_LABEL.is_ascii());
+    }
+
+    #[test]
+    fn rb1_fogged_belt_cells_stay_hidden_and_revealed_cells_render() {
+        let east = RESOURCE_BELTS
+            .iter()
+            .find(|b| b.place == PlaceId::Sanctuary && b.center == [34.0, 0.0])
+            .unwrap();
+        let west = RESOURCE_BELTS
+            .iter()
+            .find(|b| b.place == PlaceId::Sanctuary && b.center == [-34.0, 0.0])
+            .unwrap();
+        let mut fog = WorldMapFog::default();
+        assert!(!fog.is_revealed(east.center[0], east.center[1]));
+        assert!(!belt_marker_visible(
+            true,
+            true,
+            PlaceId::Sanctuary,
+            east,
+            &fog
+        ));
+        fog.reveal_around(east.center[0], east.center[1]);
+        assert!(fog.is_revealed(east.center[0], east.center[1]));
+        assert!(belt_marker_visible(
+            true,
+            true,
+            PlaceId::Sanctuary,
+            east,
+            &fog
+        ));
+        assert!(!fog.is_revealed(west.center[0], west.center[1]));
+        assert!(!belt_marker_visible(
+            true,
+            true,
+            PlaceId::Sanctuary,
+            west,
+            &fog
+        ));
+        assert!(!belt_marker_visible(
+            true,
+            false,
+            PlaceId::Sanctuary,
+            east,
+            &fog
+        ));
+        assert!(!belt_marker_visible(
+            false,
+            true,
+            PlaceId::Sanctuary,
+            east,
+            &fog
+        ));
+    }
+
+    #[test]
+    fn rb1_ore_belts_match_real_vein_spots_per_place() {
+        for place in [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths] {
+            let spots = vein_spots(place);
+            for b in belts_for(place).filter(|b| b.kind == BeltKind::OreSeam) {
+                if b.habitat == BeltHabitat::SubmergedShelf {
+                    assert_eq!(place, PlaceId::Sanctuary, "submerged seam only in Sanctuary");
+                    continue;
+                }
+                assert!(
+                    spots.contains(&b.center),
+                    "ore belt {:?} not on a real vein in {place:?}",
+                    b.center
+                );
+            }
+        }
+        assert!(vein_spots(PlaceId::Depths).is_empty());
+        assert!(belts_for(PlaceId::Depths).all(|b| b.kind != BeltKind::OreSeam));
+        assert_eq!(belts_for(PlaceId::Depths).count(), 0);
+        let heartwood_ore: Vec<_> = belts_for(PlaceId::Heartwood)
+            .filter(|b| b.kind == BeltKind::OreSeam)
+            .map(|b| b.center)
+            .collect();
+        assert_eq!(heartwood_ore, vec![[4.5, -4.0], [-5.0, -5.0], [7.0, -9.0]]);
+        for b in RESOURCE_BELTS {
+            assert!(b.terrain_fits(), "habitat does not match realm ground: {b:?}");
+        }
+        let fake = belt(
+            PlaceId::Heartwood,
+            BeltKind::OreSeam,
+            BeltHabitat::RockyRidge,
+            BeltDensity::Sparse,
+            [34.0, 0.0],
+            4.5,
+            "not a Heartwood vein",
+        );
+        assert!(!fake.terrain_fits());
     }
 }
