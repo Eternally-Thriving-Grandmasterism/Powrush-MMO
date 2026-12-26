@@ -155,7 +155,7 @@ const CAM_UP: f32 = 2.35;
 /// (Sherif, t3134u), so a foe at the stand-off in front of the hero shows above the hero's head, not behind it.
 const CO_PITCH: f32 = 50.0_f32.to_radians();
 /// CAMERA-CO-1 — the default distance from the follow pivot, near the wheel-out view REVIEW-3 judged CO-like (still 18).
-const CO_DIST: f32 = 11.0;
+const CO_DIST: f32 = 7.8;
 /// Radians of yaw per mouse pixel while the right button is held.
 const ORBIT_YAW_PER_PX: f32 = 0.004;
 /// Radians of pitch per mouse pixel while the right button is held.
@@ -5512,13 +5512,13 @@ mod tests {
         assert!(cam_up_y(&mut app) > 0.0, "default look flipped");
     }
 
-    /// CAMERA-CO-1 C1 — the default view is a raised three-quarter view: between 40 and 60 degrees down, 9 to 13 m from the pivot,
+    /// CAMERA-CO-1 C1 — the default view is a raised three-quarter view: between 40 and 60 degrees down, 7.0 to 8.6 m from the pivot,
     /// higher above the pivot than it sits behind it, and inside the orbit clamps.
     #[test]
     fn cc1_c1_default_is_a_raised_three_quarter_view() {
         let orbit = FollowOrbit::default();
         assert!((40f32.to_radians()..=60f32.to_radians()).contains(&orbit.pitch), "pitch {}", orbit.pitch.to_degrees());
-        assert!((9.0..=13.0).contains(&orbit.distance), "distance {}", orbit.distance);
+        assert!((7.0..=8.6).contains(&orbit.distance), "distance {}", orbit.distance);
         let offset = orbit.offset();
         assert!(offset.y > offset.z && offset.z > 0.0 && offset.x.abs() < 1e-5, "up more than back, behind on +Z: {offset:?}");
         const { assert!(CO_PITCH > CAM_PITCH_MIN && CO_PITCH < CAM_PITCH_MAX && CO_DIST > CAM_DIST_MIN && CO_DIST < CAM_DIST_MAX) };
@@ -8543,5 +8543,22 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// HERO-CAM-FRAME-1: the closer default stays inside the wheel zoom range,
+    /// and the Sanctuary look-at height stays above the hero's feet.
+    #[test]
+    fn hero_cam_frame_1_closer_default_stays_in_zoom_bounds_and_looks_above_feet() {
+        let d = default_orbit_distance();
+        assert!((d - 7.8).abs() < 1e-4, "default distance {d}");
+        assert!(d > CAM_DIST_MIN && d < CAM_DIST_MAX, "default {d} outside zoom bounds");
+        assert!(CAM_DIST_MIN < d && CAM_DIST_MAX > 11.0, "zoom range still reaches the old far view");
+        assert_eq!(CAM_DIST_MIN, 2.2);
+        assert_eq!(CAM_DIST_MAX, 16.0);
+        let look = follow_look_height_for_realm(None);
+        assert!(look > 0.0, "look-at {look} is not above the feet");
+        assert_eq!(look, SANCTUARY_FOLLOW_LOOK_Y);
+        // About 41% larger on screen than the old 11 m default.
+        assert!((11.0 / d) > 1.35 && (11.0 / d) < 1.50, "scale {}", 11.0 / d);
     }
 }

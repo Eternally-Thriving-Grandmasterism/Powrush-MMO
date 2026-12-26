@@ -43,7 +43,7 @@ pub const ZOOM_RATE: f32 = 9.0;
 /// Zoom closer than this to its target snaps exactly (m).
 const ZOOM_SNAP_M: f32 = 2.0e-3;
 /// CAMERA-CO-1 default distance (kept in sync with `human_presence`).
-pub const CO_DIST: f32 = 11.0;
+pub const CO_DIST: f32 = 7.8;
 pub const CAM_DIST_MIN: f32 = 2.2;
 pub const CAM_DIST_MAX: f32 = 16.0;
 /// Pitch drop at the closest zoom (radians, ~7 degrees): more heroic / intimate.
