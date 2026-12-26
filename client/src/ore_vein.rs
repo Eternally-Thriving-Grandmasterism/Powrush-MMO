@@ -48,6 +48,103 @@ pub fn vein_spots(place: PlaceId) -> &'static [[f32; 2]] {
     }
 }
 
+
+/// SANCTUARY-ORE-TERRAIN-1: rocky hill-foot apron radius around each Sanctuary rim vein.
+pub const OUTCROP_RADIUS: f32 = 3.4;
+
+/// Root of one Sanctuary rim rock outcrop. Look-only, so mining reach and droid pathing stay as they are.
+#[derive(Component, Debug)]
+pub struct SanctuaryOreOutcrop {
+    pub x: f32,
+    pub z: f32,
+    pub radius: f32,
+}
+
+pub fn sanctuary_outcrop_spots() -> [[f32; 2]; 3] {
+    SANCTUARY_VEINS
+}
+
+fn spawn_sanctuary_outcrops(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
+    let base = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(OUTCROP_RADIUS, 0.07, 0.03));
+    let step = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(2.15, 0.06, 0.025));
+    let boulder = meshes.add(crate::prop_shapes::rock_mesh(0.46));
+    let scree = meshes.add(crate::prop_shapes::rock_mesh(0.22));
+    let slate = mats.add(StandardMaterial {
+        base_color: Color::srgb(crate::world_props::VEIN_SLATE[0], crate::world_props::VEIN_SLATE[1], crate::world_props::VEIN_SLATE[2]),
+        metallic: 0.08,
+        perceptual_roughness: 0.88,
+        ..default()
+    });
+    let obsidian = mats.add(StandardMaterial {
+        base_color: Color::srgb(crate::world_props::VEIN_OBSIDIAN[0], crate::world_props::VEIN_OBSIDIAN[1], crate::world_props::VEIN_OBSIDIAN[2]),
+        metallic: 0.22,
+        perceptual_roughness: 0.48,
+        ..default()
+    });
+    for [x, z] in sanctuary_outcrop_spots() {
+        let ground = crate::terrain::terrace_height(x, z);
+        let toward_plaza = Vec2::new(-x, -z).normalize_or_zero();
+        cmd.spawn((
+            SanctuaryOreOutcrop { x, z, radius: OUTCROP_RADIUS },
+            Name::new("SanctuaryOreOutcrop"),
+            Transform::from_xyz(x, ground, z),
+            Visibility::Visible,
+            crate::human_presence::CamSeeThrough,
+        ))
+        .with_children(|c| {
+            crate::world_props::part(c, base.clone(), slate.clone(), Transform::IDENTITY);
+            crate::world_props::part(c, step.clone(), obsidian.clone(), Transform::from_xyz(0.0, 0.05, 0.0));
+            let ring = [
+                (0.0_f32, 2.55, 1.15, 0.42, false),
+                (0.9, 2.70, 0.95, 0.55, true),
+                (1.8, 2.45, 1.05, 0.38, false),
+                (2.7, 2.65, 0.90, 0.62, true),
+                (3.6, 2.50, 1.10, 0.46, false),
+                (4.5, 2.75, 0.85, 0.50, true),
+                (5.4, 2.40, 1.00, 0.40, false),
+            ];
+            for (ang, dist, sx, sy, obs) in ring {
+                let dir = Vec2::new(ang.cos(), ang.sin());
+                if dir.dot(toward_plaza) > 0.72 {
+                    continue;
+                }
+                let m = if obs { obsidian.clone() } else { slate.clone() };
+                crate::world_props::part(
+                    c,
+                    boulder.clone(),
+                    m,
+                    Transform::from_xyz(dir.x * dist, 0.10, dir.y * dist)
+                        .with_rotation(Quat::from_rotation_y(ang))
+                        .with_scale(Vec3::new(sx, sy, sx * 0.9)),
+                );
+            }
+            let scree_ring = [
+                (0.4_f32, 3.05, 1.1_f32),
+                (1.3, 3.15, 0.9),
+                (2.2, 2.95, 1.0),
+                (3.1, 3.10, 0.85),
+                (4.1, 3.00, 1.05),
+                (5.0, 3.20, 0.95),
+                (5.9, 2.90, 0.8),
+            ];
+            for (ang, dist, sc) in scree_ring {
+                let dir = Vec2::new(ang.cos(), ang.sin());
+                if dir.dot(toward_plaza) > 0.78 {
+                    continue;
+                }
+                crate::world_props::part(
+                    c,
+                    scree.clone(),
+                    slate.clone(),
+                    Transform::from_xyz(dir.x * dist, 0.05, dir.y * dist)
+                        .with_rotation(Quat::from_rotation_y(ang * 0.7))
+                        .with_scale(Vec3::new(sc, 0.38, sc * 0.85)),
+                );
+            }
+        });
+    }
+}
+
 /// An ore vein: mine is how long E has been held on it; tired counts down the seconds until it regrows (0 = ready).
 #[derive(Component, Debug, Default)]
 pub struct OreVein { pub mine: f32, pub tired: f32 }
@@ -85,6 +182,7 @@ fn place_veins(
     travel: Option<Res<HexTravelState>>,
     mut placed: ResMut<VeinsPlaced>,
     old: Query<Entity, With<OreVein>>,
+    old_rock: Query<Entity, With<SanctuaryOreOutcrop>>,
     (meshes, mats): Assets3d,
 ) {
     let Some(travel) = travel else { return };
@@ -92,6 +190,7 @@ fn place_veins(
     if placed.0 == Some(place) { return; }
     placed.0 = Some(place);
     for e in &old { cmd.entity(e).despawn(); }
+    for e in &old_rock { cmd.entity(e).despawn(); }
     let (Some(mut meshes), Some(mut mats)) = (meshes, mats) else { return };
     let kit = crate::world_props::VeinKit::build(&mut meshes, &mut mats);
     for [x, z] in vein_spots(place) {
@@ -104,6 +203,9 @@ fn place_veins(
             Visibility::Visible,
         ))
         .with_children(|c| crate::world_props::spawn_vein(c, &kit));
+    }
+    if place == PlaceId::Sanctuary {
+        spawn_sanctuary_outcrops(&mut cmd, &mut meshes, &mut mats);
     }
 }
 
@@ -294,7 +396,18 @@ mod tests {
             }
             assert_eq!(crystal_scales(&mut app), vec![1.0; 3], "ready crystals full size");
             let colours: Vec<[f32; 3]> = {
-                let handles: Vec<_> = app.world_mut().query::<&MeshMaterial3d<StandardMaterial>>().iter(app.world()).map(|m| m.0.clone()).collect();
+                let mut handles = Vec::new();
+                for (e, _, _) in &v {
+                    let mut stack = vec![*e];
+                    while let Some(id) = stack.pop() {
+                        if let Some(mat) = app.world().get::<MeshMaterial3d<StandardMaterial>>(id) {
+                            handles.push(mat.0.clone());
+                        }
+                        if let Some(kids) = app.world().get::<Children>(id) {
+                            stack.extend(kids.iter());
+                        }
+                    }
+                }
                 let mats = app.world().resource::<Assets<StandardMaterial>>();
                 handles.iter().map(|h| { let c = mats.get(h).unwrap().base_color.to_srgba(); [c.red, c.green, c.blue] }).collect()
             };
@@ -469,5 +582,56 @@ mod tests {
             assert!((crate::terrain::terrace_height(x, z) - crate::terrain::PLAY_FLOOR_Y).abs() < 1e-4);
         }
         assert_eq!(HEARTWOOD_VEINS, [[4.5, -4.0], [-5.0, -5.0], [7.0, -9.0]]);
+    }
+
+    /// SANCTUARY-ORE-TERRAIN-1: three outcrop footprints sit on the Sanctuary veins,
+    /// off the cobblestone plaza and inside the court rim.
+    #[test]
+    fn sanctuary_ore_terrain_1_outcrops_match_rim_veins() {
+        let spots = sanctuary_outcrop_spots();
+        assert_eq!(spots, SANCTUARY_VEINS);
+        assert_eq!(spots.len(), 3);
+        let plate = crate::terrain::PLAY_HALF;
+        let rim = crate::terrain::COURT_RADIUS;
+        for [x, z] in spots {
+            let outside_plate = x.abs() > plate + OUTCROP_RADIUS || z.abs() > plate + OUTCROP_RADIUS;
+            assert!(outside_plate, "outcrop [{x}, {z}] reaches the paved plate");
+            let r = (x * x + z * z).sqrt();
+            assert!(r + OUTCROP_RADIUS < rim, "outcrop [{x}, {z}] leaves the court rim");
+            assert_eq!(crate::terrain::terrace_shelf(x, z), 0);
+        }
+    }
+
+    /// SANCTUARY-ORE-TERRAIN-1: no tuft, shrub, or tree footprint overlaps a Sanctuary ore-vein rock outcrop.
+    #[test]
+    fn sanctuary_ore_terrain_1_no_foliage_inside_rock_footprints() {
+        use shared::local_settings::GraphicsPreset;
+        for preset in GraphicsPreset::ALL {
+            let plants = crate::vegetation::vegetation_plants(preset);
+            for plant in &plants {
+                let reach = crate::vegetation::footprint(plant.kind, plant.scale);
+                let at = Vec2::new(plant.x, plant.z);
+                for [x, z] in SANCTUARY_VEINS {
+                    let d = at.distance(Vec2::new(x, z));
+                    assert!(
+                        d >= OUTCROP_RADIUS + reach,
+                        "{preset:?} {:?} at ({}, {}) overlaps outcrop [{x}, {z}] (d {d}, reach {reach})",
+                        plant.kind,
+                        plant.x,
+                        plant.z
+                    );
+                }
+            }
+            if let Some(plants) = crate::vegetation::cleared_plants(preset, None) {
+                for plant in &plants {
+                    let reach = crate::vegetation::footprint(plant.kind, plant.scale);
+                    let at = Vec2::new(plant.x, plant.z);
+                    for [x, z] in SANCTUARY_VEINS {
+                        let d = at.distance(Vec2::new(x, z));
+                        assert!(d >= OUTCROP_RADIUS + reach, "{preset:?} cleared plant overlaps outcrop [{x}, {z}]");
+                    }
+                }
+            }
+        }
     }
 }
