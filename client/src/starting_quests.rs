@@ -42,6 +42,10 @@ use crate::ui_kit;
 /// spawn (0, 0), completely clear of the Forge, all three Ore Veins, all three
 /// Sanctuary glows, the Homeland beacon, and yard trees.
 pub const QUEST_GIVER_SPOT: [f32; 2] = [-1.6, -2.2];
+/// QUEST-HEARTWOOD-1: Heartwood arrival-side spot (x, z) for the Frame Steward.
+/// Clear of spawn (0, 0), the three Heartwood Ore Vein outcrops, the three glows,
+/// the Heartwood ward posts, and the yard trees.
+pub const HEARTWOOD_QUEST_GIVER_SPOT: [f32; 2] = [1.5, 4.0];
 /// Ground talk reach (m) for E Talk at the quest-giver.
 pub const QUEST_TALK_REACH: f32 = 3.2;
 /// WorldMark height (m) above the quest-giver's base.
@@ -230,7 +234,7 @@ const CYDRUID_PREVIEW: &[QuestDef] = &[QuestDef {
     title: "Heartwood Calibration",
     lore: "Report to the Frame Steward in the Heartwood. Ready your frame and check the Verdant Heartwood relays before you harvest.",
     turn_in_lore: "Frame checked and ready. The Heartwood relays are steady.",
-    objective_label: "Attune Heartwood relays",
+    objective_label: "Check Heartwood relays",
     objective: QuestObjectiveKind::FutureZoneHook,
     target: 1,
     reward: QuestReward {
@@ -409,6 +413,18 @@ pub struct StartingQuestState {
     /// r2: an Active save written before the baselines were saved has no tends baseline; the first sync
     /// after load takes the restored tend count as the baseline and keeps the carried progress.
     pub tends_baseline_pending: bool,
+    /// QUEST-HEARTWOOD-1: Heartwood Calibration phase, kept apart from Sanctuary's chain.
+    pub heartwood_phase: QuestPhase,
+    pub heartwood_progress: u32,
+    pub heartwood_baseline_tends: u32,
+    pub heartwood_carried: u32,
+    pub heartwood_baseline_wards: u32,
+    pub heartwood_wards_pending: bool,
+    /// After load, the first sync adopts the restored counters as watermarks
+    /// without crediting the gap since the saved accept-time baseline.
+    pub heartwood_watermarks_pending: bool,
+    /// Which giver opened the shared dialogue. False is Warden Vance.
+    pub heartwood_dialogue: bool,
 }
 
 impl Default for StartingQuestState {
@@ -433,6 +449,14 @@ impl Default for StartingQuestState {
             foe_defeated_in_quest: false,
             completed_ids: Vec::new(),
             tends_baseline_pending: false,
+            heartwood_phase: QuestPhase::Available,
+            heartwood_progress: 0,
+            heartwood_baseline_tends: 0,
+            heartwood_carried: 0,
+            heartwood_baseline_wards: 0,
+            heartwood_wards_pending: false,
+            heartwood_watermarks_pending: false,
+            heartwood_dialogue: false,
         }
     }
 }
@@ -462,6 +486,9 @@ impl StartingQuestState {
 
     /// Live HUD quest tracker line replacing the bare Tend three glows stub.
     pub fn hud_tracker_line(&self, place: PlaceId) -> Option<String> {
+        if place == PlaceId::Heartwood {
+            return self.heartwood_hud_tracker_line();
+        }
         if place != PlaceId::Sanctuary || !self.sanctuary_chain_open() {
             return None;
         }
@@ -728,6 +755,150 @@ impl StartingQuestState {
 }
 
 
+
+/// QUEST-HEARTWOOD-1: the Verdant Heartwood starting zone (Frame Steward).
+pub fn heartwood_zone() -> &'static StartingZoneDef {
+    &STARTING_ZONES[2]
+}
+
+pub fn heartwood_quest() -> &'static QuestDef {
+    &heartwood_zone().quests[0]
+}
+
+impl StartingQuestState {
+    pub fn heartwood_hud_tracker_line(&self) -> Option<String> {
+        let zone = heartwood_zone();
+        let q = heartwood_quest();
+        match self.heartwood_phase {
+            QuestPhase::Available => Some(format!("Talk to {} (!)", zone.giver_name)),
+            QuestPhase::Active => Some(format!(
+                "{} ({}/{})",
+                q.objective_label,
+                self.heartwood_progress.min(q.target),
+                q.target
+            )),
+            QuestPhase::ReadyToTurnIn => Some(format!("Return to {} (?)", zone.giver_name)),
+            QuestPhase::AllCompleted => None,
+        }
+    }
+
+    pub fn accept_heartwood(&mut self, tends: u32, wards: u32) -> Option<&'static QuestDef> {
+        if self.heartwood_phase != QuestPhase::Available {
+            return None;
+        }
+        self.heartwood_phase = QuestPhase::Active;
+        self.heartwood_progress = 0;
+        self.heartwood_carried = 0;
+        self.heartwood_baseline_tends = tends;
+        self.heartwood_baseline_wards = wards;
+        self.heartwood_wards_pending = true;
+        Some(heartwood_quest())
+    }
+
+    /// Count Heartwood glow tends and ward tends from positive deltas of the
+    /// last-observed watermarks. Watermarks advance every frame in every zone,
+    /// so a tend made outside Heartwood is absorbed and is not credited on return.
+    /// A drop (`current < last_seen`) is a counter reset, not progress.
+    pub fn sync_heartwood_progress(&mut self, in_heartwood: bool, tends: u32, wards: u32) {
+        let q = heartwood_quest();
+        if self.heartwood_wards_pending {
+            self.heartwood_wards_pending = false;
+            self.heartwood_baseline_wards = wards;
+            if self.heartwood_watermarks_pending {
+                self.heartwood_watermarks_pending = false;
+                self.heartwood_baseline_tends = tends;
+            }
+        } else if self.heartwood_watermarks_pending {
+            self.heartwood_watermarks_pending = false;
+            self.heartwood_baseline_tends = tends;
+            self.heartwood_baseline_wards = wards;
+        }
+        let glow = tends.saturating_sub(self.heartwood_baseline_tends);
+        let ward = wards.saturating_sub(self.heartwood_baseline_wards);
+        self.heartwood_baseline_tends = tends;
+        self.heartwood_baseline_wards = wards;
+        let active = matches!(self.heartwood_phase, QuestPhase::Active | QuestPhase::ReadyToTurnIn);
+        if active && in_heartwood {
+            self.heartwood_carried = self.heartwood_carried.saturating_add(glow.max(ward));
+        }
+        if !active {
+            return;
+        }
+        self.heartwood_progress = self.heartwood_carried.min(q.target);
+        if self.heartwood_progress >= q.target {
+            self.heartwood_phase = QuestPhase::ReadyToTurnIn;
+        } else {
+            self.heartwood_phase = QuestPhase::Active;
+        }
+    }
+
+    pub fn complete_heartwood(
+        &mut self,
+        materials: Option<&mut Materials>,
+        skills: Option<&mut SkillXp>,
+    ) -> Option<(&'static QuestDef, Option<(usize, u32)>)> {
+        if self.heartwood_phase != QuestPhase::ReadyToTurnIn {
+            return None;
+        }
+        let q = heartwood_quest();
+        let reward = q.reward;
+        let leveled = skills
+            .and_then(|s| s.gain(reward.skill_index, reward.skill_xp))
+            .map(|lvl| (reward.skill_index, lvl));
+        if let Some(m) = materials {
+            if reward.bandages > 0 {
+                add_capped(&mut m.bandages, reward.bandages);
+            }
+        }
+        self.heartwood_phase = QuestPhase::AllCompleted;
+        self.heartwood_progress = q.target;
+        Some((q, leveled))
+    }
+
+    pub fn heartwood_to_save(&self) -> (Option<u8>, Option<u32>, Option<u32>, Option<u32>) {
+        let phase = match self.heartwood_phase {
+            QuestPhase::Available => 0,
+            QuestPhase::Active => 1,
+            QuestPhase::ReadyToTurnIn => 2,
+            QuestPhase::AllCompleted => 3,
+        };
+        (
+            Some(phase),
+            Some(self.heartwood_progress),
+            Some(self.heartwood_baseline_tends),
+            Some(self.heartwood_baseline_wards),
+        )
+    }
+
+    pub fn restore_heartwood(
+        &mut self,
+        phase: Option<u8>,
+        progress: Option<u32>,
+        tends_at_accept: Option<u32>,
+        wards_at_accept: Option<u32>,
+    ) {
+        self.heartwood_phase = match phase {
+            Some(1) => QuestPhase::Active,
+            Some(2) => QuestPhase::ReadyToTurnIn,
+            Some(3) => QuestPhase::AllCompleted,
+            _ => QuestPhase::Available,
+        };
+        let target = heartwood_quest().target;
+        self.heartwood_progress = progress.unwrap_or(0).min(target);
+        self.heartwood_carried = if matches!(self.heartwood_phase, QuestPhase::Active | QuestPhase::ReadyToTurnIn) {
+            self.heartwood_progress
+        } else {
+            0
+        };
+        self.heartwood_baseline_tends = tends_at_accept.unwrap_or(0);
+        self.heartwood_baseline_wards = wards_at_accept.unwrap_or(0);
+        self.heartwood_watermarks_pending = matches!(
+            self.heartwood_phase,
+            QuestPhase::Active | QuestPhase::ReadyToTurnIn
+        );
+    }
+}
+
 /// Core RETURN 7882525173: the quest accept and complete toasts. The clean-yard
 /// HUD hides the Pulse on Classic and Minimal unless the line is registered.
 pub const QUEST_ACCEPTED_PREFIX: &str = "Quest accepted: ";
@@ -765,6 +936,22 @@ pub fn is_vivid_regal(rgb: [f32; 3]) -> bool {
 /// Marker on the spawned Sanctuary quest-giver NPC root.
 #[derive(Component, Debug)]
 pub struct QuestGiver;
+
+/// QUEST-HEARTWOOD-1: the Frame Steward root in Heartwood.
+#[derive(Component, Debug)]
+pub struct HeartwoodQuestGiver;
+
+#[derive(Component, Debug)]
+struct HeartwoodQuestMarkerRoot {
+    base_y: f32,
+}
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum HeartwoodQuestMarkerPart {
+    Exclaim,
+    Question,
+    Dot,
+}
 
 /// Marker on the floating overhead marker root (bobs gently above the NPC).
 #[derive(Component, Debug)]
@@ -834,10 +1021,12 @@ impl Plugin for StartingQuestsPlugin {
                 Update,
                 (
                     sync_peoples_and_giver,
+                    sync_heartwood_giver,
                     sync_quest_progress,
                     interact_quest_giver,
                     drive_quest_dialogue,
                     animate_quest_marker,
+                    animate_heartwood_quest_marker,
                 )
                     .chain()
                     // Core RETURN 7882525173 ordering check: run after tend_hunt, which
@@ -891,7 +1080,9 @@ fn sync_peoples_and_giver(
         for (e, _) in &existing {
             cmd.entity(e).despawn();
         }
-        state.dialogue_open = false;
+        if place != PlaceId::Heartwood {
+            state.dialogue_open = false;
+        }
         return;
     }
 
@@ -923,6 +1114,16 @@ fn sync_peoples_and_giver(
     let (Some(meshes), Some(mats)) = (meshes.as_deref_mut(), mats.as_deref_mut()) else {
         return;
     };
+    dress_quest_giver(&mut cmd, root, meshes, mats, false);
+}
+
+fn dress_quest_giver(
+    cmd: &mut Commands,
+    root: Entity,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+    heartwood: bool,
+) {
 
     let m_pedestal = mat_lit(mats, PEDESTAL_INDIGO, 0.2, 0.7);
     let m_cobalt = mat_lit(mats, MARSHAL_COBALT, 0.30, 0.48);
@@ -1086,39 +1287,91 @@ fn sync_peoples_and_giver(
             Transform::from_xyz(0.46, 2.02, 0.16),
         ));
 
-        p.spawn((
+        let mut marker = p.spawn((
             Name::new("QuestGiverMarkerRoot"),
-            QuestMarkerRoot { base_y: 2.24 },
             Transform::from_xyz(0.0, 2.24, 0.0),
             Visibility::Visible,
-        ))
-        .with_children(|m| {
-            m.spawn((
+        ));
+        if heartwood {
+            marker.insert(HeartwoodQuestMarkerRoot { base_y: 2.24 });
+        } else {
+            marker.insert(QuestMarkerRoot { base_y: 2.24 });
+        }
+        marker.with_children(|m| {
+            let mut exclaim = m.spawn((
                 Name::new("QuestGiverExclaimBar"),
-                QuestMarkerPart::Exclaim,
                 Mesh3d(exclaim_bar),
                 MeshMaterial3d(marker_gold.clone()),
                 Transform::from_xyz(0.0, 0.0, 0.0),
                 Visibility::Visible,
             ));
-            m.spawn((
+            if heartwood { exclaim.insert(HeartwoodQuestMarkerPart::Exclaim); } else { exclaim.insert(QuestMarkerPart::Exclaim); }
+            let mut question = m.spawn((
                 Name::new("QuestGiverQuestionHook"),
-                QuestMarkerPart::Question,
                 Mesh3d(question_hook),
                 MeshMaterial3d(marker_gold.clone()),
                 Transform::from_xyz(0.0, 0.0, 0.0),
                 Visibility::Hidden,
             ));
-            m.spawn((
+            if heartwood { question.insert(HeartwoodQuestMarkerPart::Question); } else { question.insert(QuestMarkerPart::Question); }
+            let mut dot = m.spawn((
                 Name::new("QuestGiverMarkerDot"),
-                QuestMarkerPart::Dot,
                 Mesh3d(dot_mesh),
                 MeshMaterial3d(marker_gold),
                 Transform::from_xyz(0.0, 0.0, 0.0),
                 Visibility::Visible,
             ));
+            if heartwood { dot.insert(HeartwoodQuestMarkerPart::Dot); } else { dot.insert(QuestMarkerPart::Dot); }
         });
     });
+}
+
+
+fn sync_heartwood_giver(
+    mut cmd: Commands,
+    travel: Option<Res<HexTravelState>>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut mats: Option<ResMut<Assets<StandardMaterial>>>,
+    existing: Query<Entity, With<HeartwoodQuestGiver>>,
+    mut state: ResMut<StartingQuestState>,
+) {
+    let place = travel.map_or(PlaceId::Sanctuary, |t| t.current);
+    if place != PlaceId::Heartwood {
+        for e in &existing {
+            cmd.entity(e).despawn();
+        }
+        if state.heartwood_dialogue {
+            state.dialogue_open = false;
+            state.heartwood_dialogue = false;
+        }
+        return;
+    }
+    if existing.iter().next().is_some() {
+        return;
+    }
+    let zone = heartwood_zone();
+    let [gx, gz] = HEARTWOOD_QUEST_GIVER_SPOT;
+    let gy = crate::terrain::terrace_height(gx, gz);
+    let root = cmd
+        .spawn((
+            Name::new("QuestGiverHeartwood"),
+            HeartwoodQuestGiver,
+            Transform::from_xyz(gx, gy, gz),
+            Visibility::Visible,
+            WorldMark {
+                place: PlaceId::Heartwood,
+                age: DROP_GROW,
+                name: zone.giver_name,
+                verb: MarkVerb::Talk,
+                lift: QUEST_MARK_LIFT,
+                claimed: false,
+            },
+        ))
+        .id();
+    let (Some(meshes), Some(mats)) = (meshes.as_deref_mut(), mats.as_deref_mut()) else {
+        return;
+    };
+    dress_quest_giver(&mut cmd, root, meshes, mats, true);
 }
 
 #[derive(SystemParam)]
@@ -1131,9 +1384,17 @@ struct ProgressSources<'w> {
     droid: Option<Res<'w, DroidState>>,
 }
 
-fn sync_quest_progress(mut state: ResMut<StartingQuestState>, src: ProgressSources) {
+fn sync_quest_progress(
+    mut state: ResMut<StartingQuestState>,
+    src: ProgressSources,
+    travel: Option<Res<HexTravelState>>,
+    wards: Option<Res<crate::heartwood_wards::WardSession>>,
+) {
     // r3: Quest 1 counts hold-E tends only (pool.tends); harvests_completed also counts tap-E takes.
     let tends = src.pool.as_deref().map_or(0, |p| p.tends);
+    let in_heartwood = travel.as_deref().is_some_and(|t| t.current == PlaceId::Heartwood);
+    let ward_tends = wards.as_deref().map_or(0, |w| w.dress.tends);
+    state.sync_heartwood_progress(in_heartwood, tends, ward_tends);
     state.sync_progress(
         tends,
         src.materials.as_deref(),
@@ -1153,10 +1414,13 @@ struct InteractCtx<'w> {
     epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
 }
 
+type HeartwoodGiverMarks<'w, 's> = Query<'w, 's, (&'static mut WorldMark, &'static Transform), (With<HeartwoodQuestGiver>, Without<QuestGiver>)>;
+
 fn interact_quest_giver(
     mut state: ResMut<StartingQuestState>,
     mut ctx: InteractCtx,
     mut givers: Query<(&mut WorldMark, &Transform), With<QuestGiver>>,
+    mut heartwood_givers: HeartwoodGiverMarks,
 ) {
     let in_yard = ctx.door.as_deref().copied().unwrap_or(LaunchDoor::InYard) == LaunchDoor::InYard;
     if !in_yard {
@@ -1191,6 +1455,11 @@ fn interact_quest_giver(
                 mark.claimed = false;
             }
         }
+        for (mut mark, _) in &mut heartwood_givers {
+            if mark.claimed {
+                mark.claimed = false;
+            }
+        }
         return;
     }
 
@@ -1205,6 +1474,21 @@ fn interact_quest_giver(
             claimed_any = true;
             if pressed {
                 state.dialogue_open = true;
+                state.heartwood_dialogue = false;
+            }
+        }
+    }
+    for (mut mark, tf) in &mut heartwood_givers {
+        let dist = here.map_or(f32::MAX, |p| tf.translation.xz().distance(p));
+        let claimed = giver_gets_e(dist, owned) && !state.dialogue_open;
+        if mark.claimed != claimed {
+            mark.claimed = claimed;
+        }
+        if claimed {
+            claimed_any = true;
+            if pressed {
+                state.dialogue_open = true;
+                state.heartwood_dialogue = true;
             }
         }
     }
@@ -1399,6 +1683,10 @@ pub(crate) fn drive_quest_dialogue(
         return;
     }
 
+    if state.heartwood_dialogue {
+        drive_heartwood_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
+        return;
+    }
     let zone = state.sanctuary_zone();
     let (title, lore, objective, reward, btn_copy) = if let Some(q) = state.current_quest() {
         let lore_copy = if state.phase == QuestPhase::ReadyToTurnIn {
@@ -1528,6 +1816,113 @@ pub(crate) fn drive_quest_dialogue(
     }
 }
 
+
+fn drive_heartwood_dialogue(
+    cmd: &mut Commands,
+    state: &mut StartingQuestState,
+    keyboard: &mut Option<ResMut<ButtonInput<KeyCode>>>,
+    ui: &mut DialogueUi,
+    rewards: &mut RewardTargets,
+    just_opened: &mut bool,
+    bridge: &mut Option<ResMut<PortraitDialogueBridge>>,
+) {
+    let zone = heartwood_zone();
+    let q = heartwood_quest();
+    let lore_copy = if state.heartwood_phase == QuestPhase::ReadyToTurnIn {
+        q.turn_in_lore
+    } else {
+        q.lore
+    };
+    let btn = match state.heartwood_phase {
+        QuestPhase::Available => "[E] Accept Quest",
+        QuestPhase::ReadyToTurnIn => "[E] Complete Quest",
+        QuestPhase::Active | QuestPhase::AllCompleted => "[E] Continue",
+    };
+    let title = q.title.to_string();
+    let objective = format!(
+        "Objective: {} ({}/{})",
+        q.objective_label,
+        state.heartwood_progress.min(q.target),
+        q.target
+    );
+    let reward = format!("Rewards: {}", q.reward.summary);
+    let speaker = format!("{} - {}", zone.giver_name, zone.giver_title);
+    for (field, mut t) in &mut ui.fields {
+        match field {
+            QuestDialogueField::Banner => t.0 = zone.homeland_banner.to_string(),
+            QuestDialogueField::Title => t.0 = title.clone(),
+            QuestDialogueField::Speaker => t.0 = speaker.clone(),
+            QuestDialogueField::Lore => t.0 = lore_copy.to_string(),
+            QuestDialogueField::Objective => t.0 = objective.clone(),
+            QuestDialogueField::Reward => t.0 = reward.clone(),
+            QuestDialogueField::PrimaryLabel => t.0 = btn.to_string(),
+        }
+    }
+    if !*just_opened {
+        *just_opened = true;
+        return;
+    }
+    let esc_pressed = keyboard
+        .as_deref()
+        .is_some_and(|k| k.just_pressed(KeyCode::Escape));
+    let portrait_close = bridge
+        .as_deref_mut()
+        .is_some_and(|b| std::mem::take(&mut b.close_request));
+    let close_clicked = !ui.close_clicks.is_empty() || portrait_close;
+    if esc_pressed || close_clicked {
+        if esc_pressed {
+            if let Some(k) = keyboard.as_deref_mut() {
+                k.clear_just_pressed(KeyCode::Escape);
+            }
+        }
+        state.dialogue_open = false;
+        *just_opened = false;
+        return;
+    }
+    let e_pressed = keyboard
+        .as_deref()
+        .is_some_and(|k| k.just_pressed(KeyCode::KeyE) || k.just_pressed(KeyCode::Enter));
+    let portrait_primary = bridge
+        .as_deref_mut()
+        .is_some_and(|b| std::mem::take(&mut b.primary_request));
+    let primary_clicked = !ui.primary_clicks.is_empty() || portrait_primary;
+    if !e_pressed && !primary_clicked {
+        return;
+    }
+    if let Some(k) = keyboard.as_deref_mut() {
+        k.clear_just_pressed(KeyCode::Enter);
+    }
+    let now = rewards.time.as_deref().map_or(0.0, |t| t.elapsed_secs_f64());
+    match state.heartwood_phase {
+        QuestPhase::Available => {
+            let tends_now = rewards.pool.as_deref().map_or(0, |p| p.tends);
+            if state.accept_heartwood(tends_now, 0).is_some() {
+                if let Some(epi) = rewards.epi.as_mut() {
+                    set_pulse(epi, quest_accepted_line(q.title), now + QUEST_PULSE_SECS);
+                }
+                play_find(cmd, rewards.assets.as_deref(), rewards.mute.as_deref());
+            }
+        }
+        QuestPhase::ReadyToTurnIn => {
+            if let Some((done, leveled)) = state.complete_heartwood(
+                rewards.materials.as_deref_mut(),
+                rewards.skills.as_deref_mut(),
+            ) {
+                if let Some(epi) = rewards.epi.as_mut() {
+                    set_pulse(epi, quest_complete_line(done.title), now + QUEST_PULSE_SECS);
+                }
+                play_find(cmd, rewards.assets.as_deref(), rewards.mute.as_deref());
+                if let Some((skill_idx, lvl)) = leveled {
+                    push_level_up(cmd, skill_idx, lvl);
+                }
+            }
+        }
+        QuestPhase::Active | QuestPhase::AllCompleted => {}
+    }
+    state.dialogue_open = false;
+    *just_opened = false;
+}
+
 fn animate_quest_marker(
     state: Res<StartingQuestState>,
     time: Option<Res<Time>>,
@@ -1568,6 +1963,74 @@ fn animate_quest_marker(
                 vis.set_if_neq(if show_question { Visibility::Visible } else { Visibility::Hidden });
             }
             QuestMarkerPart::Dot => {}
+        }
+        if let Some(h) = &mat_handle {
+            if mat.0 != *h {
+                mat.0 = h.clone();
+            }
+        }
+    }
+}
+
+
+fn animate_heartwood_quest_marker(
+    state: Res<StartingQuestState>,
+    time: Option<Res<Time>>,
+    mats: Option<Res<QuestMarkerMats>>,
+    mut roots: Query<
+        (&HeartwoodQuestMarkerRoot, &mut Transform, &mut Visibility),
+        Without<HeartwoodQuestMarkerPart>,
+    >,
+    mut parts: Query<
+        (
+            &HeartwoodQuestMarkerPart,
+            &mut Visibility,
+            &mut MeshMaterial3d<StandardMaterial>,
+        ),
+        Without<HeartwoodQuestMarkerRoot>,
+    >,
+) {
+    let t = time.as_deref().map_or(0.0, |tm| tm.elapsed_secs());
+    let bob = (t * 2.6).sin() * 0.08;
+    let show_root = state.heartwood_phase != QuestPhase::AllCompleted;
+    for (mr, mut tf, mut vis) in &mut roots {
+        tf.translation.y = mr.base_y + bob;
+        tf.rotation = Quat::from_rotation_y(t * 0.9);
+        vis.set_if_neq(if show_root {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        });
+    }
+    let show_exclaim = state.heartwood_phase == QuestPhase::Available;
+    let show_question = matches!(
+        state.heartwood_phase,
+        QuestPhase::Active | QuestPhase::ReadyToTurnIn
+    );
+    let mat_handle = mats.as_deref().map(|m| {
+        if state.heartwood_phase == QuestPhase::Active {
+            m.silver.clone()
+        } else {
+            m.gold.clone()
+        }
+    });
+    for (part, mut vis, mut mat) in &mut parts {
+        match part {
+            HeartwoodQuestMarkerPart::Exclaim => {
+                vis.set_if_neq(if show_exclaim {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                });
+            }
+            HeartwoodQuestMarkerPart::Question => {
+                vis.set_if_neq(if show_question {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                });
+            }
+            HeartwoodQuestMarkerPart::Dot => {}
         }
         if let Some(h) = &mat_handle {
             if mat.0 != *h {
@@ -2214,5 +2677,198 @@ mod cp1_tests {
             "brow ridge sits on the front of the helm"
         );
         assert!(crest_t.y > helm_t.y, "brow ridge sits on the helm");
+    }
+
+    fn qhw1_app(place: PlaceId) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(HexTravelState { current: place })
+            .init_resource::<SoftPresence>()
+            .init_resource::<PlayerInput>()
+            .init_resource::<Materials>()
+            .init_resource::<CraftedGear>()
+            .init_resource::<SkillXp>()
+            .add_plugins(StartingQuestsPlugin);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn qhw1_frame_steward_spawns_clear_and_despawns_on_leaving() {
+        let mut app = qhw1_app(PlaceId::Heartwood);
+        let spots: Vec<Vec2> = {
+            let mut q = app.world_mut().query::<(&HeartwoodQuestGiver, &Transform)>();
+            q.iter(app.world()).map(|(_, tf)| tf.translation.xz()).collect()
+        };
+        assert_eq!(spots.len(), 1, "one Frame Steward in Heartwood");
+        let at = spots[0];
+        assert!((at - Vec2::new(HEARTWOOD_QUEST_GIVER_SPOT[0], HEARTWOOD_QUEST_GIVER_SPOT[1])).length() < 1e-4);
+        assert!(at.length() >= 3.2, "clear of spawn");
+        for [x, z] in crate::ore_vein::HEARTWOOD_VEINS {
+            assert!(at.distance(Vec2::new(x, z)) >= crate::ore_vein::OUTCROP_RADIUS + 0.6, "clear of outcrop");
+        }
+        for glow in [Vec2::new(3.6, 0.0), Vec2::new(-2.4, 3.1), Vec2::new(1.2, -3.4)] {
+            assert!(at.distance(glow) >= 2.2, "clear of glow");
+        }
+        let sanctuary = app.world_mut().query::<&QuestGiver>().iter(app.world()).count();
+        assert_eq!(sanctuary, 0, "Warden Vance stays out of Heartwood");
+        let name = heartwood_zone().giver_name;
+        let title = heartwood_zone().giver_title;
+        assert_eq!((name, title), ("Frame Steward", "Heartwood Frame Keeper"));
+        assert_eq!(heartwood_quest().title, "Heartwood Calibration");
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        app.update();
+        let left = app.world_mut().query::<&HeartwoodQuestGiver>().iter(app.world()).count();
+        assert_eq!(left, 0, "Frame Steward despawns on leaving Heartwood");
+        let vance = app.world_mut().query::<&QuestGiver>().iter(app.world()).count();
+        assert_eq!(vance, 1, "Warden Vance spawns in Sanctuary");
+    }
+
+    #[test]
+    fn qhw1_heartwood_calibration_accept_progress_turn_in_pays_reward() {
+        let mut st = StartingQuestState::default();
+        assert_eq!(st.heartwood_phase, QuestPhase::Available);
+        let q = st.accept_heartwood(4, 0).expect("accept");
+        assert_eq!(q.title, "Heartwood Calibration");
+        assert_eq!(st.heartwood_phase, QuestPhase::Active);
+        st.sync_heartwood_progress(false, 6, 0);
+        assert_eq!(st.heartwood_phase, QuestPhase::Active, "tends outside Heartwood do not count");
+        st.sync_heartwood_progress(true, 4, 0);
+        assert_eq!(st.heartwood_progress, 0);
+        st.sync_heartwood_progress(true, 5, 0);
+        assert_eq!(st.heartwood_phase, QuestPhase::ReadyToTurnIn);
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        let before_xp = skills.xp[TEND];
+        let before_band = mats.bandages;
+        let (done, _) = st.complete_heartwood(Some(&mut mats), Some(&mut skills)).expect("turn in");
+        assert_eq!(done.title, "Heartwood Calibration");
+        assert_eq!(skills.xp[TEND], before_xp + 30);
+        assert_eq!(mats.bandages, before_band + 1);
+        assert_eq!(st.heartwood_phase, QuestPhase::AllCompleted);
+        assert_eq!(st.phase, QuestPhase::Available, "Sanctuary chain untouched");
+        assert_eq!(st.quest_index, 0);
+    }
+
+    #[test]
+    fn qhw1_heartwood_hud_tracker_reflects_live_quest_state() {
+        let mut st = StartingQuestState::default();
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Heartwood).as_deref(),
+            Some("Talk to Frame Steward (!)")
+        );
+        st.accept_heartwood(0, 0);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Heartwood).as_deref(),
+            Some("Check Heartwood relays (0/1)")
+        );
+        st.sync_heartwood_progress(true, 1, 0);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Heartwood).as_deref(),
+            Some("Return to Frame Steward (?)")
+        );
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        st.complete_heartwood(Some(&mut mats), Some(&mut skills));
+        assert_eq!(st.hud_tracker_line(PlaceId::Heartwood), None);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Sanctuary).as_deref(),
+            Some("Talk to Warden Vance (!)")
+        );
+    }
+
+    #[test]
+    fn qhw1_sanctuary_vance_chain_stays_intact_and_old_saves_load() {
+        let mut st = StartingQuestState::default();
+        st.accept_heartwood(0, 0);
+        assert_eq!(st.phase, QuestPhase::Available);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Sanctuary).as_deref(),
+            Some("Talk to Warden Vance (!)")
+        );
+        st.accept_current(0, None, None, None, None, None);
+        assert_eq!(st.phase, QuestPhase::Active);
+        assert_eq!(st.current_quest().map(|q| q.title), Some("Sanctuary Muster"));
+        st.sync_progress(3, None, None, None, None, None);
+        assert_eq!(st.phase, QuestPhase::ReadyToTurnIn);
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        let mut crafted = CraftedGear::default();
+        st.complete_current(Some(&mut mats), Some(&mut crafted), Some(&mut skills));
+        assert_eq!(st.current_quest().map(|q| q.title), Some("Ore and Steel"));
+        assert_eq!(st.heartwood_phase, QuestPhase::Active, "Heartwood progress stays separate");
+
+        let saved = st.to_save();
+        let mut restored = StartingQuestState::from_save(saved, None, None, None);
+        restored.restore_heartwood(None, None, None, None);
+        assert_eq!(restored.heartwood_phase, QuestPhase::Available, "older save has no Heartwood quest");
+        assert_eq!(restored.quest_index, st.quest_index);
+        assert_eq!(restored.phase, st.phase);
+
+        let (phase, progress, tends, wards) = st.heartwood_to_save();
+        let mut again = StartingQuestState::from_save(st.to_save(), None, None, None);
+        again.restore_heartwood(phase, progress, tends, wards);
+        assert_eq!(again.heartwood_phase, QuestPhase::Active);
+    }
+
+    #[test]
+    fn qhw1_sanctuary_tend_does_not_credit_heartwood_on_return() {
+        let mut st = StartingQuestState::default();
+        st.accept_heartwood(2, 0).expect("accept in Heartwood");
+        st.sync_heartwood_progress(true, 2, 0);
+        assert_eq!(st.heartwood_progress, 0);
+
+        // Leave to Sanctuary and tend a glow there. Global tends rises.
+        st.sync_heartwood_progress(false, 2, 0);
+        st.sync_heartwood_progress(false, 3, 0);
+        assert_eq!(st.heartwood_progress, 0, "Sanctuary tend is not Heartwood progress");
+
+        // Return to Heartwood. The Sanctuary tend must stay uncredited.
+        st.sync_heartwood_progress(true, 3, 0);
+        assert_eq!(st.heartwood_progress, 0);
+        assert_eq!(st.heartwood_phase, QuestPhase::Active);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Heartwood).as_deref(),
+            Some("Check Heartwood relays (0/1)")
+        );
+
+        // A glow tend in Heartwood counts.
+        st.sync_heartwood_progress(true, 4, 0);
+        assert_eq!(st.heartwood_progress, 1);
+        assert_eq!(st.heartwood_phase, QuestPhase::ReadyToTurnIn);
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        let (done, _) = st.complete_heartwood(Some(&mut mats), Some(&mut skills)).expect("turn in");
+        assert_eq!(done.title, "Heartwood Calibration");
+        assert_eq!(st.heartwood_phase, QuestPhase::AllCompleted);
+    }
+
+    #[test]
+    fn qhw1_ward_dress_reset_on_zone_exit_does_not_break_return_progress() {
+        let mut st = StartingQuestState::default();
+        st.accept_heartwood(0, 1).expect("accept");
+        // First sync adopts the live ward count (accept passes wards as 0).
+        st.sync_heartwood_progress(true, 0, 1);
+        assert_eq!(st.heartwood_progress, 0);
+
+        // Leaving Heartwood resets WardSession.dress tends to 0.
+        st.sync_heartwood_progress(false, 0, 0);
+        // Sanctuary glow tend while away.
+        st.sync_heartwood_progress(false, 1, 0);
+        // Return. Stale ward baseline must not swallow the next Heartwood ward,
+        // and the Sanctuary tend must not complete the quest.
+        st.sync_heartwood_progress(true, 1, 0);
+        assert_eq!(st.heartwood_progress, 0);
+        assert_eq!(st.heartwood_phase, QuestPhase::Active);
+
+        st.sync_heartwood_progress(true, 1, 1);
+        assert_eq!(st.heartwood_progress, 1);
+        assert_eq!(st.heartwood_phase, QuestPhase::ReadyToTurnIn);
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        st.complete_heartwood(Some(&mut mats), Some(&mut skills)).expect("turn in");
+        assert_eq!(st.heartwood_phase, QuestPhase::AllCompleted);
     }
 }
