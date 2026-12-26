@@ -657,6 +657,104 @@ struct AppearanceBodies<'w, 's> {
     skins: AppearanceSkinQuery<'w, 's>,
     names: Query<'w, 's, &'static Name>,
     heads_with: Query<'w, 's, (), With<AppearanceFreckles>>,
+    hair: Query<'w, 's, &'static AppearanceHair>,
+}
+
+/// CREATOR-HAIR-LOOK-1: the four canon hair curl words, as a style index.
+pub fn hair_curl_index(hair_curl: f32) -> u8 {
+    match crate::title_screen::hair_curl_word(hair_curl) {
+        "straight" => 0,
+        "wavy" => 1,
+        "curly" => 2,
+        _ => 3,
+    }
+}
+
+/// Marks the sculpted hair group under a Head bone, and the style it shows.
+#[derive(Component, Debug, Clone, Copy)]
+struct AppearanceHair(u8);
+
+/// CREATOR-HAIR-LOOK-1: the rig's authored Hair colour, warm dark brown.
+fn authored_hair_color() -> Color {
+    Color::linear_rgb(0.0534, 0.0219, 0.0072)
+}
+
+/// Hair lobes in the Head bone's space (metres once the bone scale is undone):
+/// centre, then radii. Each lobe overlaps the authored hair so the form stays snug.
+fn hair_lobes(style: u8) -> Vec<(Vec3, Vec3)> {
+    match style {
+        // Sleek straight crown, close to the skull, with two straight side locks.
+        0 => vec![
+            (Vec3::new(0.0, 0.214, -0.010), Vec3::new(0.120, 0.074, 0.132)),
+            (Vec3::new(0.112, 0.100, -0.020), Vec3::new(0.018, 0.088, 0.034)),
+            (Vec3::new(-0.112, 0.100, -0.020), Vec3::new(0.018, 0.088, 0.034)),
+        ],
+        // Flowing wavy volume: a crown close to straight, with longer side waves that stay joined to the head.
+        1 => vec![
+            (Vec3::new(0.0, 0.208, -0.010), Vec3::new(0.118, 0.070, 0.128)),
+            (Vec3::new(0.108, 0.095, -0.012), Vec3::new(0.026, 0.100, 0.046)),
+            (Vec3::new(-0.108, 0.095, -0.012), Vec3::new(0.026, 0.100, 0.046)),
+            (Vec3::new(0.100, 0.155, 0.028), Vec3::new(0.024, 0.042, 0.036)),
+            (Vec3::new(-0.100, 0.155, 0.028), Vec3::new(0.024, 0.042, 0.036)),
+            (Vec3::new(0.070, 0.160, -0.078), Vec3::new(0.040, 0.058, 0.046)),
+            (Vec3::new(-0.070, 0.160, -0.078), Vec3::new(0.040, 0.058, 0.046)),
+        ],
+        // Sculpted rounded curls: a rounded crown over the bangs, with curl bumps merged into
+        // the outline and side curls that carry the hair down beside the temples.
+        2 => vec![
+            (Vec3::new(0.0, 0.200, 0.010), Vec3::new(0.122, 0.076, 0.140)),
+            (Vec3::new(0.062, 0.236, 0.018), Vec3::new(0.034, 0.028, 0.034)),
+            (Vec3::new(-0.062, 0.236, 0.018), Vec3::new(0.034, 0.028, 0.034)),
+            (Vec3::new(0.0, 0.246, -0.028), Vec3::new(0.036, 0.026, 0.036)),
+            (Vec3::new(0.100, 0.160, -0.006), Vec3::new(0.030, 0.052, 0.046)),
+            (Vec3::new(-0.100, 0.160, -0.006), Vec3::new(0.030, 0.052, 0.046)),
+            (Vec3::new(0.058, 0.168, 0.078), Vec3::new(0.030, 0.026, 0.028)),
+            (Vec3::new(-0.058, 0.168, 0.078), Vec3::new(0.030, 0.026, 0.028)),
+        ],
+        // Fuller coiled crown, lowered onto the skull. One rounded mass carries the front
+        // hairline forward and down over the bangs. Side and back lobes wrap down the skull
+        // so the outline stays one rounded mass instead of a cap with a rim.
+        _ => vec![
+            (Vec3::new(0.0, 0.198, 0.018), Vec3::new(0.128, 0.084, 0.146)),
+            (Vec3::new(0.0, 0.186, -0.070), Vec3::new(0.110, 0.070, 0.066)),
+            (Vec3::new(0.096, 0.150, -0.006), Vec3::new(0.036, 0.064, 0.078)),
+            (Vec3::new(-0.096, 0.150, -0.006), Vec3::new(0.036, 0.064, 0.078)),
+            (Vec3::new(0.0, 0.150, -0.090), Vec3::new(0.096, 0.060, 0.050)),
+            (Vec3::new(0.0, 0.092, -0.112), Vec3::new(0.086, 0.066, 0.058)),
+            (Vec3::new(0.046, 0.236, -0.010), Vec3::new(0.040, 0.026, 0.040)),
+            (Vec3::new(-0.046, 0.236, -0.010), Vec3::new(0.040, 0.026, 0.040)),
+        ],
+    }
+}
+
+fn hair_style_mesh(meshes: &mut Assets<Mesh>, style: u8) -> Handle<Mesh> {
+    let lobes = hair_lobes(style);
+    let mut merged: Option<Mesh> = None;
+    for (center, radii) in lobes {
+        let mut lobe = Sphere::new(1.0).mesh().uv(20, 12);
+        if let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = lobe.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+            for p in pos.iter_mut() {
+                p[0] = p[0] * radii.x + center.x;
+                p[1] = p[1] * radii.y + center.y;
+                p[2] = p[2] * radii.z + center.z;
+            }
+        }
+        if let Some(bevy::mesh::VertexAttributeValues::Float32x3(nrm)) = lobe.attribute_mut(Mesh::ATTRIBUTE_NORMAL) {
+            for n in nrm.iter_mut() {
+                let v = Vec3::new(n[0] / radii.x, n[1] / radii.y, n[2] / radii.z).normalize_or_zero();
+                n[0] = v.x;
+                n[1] = v.y;
+                n[2] = v.z;
+            }
+        }
+        match &mut merged {
+            Some(base) => {
+                base.merge(&lobe).expect("hair lobes share one vertex layout");
+            }
+            None => merged = Some(lobe),
+        }
+    }
+    meshes.add(merged.expect("each hair style has lobes"))
 }
 
 /// Marks the freckle group under a Head bone.
@@ -675,7 +773,7 @@ fn sync_hero_appearance(
     bodies_q: AppearanceBodies,
     mut freckle_mesh: Local<Option<Handle<Mesh>>>,
 ) {
-    let AppearanceBodies { preview, world, children, skins, names, heads_with } = bodies_q;
+    let AppearanceBodies { preview, world, children, skins, names, heads_with, hair } = bodies_q;
     let Some(persona) = persona else { return };
     let world_look = world_appearance(&persona);
     let draft = persona.draft.presentation.phenotype.clone();
@@ -723,37 +821,65 @@ fn sync_hero_appearance(
             for g in existing {
                 commands.entity(g).despawn();
             }
+        } else if existing.is_empty() {
+            let mesh = freckle_mesh
+                .get_or_insert_with(|| meshes.add(Sphere::new(0.0065).mesh().ico(1).unwrap()))
+                .clone();
+            let skin = appearance_skin_color(look.skin_melanin).to_srgba();
+            let mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(skin.red * 0.55, skin.green * 0.42, skin.blue * 0.36),
+                perceptual_roughness: 0.8,
+                ..default()
+            });
+            commands.entity(head).with_children(|h| {
+                h.spawn((
+                    Transform::from_scale(Vec3::splat(0.01)),
+                    Visibility::Inherited,
+                    AppearanceFreckles,
+                    Name::new("HeroAppearanceFreckles"),
+                ))
+                .with_children(|g| {
+                    for (i, spot) in FRECKLE_SPOTS.iter().enumerate() {
+                        g.spawn((
+                            Mesh3d(mesh.clone()),
+                            MeshMaterial3d(mat.clone()),
+                            Transform::from_translation(*spot).with_scale(Vec3::new(1.0, 0.8, 0.7)),
+                            Name::new(format!("HeroAppearanceFreckle{i}")),
+                        ));
+                    }
+                });
+            });
+        }
+        let style = hair_curl_index(look.hair_curl);
+        let worn: Vec<(Entity, u8)> = children
+            .get(head)
+            .map(|c| {
+                c.iter()
+                    .filter_map(|k| hair.get(k).ok().map(|h| (k, h.0)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if worn.iter().any(|(_, worn_style)| *worn_style == style) && worn.len() == 1 {
             continue;
         }
-        if !existing.is_empty() {
-                continue;
+        for (g, _) in &worn {
+            commands.entity(*g).despawn();
         }
-        let mesh = freckle_mesh
-            .get_or_insert_with(|| meshes.add(Sphere::new(0.0065).mesh().ico(1).unwrap()))
-            .clone();
-        let skin = appearance_skin_color(look.skin_melanin).to_srgba();
+        let mesh = hair_style_mesh(&mut meshes, style);
         let mat = materials.add(StandardMaterial {
-            base_color: Color::srgb(skin.red * 0.55, skin.green * 0.42, skin.blue * 0.36),
-            perceptual_roughness: 0.8,
+            base_color: authored_hair_color(),
+            perceptual_roughness: 0.72,
             ..default()
         });
         commands.entity(head).with_children(|h| {
             h.spawn((
                 Transform::from_scale(Vec3::splat(0.01)),
                 Visibility::Inherited,
-                AppearanceFreckles,
-                Name::new("HeroAppearanceFreckles"),
-            ))
-            .with_children(|g| {
-                for (i, spot) in FRECKLE_SPOTS.iter().enumerate() {
-                    g.spawn((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(mat.clone()),
-                        Transform::from_translation(*spot).with_scale(Vec3::new(1.0, 0.8, 0.7)),
-                        Name::new(format!("HeroAppearanceFreckle{i}")),
-                    ));
-                }
-            });
+                AppearanceHair(style),
+                Name::new("HeroAppearanceHair"),
+                Mesh3d(mesh),
+                MeshMaterial3d(mat),
+            ));
         });
     }
 }
@@ -917,5 +1043,68 @@ mod tests {
         for s in FRECKLE_SPOTS {
             assert!(s.z > 0.1, "freckles sit in front of the face surface");
         }
+    }
+
+    #[test]
+    fn creator_hair_look_1_four_canon_curl_words_map_to_distinct_styles() {
+        let words: Vec<&str> = [0.1, 0.3, 0.6, 0.9]
+            .iter()
+            .map(|&v| crate::title_screen::hair_curl_word(v))
+            .collect();
+        assert_eq!(words, ["straight", "wavy", "curly", "coiled"]);
+        let styles: Vec<u8> = [0.1, 0.3, 0.6, 0.9].iter().map(|&v| hair_curl_index(v)).collect();
+        assert_eq!(styles, [0, 1, 2, 3]);
+        for i in 0..4u8 {
+            for j in (i + 1)..4u8 {
+                assert_ne!(hair_lobes(i), hair_lobes(j), "styles {i} and {j} share geometry");
+            }
+            assert!(!hair_lobes(i).is_empty());
+        }
+    }
+
+    #[test]
+    fn creator_hair_look_1_cycling_appearance_reaches_every_hair_curl() {
+        let mut ph = shared::persona::Phenotype::default();
+        let mut seen = vec![hair_curl_index(ph.hair_curl)];
+        for _ in 0..12 {
+            crate::title_screen::nudge_phenotype_paint(&mut ph);
+            let style = hair_curl_index(ph.hair_curl);
+            if !seen.contains(&style) {
+                seen.push(style);
+            }
+        }
+        seen.sort();
+        assert_eq!(seen, [0, 1, 2, 3], "cycling Appearance reaches straight, wavy, curly and coiled");
+    }
+
+    #[test]
+    fn creator_hair_look_1_lobes_stay_on_the_head_and_off_the_face() {
+        for style in 0..4u8 {
+            for (center, radii) in hair_lobes(style) {
+                assert!(center.y + radii.y < 0.36, "style {style} floats above the crown");
+                // Straight side locks hang beside the ears; crown lobes stay above the jaw.
+                let floor = if center.x.abs() > 0.08 { -0.01 } else { 0.02 };
+                assert!(center.y - radii.y > floor, "style {style} drops below the jaw");
+                assert!(center.x.abs() + radii.x < 0.20, "style {style} sticks out past the head");
+                // Front of the face is about z 0.11 at cheek height. Lobes stay above the brow or behind the face.
+                let front = center.z + radii.z;
+                if center.y < 0.14 {
+                    assert!(front < 0.06, "style {style} crosses the face at {center:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn creator_hair_look_1_kept_draft_carries_its_hair_curl_into_the_world() {
+        let mut persona = PersonaCreatorState::default();
+        persona.draft.presentation.phenotype.hair_curl = 0.9;
+        persona.kept_local = true;
+        let look = world_appearance(&persona);
+        assert_eq!(crate::title_screen::hair_curl_word(look.hair_curl), "coiled");
+        assert_eq!(hair_curl_index(look.hair_curl), 3);
+        persona.draft.presentation.phenotype.hair_curl = 0.1;
+        let look = world_appearance(&persona);
+        assert_eq!(crate::title_screen::hair_curl_word(look.hair_curl), "straight");
     }
 }

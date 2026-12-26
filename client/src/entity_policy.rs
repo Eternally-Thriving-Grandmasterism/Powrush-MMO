@@ -93,6 +93,8 @@ fn by_name(name: &str) -> Option<Result<Policy, String>> {
     // CAM-MOVE-POLISH-1: footstep dust puffs are look-only NoCollide.
     if name == "FootstepDust" { return Some(Ok(Policy::NoCollide)); }
     if name.starts_with("LevelUp") { return Some(Ok(Policy::NoCollide)); }
+    // CREATOR-HAIR-LOOK-1: cheek freckle spheres (Core's Merge 111 follow-up) and sculpted hair curl meshes are look-only NoCollide.
+    if name.starts_with("HeroAppearanceFreckle") || name.starts_with("HeroAppearanceHair") { return Some(Ok(Policy::NoCollide)); }
     if name == "ThresholdPeaceNode" { return Some(Ok(Policy::Trigger(THRESHOLD_SHELF_USE_RADIUS))); }
     if name == "DepthsVein" { return Some(Ok(Policy::Trigger(crate::depths_landing::VEIN_USE_RADIUS))); }
     if matches!(name, "DepthsLantern" | "DepthsLanternBulb") { return Some(Ok(Policy::NoCollide)); }
@@ -490,7 +492,7 @@ fn mesh3d_site_count_guard() {
         site!("aim_assist.rs", 3), // AIM-ASSIST-1: gold assist ring, gold aim line, violet/steel AutoAim ring
         site!("endgame_arena.rs", 33), // ENDGAME-ARENA-1 + ARENA-ART-PASS-1: boundary pylons, perimeter markers, encounter targets & HP bars, dressed clearing, canon Prowler / Sentry bodies, cover
         site!("hero_armour.rs", 2), // WORLD-ART-HERO-1: sculpted hero armour kit & Sanctuary plaza torch lanterns
-        site!("creator_preview.rs", 5), // CREATOR-PREVIEW-1: preview stage plinth and gold rim, plus the no-file fallback body; CREATOR-APPEARANCE-LOOK-1: freckle spheres on the hero face
+        site!("creator_preview.rs", 6), // CREATOR-PREVIEW-1: preview stage plinth and gold rim, plus the no-file fallback body; CREATOR-APPEARANCE-LOOK-1: freckle spheres on the hero face; CREATOR-HAIR-LOOK-1: sculpted hair curl mesh on the hero Head bone
         site!("stone_foliage_clear.rs", 3), // STONE-FOLIAGE-CLEAR-1: sculpted courtyard tree stone planters
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
@@ -700,4 +702,18 @@ fn park_guard_mod_parse_fixtures() {
     assert_eq!(names("mod zz { const Q: [char; 2] = ['\\'','{']; mod inner; }\nmod after;"), ["zz::inner", "after"], "F8 P4 escaped-quote char then open-brace char must not open a block");
     assert_eq!(names("mod w { const E: [char; 4] = ['\\\\','}','\\n','}']; const U: char = '\\u{7D}'; const B: (u8, char) = (b'\\'','}'); mod x; }\nmod z;"), ["w::x", "z"], "F9 backslash, newline, unicode and byte escapes");
     assert_eq!(names("mod w { fn f() -> char {'\\n'} fn g() -> char {'\\''} fn h() -> char {'x'} mod x; }\nmod z;"), ["w::x", "z"], "F10 X1 char literal directly before a close brace");
+}
+
+#[test]
+fn creator_hair_look_1_freckles_and_hair_curl_meshes_are_no_collide() {
+    let mut world = World::new();
+    for name in [
+        "HeroAppearanceFreckles",
+        "HeroAppearanceFreckle0",
+        "HeroAppearanceFreckle7",
+        "HeroAppearanceHair",
+    ] {
+        let id = world.spawn((Mesh3d::default(), Name::new(name))).id();
+        assert_eq!(policy(&world, id).ok(), Some(Policy::NoCollide), "{name}");
+    }
 }
