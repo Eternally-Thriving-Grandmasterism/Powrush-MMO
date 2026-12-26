@@ -207,11 +207,11 @@ struct InventoryActionButton(InventoryAction);
 #[derive(Component)]
 struct InventorySalvageGuardLabel;
 #[derive(Component)]
-struct InventorySalvageConfirmBox;
+pub(crate) struct InventorySalvageConfirmBox;
 #[derive(Component)]
-struct InventorySalvageConfirmHeader;
+pub(crate) struct InventorySalvageConfirmHeader;
 #[derive(Component)]
-struct InventorySalvageConfirmBody;
+pub(crate) struct InventorySalvageConfirmBody;
 #[derive(Component)]
 struct InventorySalvageProceedBtn;
 #[derive(Component)]
@@ -457,9 +457,9 @@ TextColor(TITLE_TEXT_PRIMARY),
                         Node {
                             display: Display::None,
                             width: Val::Percent(100.0),
-                            padding: UiRect::all(Val::Px(ui_kit::SPACE_M)),
+                            padding: UiRect::axes(Val::Px(ui_kit::SPACE_S), Val::Px(ui_kit::SPACE_XS)),
                             flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(ui_kit::SPACE_S),
+                            row_gap: Val::Px(ui_kit::SPACE_XS),
                             border: UiRect::all(Val::Px(crate::salvage::STEP1_BORDER_PX)),
                             ..default()
                         },
@@ -1528,7 +1528,7 @@ fn update_salvage_confirm_box(
                 }
             }
         }
-        crate::salvage::SalvagePromptStage::Step1(target) => {
+        crate::salvage::SalvagePromptStage::Step1(_) => {
             for (mut node, mut bg, mut border) in &mut views.cbox {
                 node.display = Display::Flex;
                 node.border = UiRect::all(Val::Px(crate::salvage::STEP1_BORDER_PX));
@@ -1538,14 +1538,14 @@ fn update_salvage_confirm_box(
             for mut hnode in &mut views.header {
                 hnode.display = Display::None;
             }
-            set_text(&mut views.body, &crate::salvage::step1_prompt_line(target));
+            set_text(&mut views.body, "");
             for (mut bg, mut border) in &mut views.proceed_btn {
                 *bg = BackgroundColor(crate::salvage::STEP1_CONFIRM_BG);
                 *border = BorderColor::all(crate::salvage::STEP1_BORDER);
             }
             set_text(&mut views.proceed_lbl, crate::salvage::STEP1_CONFIRM_LABEL);
         }
-        crate::salvage::SalvagePromptStage::Step2HighQuality(target) => {
+        crate::salvage::SalvagePromptStage::Step2HighQuality(_) => {
             for (mut node, mut bg, mut border) in &mut views.cbox {
                 node.display = Display::Flex;
                 node.border = UiRect::all(Val::Px(crate::salvage::STEP2_BORDER_PX));
@@ -1555,7 +1555,7 @@ fn update_salvage_confirm_box(
             for mut hnode in &mut views.header {
                 hnode.display = Display::Flex;
             }
-            set_text(&mut views.body, &crate::salvage::step2_prompt_line(target));
+            set_text(&mut views.body, "");
             for (mut bg, mut border) in &mut views.proceed_btn {
                 *bg = BackgroundColor(crate::salvage::STEP2_CONFIRM_BG);
                 *border = BorderColor::all(crate::salvage::STEP2_BORDER);
