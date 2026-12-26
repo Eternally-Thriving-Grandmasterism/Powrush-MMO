@@ -473,7 +473,16 @@ fn gear_inspection(
         stats.push(l.to_string());
     }
     let is_equipped = equipped.as_ref().is_some_and(|e| e.name == name);
-    let salvage = (!is_find).then(|| {
+    let salvage = Some(if is_find {
+        let base = find_by_name(name).map_or(0, |f| f.temper);
+        let lift = src.finds.map_or(0, |f| f.lift_of(name));
+        gear_salvage_preview(SalvageTarget::NamedFind {
+            name: name.to_string(),
+            temper: base.saturating_add(lift).min(shared::temper::TEMPER_MAX),
+            shown_temper: lvl,
+            equipped: is_equipped,
+        })
+    } else {
         gear_salvage_preview(SalvageTarget::Crafted {
             name: name.to_string(),
             temper: lvl,
