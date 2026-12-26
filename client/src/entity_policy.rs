@@ -490,7 +490,7 @@ fn mesh3d_site_count_guard() {
         site!("aim_assist.rs", 3), // AIM-ASSIST-1: gold assist ring, gold aim line, violet/steel AutoAim ring
         site!("endgame_arena.rs", 33), // ENDGAME-ARENA-1 + ARENA-ART-PASS-1: boundary pylons, perimeter markers, encounter targets & HP bars, dressed clearing, canon Prowler / Sentry bodies, cover
         site!("hero_armour.rs", 2), // WORLD-ART-HERO-1: sculpted hero armour kit & Sanctuary plaza torch lanterns
-        site!("creator_preview.rs", 4), // CREATOR-PREVIEW-1: preview stage plinth and gold rim, plus the no-file fallback body
+        site!("creator_preview.rs", 5), // CREATOR-PREVIEW-1: preview stage plinth and gold rim, plus the no-file fallback body; CREATOR-APPEARANCE-LOOK-1: freckle spheres on the hero face
         site!("stone_foliage_clear.rs", 3), // STONE-FOLIAGE-CLEAR-1: sculpted courtyard tree stone planters
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
