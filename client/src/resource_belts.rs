@@ -17,7 +17,7 @@
 //! explains belt type, habitat and supply value.
 
 use bevy::prelude::*;
-use bevy::ui::Pressed;
+use bevy::ui::{FocusPolicy, Pressed};
 use bevy::ui::UiTransform;
 use bevy::ui_widgets::Button;
 use shared::hex_travel::PlaceId;
@@ -361,6 +361,77 @@ impl ResourceBeltsOverlay {
     }
 }
 
+/// Selected revealed belt shown on the Belt Detail card. None means hidden.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BeltDetail {
+    pub selected: Option<usize>,
+}
+
+/// Fields shown on the Belt Detail card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BeltDetailFields {
+    pub name: &'static str,
+    pub tier: &'static str,
+    pub habitat: &'static str,
+    pub supply_note: &'static str,
+}
+
+impl BeltDetail {
+    /// Select a belt only when its marker is revealed on the open World Map.
+    /// A fogged, hidden, or out-of-range id is rejected and does not fill the card.
+    pub fn select(
+        &mut self,
+        index: usize,
+        world_open: bool,
+        overlay_on: bool,
+        place: PlaceId,
+        fog: &WorldMapFog,
+    ) -> bool {
+        let Some(belt) = RESOURCE_BELTS.get(index) else {
+            return false;
+        };
+        if !belt_marker_visible(world_open, overlay_on, place, belt, fog) {
+            return false;
+        }
+        self.selected = Some(index);
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.selected = None;
+    }
+
+    /// Drop the card when the overlay is off, the World Map is closed, the
+    /// place changed, or the selected belt is no longer revealed.
+    pub fn clear_if_inactive(
+        &mut self,
+        world_open: bool,
+        overlay_on: bool,
+        place: PlaceId,
+        fog: &WorldMapFog,
+    ) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let keep = RESOURCE_BELTS
+            .get(index)
+            .is_some_and(|belt| belt_marker_visible(world_open, overlay_on, place, belt, fog));
+        if !keep {
+            self.selected = None;
+        }
+    }
+
+    pub fn fields(&self) -> Option<BeltDetailFields> {
+        let belt = RESOURCE_BELTS.get(self.selected?)?;
+        Some(BeltDetailFields {
+            name: belt.kind.label(),
+            tier: belt.density.label(),
+            habitat: belt.habitat.label(),
+            supply_note: belt.supply_note,
+        })
+    }
+}
+
 #[derive(Component)]
 struct BeltsToggleBtn;
 #[derive(Component)]
@@ -369,6 +440,17 @@ struct BeltsToggleLabel;
 struct BeltMarker(usize);
 #[derive(Component)]
 struct BeltsLegend;
+#[derive(Component)]
+struct BeltDetailCard;
+#[derive(Component)]
+struct BeltDetailBadge;
+#[derive(Component, Clone, Copy)]
+enum BeltDetailLine {
+    Name,
+    Tier,
+    Habitat,
+    Note,
+}
 
 const ORE: Color = Color::srgb(0.55, 0.78, 1.0);
 const HERB: Color = Color::srgb(0.45, 0.95, 0.55);
@@ -395,8 +477,9 @@ pub struct ResourceBeltsPlugin;
 impl Plugin for ResourceBeltsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ResourceBeltsOverlay>()
+            .init_resource::<BeltDetail>()
             .add_systems(Startup, attach_belts_ui.after(crate::map_minimap::spawn_maps))
-            .add_systems(Update, (toggle_belts, sync_belts).chain());
+            .add_systems(Update, (toggle_belts, select_belt_marker, sync_belts, sync_detail_card).chain());
     }
 }
 
@@ -442,6 +525,8 @@ fn attach_belts_ui(
         let diamond = b.kind == BeltKind::OreSeam;
         let mut e = commands.spawn((
             BeltMarker(i),
+            Button,
+            FocusPolicy::Block,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(uv.x * 100.0),
@@ -540,6 +625,94 @@ fn attach_belts_ui(
             }
         });
     });
+
+    commands.entity(root).with_children(|root| {
+        root.spawn((
+            BeltDetailCard,
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(16.0),
+                top: Val::Px(548.0),
+                width: Val::Px(250.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.5)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                display: Display::Flex,
+                ..default()
+            },
+            BackgroundColor(LEGEND_BG),
+            Visibility::Hidden,
+            BorderColor::all(GOLD),
+        ))
+        .with_children(|card| {
+            card.spawn((
+                Text::new("BELT DETAIL"),
+                ui_kit::font(15.0),
+                TextColor(GOLD),
+            ));
+            card.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(8.0),
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    BeltDetailBadge,
+                    UiTransform::IDENTITY,
+                    Node {
+                        width: Val::Px(14.0),
+                        height: Val::Px(14.0),
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(2.0)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(ORE.with_alpha(0.7)),
+                    BorderColor::all(ORE),
+                ));
+                row.spawn((
+                    BeltDetailLine::Name,
+                    Text::new(""),
+                    ui_kit::font(13.0),
+                    TextColor(TEXT),
+                ));
+            });
+            card.spawn((
+                BeltDetailLine::Tier,
+                Text::new(""),
+                ui_kit::font(12.0),
+                TextColor(TEXT),
+            ));
+            card.spawn((
+                BeltDetailLine::Habitat,
+                Text::new(""),
+                ui_kit::font(12.0),
+                TextColor(TEXT_DIM),
+            ));
+            card.spawn((
+                BeltDetailLine::Note,
+                Text::new(""),
+                ui_kit::font(11.0),
+                TextColor(TEXT_DIM),
+            ));
+        });
+    });
+}
+
+
+fn select_belt_marker(
+    state: Res<MapState>,
+    overlay: Res<ResourceBeltsOverlay>,
+    fog: Res<WorldMapFog>,
+    mut detail: ResMut<BeltDetail>,
+    pressed: Query<&BeltMarker, Added<Pressed>>,
+) {
+    for marker in &pressed {
+        detail.select(marker.0, state.world_open, overlay.on, state.place, &fog);
+    }
 }
 
 fn toggle_belts(
@@ -552,14 +725,18 @@ fn toggle_belts(
     }
 }
 
+
+
 fn sync_belts(
     state: Res<MapState>,
     overlay: Res<ResourceBeltsOverlay>,
     fog: Res<WorldMapFog>,
+    mut detail: ResMut<BeltDetail>,
     mut markers: Query<(&BeltMarker, &mut Node), Without<BeltsLegend>>,
     mut legend: Query<&mut Node, (With<BeltsLegend>, Without<BeltMarker>)>,
     mut label: Query<&mut Text, With<BeltsToggleLabel>>,
 ) {
+    detail.clear_if_inactive(state.world_open, overlay.on, state.place, &fog);
     for (marker, mut node) in &mut markers {
         let belt = &RESOURCE_BELTS[marker.0];
         let visible = belt_marker_visible(state.world_open, overlay.on, state.place, belt, &fog);
@@ -574,9 +751,67 @@ fn sync_belts(
         TOGGLE_LABEL
     };
     for mut text in &mut label {
-        if text.as_str() != want {
-            **text = want.to_string();
-        }
+        set_text(&mut text, want);
+    }
+}
+
+fn sync_detail_card(
+    state: Res<MapState>,
+    overlay: Res<ResourceBeltsOverlay>,
+    detail: Res<BeltDetail>,
+    mut card: Query<&mut Visibility, With<BeltDetailCard>>,
+    mut texts: Query<(&mut Text, &BeltDetailLine)>,
+    mut badges: Query<
+        (&mut BackgroundColor, &mut BorderColor, &mut Node, &mut UiTransform),
+        With<BeltDetailBadge>,
+    >,
+) {
+    let fields = detail.fields();
+    let show_card = state.world_open && overlay.on && fields.is_some();
+    for mut vis in &mut card {
+        *vis = if show_card {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    let Some(fields) = fields else {
+        return;
+    };
+    for (mut text, line) in &mut texts {
+        let want = match line {
+            BeltDetailLine::Name => fields.name,
+            BeltDetailLine::Tier => fields.tier,
+            BeltDetailLine::Habitat => fields.habitat,
+            BeltDetailLine::Note => fields.supply_note,
+        };
+        set_text(&mut text, want);
+    }
+    let Some(index) = detail.selected else {
+        return;
+    };
+    let belt = &RESOURCE_BELTS[index];
+    let color = marker_color(belt);
+    let diamond = belt.kind == BeltKind::OreSeam;
+    for (mut bg, mut border, mut node, mut tf) in &mut badges {
+        *bg = BackgroundColor(color.with_alpha(0.7));
+        *border = BorderColor::all(color);
+        node.border_radius = if diamond {
+            BorderRadius::all(Val::Px(2.0))
+        } else {
+            BorderRadius::all(Val::Percent(50.0))
+        };
+        tf.rotation = if diamond {
+            Rot2::degrees(45.0)
+        } else {
+            Rot2::IDENTITY
+        };
+    }
+}
+
+fn set_text(text: &mut Text, want: &str) {
+    if text.as_str() != want {
+        **text = want.to_string();
     }
 }
 
@@ -736,5 +971,81 @@ mod tests {
             "not a Heartwood vein",
         );
         assert!(!fake.terrain_fits());
+    }
+
+    fn east_index() -> usize {
+        RESOURCE_BELTS
+            .iter()
+            .position(|b| b.place == PlaceId::Sanctuary && b.center == [34.0, 0.0])
+            .unwrap()
+    }
+
+    fn west_index() -> usize {
+        RESOURCE_BELTS
+            .iter()
+            .position(|b| b.place == PlaceId::Sanctuary && b.center == [-34.0, 0.0])
+            .unwrap()
+    }
+
+    #[test]
+    fn rb2_selecting_revealed_belt_populates_detail_card_fields() {
+        let east = east_index();
+        let belt = RESOURCE_BELTS[east];
+        let mut fog = WorldMapFog::default();
+        fog.reveal_around(belt.center[0], belt.center[1]);
+        let mut detail = BeltDetail::default();
+        assert!(detail.select(east, true, true, PlaceId::Sanctuary, &fog));
+        let fields = detail.fields().expect("detail fields");
+        assert_eq!(fields.name, belt.kind.label());
+        assert_eq!(fields.tier, belt.density.label());
+        assert_eq!(fields.habitat, belt.habitat.label());
+        assert_eq!(fields.supply_note, belt.supply_note);
+        assert!(!fields.name.is_empty());
+        assert!(!fields.supply_note.is_empty());
+        assert!(fields.name.is_ascii() && fields.tier.is_ascii());
+        assert!(fields.habitat.is_ascii() && fields.supply_note.is_ascii());
+    }
+
+    #[test]
+    fn rb2_selecting_fogged_belt_is_rejected() {
+        let east = east_index();
+        let west = west_index();
+        let mut fog = WorldMapFog::default();
+        fog.reveal_around(RESOURCE_BELTS[east].center[0], RESOURCE_BELTS[east].center[1]);
+        let mut detail = BeltDetail::default();
+        assert!(detail.select(east, true, true, PlaceId::Sanctuary, &fog));
+        assert!(!fog.is_revealed(
+            RESOURCE_BELTS[west].center[0],
+            RESOURCE_BELTS[west].center[1]
+        ));
+        assert!(!detail.select(west, true, true, PlaceId::Sanctuary, &fog));
+        assert_eq!(detail.selected, Some(east));
+        let mut hidden = BeltDetail::default();
+        assert!(!hidden.select(west, true, true, PlaceId::Sanctuary, &fog));
+        assert_eq!(hidden.selected, None);
+        assert!(hidden.fields().is_none());
+        assert!(!hidden.select(RESOURCE_BELTS.len() + 3, true, true, PlaceId::Sanctuary, &fog));
+        assert!(hidden.fields().is_none());
+    }
+
+    #[test]
+    fn rb2_overlay_off_or_world_map_closed_clears_detail_card() {
+        let east = east_index();
+        let belt = RESOURCE_BELTS[east];
+        let mut fog = WorldMapFog::default();
+        fog.reveal_around(belt.center[0], belt.center[1]);
+        let mut detail = BeltDetail::default();
+        assert!(detail.select(east, true, true, PlaceId::Sanctuary, &fog));
+        detail.clear_if_inactive(true, false, PlaceId::Sanctuary, &fog);
+        assert_eq!(detail.selected, None);
+        assert!(detail.fields().is_none());
+
+        assert!(detail.select(east, true, true, PlaceId::Sanctuary, &fog));
+        detail.clear_if_inactive(false, true, PlaceId::Sanctuary, &fog);
+        assert_eq!(detail.selected, None);
+
+        assert!(detail.select(east, true, true, PlaceId::Sanctuary, &fog));
+        detail.clear_if_inactive(true, true, PlaceId::Heartwood, &fog);
+        assert_eq!(detail.selected, None);
     }
 }
