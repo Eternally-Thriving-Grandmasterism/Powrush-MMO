@@ -113,7 +113,8 @@ pub mod audio_ambience_music; // AUDIO-AMBIENCE-MUSIC-1: zone ambience, music be
 pub mod anim_pipeline; // ANIM-PIPELINE-1: unified glTF & procedural animation pipeline + locomotion/combat state machine
 pub mod ui_tooltip_compare; // UI-TOOLTIP-COMPARE-1: regal Inventory item tooltips & equipped comparison
 pub mod keybind_remap; // KEYBIND-REMAP-1: regal Keybinds panel, live remapping + persistence
-pub mod map_minimap; // MAP-MINIMAP-1: regal corner minimap, fog of war & World Map overlay
+pub mod map_minimap;
+pub mod resource_belts; // RESOURCE-BELTS-1: strategic resource belts overlay on the World Map
 pub mod codex_bestiary; // CODEX-BESTIARY-1: regal Codex & Bestiary panel (X)
 pub mod aim_assist; // AIM-ASSIST-1: smart aim assist and Titan Quest-style cast feel
 pub mod guild_group; // GUILD-GROUP-UNIFIED-1: unified group system and real-time diplomacy
@@ -524,7 +525,8 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(anim_pipeline::AnimPipelinePlugin); // ANIM-PIPELINE-1
         app.add_plugins(ui_tooltip_compare::UiTooltipComparePlugin); // UI-TOOLTIP-COMPARE-1
         app.add_plugins(keybind_remap::KeybindRemapPlugin); // KEYBIND-REMAP-1
-        app.add_plugins(map_minimap::MapMinimapPlugin); // MAP-MINIMAP-1
+        app.add_plugins(map_minimap::MapMinimapPlugin);
+        app.add_plugins(resource_belts::ResourceBeltsPlugin); // RESOURCE-BELTS-1
         app.add_plugins(codex_bestiary::CodexBestiaryPlugin); // CODEX-BESTIARY-1
         app.add_plugins(aim_assist::AimAssistPlugin); // AIM-ASSIST-1
         app.add_plugins(guild_group::GuildGroupPlugin); // GUILD-GROUP-UNIFIED-1

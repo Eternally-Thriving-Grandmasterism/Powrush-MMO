@@ -511,9 +511,9 @@ struct MinimapRoot;
 #[derive(Component)]
 struct MinimapView;
 #[derive(Component)]
-struct WorldMapRoot;
+pub(crate) struct WorldMapRoot;
 #[derive(Component)]
-struct WorldMapView;
+pub(crate) struct WorldMapView;
 #[derive(Component, Clone, Copy)]
 struct TerrainCell {
     world: bool,
@@ -550,7 +550,7 @@ struct ZoomInBtn;
 #[derive(Component)]
 struct ZoomOutBtn;
 #[derive(Component)]
-struct WorldCloseBtn;
+pub(crate) struct WorldCloseBtn;
 
 fn place_name(place: PlaceId) -> &'static str {
     match place {
@@ -664,7 +664,7 @@ fn button_node(w: f32, h: f32) -> Node {
     }
 }
 
-fn spawn_maps(mut commands: Commands) {
+pub(crate) fn spawn_maps(mut commands: Commands) {
     // Corner minimap.
     commands
         .spawn((
