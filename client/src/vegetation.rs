@@ -91,7 +91,7 @@ const ROUND_SRGB: [f32; 3] = [0.08, 0.56, 0.34];
 pub(crate) const TRUNK_SRGB: [f32; 3] = [0.30, 0.13, 0.16];
 /// TREE-UPGRADE-1: outer radius of the Forge and Ore Vein trim pads in Sanctuary plus clearance margin so no tree crown or shrub overlaps them.
 pub const FORGE_PAD_RADIUS: f32 = 2.0;
-pub const VEIN_PAD_RADIUS: f32 = 1.3;
+pub const VEIN_PAD_RADIUS: f32 = crate::ore_vein::OUTCROP_RADIUS;
 pub const PROP_CLEAR_MARGIN: f32 = 0.25;
 /// TREE-UPGRADE-1: reserved distance switch threshold (metres) for the future distant-tree impostor tier (DISTANT-TREE-SPEC-1).
 pub const IMPOSTOR_SWITCH_DISTANCE: f32 = 42.0;
