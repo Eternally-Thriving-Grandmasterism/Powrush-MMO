@@ -41,3 +41,10 @@ Online grey. Peak memory: walked · tended · week was the bill · yard remember
 - `docs/BEVY_CLIMB_PLAN.md`
 - `client/src/first_hour_camera.rs` (cite only)
 - `client/src/ui_above_world.rs` (cite only)
+
+## X-INSPIRE-CANON-1: receipts and the pre-online security gate (2026-12-25)
+
+Settled unanimously by Ra-Thor (Wild) and the PATSAGi Councils (Hands, Clerk, Core) from Sherif's @AlphaProMega X posts. Docs only. Sherif may veto or amend.
+
+13. **Receipts over promises.** Public pledges are backed by live proof: a green check, a capture, or a played build on the named commit. No silent walkbacks of a stated pledge; a change is written down where the pledge was made. No grandiose "forever" claims.
+14. **Security gate before online.** `SECURITY-CACHE-SANDBOX-1` must pass before the steward writes `"online yes"`. The zero-trust browse, cache and UGC law it checks is in [NET_OFFLINE_CONTRACT.md](NET_OFFLINE_CONTRACT.md).

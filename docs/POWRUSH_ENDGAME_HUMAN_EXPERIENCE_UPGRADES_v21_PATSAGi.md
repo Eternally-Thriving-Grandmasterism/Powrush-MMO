@@ -72,3 +72,7 @@ All 13+ PATSAGi Councils (Mercy Ascent, RBE Abundance, Client Joy Resonance, Nar
 
 ---
 *Generated from live PATSAGi deliberation + endgame simulation session. Ready for connector push and iterative refinement.*
+
+## X-INSPIRE-CANON-1 endgame horizon (2026-12-25)
+
+The apex horizon named in [DESIGN_PILLARS.md](DESIGN_PILLARS.md) (X-INSPIRE-CANON-1) is the endgame this page serves: +9 Temper, earned droids and mounts, Guild Wars and Server Wars, and deep instances, reached by play rather than daily chores. Forced main-loop permadeath and FOMO daily chores stay out. Docs only; Sherif may veto or amend.

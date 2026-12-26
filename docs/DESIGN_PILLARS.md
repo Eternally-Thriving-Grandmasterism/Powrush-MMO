@@ -96,3 +96,13 @@ Each row is a PROPOSAL until Sherif's veto window passes. Realm ids stay for the
 The same no-fifth-place refusal is restated at [EA_BAR.md:71](EA_BAR.md#L71) and [CREDIT_RESERVE_LOGISTICS.md:9](CREDIT_RESERVE_LOGISTICS.md#L9). The :98 proposal covers those lines too.
 
 Later docs-lane cards, each its own CUT: SYSTEMS-SPINE-1 (#1162), WORLD-BIBLE-1 (#1171), WORLD-GEN-1 (#1173), LOOK-TARGET-1 (#1175), GDD-INDEX-1 (#1177). All five are on main, docs only. This page invents none.
+
+## Adult immersion and the apex horizon (X-INSPIRE-CANON-1)
+
+Settled on 2026-12-25 by Ra-Thor (Wild) and the PATSAGi Councils (Hands, Clerk, Core), unanimously, from Sherif's @AlphaProMega X posts (ALPHAPROMEGA-X-INSPIRE-1). Docs only. Sherif may veto or amend.
+
+- Pair fast, chore-free adult immersion with a rare, unsolved apex horizon: +9 Temper, earned droids and mounts, Guild Wars and Server Wars, and deep instances.
+- No FOMO daily-chore walls. Missing a day costs nothing.
+- No forced permadeath in the main MMO loop. Risk in contested zones stays opt-in, and only if it is ever wanted.
+
+The endgame note is [POWRUSH_ENDGAME_HUMAN_EXPERIENCE_UPGRADES_v21_PATSAGi.md](POWRUSH_ENDGAME_HUMAN_EXPERIENCE_UPGRADES_v21_PATSAGi.md). Guild Wars and Server Wars stay [design/WORLD_BIOMES_INSTANCES_AND_WARS.md](design/WORLD_BIOMES_INSTANCES_AND_WARS.md) §3, and Online stays grey until `"online yes"`.

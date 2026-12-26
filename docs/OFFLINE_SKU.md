@@ -166,3 +166,10 @@ Steam Offline 1.0 is those four rooms plus that one add. Title Online stays grey
 `STEAM_CHECKLIST` · `PREVIEW_CHECKLIST` · `PLACES_BIBLE` · `GENSHARE` · `LAUNCH_UX` · `PROTOCOL` · `STRANGER_LOOP` · `SETTLED_DOOR_CLARITY` · `HOUR_TWO_PLAYTEST` (minutes stay blank).
 
 **Thunder locked in.** Yoi ⚡
+
+## Local-first and zero telemetry (X-INSPIRE-CANON-1, 2026-12-25)
+
+Settled unanimously by Ra-Thor (Wild) and the PATSAGi Councils (Hands, Clerk, Core) from Sherif's @AlphaProMega X posts. Docs only; Sherif may veto or amend.
+
+- The Offline SKU is local-first: saves and progress live on the player's disk (user-dir saves above), and the default run opens zero sockets ([NET_OFFLINE_CONTRACT.md](NET_OFFLINE_CONTRACT.md) §2).
+- Zero remote telemetry: the game sends no usage or analytics data off the machine. Optional local tick files (`POWRUSH_INGEST`, off by default) stay on disk. Any claim about this stays factual and checkable.
