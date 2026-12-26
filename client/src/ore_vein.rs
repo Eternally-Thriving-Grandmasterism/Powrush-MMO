@@ -64,11 +64,121 @@ pub fn sanctuary_outcrop_spots() -> [[f32; 2]; 3] {
     SANCTUARY_VEINS
 }
 
+/// One look-only stone in a Sanctuary rim hill-foot outcrop, in the outcrop's local frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutcropPiece {
+    pub kind: OutcropKind,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub scale: Vec3,
+    /// Horizontal reach of this piece from the vein centre, including its own size.
+    pub reach: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutcropKind {
+    Ledge,
+    Boulder,
+    Scree,
+    Seam,
+}
+
+/// Deterministic hill-foot layout for one rim vein. Plaza-facing sector stays open.
+pub fn sanctuary_outcrop_layout(x: f32, z: f32) -> Vec<OutcropPiece> {
+    let toward_plaza = Vec2::new(-x, -z).normalize_or_zero();
+    let away = -toward_plaza;
+    let side = Vec2::new(-away.y, away.x);
+    let mut out = Vec::new();
+    let push = |out: &mut Vec<OutcropPiece>, kind: OutcropKind, local: Vec2, y: f32, yaw: f32, scale: Vec3, radius: f32| {
+        let reach = local.length() + radius;
+        out.push(OutcropPiece { kind, x: local.x, y, z: local.y, yaw, scale, reach });
+    };
+    // Stepped bedrock ledges rising behind the vein, away from the plaza.
+    let ledges = [
+        (0.70_f32, 0.22, 1.55, 1.15, 1.25, 0.78),
+        (1.25, 0.55, 1.25, 1.45, 1.05, 0.64),
+        (1.75, 0.95, 0.95, 1.70, 0.85, 0.50),
+    ];
+    for (i, (back, _y, sx, sy, sz, _rad)) in ledges.iter().enumerate() {
+        let local = away * *back + side * (if i == 1 { 0.18 } else { -0.12 });
+        let seat = 0.72 * *sy * 0.78;
+        push(&mut out, OutcropKind::Ledge, local, seat, away.y.atan2(away.x) + i as f32 * 0.35, Vec3::new(*sx, *sy, *sz), 0.72 * sx.max(*sz));
+    }
+    // Flanking weathered boulders, varied scale and turn, kept off the plaza approach.
+    let boulders = [
+        (-1.15_f32, 0.85, 1.05, 0.62, 0.95, 0.50),
+        (1.25, 0.70, 0.88, 0.70, 0.80, 0.46),
+        (-0.55, 1.55, 1.20, 0.78, 1.05, 0.56),
+        (0.70, 1.70, 0.82, 0.58, 0.74, 0.42),
+        (-1.70, 0.15, 0.70, 0.48, 0.66, 0.36),
+        (1.85, 0.05, 0.64, 0.52, 0.60, 0.34),
+    ];
+    for (i, (s, back, sx, sy, sz, _rad)) in boulders.iter().enumerate() {
+        let local = side * *s + away * *back;
+        if local.normalize_or_zero().dot(toward_plaza) > 0.55 {
+            continue;
+        }
+        push(
+            &mut out,
+            OutcropKind::Boulder,
+            local,
+            0.46 * *sy * 0.72,
+            i as f32 * 0.9 + 0.4,
+            Vec3::new(*sx, *sy, *sz),
+            0.46 * sx.max(*sz),
+        );
+    }
+    // Scree apron tapering outward, still inside the vegetation pad.
+    let scree = [
+        (-1.9_f32, -0.15, 0.9),
+        (-1.4, 1.15, 1.05),
+        (-0.4, 1.85, 0.8),
+        (0.6, 1.95, 1.0),
+        (1.5, 1.20, 0.85),
+        (2.05, -0.05, 0.75),
+        (-2.15, 0.55, 0.7),
+        (2.20, 0.45, 0.72),
+        (0.1, 2.35, 0.65),
+    ];
+    for (i, (s, back, sc)) in scree.iter().enumerate() {
+        let local = side * *s + away * *back;
+        if local.normalize_or_zero().dot(toward_plaza) > 0.62 {
+            continue;
+        }
+        push(
+            &mut out,
+            OutcropKind::Scree,
+            local,
+            0.22 * 0.42 * *sc * 0.7,
+            i as f32 * 0.55,
+            Vec3::new(*sc, 0.42 * *sc, *sc * 0.85),
+            0.22 * sc,
+        );
+    }
+    // Embedded ore seams on the back rock face.
+    let seams = [(-0.22_f32, 0.55, 0.48), (0.18, 0.85, 0.78), (-0.05, 1.20, 1.12)];
+    for (i, (s, back, y)) in seams.iter().enumerate() {
+        let local = side * *s + away * *back;
+        push(
+            &mut out,
+            OutcropKind::Seam,
+            local,
+            *y,
+            away.y.atan2(away.x) + 0.2 * i as f32,
+            Vec3::new(1.8, 0.55, 0.7),
+            0.16 * 1.8,
+        );
+    }
+    out
+}
+
 fn spawn_sanctuary_outcrops(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
-    let base = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(OUTCROP_RADIUS, 0.07, 0.03));
-    let step = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(2.15, 0.06, 0.025));
+    let ledge = meshes.add(crate::prop_shapes::rock_mesh(0.72));
     let boulder = meshes.add(crate::prop_shapes::rock_mesh(0.46));
     let scree = meshes.add(crate::prop_shapes::rock_mesh(0.22));
+    let seam = meshes.add(crate::prop_shapes::rock_mesh(0.16));
     let slate = mats.add(StandardMaterial {
         base_color: Color::srgb(crate::world_props::VEIN_SLATE[0], crate::world_props::VEIN_SLATE[1], crate::world_props::VEIN_SLATE[2]),
         metallic: 0.08,
@@ -81,9 +191,21 @@ fn spawn_sanctuary_outcrops(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats:
         perceptual_roughness: 0.48,
         ..default()
     });
+    let warm = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.34, 0.28, 0.30),
+        metallic: 0.06,
+        perceptual_roughness: 0.92,
+        ..default()
+    });
+    let gold = mats.add(StandardMaterial {
+        base_color: Color::srgb(crate::world_props::SEAM_GOLD[0], crate::world_props::SEAM_GOLD[1], crate::world_props::SEAM_GOLD[2]),
+        emissive: LinearRgba::rgb(1.4, 0.95, 0.18),
+        metallic: 0.45,
+        perceptual_roughness: 0.35,
+        ..default()
+    });
     for [x, z] in sanctuary_outcrop_spots() {
         let ground = crate::terrain::terrace_height(x, z);
-        let toward_plaza = Vec2::new(-x, -z).normalize_or_zero();
         cmd.spawn((
             SanctuaryOreOutcrop { x, z, radius: OUTCROP_RADIUS },
             Name::new("SanctuaryOreOutcrop"),
@@ -92,53 +214,20 @@ fn spawn_sanctuary_outcrops(cmd: &mut Commands, meshes: &mut Assets<Mesh>, mats:
             crate::human_presence::CamSeeThrough,
         ))
         .with_children(|c| {
-            crate::world_props::part(c, base.clone(), slate.clone(), Transform::IDENTITY);
-            crate::world_props::part(c, step.clone(), obsidian.clone(), Transform::from_xyz(0.0, 0.05, 0.0));
-            let ring = [
-                (0.0_f32, 2.55, 1.15, 0.42, false),
-                (0.9, 2.70, 0.95, 0.55, true),
-                (1.8, 2.45, 1.05, 0.38, false),
-                (2.7, 2.65, 0.90, 0.62, true),
-                (3.6, 2.50, 1.10, 0.46, false),
-                (4.5, 2.75, 0.85, 0.50, true),
-                (5.4, 2.40, 1.00, 0.40, false),
-            ];
-            for (ang, dist, sx, sy, obs) in ring {
-                let dir = Vec2::new(ang.cos(), ang.sin());
-                if dir.dot(toward_plaza) > 0.72 {
-                    continue;
-                }
-                let m = if obs { obsidian.clone() } else { slate.clone() };
+            for (i, piece) in sanctuary_outcrop_layout(x, z).into_iter().enumerate() {
+                let (mesh, mat) = match piece.kind {
+                    OutcropKind::Ledge => (ledge.clone(), if i % 2 == 0 { slate.clone() } else { obsidian.clone() }),
+                    OutcropKind::Boulder => (boulder.clone(), if i % 3 == 0 { warm.clone() } else if i % 2 == 0 { obsidian.clone() } else { slate.clone() }),
+                    OutcropKind::Scree => (scree.clone(), slate.clone()),
+                    OutcropKind::Seam => (seam.clone(), gold.clone()),
+                };
                 crate::world_props::part(
                     c,
-                    boulder.clone(),
-                    m,
-                    Transform::from_xyz(dir.x * dist, 0.10, dir.y * dist)
-                        .with_rotation(Quat::from_rotation_y(ang))
-                        .with_scale(Vec3::new(sx, sy, sx * 0.9)),
-                );
-            }
-            let scree_ring = [
-                (0.4_f32, 3.05, 1.1_f32),
-                (1.3, 3.15, 0.9),
-                (2.2, 2.95, 1.0),
-                (3.1, 3.10, 0.85),
-                (4.1, 3.00, 1.05),
-                (5.0, 3.20, 0.95),
-                (5.9, 2.90, 0.8),
-            ];
-            for (ang, dist, sc) in scree_ring {
-                let dir = Vec2::new(ang.cos(), ang.sin());
-                if dir.dot(toward_plaza) > 0.78 {
-                    continue;
-                }
-                crate::world_props::part(
-                    c,
-                    scree.clone(),
-                    slate.clone(),
-                    Transform::from_xyz(dir.x * dist, 0.05, dir.y * dist)
-                        .with_rotation(Quat::from_rotation_y(ang * 0.7))
-                        .with_scale(Vec3::new(sc, 0.38, sc * 0.85)),
+                    mesh,
+                    mat,
+                    Transform::from_xyz(piece.x, piece.y, piece.z)
+                        .with_rotation(Quat::from_rotation_y(piece.yaw))
+                        .with_scale(piece.scale),
                 );
             }
         });
@@ -283,6 +372,7 @@ pub(crate) fn tend_veins(
         if best.is_some() && !epi.hunt_claims_e { epi.hunt_claims_e = true; }
     }
 }
+
 
 pub struct OreVeinPlugin;
 impl Plugin for OreVeinPlugin {
@@ -633,5 +723,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sot2_rim_outcrops_have_ledges_scree_and_seams() {
+        for [x, z] in SANCTUARY_VEINS {
+            let layout = sanctuary_outcrop_layout(x, z);
+            assert!(layout.iter().any(|p| p.kind == OutcropKind::Ledge), "ledge missing at [{x}, {z}]");
+            assert!(layout.iter().filter(|p| p.kind == OutcropKind::Ledge).count() >= 3);
+            assert!(layout.iter().any(|p| p.kind == OutcropKind::Boulder));
+            assert!(layout.iter().any(|p| p.kind == OutcropKind::Scree));
+            assert!(layout.iter().any(|p| p.kind == OutcropKind::Seam));
+        }
+    }
+
+    #[test]
+    fn sot2_plaza_approach_stays_clear() {
+        for [x, z] in SANCTUARY_VEINS {
+            let toward = Vec2::new(-x, -z).normalize_or_zero();
+            for p in sanctuary_outcrop_layout(x, z) {
+                let local = Vec2::new(p.x, p.z);
+                if local.length() < 0.35 {
+                    continue;
+                }
+                let plaza_side = local.normalize().dot(toward);
+                assert!(plaza_side < 0.55, "{:?} sits on the plaza approach at [{x}, {z}]", p.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn sot2_every_stone_stays_inside_the_vegetation_pad() {
+        for [x, z] in SANCTUARY_VEINS {
+            for p in sanctuary_outcrop_layout(x, z) {
+                assert!(
+                    p.reach <= OUTCROP_RADIUS + 0.001,
+                    "{:?} reach {} exceeds pad {}",
+                    p.kind,
+                    p.reach,
+                    OUTCROP_RADIUS
+                );
+            }
+        }
+        assert_eq!(crate::vegetation::VEIN_PAD_RADIUS, OUTCROP_RADIUS);
+    }
+
+    #[test]
+    fn sot2_layout_is_deterministic_per_vein() {
+        for [x, z] in SANCTUARY_VEINS {
+            assert_eq!(sanctuary_outcrop_layout(x, z), sanctuary_outcrop_layout(x, z));
+        }
+        assert_ne!(
+            sanctuary_outcrop_layout(34.0, 0.0),
+            sanctuary_outcrop_layout(0.0, 34.0),
+            "different rim veins face different plaza directions"
+        );
     }
 }
