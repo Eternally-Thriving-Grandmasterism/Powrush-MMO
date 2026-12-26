@@ -80,10 +80,10 @@ pub enum RawPersist {
 }
 
 fn read_exact_file(path: &Path) -> io::Result<RawPersist> {
-    match fs::read(path) {
+    match crate::cache_sandbox::read_bounded_bytes(path, crate::cache_sandbox::SAVE_MAX_BYTES) {
         Ok(bytes) => Ok(RawPersist::Bytes(bytes)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(RawPersist::NotFound),
-        Err(err) => Err(err),
+        Err(crate::cache_sandbox::SandboxError::NotFound) => Ok(RawPersist::NotFound),
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -112,6 +112,12 @@ pub fn write_named(named: &str, contents: impl AsRef<[u8]>) -> std::io::Result<(
 /// Synced replace at an explicit path: `<dest>.tmp`, `sync_all`, rename,
 /// parent sync on Unix. No `.bak` rule; callers keep their typed last-good check.
 pub fn replace_synced(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    refuse_symlink_dest(dest)?;
+    crate::cache_sandbox::check_write_target(
+        dest,
+        bytes.len(),
+        crate::cache_sandbox::SAVE_MAX_BYTES,
+    )?;
     ensure_parent(dest)?;
     let tmp = live_stage_path(dest);
     write_synced_temp(&tmp, bytes)?;
@@ -136,10 +142,10 @@ pub fn named_exists(named: &str) -> bool {
 
 /// Filename only (`data/powrush_house.json` → `powrush_house.json`).
 pub fn persist_file_name(named: &str) -> &str {
-    Path::new(named)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(named)
+    match crate::cache_sandbox::safe_persist_name(named) {
+        Ok(file) => file,
+        Err(_) => ".rejected-persist-name",
+    }
 }
 
 /// `POWRUSH_USER_DIR` when set and non-empty.
@@ -300,7 +306,7 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
 
 /// A good save reads back fully and parses as one JSON value.
 fn parses_as_json_file(path: &Path) -> bool {
-    match fs::read_to_string(path) {
+    match crate::cache_sandbox::read_bounded_json_file(path, crate::cache_sandbox::SAVE_MAX_BYTES) {
         Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw).is_ok(),
         Err(_) => false,
     }
@@ -311,12 +317,13 @@ fn read_with_bak_fallback(path: &Path) -> std::io::Result<String> {
 }
 
 fn read_with_bak_source(path: &Path) -> std::io::Result<(String, PersistSource)> {
-    match fs::read_to_string(path) {
+    let cap = crate::cache_sandbox::SAVE_MAX_BYTES;
+    match crate::cache_sandbox::read_bounded_json_file(path, cap) {
         Ok(raw) if serde_json::from_str::<serde_json::Value>(&raw).is_ok() => Ok((raw, PersistSource::Live)),
-        live => match fs::read_to_string(sibling_path(path, ".bak")) {
+        live => match crate::cache_sandbox::read_bounded_json_file(&sibling_path(path, ".bak"), cap) {
             Ok(raw) if serde_json::from_str::<serde_json::Value>(&raw).is_ok() => Ok((raw, PersistSource::Backup)),
             _ => match live {
-                Err(err) => Err(err),
+                Err(err) => Err(err.into()),
                 Ok(_) => Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "persist file is not json",
@@ -398,6 +405,16 @@ fn write_synced_temp(tmp: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(result) = tests::apply_installed_fault(tmp, bytes) {
         return result;
     }
+    if crate::cache_sandbox::is_symlink(tmp) {
+        return Err(crate::cache_sandbox::SandboxError::Symlink.into());
+    }
+    if bytes.len() as u64 > crate::cache_sandbox::SAVE_MAX_BYTES {
+        return Err(crate::cache_sandbox::SandboxError::TooLarge {
+            len: bytes.len() as u64,
+            cap: crate::cache_sandbox::SAVE_MAX_BYTES,
+        }
+        .into());
+    }
     let mut file = create_truncating(tmp)?;
     write_all_and_sync(&mut file, bytes)
 }
@@ -457,7 +474,9 @@ fn snapshot_valid_live(path: &Path) -> io::Result<Option<Vec<u8>>> {
     if !parses_as_json_file(path) {
         return Ok(None);
     }
-    Ok(Some(fs::read(path)?))
+    crate::cache_sandbox::read_bounded_bytes(path, crate::cache_sandbox::SAVE_MAX_BYTES)
+        .map(Some)
+        .map_err(Into::into)
 }
 
 /// Stage snapshotted live bytes at `<live>.bak.tmp`, then rename onto `.bak`.
@@ -487,7 +506,20 @@ fn stage_tmp(path: &Path, contents: &[u8]) -> std::io::Result<PathBuf> {
 
 /// `<live>.tmp` then rename onto the live path. `.bak` is replaced only from
 /// a valid pre-write live file, through `<live>.bak.tmp`.
+fn refuse_symlink_dest(path: &Path) -> io::Result<()> {
+    if crate::cache_sandbox::is_symlink(path) {
+        return Err(crate::cache_sandbox::SandboxError::Symlink.into());
+    }
+    Ok(())
+}
+
 fn write_last_good(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    refuse_symlink_dest(path)?;
+    crate::cache_sandbox::check_write_target(
+        path,
+        contents.len(),
+        crate::cache_sandbox::SAVE_MAX_BYTES,
+    )?;
     let tmp = stage_tmp(path, contents)?;
     rename_synced(&tmp, path)?;
     Ok(())

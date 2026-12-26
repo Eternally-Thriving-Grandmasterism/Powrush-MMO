@@ -16,6 +16,7 @@ pub mod week_audit;
 pub mod stranger_loop_proof;
 pub mod f_book_fixture;
 pub mod user_persist;
+pub mod cache_sandbox;
 pub mod hex_travel;
 pub mod heartwood_lamp;
 pub mod threshold_shelf;

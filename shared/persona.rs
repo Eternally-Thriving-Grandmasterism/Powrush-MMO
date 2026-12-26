@@ -834,7 +834,10 @@ impl Persona {
 
     /// Truncate string fields to soft caps (P4 Commit will validate harder).
     pub fn apply_soft_caps(&mut self) {
-        truncate_in_place(&mut self.presentation.given_name, GIVEN_NAME_MAX);
+        self.presentation.given_name = crate::cache_sandbox::sanitize_ugc_line(
+            &self.presentation.given_name,
+            GIVEN_NAME_MAX,
+        );
         truncate_in_place(&mut self.presentation.pronouns, PRONOUNS_MAX);
         if let Some(ref mut intent) = self.presentation.dress_intent {
             truncate_in_place(intent, DRESS_INTENT_MAX);
@@ -982,7 +985,11 @@ impl PersonaCommit {
         if !path_filter(persist_dir, &path) {
             return Err(CommitError::PathRefused);
         }
-        let text = fs::read_to_string(&path).map_err(|_| CommitError::Unreadable)?;
+        let text = crate::cache_sandbox::read_bounded_json_file(
+            &path,
+            crate::cache_sandbox::SAVE_MAX_BYTES,
+        )
+        .map_err(|_| CommitError::Unreadable)?;
         Self::from_json(&text)
     }
 
