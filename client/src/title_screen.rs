@@ -1699,6 +1699,7 @@ impl Plugin for TitleScreenPlugin {
                     spawn_comfort_graphics_banner
                         .after(spawn_title_screen)
                         .after(spawn_settings_stub),
+                    spawn_gameplay_tips_choice.after(spawn_comfort_graphics_banner),
                 ),
             )
             .add_systems(
@@ -1780,6 +1781,10 @@ impl Plugin for TitleScreenPlugin {
                     sync_comfort_graphics_banner.after(PlacesDoorClickSet),
                     hide_comfort_banner_while_age_gate.after(sync_comfort_graphics_banner),
                     comfort_graphics_banner_dismiss_clicks,
+                    sync_gameplay_tips_choice.after(sync_comfort_graphics_banner),
+                    hide_gameplay_tips_choice_while_age_gate.after(sync_gameplay_tips_choice),
+                    gameplay_tips_choice_clicks,
+                    settle_gameplay_tips_choice,
                     sync_settings_notice.after(PlacesDoorClickSet),
                     settings_notice_dismiss_clicks,
                 ),
@@ -2059,6 +2064,198 @@ fn comfort_graphics_banner_dismiss_clicks(
                 settings.mark_and_persist();
             }
         }
+    }
+}
+
+
+/// TIPS-OPT-IN-1. First-launch row on the title plate. Off by default.
+#[derive(Component)]
+struct GameplayTipsChoiceRoot;
+
+#[derive(Component)]
+struct GameplayTipsChoiceBtn;
+
+#[derive(Component)]
+struct GameplayTipsChoiceLabel;
+
+pub const GAMEPLAY_TIPS_OFF: &str = "Gameplay tips · off";
+pub const GAMEPLAY_TIPS_ON: &str = "Gameplay tips · on";
+
+pub fn gameplay_tips_choice_label(tips_on: bool) -> &'static str {
+    if tips_on { GAMEPLAY_TIPS_ON } else { GAMEPLAY_TIPS_OFF }
+}
+
+fn spawn_gameplay_tips_choice(
+    mut commands: Commands,
+    plate: Query<Entity, With<TitlePlate>>,
+) {
+    let Ok(plate) = plate.single() else { return };
+    commands.entity(plate).with_children(|p| {
+        p.spawn((
+            (
+                Node {
+                    width: Val::Percent(100.0),
+                    display: Display::None,
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(ui_kit::SPACE_L),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                },
+                FocusPolicy::Block,
+                Visibility::Hidden,
+            ),
+            GameplayTipsChoiceRoot,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Text::new(GAMEPLAY_TIPS_OFF),
+                ui_kit::font(ui_kit::TYPE_SMALL),
+                TextColor(TITLE_TEXT_SECONDARY),
+                GameplayTipsChoiceLabel,
+            ));
+            row.spawn((
+                (
+                    ui_kit::button(TITLE_BTN_BG),
+                    Node {
+                        padding: UiRect::axes(Val::Px(ui_kit::SPACE_L), Val::Px(ui_kit::SPACE_XS)),
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                        ..default()
+                    },
+                ),
+                GameplayTipsChoiceBtn,
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new("Show tips"),
+                    ui_kit::font(ui_kit::TYPE_CAPTION),
+                    TextColor(TITLE_BTN_FG),
+                ));
+            });
+        });
+    });
+}
+
+
+#[derive(Component)]
+struct GameplayTipsChoiceOnCreator;
+
+fn spawn_gameplay_tips_choice_row(p: &mut ChildSpawnerCommands, on_creator: bool) {
+    let mut row = p.spawn((
+        (
+            Node {
+                width: Val::Percent(100.0),
+                display: Display::None,
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(ui_kit::SPACE_L),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BorderColor::all(TITLE_BORDER.with_alpha(0.55)),
+            FocusPolicy::Block,
+            Visibility::Hidden,
+        ),
+        GameplayTipsChoiceRoot,
+    ));
+    if on_creator {
+        row.insert(GameplayTipsChoiceOnCreator);
+    }
+    row.with_children(|row| {
+        row.spawn((
+            Text::new(GAMEPLAY_TIPS_OFF),
+            ui_kit::font(ui_kit::TYPE_SMALL),
+            TextColor(TITLE_TEXT_SECONDARY),
+            GameplayTipsChoiceLabel,
+        ));
+        row.spawn((
+            (
+                ui_kit::button(TITLE_BTN_BG),
+                Node {
+                    padding: UiRect::axes(Val::Px(ui_kit::SPACE_L), Val::Px(ui_kit::SPACE_XS)),
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                    ..default()
+                },
+            ),
+            GameplayTipsChoiceBtn,
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Text::new("Show tips"),
+                ui_kit::font(ui_kit::TYPE_CAPTION),
+                TextColor(TITLE_BTN_FG),
+            ));
+        });
+    });
+}
+
+fn sync_gameplay_tips_choice(
+    door: Res<LaunchDoor>,
+    label: Res<HouseLabel>,
+    settings: Res<LocalSettingsState>,
+    persona: Res<PersonaCreatorState>,
+    mut q: Query<(&mut Visibility, &mut Node, Has<GameplayTipsChoiceOnCreator>), With<GameplayTipsChoiceRoot>>,
+    mut labels: Query<&mut Text, With<GameplayTipsChoiceLabel>>,
+) {
+    let on_title = *door == LaunchDoor::Title;
+    let stacked = label.settings_open;
+    let pending = on_title && !stacked && settings.inner.gameplay_tips_choice_pending();
+    for (mut vis, mut node, on_creator) in &mut q {
+        let show = pending && on_creator == persona.open;
+        vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
+        let display = if show { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    let text = gameplay_tips_choice_label(settings.inner.gameplay_tips_enabled());
+    for mut label_text in &mut labels {
+        if label_text.as_str() != text {
+            **label_text = text.to_string();
+        }
+    }
+}
+
+fn hide_gameplay_tips_choice_while_age_gate(
+    gate: Option<Res<crate::age_gate::AgeGate>>,
+    mut q: Query<&mut Visibility, With<GameplayTipsChoiceRoot>>,
+) {
+    if !gate.is_some_and(|gate| gate.open) {
+        return;
+    }
+    for mut vis in &mut q {
+        *vis = Visibility::Hidden;
+    }
+}
+
+fn gameplay_tips_choice_clicks(
+    mut settings: ResMut<LocalSettingsState>,
+    clicks: Query<&Interaction, (Changed<Interaction>, With<GameplayTipsChoiceBtn>)>,
+) {
+    for i in &clicks {
+        if *i == Interaction::Pressed && settings.inner.gameplay_tips_choice_pending() {
+            settings.inner.choose_gameplay_tips(true);
+            settings.mark_and_persist();
+        }
+    }
+}
+
+/// Leaving the title, or opening the character creator, records the fresh default (tips off)
+/// when the player has not chosen, so the row does not return on the next launch.
+fn settle_gameplay_tips_choice(
+    door: Res<LaunchDoor>,
+    persona: Res<PersonaCreatorState>,
+    mut settings: ResMut<LocalSettingsState>,
+) {
+    let left_title = *door != LaunchDoor::Title;
+    let _ = &persona;
+    if left_title && settings.inner.gameplay_tips_choice_pending() {
+        settings.inner.settle_gameplay_tips_choice();
+        settings.mark_and_persist();
     }
 }
 
@@ -2921,6 +3118,7 @@ TextColor(TITLE_TEXT_SECONDARY),
                 spawn_menu_btn(p, PERSONA_KEEP_LABEL, PersonaKeepDraftBtn, true);
                 spawn_menu_btn(p, PERSONA_COMMIT_LABEL, PersonaCommitBtn, true);
                 spawn_menu_btn(p, "H · hide guidance", PersonaHideGuidanceBtn, true);
+                spawn_gameplay_tips_choice_row(p, true);
                 p.spawn((
 Text::new(PERSONA_FOOTER),
 TextFont { font_size: FontSize::Px(11.0 / 1.2), ..default() },
@@ -3897,7 +4095,7 @@ fn persona_pad_nav(
     children: Query<&Children>,
     nodes: Query<&Node>,
     mut clicks: Query<&mut Interaction>,
-    skip: Query<(), Or<(With<PersonaStoryAiStubBtn>, With<PersonaOnlinePickerBtn>)>>,
+    skip: Query<(), Or<(With<PersonaStoryAiStubBtn>, With<PersonaOnlinePickerBtn>, With<GameplayTipsChoiceBtn>)>>,
     mut rows: PersonaPadRows,
 ) {
     if let Some(m) = rows.more_pad.as_deref_mut() {
@@ -3970,7 +4168,7 @@ fn paint_persona_focus(
     children: Query<&Children>,
     nodes: Query<&Node>,
     clicks: Query<(), With<Interaction>>,
-    skip: Query<(), Or<(With<PersonaStoryAiStubBtn>, With<PersonaOnlinePickerBtn>)>>,
+    skip: Query<(), Or<(With<PersonaStoryAiStubBtn>, With<PersonaOnlinePickerBtn>, With<GameplayTipsChoiceBtn>)>>,
     roots: Query<Entity, With<PersonaCreatorRoot>>,
     mut fills: Query<&mut BackgroundColor>,
 ) {

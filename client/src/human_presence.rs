@@ -7520,7 +7520,7 @@ mod tests {
             .insert_resource(crate::hud_presets::ActiveHudPreset { id: Some(crate::hud_presets::HudPresetId::Classic) })
             .insert_resource(LaunchDoor::InYard)
             .insert_resource(quiet_house(false))
-            .insert_resource(LocalSettingsState { inner: LocalSettings::default(), dirty: false })
+            .insert_resource(LocalSettingsState { inner: { let mut tips = LocalSettings::default(); tips.choose_gameplay_tips(true); tips }, dirty: false })
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<LocalLookFeel>()
             .insert_resource(LocalFeedbackFeel::default())
@@ -7561,7 +7561,18 @@ mod tests {
         care_line(app).ends_with(OFFER_TAIL)
     }
 
+    /// TIPS-OPT-IN-1: fresh default hides the bottom-right care tip; opting in shows it.
     #[test]
+    fn tips_opt_in_1_fresh_default_hides_care_tip_and_opt_in_shows_it() {
+        let mut app = offer_world(|app| {
+            app.world_mut().resource_mut::<LocalSettingsState>().inner.show_gameplay_tips = None;
+        });
+        assert!(!care_visible(&mut app), "fresh default hides the care tip");
+        app.world_mut().resource_mut::<LocalSettingsState>().inner.choose_gameplay_tips(true);
+        app.update();
+        assert!(care_visible(&mut app), "opting in shows the care tip");
+    }
+
     fn cux1b_o1_offer_suffix_visible_classic_in_yard() {
         let mut app = offer_world(|_| {});
         assert!(care_visible(&mut app), "CarePrompt root hidden");

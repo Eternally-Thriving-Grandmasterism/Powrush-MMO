@@ -4392,6 +4392,7 @@ mod tests {").next().unwrap();
         let care = |app: &mut App| if app.world_mut().query_filtered::<&Visibility, With<WorldCarePromptRoot>>().iter(app.world()).any(|v| *v == Visibility::Visible) { Visibility::Visible } else { Visibility::Hidden };
         for (tag, at, in_reach) in [("sf1t1in", DROID_HOME, true), ("sf1t1out", [0.0, 0.0], false)] {
             sv1_yard(tag, at, |app| {
+                app.world_mut().resource_mut::<crate::local_settings::LocalSettingsState>().inner.choose_gameplay_tips(true);
                 app.init_resource::<StrikeBuffer>();
                 app.world_mut().resource_mut::<crate::first_session_guidance::FirstSessionGuidance>().objective = crate::first_session_guidance::GuidanceObjective::OpenInventory; // past the first minute, not dismissed (H would hide the prompt)
                 app.world_mut().resource_mut::<crate::mercy_harvest_nodes::NearbyMercyNode>().nodes_exist = true;

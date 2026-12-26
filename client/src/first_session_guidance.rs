@@ -1078,8 +1078,12 @@ pub(crate) fn update_guidance_visibility(
         Option<Res<crate::starting_quests::StartingQuestState>>,
         Option<Res<HexTravelState>>,
     ),
+    settings: Option<Res<crate::local_settings::LocalSettingsState>>,
 ) {
     let hidden_by_bind = bind.map(|b| b.guidance_hidden).unwrap_or(false);
+    // TIPS-OPT-IN-1: a fresh launch keeps gameplay tips off until the player opts in.
+    // No settings resource (unit tests that never load settings) keeps the old visibility.
+    let tips_off = settings.as_ref().is_some_and(|s| !s.inner.gameplay_tips_enabled());
     let in_yard = *door == LaunchDoor::InYard;
     let (care_strip, care_prompt) = action_bar_prompts_showing(
         care.as_deref(),
@@ -1113,6 +1117,7 @@ pub(crate) fn update_guidance_visibility(
     let show = in_yard
         && (signpost_up || (guidance.active && !guidance.dismissed))
         && !hidden_by_bind
+        && !tips_off
         && !hidden_at_glow
         && !sanctuary_hides
         && !r2_yields_to(
@@ -4883,5 +4888,62 @@ mod tests {
         app.world_mut().remove_resource::<StartingQuestState>();
         app.update();
         assert_eq!(done, strip(&mut app), "all quests complete: the strip keeps its normal visibility");
+    }
+
+    /// TIPS-OPT-IN-1: a fresh launch hides the bottom-right guidance strip.
+    /// Opting in shows it, and H still toggles it. The choice survives save and reload.
+    #[test]
+    fn tips_opt_in_1_fresh_default_hides_strip_and_opt_in_lets_h_toggle() {
+        use bevy::ecs::system::RunSystemOnce;
+        use shared::local_settings::LocalSettings;
+
+        let fresh = LocalSettings::default();
+        assert!(!fresh.gameplay_tips_enabled(), "fresh launch keeps tips off");
+        assert!(fresh.gameplay_tips_choice_pending());
+
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins)
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<Signpost>()
+            .insert_resource(LaunchDoor::InYard)
+            .insert_resource(NearbyMercyNode::default())
+            .insert_resource(LivedHourBind::default())
+            .insert_resource(LocalSettingsState {
+                inner: fresh,
+                dirty: false,
+            });
+        app.world_mut().run_system_once(spawn_guidance_strip).unwrap();
+        app.world_mut().run_system_once(update_guidance_visibility).unwrap();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Hidden, "fresh default hides the WASD strip");
+
+        app.world_mut()
+            .resource_mut::<LocalSettingsState>()
+            .inner
+            .choose_gameplay_tips(true);
+        app.world_mut().run_system_once(update_guidance_visibility).unwrap();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible, "opting in shows the strip");
+
+        app.world_mut().resource_mut::<LivedHourBind>().toggle_guidance();
+        app.world_mut().run_system_once(update_guidance_visibility).unwrap();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Hidden, "H hides opted-in tips");
+
+        app.world_mut().resource_mut::<LivedHourBind>().toggle_guidance();
+        app.world_mut().run_system_once(update_guidance_visibility).unwrap();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible, "second H shows opted-in tips");
+
+        let saved = app.world().resource::<LocalSettingsState>().inner.to_json().unwrap();
+        let back = LocalSettings::from_json(&saved).unwrap();
+        assert!(back.gameplay_tips_enabled(), "opt-in survives reload");
+        assert!(!back.gameplay_tips_choice_pending());
+
+        let mut off = LocalSettings::default();
+        off.settle_gameplay_tips_choice();
+        let back_off = LocalSettings::from_json(&off.to_json().unwrap()).unwrap();
+        assert!(!back_off.gameplay_tips_enabled(), "leaving tips off survives reload");
+        assert!(!back_off.gameplay_tips_choice_pending(), "settled choice does not ask again");
+
+        let legacy = LocalSettings::from_json(r#"{"schema":"powrush_settings_v1","hide_slabs":false}"#).unwrap();
+        assert!(legacy.gameplay_tips_enabled(), "a save from before this card keeps tips");
+        assert!(!legacy.hide_slabs);
     }
 }
