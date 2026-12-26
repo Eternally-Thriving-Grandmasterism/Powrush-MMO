@@ -558,17 +558,6 @@ fn attach_hero_armour(
     let crest_gem = mats.add(emissive_mat(ARMOUR_ROYAL_PURPLE, 1.35, 0.25));
     let ruby_gem = mats.add(emissive_mat(WEAPON_RUBY, 1.45, 0.25));
     let steel = mats.add(armour_mat(WEAPON_STEEL, 0.92, 0.18));
-    let cape_stripe = mats.add(StandardMaterial {
-        base_color: Color::srgb(
-            ARMOUR_ROYAL_PURPLE[0],
-            ARMOUR_ROYAL_PURPLE[1],
-            ARMOUR_ROYAL_PURPLE[2],
-        ),
-        metallic: 0.10,
-        perceptual_roughness: 0.66,
-        cull_mode: None,
-        ..default()
-    });
 
     let cuirass_m = meshes.add(marshal_cuirass_mesh(0.46));
     let gorget_m = meshes.add(octagonal_ring_mesh(0.125, 0.175, 0.045));
@@ -580,7 +569,6 @@ fn attach_hero_armour(
     let cape_hem_m = meshes.add(draped_cape_trim_mesh(HERO_CAPE_HEIGHT, 0.0, true));
     let cape_trim_m = meshes.add(draped_cape_trim_mesh(HERO_CAPE_HEIGHT, -1.0, false));
     let cape_trim_r_m = meshes.add(draped_cape_trim_mesh(HERO_CAPE_HEIGHT, 1.0, false));
-    let cape_stripe_m = meshes.add(banner_cloth_mesh(0.07, HERO_CAPE_HEIGHT * 0.80, 0.012));
     let belt_m = meshes.add(marshal_belt_mesh(0.185, 0.145, 0.085));
     let buckle_m = meshes.add(faceted_gem_mesh(0.055, 0.045));
     let tabard_m = meshes.add(banner_cloth_mesh(0.17, 0.38, 0.018));
@@ -624,7 +612,7 @@ fn attach_hero_armour(
                     armour,
                     "HeroArmourChestCrest",
                     chest_gem_m,
-                    crest_gem,
+                    crest_gem.clone(),
                     Transform::from_xyz(0.0, 1.23, 0.16),
                     false,
                     false,
@@ -702,15 +690,6 @@ fn attach_hero_armour(
                                 Transform::IDENTITY,
                             );
                         }
-                        spawn_part(
-                            c,
-                            "HeroArmourCapeStripe",
-                            cape_stripe_m,
-                            cape_stripe.clone(),
-                            Transform::from_xyz(0.0, -HERO_CAPE_HEIGHT * 0.50, -0.215),
-                            false,
-                            false,
-                        );
                     });
 
                 // Shoulder clasps where the cape hangs.
@@ -726,7 +705,8 @@ fn attach_hero_armour(
                     );
                 }
 
-                // Royal-purple stripe down the middle of the cape back.
+                // CREATOR-CLASS-LOOK-1: the royal-purple centre stripe is gone; it poked
+                // through the mid and bottom of the draped cape back (Merge 108 sliver).
                 // Buckled belt, gold clasp, and front heraldic tabard
                 spawn_part(
                     armour,
@@ -750,7 +730,7 @@ fn attach_hero_armour(
                     armour,
                     "HeroArmourTabardFront",
                     tabard_m,
-                    cloth,
+                    cloth.clone(),
                     Transform::from_xyz(0.0, 0.89, 0.148),
                     false,
                     true,
@@ -793,9 +773,24 @@ fn attach_hero_armour(
                     }
                 }
 
+                // CREATOR-CLASS-LOOK-1: every class back kit, hidden until the class sync shows one.
+                spawn_class_back_kits(
+                    armour,
+                    &mut meshes,
+                    ClassKitMats {
+                        gold: gold.clone(),
+                        steel: steel.clone(),
+                        slate: slate.clone(),
+                        obsidian: obsidian.clone(),
+                        cloth: cloth.clone(),
+                        glow: crest_gem.clone(),
+                        ruby: ruby_gem.clone(),
+                    },
+                );
+
                 // Readable diagonal back-slung forged-steel & gold adventurer blade/halberd silhouette
                 let weapon_rot = Quat::from_rotation_z(-0.56) * Quat::from_rotation_x(0.08);
-                spawn_part(
+                let kit_part = spawn_part(
                     armour,
                     "HeroArmourWeaponShaft",
                     weapon_shaft_m,
@@ -804,7 +799,11 @@ fn attach_hero_armour(
                     false,
                     false,
                 );
-                spawn_part(
+                armour
+                    .commands()
+                    .entity(kit_part)
+                    .insert(HeroClassKitPart(ClassBackKit::Default));
+                let kit_part = spawn_part(
                     armour,
                     "HeroArmourWeaponBlade",
                     weapon_blade_m,
@@ -813,7 +812,11 @@ fn attach_hero_armour(
                     false,
                     false,
                 );
-                spawn_part(
+                armour
+                    .commands()
+                    .entity(kit_part)
+                    .insert(HeroClassKitPart(ClassBackKit::Default));
+                let kit_part = spawn_part(
                     armour,
                     "HeroArmourWeaponGuard",
                     weapon_guard_m,
@@ -822,7 +825,11 @@ fn attach_hero_armour(
                     false,
                     false,
                 );
-                spawn_part(
+                armour
+                    .commands()
+                    .entity(kit_part)
+                    .insert(HeroClassKitPart(ClassBackKit::Default));
+                let kit_part = spawn_part(
                     armour,
                     "HeroArmourWeaponPommel",
                     buckle_m,
@@ -831,6 +838,10 @@ fn attach_hero_armour(
                     false,
                     false,
                 );
+                armour
+                    .commands()
+                    .entity(kit_part)
+                    .insert(HeroClassKitPart(ClassBackKit::Default));
             });
     });
 }
@@ -1052,6 +1063,421 @@ fn sync_sanctuary_lantern_visibility(
     }
 }
 
+
+// ---- CREATOR-CLASS-LOOK-1: the chosen class shows its back kit ------------------------------
+
+/// CREATOR-CLASS-LOOK-1: the back kit a class wears, on the creator preview pedestal and in
+/// Sanctuary Prime. The six selectable canon classes (CLASSES-CANON-2, renamed by
+/// CLASS-NAMES-2) each map to one kit; Unset keeps the default adventurer blade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClassBackKit {
+    /// Before a class is chosen: the WORLD-ART-HERO-1 diagonal back blade.
+    Default,
+    /// Legionnaire (shield tank, kit Bulwark): gold-rimmed kite shield with a blade behind it.
+    Shield,
+    /// Arcblade (blade bruiser): fitted greatsword.
+    Greatsword,
+    /// Vaultlance (lance): tall gold-tipped lance slung diagonally.
+    Lance,
+    /// Resonator (caster): focus staff with a glowing crystal head.
+    Staff,
+    /// Harrier (skirmisher, scout): curved bow and arrow quiver.
+    Bow,
+    /// Hearthkeeper (engineer, kit Sapper): brass-bound field pack and tool kit.
+    Pack,
+}
+
+/// Every back kit, for spawning and tests.
+pub const CLASS_BACK_KITS: [ClassBackKit; 7] = [
+    ClassBackKit::Default,
+    ClassBackKit::Shield,
+    ClassBackKit::Greatsword,
+    ClassBackKit::Lance,
+    ClassBackKit::Staff,
+    ClassBackKit::Bow,
+    ClassBackKit::Pack,
+];
+
+/// Maps every class choice to its back kit. Exhaustive, so a new class cannot be missed.
+pub fn class_back_kit(class: shared::persona::ClassChoice) -> ClassBackKit {
+    use shared::persona::ClassChoice as C;
+    match class {
+        C::Unset => ClassBackKit::Default,
+        C::Legionnaire => ClassBackKit::Shield,
+        C::Arcblade => ClassBackKit::Greatsword,
+        C::Vaultlance => ClassBackKit::Lance,
+        C::Resonator => ClassBackKit::Staff,
+        C::Harrier => ClassBackKit::Bow,
+        C::Hearthkeeper => ClassBackKit::Pack,
+    }
+}
+
+/// Marks a back-kit part with the kit it belongs to.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct HeroClassKitPart(pub ClassBackKit);
+
+/// Shows the back kit of the chosen class and hides the others. The preview body follows the
+/// open draft; the world body follows the kept, committed or saved class.
+fn sync_hero_class_kit(
+    persona: Option<Res<crate::title_screen::PersonaCreatorState>>,
+    parts: Query<(Entity, &HeroClassKitPart, &ChildOf, &Visibility)>,
+    parents: Query<&ChildOf>,
+    preview: Query<(), With<crate::creator_preview::CreatorPreviewDress>>,
+    mut commands: Commands,
+) {
+    let Some(persona) = persona else {
+        return;
+    };
+    let preview_kit = class_back_kit(persona.draft.presentation.class);
+    let world_kit = class_back_kit(crate::title_screen::effective_class(&persona));
+    for (e, part, child_of, vis) in &parts {
+        let mut owner = child_of.parent();
+        let mut on_preview = false;
+        for _ in 0..8 {
+            if preview.contains(owner) {
+                on_preview = true;
+                break;
+            }
+            match parents.get(owner) {
+                Ok(p) => owner = p.parent(),
+                Err(_) => break,
+            }
+        }
+        let want = if on_preview { preview_kit } else { world_kit };
+        let show = if part.0 == want { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != show {
+            commands.entity(e).insert(show);
+        }
+    }
+}
+
+/// A box part of a class kit, sized in metres.
+fn kit_box(size: Vec3) -> Mesh {
+    let h = size * 0.5;
+    let c = |x: f32, y: f32, z: f32| Vec3::new(x * h.x, y * h.y, z * h.z);
+    let mut pos = Vec::new();
+    for (a, b, d, e) in [
+        ((1., -1., -1.), (1., 1., -1.), (1., 1., 1.), (1., -1., 1.)),
+        ((-1., -1., 1.), (-1., 1., 1.), (-1., 1., -1.), (-1., -1., -1.)),
+        ((-1., 1., -1.), (-1., 1., 1.), (1., 1., 1.), (1., 1., -1.)),
+        ((-1., -1., 1.), (-1., -1., -1.), (1., -1., -1.), (1., -1., 1.)),
+        ((-1., -1., 1.), (1., -1., 1.), (1., 1., 1.), (-1., 1., 1.)),
+        ((1., -1., -1.), (-1., -1., -1.), (-1., 1., -1.), (1., 1., -1.)),
+    ] {
+        fit_quad(&mut pos, c(a.0, a.1, a.2), c(b.0, b.1, b.2), c(d.0, d.1, d.2), c(e.0, e.1, e.2));
+    }
+    fit_soup(pos)
+}
+
+/// A closed faceted rod along Y, centred, radius r and height h (replaces a cylinder primitive).
+fn kit_rod(r: f32, h: f32) -> Mesh {
+    let hh = h * 0.5;
+    fit_soup(fit_lathe(
+        &[(0.0, -hh), (r, -hh), (r, hh), (0.0, hh)],
+        8,
+        Vec2::ONE,
+    ))
+}
+
+/// A faceted ring in the XY plane (replaces a torus primitive).
+fn kit_ring(inner: f32, outer: f32, depth: f32) -> Mesh {
+    let hd = depth * 0.5;
+    fit_soup(fit_lathe(
+        &[
+            (inner, -hd),
+            (outer, -hd),
+            (outer, hd),
+            (inner, hd),
+            (inner, -hd),
+        ],
+        12,
+        Vec2::ONE,
+    ))
+}
+
+/// Extrude a flat outline in the XY plane along Z by depth, centred on z = 0.
+fn kit_extrude(outline: &[Vec2], depth: f32) -> Mesh {
+    let mut pos = Vec::new();
+    let hz = depth * 0.5;
+    let n = outline.len();
+    let c = outline.iter().copied().fold(Vec2::ZERO, |a, b| a + b) / n as f32;
+    for i in 0..n {
+        let a = outline[i];
+        let b = outline[(i + 1) % n];
+        let (af, bf) = (a.extend(hz), b.extend(hz));
+        let (ab, bb) = (a.extend(-hz), b.extend(-hz));
+        fit_tri(&mut pos, c.extend(hz), af, bf);
+        fit_tri(&mut pos, c.extend(-hz), bb, ab);
+        fit_quad(&mut pos, af, ab, bb, bf);
+    }
+    fit_soup(pos)
+}
+
+/// Kite shield outline, point down, centred.
+fn kite_outline(w: f32, h: f32, inset: f32) -> Vec<Vec2> {
+    let (hw, hh) = (w * 0.5 - inset, h * 0.5 - inset);
+    vec![
+        Vec2::new(0.0, hh),
+        Vec2::new(hw * 0.92, hh * 0.86),
+        Vec2::new(hw, hh * 0.40),
+        Vec2::new(hw * 0.72, -hh * 0.30),
+        Vec2::new(0.0, -hh),
+        Vec2::new(-hw * 0.72, -hh * 0.30),
+        Vec2::new(-hw, hh * 0.40),
+        Vec2::new(-hw * 0.92, hh * 0.86),
+    ]
+}
+
+/// Curved bow: a tapered arc in the XY plane, bellied toward +X at the grip.
+fn bow_mesh() -> Mesh {
+    let mut pos = Vec::new();
+    let segs = 14;
+    let half = 0.46;
+    let bend = 0.13;
+    let pt = |t: f32| {
+        let y = t * half;
+        let x = bend * (1.0 - t * t) - 0.05 * (t * t) * (t * t);
+        Vec2::new(x, y)
+    };
+    for i in 0..segs {
+        let t0 = -1.0 + 2.0 * i as f32 / segs as f32;
+        let t1 = -1.0 + 2.0 * (i + 1) as f32 / segs as f32;
+        let (p0, p1) = (pt(t0), pt(t1));
+        let dir = (p1 - p0).normalize_or(Vec2::Y);
+        let nrm = Vec2::new(-dir.y, dir.x);
+        let w0 = 0.020 * (1.0 - 0.55 * t0.abs());
+        let w1 = 0.020 * (1.0 - 0.55 * t1.abs());
+        let d = 0.012;
+        let quad = |p: Vec2, n: Vec2, w: f32, z: f32| (p + n * w).extend(z);
+        let a0 = quad(p0, nrm, w0, d);
+        let b0 = quad(p0, -nrm, w0, d);
+        let a1 = quad(p1, nrm, w1, d);
+        let b1 = quad(p1, -nrm, w1, d);
+        let a0b = quad(p0, nrm, w0, -d);
+        let b0b = quad(p0, -nrm, w0, -d);
+        let a1b = quad(p1, nrm, w1, -d);
+        let b1b = quad(p1, -nrm, w1, -d);
+        fit_quad(&mut pos, a0, b0, b1, a1);
+        fit_quad(&mut pos, a0b, a1b, b1b, b0b);
+        fit_quad(&mut pos, a0, a1, a1b, a0b);
+        fit_quad(&mut pos, b0, b0b, b1b, b1);
+    }
+    fit_soup(pos)
+}
+
+/// Shared hero materials the class back kits reuse.
+struct ClassKitMats {
+    gold: Handle<StandardMaterial>,
+    steel: Handle<StandardMaterial>,
+    slate: Handle<StandardMaterial>,
+    obsidian: Handle<StandardMaterial>,
+    cloth: Handle<StandardMaterial>,
+    glow: Handle<StandardMaterial>,
+    ruby: Handle<StandardMaterial>,
+}
+
+/// Spawn every class back kit under the armour root, hidden until the class sync shows one.
+fn spawn_class_back_kits(
+    armour: &mut ChildSpawnerCommands,
+    meshes: &mut Assets<Mesh>,
+    mats: ClassKitMats,
+) {
+    let ClassKitMats {
+        gold,
+        steel,
+        slate,
+        obsidian,
+        cloth,
+        glow,
+        ruby,
+    } = mats;
+    let part = |armour: &mut ChildSpawnerCommands,
+                    kit: ClassBackKit,
+                    name: &'static str,
+                    mesh: Handle<Mesh>,
+                    mat: Handle<StandardMaterial>,
+                    tf: Transform| {
+        let e = spawn_part(armour, name, mesh, mat, tf, false, false);
+        armour
+            .commands()
+            .entity(e)
+            .insert((HeroClassKitPart(kit), Visibility::Hidden));
+    };
+
+    // Behind the draped cape: the cape back sits near z = -0.40 at the hem.
+    let back_z = -0.43;
+    let diag = Quat::from_rotation_z(-0.56);
+
+    // Legionnaire: gold-rimmed kite shield, blade hilt and tip showing behind it.
+    {
+        let k = ClassBackKit::Shield;
+        let rim = meshes.add(kit_extrude(&kite_outline(0.40, 0.54, 0.0), 0.030));
+        let face = meshes.add(kit_extrude(&kite_outline(0.40, 0.54, 0.030), 0.036));
+        let boss = meshes.add(faceted_gem_mesh(0.050, 0.040));
+        let blade = meshes.add(kit_extrude(
+            &[
+                Vec2::new(-0.030, 0.0),
+                Vec2::new(0.030, 0.0),
+                Vec2::new(0.030, 0.62),
+                Vec2::new(0.0, 0.72),
+                Vec2::new(-0.030, 0.62),
+            ],
+            0.014,
+        ));
+        let grip = meshes.add(kit_box(Vec3::new(0.026, 0.13, 0.026)));
+        let guard = meshes.add(kit_box(Vec3::new(0.15, 0.026, 0.030)));
+        let at = Vec3::new(0.0, 1.02, back_z - 0.03);
+        part(armour, k, "HeroClassShieldRim", rim, gold.clone(), Transform::from_translation(at));
+        part(armour, k, "HeroClassShieldFace", face, obsidian.clone(), Transform::from_translation(at - Vec3::Z * 0.004));
+        part(armour, k, "HeroClassShieldBoss", boss, gold.clone(), Transform::from_translation(at - Vec3::Z * 0.03 + Vec3::Y * 0.04));
+        part(
+            armour,
+            k,
+            "HeroClassShieldBlade",
+            blade,
+            steel.clone(),
+            Transform::from_xyz(0.0, 1.02, back_z + 0.005).with_rotation(diag),
+        );
+        part(
+            armour,
+            k,
+            "HeroClassShieldGrip",
+            grip,
+            slate.clone(),
+            Transform::from_xyz(-0.30, 0.62, back_z + 0.005).with_rotation(diag),
+        );
+        part(
+            armour,
+            k,
+            "HeroClassShieldGuard",
+            guard,
+            gold.clone(),
+            Transform::from_xyz(-0.25, 0.70, back_z + 0.005).with_rotation(diag),
+        );
+    }
+
+    // Arcblade: fitted greatsword, near vertical on the back, with guard, grip, pommel and fuller.
+    {
+        let k = ClassBackKit::Greatsword;
+        let blade = meshes.add(kit_extrude(
+            &[
+                Vec2::new(-0.040, 0.0),
+                Vec2::new(0.040, 0.0),
+                Vec2::new(0.036, 0.66),
+                Vec2::new(0.0, 0.78),
+                Vec2::new(-0.036, 0.66),
+            ],
+            0.016,
+        ));
+        let fuller = meshes.add(kit_box(Vec3::new(0.012, 0.56, 0.020)));
+        let guard = meshes.add(kit_box(Vec3::new(0.22, 0.030, 0.034)));
+        let grip = meshes.add(kit_box(Vec3::new(0.026, 0.15, 0.026)));
+        let pommel = meshes.add(faceted_gem_mesh(0.030, 0.030));
+        let rot = Quat::from_rotation_z(-0.30);
+        let base = Vec3::new(0.06, 0.78, back_z);
+        let place = |local: Vec3| Transform::from_translation(base + rot * local).with_rotation(rot);
+        part(armour, k, "HeroClassGreatswordBlade", blade, steel.clone(), place(Vec3::ZERO));
+        part(armour, k, "HeroClassGreatswordFuller", fuller, slate.clone(), place(Vec3::new(0.0, 0.32, 0.0)));
+        part(armour, k, "HeroClassGreatswordGuard", guard, gold.clone(), place(Vec3::new(0.0, -0.012, 0.0)));
+        part(armour, k, "HeroClassGreatswordGrip", grip, obsidian.clone(), place(Vec3::new(0.0, -0.10, 0.0)));
+        part(armour, k, "HeroClassGreatswordPommel", pommel, ruby.clone(), place(Vec3::new(0.0, -0.19, 0.0)));
+    }
+
+    // Vaultlance: tall lance slung diagonally, gold tip up over the shoulder.
+    {
+        let k = ClassBackKit::Lance;
+        let shaft = meshes.add(kit_rod(0.018, 1.30));
+        let tip = meshes.add(crystal_shard_mesh(0.040, 0.26));
+        let collar = meshes.add(octagonal_ring_mesh(0.020, 0.036, 0.030));
+        let butt = meshes.add(kit_rod(0.024, 0.05));
+        let rot = Quat::from_rotation_z(-0.50);
+        let base = Vec3::new(0.0, 1.00, back_z);
+        let place = |y: f32| Transform::from_translation(base + rot * Vec3::new(0.0, y, 0.0)).with_rotation(rot);
+        part(armour, k, "HeroClassLanceShaft", shaft, slate.clone(), place(0.0));
+        part(armour, k, "HeroClassLanceTip", tip, gold.clone(), place(0.66));
+        part(armour, k, "HeroClassLanceCollar", collar, gold.clone(), place(0.62));
+        part(armour, k, "HeroClassLanceButt", butt, gold.clone(), place(-0.66));
+    }
+
+    // Resonator: focus staff, near vertical, glowing crystal held in a gold ring head.
+    {
+        let k = ClassBackKit::Staff;
+        let shaft = meshes.add(kit_rod(0.017, 1.36));
+        let crystal = meshes.add(crystal_shard_mesh(0.055, 0.18));
+        let ring = meshes.add(kit_ring(0.050, 0.066, 0.016));
+        let foot = meshes.add(kit_rod(0.022, 0.05));
+        let rot = Quat::from_rotation_z(-0.22);
+        let base = Vec3::new(-0.04, 0.98, back_z);
+        let place = |y: f32| Transform::from_translation(base + rot * Vec3::new(0.0, y, 0.0)).with_rotation(rot);
+        part(armour, k, "HeroClassStaffShaft", shaft, slate.clone(), place(0.0));
+        part(armour, k, "HeroClassStaffCrystal", crystal, glow.clone(), place(0.70));
+        part(
+            armour,
+            k,
+            "HeroClassStaffRing",
+            ring,
+            gold.clone(),
+            Transform::from_translation(base + rot * Vec3::new(0.0, 0.74, 0.0))
+                .with_rotation(rot * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+        );
+        part(armour, k, "HeroClassStaffFoot", foot, gold.clone(), place(-0.68));
+    }
+
+    // Harrier: curved bow and arrow quiver, crossed on the back.
+    {
+        let k = ClassBackKit::Bow;
+        let bow = meshes.add(bow_mesh());
+        let string = meshes.add(kit_box(Vec3::new(0.004, 0.90, 0.004)));
+        let grip = meshes.add(kit_box(Vec3::new(0.030, 0.10, 0.030)));
+        let quiver = meshes.add(kit_rod(0.040, 0.40));
+        let qrim = meshes.add(kit_rod(0.046, 0.030));
+        let arrow = meshes.add(kit_rod(0.005, 0.22));
+        let fletch = meshes.add(kit_box(Vec3::new(0.022, 0.05, 0.004)));
+        let rot = Quat::from_rotation_z(0.42);
+        let base = Vec3::new(0.02, 1.02, back_z);
+        let place = |l: Vec3| Transform::from_translation(base + rot * l).with_rotation(rot);
+        part(armour, k, "HeroClassBow", bow, gold.clone(), place(Vec3::ZERO));
+        part(armour, k, "HeroClassBowString", string, steel.clone(), place(Vec3::new(-0.045, 0.0, 0.0)));
+        part(armour, k, "HeroClassBowGrip", grip, obsidian.clone(), place(Vec3::new(0.13, 0.0, 0.0)));
+        let qrot = Quat::from_rotation_z(-0.42);
+        let qplace = |l: Vec3| Transform::from_translation(base + qrot * l).with_rotation(qrot);
+        part(armour, k, "HeroClassQuiver", quiver, cloth.clone(), qplace(Vec3::new(0.0, -0.06, -0.035)));
+        part(armour, k, "HeroClassQuiverRim", qrim, gold.clone(), qplace(Vec3::new(0.0, 0.14, -0.035)));
+        for dx in [-0.018_f32, 0.0, 0.018] {
+            part(armour, k, "HeroClassArrow", arrow.clone(), slate.clone(), qplace(Vec3::new(dx, 0.25, -0.035)));
+            part(armour, k, "HeroClassArrowFletch", fletch.clone(), ruby.clone(), qplace(Vec3::new(dx, 0.33, -0.035)));
+        }
+    }
+
+    // Hearthkeeper: brass-bound field pack with a rolled bedroll and a tool kit.
+    {
+        let k = ClassBackKit::Pack;
+        let pack = meshes.add(kit_box(Vec3::new(0.30, 0.34, 0.13)));
+        let flap = meshes.add(kit_box(Vec3::new(0.31, 0.12, 0.14)));
+        let band = meshes.add(kit_box(Vec3::new(0.035, 0.345, 0.145)));
+        let roll = meshes.add(kit_rod(0.045, 0.32));
+        let wrench = meshes.add(kit_box(Vec3::new(0.026, 0.26, 0.016)));
+        let jaw = meshes.add(octagonal_ring_mesh(0.014, 0.034, 0.014));
+        let at = Vec3::new(0.0, 1.04, back_z - 0.05);
+        part(armour, k, "HeroClassPack", pack, slate.clone(), Transform::from_translation(at));
+        part(armour, k, "HeroClassPackFlap", flap, obsidian.clone(), Transform::from_translation(at + Vec3::new(0.0, 0.12, -0.004)));
+        for sx in [-1.0_f32, 1.0] {
+            part(armour, k, "HeroClassPackBand", band.clone(), gold.clone(), Transform::from_translation(at + Vec3::new(sx * 0.09, 0.0, 0.0)));
+        }
+        part(
+            armour,
+            k,
+            "HeroClassPackRoll",
+            roll,
+            slate.clone(),
+            Transform::from_translation(at + Vec3::new(0.0, 0.21, 0.0)).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+        );
+        let trot = Quat::from_rotation_z(-0.7);
+        part(armour, k, "HeroClassPackWrench", wrench, steel.clone(), Transform::from_translation(at + Vec3::new(0.0, -0.04, -0.075)).with_rotation(trot));
+        part(armour, k, "HeroClassPackWrenchJaw", jaw, steel, Transform::from_translation(at + Vec3::new(0.0, -0.04, -0.075) + trot * Vec3::new(0.0, 0.14, 0.0)).with_rotation(trot));
+    }
+}
+
 pub struct HeroArmourPlugin;
 
 impl Plugin for HeroArmourPlugin {
@@ -1066,6 +1492,7 @@ impl Plugin for HeroArmourPlugin {
                     sync_hero_lineage_cloth,
                     animate_hero_cape,
                     sync_sanctuary_lantern_visibility,
+                    sync_hero_class_kit,
                 ),
             );
     }
@@ -1494,6 +1921,135 @@ mod tests {
                 let d: f32 = (0..3).map(|k| (cols[i][k] - cols[j][k]).abs()).sum();
                 assert!(d > 0.03, "Peoples {:?} and {:?} keep distinct cape tints", all[i], all[j]);
             }
+        }
+    }
+
+    /// CREATOR-CLASS-LOOK-1: every canon class maps to its own back kit, and Unset keeps
+    /// the default adventurer blade.
+    #[test]
+    fn creator_class_look_1_every_canon_class_maps_to_its_back_kit() {
+        use shared::persona::ClassChoice as C;
+        let want = [
+            (C::Unset, ClassBackKit::Default),
+            (C::Legionnaire, ClassBackKit::Shield),
+            (C::Arcblade, ClassBackKit::Greatsword),
+            (C::Vaultlance, ClassBackKit::Lance),
+            (C::Resonator, ClassBackKit::Staff),
+            (C::Harrier, ClassBackKit::Bow),
+            (C::Hearthkeeper, ClassBackKit::Pack),
+        ];
+        for (class, kit) in want {
+            assert_eq!(class_back_kit(class), kit, "{class:?}");
+        }
+        let mut seen = Vec::new();
+        for (class, _) in want {
+            if class != C::Unset {
+                let k = class_back_kit(class);
+                assert!(!seen.contains(&k), "{class:?} shares a kit with another class");
+                seen.push(k);
+            }
+        }
+        assert_eq!(seen.len(), 6, "six selectable canon classes");
+        assert_eq!(CLASS_BACK_KITS.len(), 7);
+    }
+
+    /// CREATOR-CLASS-LOOK-1: the kit meshes are finite and non-empty.
+    #[test]
+    fn creator_class_look_1_kit_meshes_are_finite_and_non_empty() {
+        let meshes = [
+            kit_extrude(&kite_outline(0.40, 0.54, 0.0), 0.030),
+            kit_extrude(&kite_outline(0.40, 0.54, 0.030), 0.036),
+            bow_mesh(),
+            kit_box(Vec3::new(0.1, 0.2, 0.05)),
+        ];
+        for m in &meshes {
+            let p = haf1_positions(m);
+            assert!(!p.is_empty());
+            assert!(p.iter().flatten().all(|v| v.is_finite()), "finite kit vertices");
+        }
+    }
+
+    fn ccl1_body(app: &mut App) -> Entity {
+        let root = app
+            .world_mut()
+            .spawn((
+                HumanPresence,
+                Transform::from_xyz(0.0, STAND_HEIGHT, 0.0),
+                Visibility::Visible,
+            ))
+            .id();
+        for _ in 0..4 {
+            app.update();
+        }
+        root
+    }
+
+    /// CREATOR-CLASS-LOOK-1: every kit is spawned on the body, and with no class chosen
+    /// only the default adventurer blade shows.
+    #[test]
+    fn creator_class_look_1_all_kits_spawn_and_unset_shows_the_default_blade() {
+        let mut app = hr1_app();
+        ccl1_body(&mut app);
+        let mut kits: Vec<(ClassBackKit, Visibility)> = app
+            .world_mut()
+            .query::<(&HeroClassKitPart, &Visibility)>()
+            .iter(app.world())
+            .map(|(k, v)| (k.0, *v))
+            .collect();
+        for kit in CLASS_BACK_KITS {
+            assert!(kits.iter().any(|(k, _)| *k == kit), "{kit:?} spawned");
+        }
+        kits.retain(|(_, v)| *v != Visibility::Hidden);
+        assert!(!kits.is_empty());
+        assert!(kits.iter().all(|(k, _)| *k == ClassBackKit::Default));
+        let stripe = app
+            .world_mut()
+            .query::<&Name>()
+            .iter(app.world())
+            .any(|n| n.as_str() == "HeroArmourCapeStripe");
+        assert!(!stripe, "the cape centre stripe that poked through is gone");
+    }
+
+    /// CREATOR-CLASS-LOOK-1: the creator draft class switches the shown back kit live,
+    /// and the world body follows the kept class.
+    #[test]
+    fn creator_class_look_1_draft_class_switches_the_shown_kit() {
+        let mut app = hr1_app();
+        let state = crate::title_screen::PersonaCreatorState {
+            kept_local: true,
+            ..default()
+        };
+        app.insert_resource(state);
+        ccl1_body(&mut app);
+        let shown = |app: &mut App| -> Vec<ClassBackKit> {
+            let mut v: Vec<ClassBackKit> = app
+                .world_mut()
+                .query::<(&HeroClassKitPart, &Visibility)>()
+                .iter(app.world())
+                .filter(|(_, vis)| **vis != Visibility::Hidden)
+                .map(|(k, _)| k.0)
+                .collect();
+            v.sort_by_key(|k| format!("{k:?}"));
+            v.dedup();
+            v
+        };
+        for (class, kit) in [
+            (shared::persona::ClassChoice::Legionnaire, ClassBackKit::Shield),
+            (shared::persona::ClassChoice::Arcblade, ClassBackKit::Greatsword),
+            (shared::persona::ClassChoice::Vaultlance, ClassBackKit::Lance),
+            (shared::persona::ClassChoice::Resonator, ClassBackKit::Staff),
+            (shared::persona::ClassChoice::Harrier, ClassBackKit::Bow),
+            (shared::persona::ClassChoice::Hearthkeeper, ClassBackKit::Pack),
+            (shared::persona::ClassChoice::Unset, ClassBackKit::Default),
+        ] {
+            app.world_mut()
+                .resource_mut::<crate::title_screen::PersonaCreatorState>()
+                .draft
+                .presentation
+                .class = class;
+            app.update();
+            app.update();
+            assert_eq!(shown(&mut app), vec![kit], "{class:?}");
         }
     }
 }
