@@ -368,26 +368,43 @@ pub fn load_or_stub_at(dir: &Path, dest: PlaceId) -> HexClimateFile {
 }
 
 pub fn read_hex_at(dir: &Path, place: PlaceId) -> Option<HexClimateFile> {
-    let raw = fs::read_to_string(hex_file_path_in(dir, place)).ok()?;
+    let raw = crate::cache_sandbox::read_bounded_file(
+        &hex_file_path_in(dir, place),
+        crate::cache_sandbox::SAVE_MAX_BYTES,
+    )
+    .ok()?;
     HexClimateFile::from_json(&raw).ok()
 }
 
 pub fn write_hex_at(dir: &Path, file: &HexClimateFile) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let place = PlaceId::parse(&file.hex_id).unwrap_or(PlaceId::Sanctuary);
-    fs::write(hex_file_path_in(dir, place), file.to_json().unwrap_or_default())
+    let json = file.to_json().unwrap_or_default();
+    crate::cache_sandbox::atomic_bounded_write(
+        &hex_file_path_in(dir, place),
+        json.as_bytes(),
+        crate::cache_sandbox::SAVE_MAX_BYTES,
+    )
+    .map_err(Into::into)
 }
 
 pub fn write_current_at(dir: &Path, place: PlaceId) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
-    fs::write(
-        dir.join(CURRENT_HEX_FILE),
-        CurrentHex::new(place).to_json().unwrap_or_default(),
+    let json = CurrentHex::new(place).to_json().unwrap_or_default();
+    crate::cache_sandbox::atomic_bounded_write(
+        &dir.join(CURRENT_HEX_FILE),
+        json.as_bytes(),
+        crate::cache_sandbox::SAVE_MAX_BYTES,
     )
+    .map_err(Into::into)
 }
 
 pub fn read_current_at(dir: &Path) -> Option<PlaceId> {
-    let raw = fs::read_to_string(dir.join(CURRENT_HEX_FILE)).ok()?;
+    let raw = crate::cache_sandbox::read_bounded_file(
+        &dir.join(CURRENT_HEX_FILE),
+        crate::cache_sandbox::SAVE_MAX_BYTES,
+    )
+    .ok()?;
     CurrentHex::from_json(&raw).ok().map(|c| c.place())
 }
 
@@ -1188,5 +1205,26 @@ mod tests {
         depths.tons_moved = 1;
         let line = crate::pause_ledger_face::house_week_line(&house_week_footer(&[sanctuary_fresh_climate(), depths]));
         assert_eq!(line, "House week · 1 tons · 0 restored");
+    }
+
+    #[test]
+    fn scs2_hex_travel_rejects_symlink_and_oversize() {
+        let dir = scratch("scs2-hex");
+        let place = PlaceId::Sanctuary;
+        let path = hex_file_path_in(&dir, place);
+        let target = dir.join("real-hex.json");
+        let file = stub_hex_file(place);
+        fs::write(&target, file.to_json().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(read_hex_at(&dir, place).is_none(), "symlink hex file is refused");
+        let err = write_hex_at(&dir, &file).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(&target).unwrap(), file.to_json().unwrap());
+        let _ = fs::remove_file(&path);
+
+        let big = dir.join("powrush_hex_current.json");
+        fs::write(&big, vec![b'x'; (crate::cache_sandbox::SAVE_MAX_BYTES as usize) + 8]).unwrap();
+        assert!(read_current_at(&dir).is_none(), "oversize current hex is refused");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

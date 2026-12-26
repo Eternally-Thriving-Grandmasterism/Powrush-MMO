@@ -79,8 +79,18 @@ pub enum RawPersist {
     NotFound,
 }
 
+
+fn cap_for_path(path: &Path) -> u64 {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if name == "powrush_settings.json" || name.starts_with("powrush_settings.json.") {
+        crate::cache_sandbox::MAX_SETTINGS_BYTES
+    } else {
+        crate::cache_sandbox::SAVE_MAX_BYTES
+    }
+}
+
 fn read_exact_file(path: &Path) -> io::Result<RawPersist> {
-    match crate::cache_sandbox::read_bounded_bytes(path, crate::cache_sandbox::SAVE_MAX_BYTES) {
+    match crate::cache_sandbox::read_bounded_bytes(path, cap_for_path(path)) {
         Ok(bytes) => Ok(RawPersist::Bytes(bytes)),
         Err(crate::cache_sandbox::SandboxError::NotFound) => Ok(RawPersist::NotFound),
         Err(err) => Err(err.into()),
@@ -113,11 +123,7 @@ pub fn write_named(named: &str, contents: impl AsRef<[u8]>) -> std::io::Result<(
 /// parent sync on Unix. No `.bak` rule; callers keep their typed last-good check.
 pub fn replace_synced(dest: &Path, bytes: &[u8]) -> io::Result<()> {
     refuse_symlink_dest(dest)?;
-    crate::cache_sandbox::check_write_target(
-        dest,
-        bytes.len(),
-        crate::cache_sandbox::SAVE_MAX_BYTES,
-    )?;
+    crate::cache_sandbox::check_write_target(dest, bytes.len(), cap_for_path(dest))?;
     ensure_parent(dest)?;
     let tmp = live_stage_path(dest);
     write_synced_temp(&tmp, bytes)?;
@@ -306,7 +312,7 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
 
 /// A good save reads back fully and parses as one JSON value.
 fn parses_as_json_file(path: &Path) -> bool {
-    match crate::cache_sandbox::read_bounded_json_file(path, crate::cache_sandbox::SAVE_MAX_BYTES) {
+    match crate::cache_sandbox::read_bounded_json_file(path, cap_for_path(path)) {
         Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw).is_ok(),
         Err(_) => false,
     }
@@ -317,7 +323,7 @@ fn read_with_bak_fallback(path: &Path) -> std::io::Result<String> {
 }
 
 fn read_with_bak_source(path: &Path) -> std::io::Result<(String, PersistSource)> {
-    let cap = crate::cache_sandbox::SAVE_MAX_BYTES;
+    let cap = cap_for_path(path);
     match crate::cache_sandbox::read_bounded_json_file(path, cap) {
         Ok(raw) if serde_json::from_str::<serde_json::Value>(&raw).is_ok() => Ok((raw, PersistSource::Live)),
         live => match crate::cache_sandbox::read_bounded_json_file(&sibling_path(path, ".bak"), cap) {
@@ -408,10 +414,11 @@ fn write_synced_temp(tmp: &Path, bytes: &[u8]) -> io::Result<()> {
     if crate::cache_sandbox::is_symlink(tmp) {
         return Err(crate::cache_sandbox::SandboxError::Symlink.into());
     }
-    if bytes.len() as u64 > crate::cache_sandbox::SAVE_MAX_BYTES {
+    let cap = cap_for_path(tmp);
+    if bytes.len() as u64 > cap {
         return Err(crate::cache_sandbox::SandboxError::TooLarge {
             len: bytes.len() as u64,
-            cap: crate::cache_sandbox::SAVE_MAX_BYTES,
+            cap,
         }
         .into());
     }
@@ -474,7 +481,7 @@ fn snapshot_valid_live(path: &Path) -> io::Result<Option<Vec<u8>>> {
     if !parses_as_json_file(path) {
         return Ok(None);
     }
-    crate::cache_sandbox::read_bounded_bytes(path, crate::cache_sandbox::SAVE_MAX_BYTES)
+    crate::cache_sandbox::read_bounded_bytes(path, cap_for_path(path))
         .map(Some)
         .map_err(Into::into)
 }
@@ -515,11 +522,7 @@ fn refuse_symlink_dest(path: &Path) -> io::Result<()> {
 
 fn write_last_good(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     refuse_symlink_dest(path)?;
-    crate::cache_sandbox::check_write_target(
-        path,
-        contents.len(),
-        crate::cache_sandbox::SAVE_MAX_BYTES,
-    )?;
+    crate::cache_sandbox::check_write_target(path, contents.len(), cap_for_path(path))?;
     let tmp = stage_tmp(path, contents)?;
     rename_synced(&tmp, path)?;
     Ok(())
@@ -1302,6 +1305,35 @@ mod tests {
             fs::write(dir.join(format!("{name}.bak")), b"junk").unwrap();
             assert_eq!(read_named_with_source(name).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "both bad");
             assert_eq!(read_named(name).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "read_named is unchanged");
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scs2_settings_cap_is_256_kib_on_load_and_save() {
+        let dir = scratch("scs2-settings");
+        with_user_dir(&dir, || {
+            let ok = r#"{"schema":"powrush_settings_v1","age_confirmed":true}"#;
+            write_named("powrush_settings.json", ok).unwrap();
+            assert_eq!(read_named("powrush_settings.json").unwrap(), ok);
+
+            let over = format!(
+                r#"{{"schema":"powrush_settings_v1","pad":"{0}"}}"#,
+                "a".repeat(crate::cache_sandbox::MAX_SETTINGS_BYTES as usize)
+            );
+            assert!(over.len() as u64 > crate::cache_sandbox::MAX_SETTINGS_BYTES);
+            assert!((over.len() as u64) < crate::cache_sandbox::SAVE_MAX_BYTES);
+            let err = write_named("powrush_settings.json", &over).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(read_named("powrush_settings.json").unwrap(), ok);
+
+            fs::write(dir.join("powrush_settings.json"), &over).unwrap();
+            assert!(read_named("powrush_settings.json").is_err());
+
+            // Other saves still accept a payload between 256 KiB and 1 MiB.
+            let mid = format!(r#"{{"pad":"{0}"}}"#, "b".repeat(300 * 1024));
+            write_named("powrush_note.json", &mid).unwrap();
+            assert_eq!(read_named("powrush_note.json").unwrap(), mid);
         });
         let _ = fs::remove_dir_all(&dir);
     }
