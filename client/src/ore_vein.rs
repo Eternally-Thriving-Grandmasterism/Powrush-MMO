@@ -52,7 +52,7 @@ pub fn vein_spots(place: PlaceId) -> &'static [[f32; 2]] {
 /// SANCTUARY-ORE-TERRAIN-1: rocky hill-foot apron radius around each Sanctuary rim vein.
 pub const OUTCROP_RADIUS: f32 = 3.4;
 
-/// Root of one Sanctuary rim rock outcrop. Look-only, so mining reach and droid pathing stay as they are.
+/// Root of one Sanctuary rim rock outcrop. The core and back rock block the body; low scree stays walkable.
 #[derive(Component, Debug)]
 pub struct SanctuaryOreOutcrop {
     pub x: f32,
@@ -170,6 +170,35 @@ pub fn sanctuary_outcrop_layout(x: f32, z: f32) -> Vec<OutcropPiece> {
             Vec3::new(1.8, 0.55, 0.7),
             0.16 * 1.8,
         );
+    }
+    out
+}
+
+
+/// SANCTUARY-ORE-COLLIDE-1: core disk radius. Its plaza-facing edge sits just outside the front ledge.
+pub const OUTCROP_CORE_RADIUS: f32 = 1.90;
+/// Metres the core disk reaches past the vein centre toward the plaza.
+pub const OUTCROP_CORE_PLAZA_EDGE: f32 = 0.50;
+
+/// SANCTUARY-ORE-COLLIDE-1: solid disks for the core and back rock of each Sanctuary rim outcrop.
+/// Ledges and flanking boulders block the body. Low scree and embedded ore seams stay walkable.
+pub fn sanctuary_outcrop_solids() -> Vec<(Vec2, f32)> {
+    let mut out = Vec::new();
+    for [x, z] in SANCTUARY_VEINS {
+        for piece in sanctuary_outcrop_layout(x, z) {
+            if !matches!(piece.kind, OutcropKind::Ledge | OutcropKind::Boulder) {
+                continue;
+            }
+            let local = Vec2::new(piece.x, piece.z);
+            let radius = (piece.reach - local.length()).max(0.05);
+            out.push((Vec2::new(x + piece.x, z + piece.z), radius));
+        }
+        // One disk on the plaza axis, so a straight walk from the plaza meets the
+        // front face head-on and stays there instead of sliding off an offset ledge.
+        let away = Vec2::new(x, z).normalize_or_zero();
+        let back = OUTCROP_CORE_RADIUS - OUTCROP_CORE_PLAZA_EDGE;
+        let center = Vec2::new(x, z) + away * back;
+        out.push((center, OUTCROP_CORE_RADIUS));
     }
     out
 }
@@ -778,5 +807,113 @@ mod tests {
             sanctuary_outcrop_layout(0.0, 34.0),
             "different rim veins face different plaza directions"
         );
+    }
+
+    fn soc1_solids_for(x: f32, z: f32) -> Vec<(Vec2, f32)> {
+        sanctuary_outcrop_solids()
+            .into_iter()
+            .filter(|(c, _)| (c.x - x).abs() < 6.0 && (c.y - z).abs() < 6.0)
+            .collect()
+    }
+
+    fn soc1_walk_into(start: Vec2, dir: Vec2, steps: usize) -> Vec3 {
+        let solids = sanctuary_outcrop_solids();
+        let mut pos = Vec3::new(start.x, 0.0, start.y);
+        let step = dir.normalize() * 0.05;
+        for _ in 0..steps {
+            pos.x += step.x;
+            pos.z += step.y;
+            let mut vel = Vec3::new(step.x, 0.0, step.y);
+            crate::collide::push_out_clear(&mut pos, &mut vel, solids.iter().copied());
+        }
+        pos
+    }
+
+    #[test]
+    fn soc1_all_three_rim_outcrops_register_core_solids() {
+        let solids = sanctuary_outcrop_solids();
+        assert!(!solids.is_empty());
+        for [x, z] in SANCTUARY_VEINS {
+            let mine = soc1_solids_for(x, z);
+            let core = sanctuary_outcrop_layout(x, z)
+                .into_iter()
+                .filter(|p| matches!(p.kind, OutcropKind::Ledge | OutcropKind::Boulder))
+                .count();
+            let scree = sanctuary_outcrop_layout(x, z)
+                .into_iter()
+                .filter(|p| p.kind == OutcropKind::Scree)
+                .count();
+            assert!(core >= 3, "core missing at [{x}, {z}]");
+            assert_eq!(mine.len(), core + 1, "core solids plus axis disk at [{x}, {z}]");
+            assert!(scree > 0, "scree missing at [{x}, {z}]");
+            for piece in sanctuary_outcrop_layout(x, z) {
+                if piece.kind != OutcropKind::Scree {
+                    continue;
+                }
+                let at = Vec2::new(x + piece.x, z + piece.z);
+                assert!(
+                    mine.iter().all(|(c, _)| c.distance(at) > 0.01),
+                    "scree registered as solid at [{x}, {z}]"
+                );
+            }
+        }
+        let registered: Vec<_> = solids;
+        assert_eq!(
+            registered.len(),
+            SANCTUARY_VEINS
+                .iter()
+                .map(|[x, z]| sanctuary_outcrop_layout(*x, *z)
+                    .into_iter()
+                    .filter(|p| matches!(p.kind, OutcropKind::Ledge | OutcropKind::Boulder))
+                    .count())
+                .sum::<usize>()
+                + SANCTUARY_VEINS.len()
+        );
+    }
+
+    #[test]
+    fn soc1_walk_toward_vein_center_is_blocked_from_rock_core() {
+        for [x, z] in SANCTUARY_VEINS {
+            let toward_plaza = Vec2::new(-x, -z).normalize();
+            let start = Vec2::new(x, z) + toward_plaza * 6.0;
+            let dir = -toward_plaza;
+            let end = soc1_walk_into(start, dir, 220);
+            let core = soc1_solids_for(x, z);
+            for (c, r) in &core {
+                let d = end.xz().distance(*c);
+                assert!(
+                    d + 1e-3 >= *r + crate::collide::PLAYER_TRUNK_RADIUS,
+                    "inside core at [{x}, {z}]: dist {d} radius {r}"
+                );
+            }
+            let center = Vec2::new(x, z);
+            assert!(
+                end.xz().distance(center) > 0.35,
+                "reached vein center at [{x}, {z}]"
+            );
+            // Stopped on the plaza side of the vein, not past it.
+            assert!(
+                (end.xz() - center).dot(toward_plaza) > 0.15,
+                "not stopped on the plaza-facing side at [{x}, {z}]"
+            );
+        }
+    }
+
+    #[test]
+    fn soc1_plaza_facing_stop_stays_inside_mine_reach() {
+        for [x, z] in SANCTUARY_VEINS {
+            let toward_plaza = Vec2::new(-x, -z).normalize();
+            let start = Vec2::new(x, z) + toward_plaza * 6.0;
+            let end = soc1_walk_into(start, -toward_plaza, 220);
+            let dist = end.xz().distance(Vec2::new(x, z));
+            assert!(
+                dist <= TAKE_REACH,
+                "stop {dist} is outside Hold E Mine reach {TAKE_REACH} at [{x}, {z}]"
+            );
+            assert!(
+                vein_gets_e(dist, 0.0, true, false),
+                "Hold E Mine not available at stop {dist} for [{x}, {z}]"
+            );
+        }
     }
 }
