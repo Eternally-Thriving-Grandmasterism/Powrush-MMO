@@ -599,6 +599,50 @@ impl Default for GroupState {
     }
 }
 
+
+/// Saved group-name character bound, matching the slice-2 name sanitizer.
+const GROUP_NAME_MAX_CHARS: usize = 64;
+/// Roster name and role character bound.
+const ROSTER_TEXT_MAX_CHARS: usize = 48;
+/// Diplomacy log line character bound.
+const LOG_LINE_MAX_CHARS: usize = 160;
+/// Peoples key character bound.
+const PEOPLES_KEY_MAX_CHARS: usize = 24;
+/// Loaded roster cap. The roster page shows at most this many rows.
+const ROSTER_SAVE_CAP: usize = MAX_ROSTER_ROWS;
+
+fn clean_roster_text(raw: &str, fallback: &str) -> String {
+    let clean = shared::cache_sandbox::sanitize_single_line_ugc(raw, ROSTER_TEXT_MAX_CHARS);
+    if clean.is_empty() {
+        fallback.to_string()
+    } else {
+        clean
+    }
+}
+
+/// Bound a loaded roster and sanitize its text. The local you row is kept
+/// even when it sits past the cap.
+fn bound_loaded_roster(roster: &[RosterMember]) -> Vec<RosterMember> {
+    let mut kept: Vec<RosterMember> = roster.iter().take(ROSTER_SAVE_CAP).cloned().collect();
+    if roster.len() > ROSTER_SAVE_CAP {
+        if let Some(you) = roster.iter().find(|m| m.you) {
+            if !kept.iter().any(|m| m.you) {
+                if let Some(slot) = kept.iter().rposition(|m| !m.you) {
+                    kept[slot] = you.clone();
+                } else if let Some(last) = kept.last_mut() {
+                    *last = you.clone();
+                }
+            }
+        }
+    }
+    for m in &mut kept {
+        let name_fallback = if m.you { "You" } else { "Member" };
+        m.name = clean_roster_text(&m.name, name_fallback);
+        m.role = clean_roster_text(&m.role, "Member");
+    }
+    kept
+}
+
 impl GroupState {
     /// Your rank in the group.
     pub fn your_rank(&self) -> GroupRank {
@@ -808,9 +852,11 @@ impl GroupState {
         if s.v != GROUP_V || s.roster.is_empty() || !s.roster.iter().any(|m| m.you) {
             return;
         }
-        self.name = shared::cache_sandbox::sanitize_single_line_ugc(&s.name, 64);
-        self.peoples = s
-            .peoples
+        self.name = shared::cache_sandbox::sanitize_single_line_ugc(&s.name, GROUP_NAME_MAX_CHARS);
+        let peoples_key_clean = s.peoples.as_deref().map(|k| {
+            shared::cache_sandbox::sanitize_single_line_ugc(k, PEOPLES_KEY_MAX_CHARS)
+        });
+        self.peoples = peoples_key_clean
             .as_deref()
             .and_then(peoples_from_key)
             .unwrap_or_else(|| {
@@ -819,15 +865,29 @@ impl GroupState {
                     .find(|p| default_group_name(*p) == self.name)
                     .unwrap_or(PeoplesId::Human)
             });
+        if self.name.is_empty() {
+            self.name = default_group_name(self.peoples).to_string();
+        }
         self.peer_sel = 0;
         self.charter = s.charter;
-        self.roster = s.roster.clone();
+        self.roster = bound_loaded_roster(&s.roster);
         self.treasury = s.treasury;
         self.purse = s.purse;
         for (p, stance) in s.stances.iter().take(PEER_CAP) {
             self.stances[p.index()] = *stance;
         }
-        self.log = s.log.iter().take(LOG_CAP).cloned().collect();
+        self.log = s
+            .log
+            .iter()
+            .take(LOG_CAP)
+            .map(|entry| DiplomacyLogEntry {
+                at: entry.at,
+                line: shared::cache_sandbox::sanitize_single_line_ugc(
+                    &entry.line,
+                    LOG_LINE_MAX_CHARS,
+                ),
+            })
+            .collect();
         self.diplomacy_surveyed = s.diplomacy_surveyed;
         self.roster_sel = self.roster_sel.min(self.roster.len() - 1);
         self.founded = true;
@@ -937,7 +997,11 @@ impl GroupStore {
     fn read_raw(&self) -> Option<String> {
         match &self.0 {
             GroupStoreTarget::UserDir => shared::user_persist::read_named(GROUP_FILE).ok(),
-            GroupStoreTarget::File(path) => std::fs::read_to_string(path).ok(),
+            GroupStoreTarget::File(path) => shared::cache_sandbox::read_bounded_file(
+                path,
+                shared::cache_sandbox::SAVE_MAX_BYTES,
+            )
+            .ok(),
             GroupStoreTarget::Disabled => None,
         }
     }
@@ -945,7 +1009,12 @@ impl GroupStore {
     fn write_raw(&self, raw: String) -> std::io::Result<()> {
         match &self.0 {
             GroupStoreTarget::UserDir => shared::user_persist::write_named(GROUP_FILE, raw),
-            GroupStoreTarget::File(path) => std::fs::write(path, raw),
+            GroupStoreTarget::File(path) => shared::cache_sandbox::atomic_bounded_write(
+                path,
+                raw.as_bytes(),
+                shared::cache_sandbox::SAVE_MAX_BYTES,
+            )
+            .map_err(std::io::Error::from),
             GroupStoreTarget::Disabled => Ok(()),
         }
     }
@@ -3174,5 +3243,87 @@ mod tests {
         assert_eq!(back.name, "Cydruids of Heartwood");
         assert_eq!(back.peoples, PeoplesId::Cydruid);
         let _ = &mut s;
+    }
+
+    fn scs3_save_with_roster(roster: Vec<RosterMember>) -> GroupSave {
+        let mut save = founded().to_save();
+        save.roster = roster;
+        save
+    }
+
+    #[test]
+    fn scs3_loaded_roster_strings_drop_controls_and_newlines() {
+        let bidi = char::from_u32(0x202E).unwrap();
+        let mut roster = founded().roster;
+        roster[0].name = format!("You{bidi}\nLeader");
+        roster[1].role = "Off\ticer\r".to_string();
+        let mut back = GroupState::default();
+        back.apply_save(&scs3_save_with_roster(roster));
+        assert_eq!(back.roster[0].name, "You Leader");
+        assert_eq!(back.roster[1].role, "Off icer");
+        assert!(back
+            .roster
+            .iter()
+            .all(|m| !m.name.chars().any(char::is_control)));
+        assert!(back
+            .roster
+            .iter()
+            .all(|m| !m.role.chars().any(char::is_control)));
+    }
+
+    #[test]
+    fn scs3_loaded_roster_strings_are_clamped() {
+        let mut roster = founded().roster;
+        roster[1].name = "N".repeat(80);
+        roster[1].role = "R".repeat(80);
+        let mut back = GroupState::default();
+        back.apply_save(&scs3_save_with_roster(roster));
+        assert_eq!(back.roster[1].name.chars().count(), ROSTER_TEXT_MAX_CHARS);
+        assert_eq!(back.roster[1].role.chars().count(), ROSTER_TEXT_MAX_CHARS);
+    }
+
+    #[test]
+    fn scs3_blank_after_sanitize_uses_fallback() {
+        let bidi = char::from_u32(0x202E).unwrap();
+        let mut roster = founded().roster;
+        roster[0].name = "\n\t".to_string();
+        roster[1].name = bidi.to_string();
+        roster[1].role = "   ".to_string();
+        let mut save = scs3_save_with_roster(roster);
+        save.name = format!("\n{bidi}");
+        save.log = vec![DiplomacyLogEntry {
+            at: 1,
+            line: format!("Ally\nnow{bidi}"),
+        }];
+        let mut back = GroupState::default();
+        back.apply_save(&save);
+        assert_eq!(back.roster[0].name, "You");
+        assert_eq!(back.roster[1].name, "Member");
+        assert_eq!(back.roster[1].role, "Member");
+        assert_eq!(back.name, default_group_name(back.peoples));
+        assert_eq!(back.log[0].line, "Ally now");
+    }
+
+    #[test]
+    fn scs3_oversized_roster_truncates_and_keeps_you() {
+        let mut roster = founded().roster;
+        let you = roster[0].clone();
+        roster.remove(0);
+        for i in 0..20 {
+            roster.push(RosterMember {
+                name: format!("Member {i}"),
+                rank: GroupRank::Member,
+                role: "Member".to_string(),
+                contribution: 0,
+                you: false,
+            });
+        }
+        roster.push(you);
+        assert!(roster.len() > ROSTER_SAVE_CAP);
+        assert!(!roster[..ROSTER_SAVE_CAP].iter().any(|m| m.you));
+        let mut back = GroupState::default();
+        back.apply_save(&scs3_save_with_roster(roster));
+        assert_eq!(back.roster.len(), ROSTER_SAVE_CAP);
+        assert_eq!(back.roster.iter().filter(|m| m.you).count(), 1);
     }
 }
