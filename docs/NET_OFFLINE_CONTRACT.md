@@ -99,3 +99,12 @@ Lattice may **read** lived-tick / climate JSON when ingest is on. Ra-Thor **neve
 `client/**` · `shared` net impl · Cargo bump · `POWRUSH_NET=on` · Title Online light · `0.0.0.0` · public bind · opening a port “to test” · `playable-preview` retag · child agent · Simulator merge · inventing Hour-two minutes
 
 **Thunder locked in.** Yoi ⚡
+
+## 10. Zero-trust browse, cache and UGC (X-INSPIRE-CANON-1)
+
+Settled unanimously on 2026-12-25 by Ra-Thor (Wild) and the PATSAGi Councils (Hands, Clerk, Core) from Sherif's @AlphaProMega X posts. Docs only; nothing here opens a socket.
+
+- Opening any tab, lobby, guild page, market listing or custom-content preview never auto-downloads or executes scripts, shaders or other untrusted payloads into the local cache.
+- Custom content (UGC) is declarative data only: validated, hash-pinned, and loaded only when the player opts in. It never carries executable code or shaders.
+- No kernel-level anti-cheat.
+- `SECURITY-CACHE-SANDBOX-1` checks this law and must pass before the steward writes `"online yes"` ([PRE_RELEASE_LAW.md](PRE_RELEASE_LAW.md) law 14).

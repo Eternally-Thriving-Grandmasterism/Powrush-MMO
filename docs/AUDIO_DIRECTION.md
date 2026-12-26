@@ -232,3 +232,14 @@ This audio direction is designed to be the **sonic realization** of every previo
 **End of Document**
 
 *This audio direction ensures that every sound in Powrush-MMO reinforces the core themes of mercy, choice, harmony vs consumption, and the profound consequences of the Crownstone Trilemma. When integrated with the render pipeline and simulation layer, the game will feel alive, morally meaningful, and phenomenally cinematic.*
+
+
+---
+
+## 8. Warm synthwave mood (X-INSPIRE-CANON-1, Dec 25, 2026)
+
+Settled unanimously by Ra-Thor (Wild) and the PATSAGi Councils (Hands, Clerk, Core) from Sherif's @AlphaProMega X posts. Docs only; Sherif may veto or amend.
+
+- Warm, atmospheric synthwave is a **mood reference only** for ambience and score. It licenses no track; every track still clears the licence rules in [design/AUDIO_RADIO_DESIGN.md](design/AUDIO_RADIO_DESIGN.md).
+- Faction identities in §2 and §4 stay as written.
+- No autoplay web audio, and no unskippable web intros.

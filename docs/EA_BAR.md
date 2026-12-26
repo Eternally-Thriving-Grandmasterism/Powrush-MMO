@@ -97,3 +97,7 @@ No code. No in-game strings: the guidance lines at `client/src/first_session_gui
 ## Related
 
 [`GDD_IMMERSION_REVISION.md`](GDD_IMMERSION_REVISION.md) · [`FUN_WITHOUT_WOW.md`](FUN_WITHOUT_WOW.md) · [`design/LEVELS_CANON.md`](design/LEVELS_CANON.md) · [`design/COMBAT_AND_PVP.md`](design/COMBAT_AND_PVP.md) · [`PATSAGI_MERGE_COURT.md`](PATSAGI_MERGE_COURT.md)
+
+## X-INSPIRE-CANON-1: EA claims need receipts (2026-12-25)
+
+Any EA claim follows [PRE_RELEASE_LAW.md](PRE_RELEASE_LAW.md) law 13: receipts over promises, with live proof on the named commit and no silent walkbacks. Before `"online yes"`, the `SECURITY-CACHE-SANDBOX-1` gate (law 14) must pass. This adds no EA verb and changes no §5 refusal. Docs only; Sherif may veto or amend.

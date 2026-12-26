@@ -143,3 +143,16 @@ Two standing world-building rules locked by Sherif on 2026-12-22 apply across ev
 2. **Strategic Resource Belts (t3544u, t3545u).** Pair World of Warcraft-style biome-logical habitats and rewarding travel routes with modern SimCity / Cities: Skylines-style strategic resource belts. Rich ore ridges, timber stands, fertile basins, and shoreline deposits are sited as meaningful regional clusters that reward settlement placement, supply lines, and guild infrastructure decisions rather than uniform noise.
 
 Still in force, unchanged: no Battle Power and no P2W ([GDD_IMMERSION_REVISION](../GDD_IMMERSION_REVISION.md) :58-59), Sanctuary Domes safe, and Online grey until `"online yes"`.
+
+---
+
+## 7. Identity, modular kit and frontier risk (X-INSPIRE-CANON-1, Dec 25, 2026)
+
+Settled unanimously by Ra-Thor (Wild) and the PATSAGi Councils (Hands, Clerk, Core) from Sherif's @AlphaProMega X posts. Docs only; Sherif may veto or amend.
+
+- **Unmistakable identity.** Powrush reads as itself at a glance, in its peoples, places and gear, within Powrush Lore Canon.
+- **Visibly modular kit.** Gear, droids and mounts are visibly modular and kitbashed, so parts and upgrades can be seen on the model.
+- **Risky frontier runs.** Travel beyond the safe zones carries real risk and reward, within the zone rules of §2 and the safe Sanctuary Domes of §3.3.
+- **Live faction rivalry.** Factions and guilds compete openly, through the unified guild diplomacy and wars of §3.
+
+Still in force: Online grey until `"online yes"`.
