@@ -1946,7 +1946,7 @@ mod tests {
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
             ("climate_plane.rs", 4, "the plate ground plane and the plate-edge fence posts and rails"),
             ("combat_core.rs", 3, "the lunge and rise telegraph discs (FIRST-FIGHT-SIGNPOST-1: the foe is a built mesh, foe_body.rs)"),
-            ("creator_preview.rs", 4, "CREATOR-PREVIEW-1: the creator preview stage plinth and gold rim, and the no-file fallback body capsule and head, shown only in the creator"),
+            ("creator_preview.rs", 5, "CREATOR-PREVIEW-1: the creator preview stage plinth and gold rim, and the no-file fallback body capsule and head, shown only in the creator; CREATOR-APPEARANCE-LOOK-1: freckle spheres on the hero face"),
             ("depths_landing.rs", 5, "the Depths landing disc, node sphere, crystal vein cone, bulb and glow sphere"),
             ("droid.rs", 4, "the droid body block and its telegraph discs"),
             ("endgame_arena.rs", 12, "ENDGAME-ARENA-1 + ARENA-ART-PASS-1: arena floor pad, boundary pylons, perimeter stones, sentry/warden/pillar meshes and overhead HP bars"),

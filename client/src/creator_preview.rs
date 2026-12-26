@@ -144,6 +144,7 @@ impl Plugin for CreatorPreviewPlugin {
                 tag_preview_layers,
                 paint_preview_outfit,
                 paint_preview_cloth,
+                sync_hero_appearance,
                 turn_creator_preview,
                 hold_preview_camera,
                 wear_committed_peoples_lineage,
@@ -574,6 +575,189 @@ fn paint_preview_cloth(
     *last = Some(lin);
 }
 
+// ---- CREATOR-APPEARANCE-LOOK-1: the Appearance row shows live on the hero -------------------
+
+/// CREATOR-APPEARANCE-LOOK-1: the five canon skin tone words of the Appearance row
+/// (`skin_tone_word`), each with its own skin colour. "medium" is the rig's own authored
+/// Skin colour, so a default character looks exactly as before.
+pub fn appearance_skin_color(skin_melanin: f32) -> Color {
+    match crate::title_screen::skin_tone_word(skin_melanin) {
+        "fair" => Color::srgb(0.93, 0.80, 0.70),
+        "light" => Color::srgb(0.84, 0.71, 0.58),
+        "medium" => Color::srgb(0.731, 0.613, 0.474),
+        "tan" => Color::srgb(0.56, 0.40, 0.28),
+        _ => Color::srgb(0.36, 0.24, 0.16),
+    }
+}
+
+/// CREATOR-APPEARANCE-LOOK-1: the Appearance the world body wears: the kept or committed
+/// draft, else the saved character, else the default.
+fn world_appearance(persona: &PersonaCreatorState) -> shared::persona::Phenotype {
+    if persona.kept_local || persona.committed {
+        return persona.draft.presentation.phenotype.clone();
+    }
+    shared::persona::PersonaCommit::load_or_none()
+        .map_or_else(shared::persona::Phenotype::default, |c| c.persona.presentation.phenotype)
+}
+
+/// Marks a rig Skin mesh painted by CREATOR-APPEARANCE-LOOK-1 and the tone it wears.
+#[derive(Component, Debug, Clone, Copy)]
+struct AppearanceSkinPainted(usize);
+
+/// The rig's own shared Skin material, kept so repaints never clone a clone.
+#[derive(Component, Debug, Clone)]
+struct AppearanceSkinSource(Handle<StandardMaterial>);
+
+fn skin_tone_index(skin_melanin: f32) -> usize {
+    match crate::title_screen::skin_tone_word(skin_melanin) {
+        "fair" => 0,
+        "light" => 1,
+        "medium" => 2,
+        "tan" => 3,
+        _ => 4,
+    }
+}
+
+/// Freckle spots on the face, in the Head bone's space (metres once the bone scale is undone).
+const FRECKLE_SPOTS: [Vec3; 8] = [
+    Vec3::new(0.0415, 0.0664, 0.1120),
+    Vec3::new(0.0526, 0.1053, 0.1120),
+    Vec3::new(0.0300, 0.0800, 0.1120),
+    Vec3::new(0.0470, 0.0870, 0.1120),
+    Vec3::new(-0.0485, 0.0666, 0.1120),
+    Vec3::new(-0.0594, 0.1056, 0.1120),
+    Vec3::new(-0.0360, 0.0800, 0.1120),
+    Vec3::new(-0.0530, 0.0870, 0.1120),
+];
+
+type AppearanceSkinQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static GltfMaterialName,
+        &'static MeshMaterial3d<StandardMaterial>,
+        Option<&'static AppearanceSkinPainted>,
+        Option<&'static AppearanceSkinSource>,
+    ),
+>;
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct AppearanceBodies<'w, 's> {
+    preview: Query<'w, 's, Entity, With<CreatorPreviewBody>>,
+    world: Query<
+        'w,
+        's,
+        Entity,
+        (
+            With<crate::human_presence::HumanPresence>,
+            With<crate::human_presence::TravelerBodyRoot>,
+        ),
+    >,
+    children: Query<'w, 's, &'static Children>,
+    skins: AppearanceSkinQuery<'w, 's>,
+    names: Query<'w, 's, &'static Name>,
+    heads_with: Query<'w, 's, (), With<AppearanceFreckles>>,
+}
+
+/// Marks the freckle group under a Head bone.
+#[derive(Component, Debug)]
+struct AppearanceFreckles;
+
+/// Paints the rig's Skin with the chosen skin tone and shows freckles when chosen, on the
+/// creator preview (following the open draft) and on the world body (following the kept,
+/// committed or saved character). Only cloned materials are written, so townsfolk that share
+/// the rig file keep their own look.
+fn sync_hero_appearance(
+    mut commands: Commands,
+    persona: Option<Res<PersonaCreatorState>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    bodies_q: AppearanceBodies,
+    mut freckle_mesh: Local<Option<Handle<Mesh>>>,
+) {
+    let AppearanceBodies { preview, world, children, skins, names, heads_with } = bodies_q;
+    let Some(persona) = persona else { return };
+    let world_look = world_appearance(&persona);
+    let draft = persona.draft.presentation.phenotype.clone();
+    let bodies = preview
+        .iter()
+        .map(|e| (e, draft.clone()))
+        .chain(world.iter().map(|e| (e, world_look.clone())));
+    for (body, look) in bodies {
+        let tone = skin_tone_index(look.skin_melanin);
+        let want = appearance_skin_color(look.skin_melanin);
+        let mut head = None;
+        for desc in children.iter_descendants(body) {
+            if names.get(desc).is_ok_and(|n| n.as_str() == "Head") {
+                head = Some(desc);
+            }
+            let Ok((name, handle, painted, source)) = skins.get(desc) else { continue };
+            if name.0 != "Skin" {
+                continue;
+            }
+            if painted.is_some_and(|p| p.0 == tone) {
+                continue;
+            }
+            if painted.is_some() {
+                if let Some(mut m) = materials.get_mut(&handle.0) {
+                    m.base_color = want;
+                }
+                commands.entity(desc).insert(AppearanceSkinPainted(tone));
+                continue;
+            }
+            let src = source.map_or_else(|| handle.0.clone(), |s| s.0.clone());
+            let Some(base) = materials.get(&src).cloned() else { continue };
+            let mine = materials.add(StandardMaterial { base_color: want, ..base });
+            commands.entity(desc).insert((
+                MeshMaterial3d(mine),
+                AppearanceSkinPainted(tone),
+                AppearanceSkinSource(src),
+            ));
+        }
+        let Some(head) = head else { continue };
+        let existing: Vec<Entity> = children
+            .get(head)
+            .map(|c| c.iter().filter(|&k| heads_with.contains(k)).collect())
+            .unwrap_or_default();
+        if !look.freckles {
+            for g in existing {
+                commands.entity(g).despawn();
+            }
+            continue;
+        }
+        if !existing.is_empty() {
+                continue;
+        }
+        let mesh = freckle_mesh
+            .get_or_insert_with(|| meshes.add(Sphere::new(0.0065).mesh().ico(1).unwrap()))
+            .clone();
+        let skin = appearance_skin_color(look.skin_melanin).to_srgba();
+        let mat = materials.add(StandardMaterial {
+            base_color: Color::srgb(skin.red * 0.55, skin.green * 0.42, skin.blue * 0.36),
+            perceptual_roughness: 0.8,
+            ..default()
+        });
+        commands.entity(head).with_children(|h| {
+            h.spawn((
+                Transform::from_scale(Vec3::splat(0.01)),
+                Visibility::Inherited,
+                AppearanceFreckles,
+                Name::new("HeroAppearanceFreckles"),
+            ))
+            .with_children(|g| {
+                for (i, spot) in FRECKLE_SPOTS.iter().enumerate() {
+                    g.spawn((
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(mat.clone()),
+                        Transform::from_translation(*spot).with_scale(Vec3::new(1.0, 0.8, 0.7)),
+                        Name::new(format!("HeroAppearanceFreckle{i}")),
+                    ));
+                }
+            });
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,6 +880,42 @@ mod tests {
             let mut l = PlayerLineage::default();
             wear_peoples(Some(&mut l), r);
             assert_eq!(l.current, preview_lineage(r), "saved Peoples {r:?} is worn on launch");
+        }
+    }
+
+    #[test]
+    fn creator_appearance_look_1_five_canon_skin_tones_each_have_their_own_colour() {
+        let tones: Vec<Color> = [0.1, 0.3, 0.5, 0.7, 0.9].iter().map(|&v| appearance_skin_color(v)).collect();
+        for i in 0..tones.len() {
+            for j in (i + 1)..tones.len() {
+                assert_ne!(tones[i], tones[j], "skin tones {i} and {j} look different");
+            }
+        }
+        assert_eq!(appearance_skin_color(0.5), Color::srgb(0.731, 0.613, 0.474), "medium keeps the rig's authored Skin colour");
+        let words: Vec<&str> = [0.1, 0.3, 0.5, 0.7, 0.9].iter().map(|&v| crate::title_screen::skin_tone_word(v)).collect();
+        assert_eq!(words, ["fair", "light", "medium", "tan", "deep"]);
+    }
+
+    #[test]
+    fn creator_appearance_look_1_appearance_row_cycles_change_the_skin_tone() {
+        let mut ph = shared::persona::Phenotype::default();
+        let mut seen = vec![skin_tone_index(ph.skin_melanin)];
+        for _ in 0..10 {
+            crate::title_screen::nudge_phenotype_paint(&mut ph);
+            let t = skin_tone_index(ph.skin_melanin);
+            if !seen.contains(&t) {
+                seen.push(t);
+            }
+        }
+        assert_eq!(seen.len(), 5, "cycling the Appearance row reaches all five canon skin tones");
+    }
+
+    #[test]
+    fn creator_appearance_look_1_freckle_spots_sit_on_both_cheeks() {
+        assert!(FRECKLE_SPOTS.iter().any(|s| s.x > 0.0));
+        assert!(FRECKLE_SPOTS.iter().any(|s| s.x < 0.0));
+        for s in FRECKLE_SPOTS {
+            assert!(s.z > 0.1, "freckles sit in front of the face surface");
         }
     }
 }
