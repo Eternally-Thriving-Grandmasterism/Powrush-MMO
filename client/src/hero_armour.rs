@@ -16,8 +16,7 @@ use bevy::prelude::*;
 use shared::hex_travel::PlaceId;
 
 use crate::character_shapes::{
-    marshal_belt_mesh, marshal_boot_mesh, marshal_cape_mesh, marshal_cuirass_mesh,
-    marshal_pauldron_mesh, marshal_staff_mesh,
+    marshal_belt_mesh, marshal_cuirass_mesh, marshal_staff_mesh,
 };
 use crate::hex_travel::HexTravelState;
 #[cfg(test)]
@@ -189,6 +188,317 @@ fn spawn_cape_gold(
     parent.commands().entity(e).insert(HeroCapeHem);
 }
 
+
+// ---- HERO-ARMOUR-FIT-1: fitted pauldrons, bone-fitted greaves and a draped cape ----------
+
+/// HERO-ARMOUR-FIT-1: a greave or sabaton that rides a rig bone (LowerLeg or Foot).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitKind {
+    Greave,
+    Sabaton,
+}
+
+/// HERO-ARMOUR-FIT-1: a greave, cuff or sabaton waiting to be fitted onto a rig bone.
+#[derive(Component, Debug)]
+pub struct HeroBoneFitSlot {
+    /// -1 for the armour's left (-X), 1 for its right (+X).
+    pub side: f32,
+    pub kind: FitKind,
+    pub done: bool,
+}
+
+#[derive(Component, Debug)]
+pub struct HeroBoneFit;
+
+/// Bone scale on the licensed rig (ancestors carry x100).
+const FIT_BONE_SCALE: f32 = 0.01;
+
+fn fit_tri(pos: &mut Vec<[f32; 3]>, a: Vec3, b: Vec3, c: Vec3) {
+    pos.push(a.to_array());
+    pos.push(b.to_array());
+    pos.push(c.to_array());
+}
+
+fn fit_quad(pos: &mut Vec<[f32; 3]>, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
+    fit_tri(pos, a, b, c);
+    fit_tri(pos, a, c, d);
+}
+
+fn fit_soup(pos: Vec<[f32; 3]>) -> Mesh {
+    let mut normals = Vec::with_capacity(pos.len());
+    let mut uv = Vec::with_capacity(pos.len());
+    for tri in pos.as_chunks::<3>().0 {
+        let a = Vec3::from_array(tri[0]);
+        let b = Vec3::from_array(tri[1]);
+        let c = Vec3::from_array(tri[2]);
+        let n = (b - a).cross(c - a).normalize_or(Vec3::Y).to_array();
+        normals.extend_from_slice(&[n, n, n]);
+        uv.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]]);
+    }
+    let mut m = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    m
+}
+
+/// Closed lathe around +Y through rings of (radius, y), `sides` facets.
+fn fit_lathe(rings: &[(f32, f32)], sides: usize, scale_xz: Vec2) -> Vec<[f32; 3]> {
+    let mut pos = Vec::new();
+    let pt = |r: f32, y: f32, k: usize| {
+        let a = k as f32 / sides as f32 * std::f32::consts::TAU;
+        Vec3::new(r * a.cos() * scale_xz.x, y, r * a.sin() * scale_xz.y)
+    };
+    for w in rings.windows(2) {
+        let (r0, y0) = w[0];
+        let (r1, y1) = w[1];
+        for k in 0..sides {
+            let k1 = (k + 1) % sides;
+            let (a, b, c, d) = (pt(r0, y0, k), pt(r0, y0, k1), pt(r1, y1, k1), pt(r1, y1, k));
+            if r0 <= 1e-5 {
+                fit_tri(&mut pos, a, c, d);
+            } else if r1 <= 1e-5 {
+                fit_tri(&mut pos, a, b, c);
+            } else {
+                fit_quad(&mut pos, a, b, c, d);
+            }
+        }
+    }
+    pos
+}
+
+/// Fitted layered pauldron: a rounded dome hugging the shoulder, a lower lame flaring
+/// slightly down the upper arm, and a bevelled rim. `side` is -1 for the left shoulder
+/// and 1 for the right; the mesh is mirrored in itself so winding stays outward.
+/// Centred on the shoulder joint, dome top toward +Y.
+pub fn fitted_pauldron_mesh(side: f32) -> Mesh {
+    let mut pos = fit_lathe(
+        &[
+            (0.0, 0.075),
+            (0.055, 0.066),
+            (0.092, 0.040),
+            (0.108, 0.008),
+            (0.104, -0.012),
+        ],
+        10,
+        Vec2::new(1.0, 0.86),
+    );
+    // Lower lame: a second rounded plate under the dome, reaching down the arm.
+    let mut lame = fit_lathe(
+        &[
+            (0.100, -0.004),
+            (0.112, -0.030),
+            (0.104, -0.062),
+            (0.080, -0.080),
+            (0.0, -0.086),
+        ],
+        10,
+        Vec2::new(1.0, 0.86),
+    );
+    for v in &mut lame {
+        v[0] += 0.012;
+    }
+    pos.extend(lame);
+    if side < 0.0 {
+        for v in &mut pos {
+            v[0] = -v[0];
+        }
+        for tri in pos.as_chunks_mut::<3>().0 {
+            tri.swap(1, 2);
+        }
+    }
+    fit_soup(pos)
+}
+
+/// Gold bevel rim around the pauldron's lower edge.
+pub fn fitted_pauldron_rim_mesh() -> Mesh {
+    fit_soup(fit_lathe(
+        &[
+            (0.101, -0.006),
+            (0.114, -0.014),
+            (0.114, -0.028),
+            (0.101, -0.034),
+            (0.101, -0.006),
+        ],
+        10,
+        Vec2::new(1.0, 0.86),
+    ))
+}
+
+/// Shin greave in bone space: a fitted tapered shell along the shin, from just under the
+/// knee (`y_top`, negative along the bone's down axis) to the ankle (`y_bot`). Built
+/// around +Y; the bone fit turns it to follow the shin.
+fn fit_double(mut pos: Vec<[f32; 3]>) -> Vec<[f32; 3]> {
+    let n = pos.len();
+    for t in 0..n / 3 {
+        let (a, b, c) = (pos[t * 3], pos[t * 3 + 1], pos[t * 3 + 2]);
+        pos.push(a);
+        pos.push(c);
+        pos.push(b);
+    }
+    pos
+}
+
+pub fn fitted_greave_mesh() -> Mesh {
+    fit_soup(fit_double(fit_lathe(
+        &[
+            (0.0, -0.02),
+            (0.074, -0.02),
+            (0.076, 0.02),
+            (0.068, 0.14),
+            (0.062, 0.26),
+            (0.060, 0.20),
+            (0.064, 0.22),
+            (0.0, 0.22),
+        ],
+        8,
+        Vec2::new(1.0, 1.08),
+    )))
+}
+
+/// Gold cuff at the greave top (just below the knee).
+pub fn fitted_greave_cuff_mesh() -> Mesh {
+    fit_soup(fit_lathe(
+        &[
+            (0.070, -0.03),
+            (0.084, -0.02),
+            (0.084, 0.02),
+            (0.070, 0.03),
+            (0.070, -0.03),
+        ],
+        8,
+        Vec2::new(1.0, 1.08),
+    ))
+}
+
+/// Sabaton in foot-bone space. The foot bone's local +Y runs toward the toe and local
+/// -Z points up, so the shell is built along +Y with its sole toward +Z.
+pub fn fitted_sabaton_mesh() -> Mesh {
+    // Built in LowerLeg local space: +Y runs down toward the ankle, the toe points to -Z.
+    let mut pos = Vec::new();
+    // Cross-sections from heel to toe: (z, half width, top y, sole y).
+    let secs: [(f32, f32, f32, f32); 5] = [
+        (0.075, 0.056, 0.295, 0.435),
+        (0.000, 0.064, 0.285, 0.445),
+        (-0.080, 0.064, 0.320, 0.448),
+        (-0.160, 0.058, 0.355, 0.450),
+        (-0.225, 0.032, 0.390, 0.445),
+    ];
+    let ring = |s: &(f32, f32, f32, f32)| {
+        let (z, w, top, bot) = *s;
+        [
+            Vec3::new(-w, top, z),
+            Vec3::new(w, top, z),
+            Vec3::new(w * 1.05, (top + bot) * 0.5, z),
+            Vec3::new(w, bot, z),
+            Vec3::new(-w, bot, z),
+            Vec3::new(-w * 1.05, (top + bot) * 0.5, z),
+        ]
+    };
+    for w in secs.windows(2) {
+        let (a, b) = (ring(&w[0]), ring(&w[1]));
+        for k in 0..6 {
+            let k1 = (k + 1) % 6;
+            fit_quad(&mut pos, a[k], a[k1], b[k1], b[k]);
+        }
+    }
+    let back = ring(&secs[0]);
+    let front = ring(&secs[4]);
+    for k in 1..5 {
+        fit_tri(&mut pos, back[0], back[k], back[k + 1]);
+        fit_tri(&mut pos, front[0], front[k + 1], front[k]);
+    }
+    let n = pos.len();
+    for t in 0..n / 3 {
+        let (a, b, c) = (pos[t * 3], pos[t * 3 + 1], pos[t * 3 + 2]);
+        pos.push(a);
+        pos.push(c);
+        pos.push(b);
+    }
+    fit_soup(pos)
+}
+
+/// Draped cape rows: (drop below the clasp, half width, backward depth of the centre).
+const CAPE_ROWS: [(f32, f32, f32); 6] = [
+    (0.00, 0.17, 0.00),
+    (0.16, 0.25, 0.05),
+    (0.36, 0.31, 0.10),
+    (0.58, 0.35, 0.15),
+    (0.80, 0.37, 0.20),
+    (1.00, 0.36, 0.27),
+];
+const CAPE_COLS: usize = 8;
+
+/// Point on the draped cape surface. `u` runs -1..1 across, `row` picks a drape row.
+fn cape_point(row: usize, u: f32, height: f32) -> Vec3 {
+    let (d, hw, back) = CAPE_ROWS[row];
+    // Cloth wraps forward around the body toward the edges, and the hem kicks outward.
+    let wrap = 0.075 * u * u;
+    let fold = 0.012 * (u * std::f32::consts::PI * 2.0).cos() * (row as f32 / 5.0);
+    let sag = if row == CAPE_ROWS.len() - 1 { 0.025 * (1.0 - u * u) } else { 0.0 };
+    Vec3::new(u * hw, -d * height - sag, -back - fold + wrap)
+}
+
+/// HERO-ARMOUR-FIT-1: natural tapered multi-segment draped cape hanging from y = 0
+/// (shoulder clasp) down to y = -height, narrow at the shoulders, flaring to the hem,
+/// curving back and outward, with soft folds. Double-sided.
+pub fn draped_cape_mesh(height: f32) -> Mesh {
+    let mut pos = Vec::new();
+    for row in 0..CAPE_ROWS.len() - 1 {
+        for c in 0..CAPE_COLS {
+            let u0 = -1.0 + 2.0 * c as f32 / CAPE_COLS as f32;
+            let u1 = -1.0 + 2.0 * (c + 1) as f32 / CAPE_COLS as f32;
+            let a = cape_point(row, u0, height);
+            let b = cape_point(row, u1, height);
+            let cc = cape_point(row + 1, u1, height);
+            let d = cape_point(row + 1, u0, height);
+            fit_quad(&mut pos, a, d, cc, b);
+            fit_quad(&mut pos, a, b, cc, d);
+        }
+    }
+    fit_soup(pos)
+}
+
+/// Gold trim following one draped cape edge (`u` = -1 or 1) or the hem (`hem`).
+pub fn draped_cape_trim_mesh(height: f32, edge: f32, hem: bool) -> Mesh {
+    let mut pos = Vec::new();
+    let off = Vec3::new(0.0, 0.0, -0.006);
+    let w = 0.018;
+    if hem {
+        let row = CAPE_ROWS.len() - 1;
+        for c in 0..CAPE_COLS {
+            let u0 = -1.0 + 2.0 * c as f32 / CAPE_COLS as f32;
+            let u1 = -1.0 + 2.0 * (c + 1) as f32 / CAPE_COLS as f32;
+            let a = cape_point(row, u0, height) + off;
+            let b = cape_point(row, u1, height) + off;
+            let up = Vec3::new(0.0, w * 1.6, 0.0);
+            fit_quad(&mut pos, a, b, b + up, a + up);
+            fit_quad(&mut pos, a, a + up, b + up, b);
+        }
+    } else {
+        for row in 0..CAPE_ROWS.len() - 1 {
+            let a = cape_point(row, edge, height) + off;
+            let b = cape_point(row + 1, edge, height) + off;
+            let inward = Vec3::new(-edge * w * 1.6, 0.0, 0.0);
+            fit_quad(&mut pos, a, b, b + inward, a + inward);
+            fit_quad(&mut pos, a, a + inward, b + inward, b);
+        }
+    }
+    fit_soup(pos)
+}
+
+/// Shoulder clasp: a small gold dome at the cape top.
+pub fn cape_clasp_mesh() -> Mesh {
+    fit_soup(fit_lathe(
+        &[(0.0, 0.022), (0.026, 0.014), (0.034, 0.0), (0.026, -0.014), (0.0, -0.022)],
+        8,
+        Vec2::ONE,
+    ))
+}
+
 // ---- Systems ------------------------------------------------------------------------------------
 
 /// HERO-READABILITY-1: the player's body root: the licensed rig, or the no-file fallback
@@ -263,18 +573,21 @@ fn attach_hero_armour(
     let cuirass_m = meshes.add(marshal_cuirass_mesh(0.46));
     let gorget_m = meshes.add(octagonal_ring_mesh(0.125, 0.175, 0.045));
     let chest_gem_m = meshes.add(faceted_gem_mesh(0.068, 0.088));
-    let pauldron_l_m = meshes.add(marshal_pauldron_mesh(-1.0));
-    let pauldron_r_m = meshes.add(marshal_pauldron_mesh(1.0));
-    let pauldron_trim_m = meshes.add(octagonal_ring_mesh(0.09, 0.135, 0.032));
-    let cape_m = meshes.add(marshal_cape_mesh(HERO_CAPE_WIDTH, HERO_CAPE_HEIGHT));
-    let cape_hem_m = meshes.add(banner_cloth_mesh(HERO_CAPE_WIDTH * 0.72, 0.06, 0.012));
-    let cape_trim_m = meshes.add(banner_cloth_mesh(0.06, HERO_CAPE_HEIGHT * 0.98, 0.012));
+    let pauldron_l_m = meshes.add(fitted_pauldron_mesh(-1.0));
+    let pauldron_r_m = meshes.add(fitted_pauldron_mesh(1.0));
+    let pauldron_trim_m = meshes.add(fitted_pauldron_rim_mesh());
+    let cape_m = meshes.add(draped_cape_mesh(HERO_CAPE_HEIGHT));
+    let cape_hem_m = meshes.add(draped_cape_trim_mesh(HERO_CAPE_HEIGHT, 0.0, true));
+    let cape_trim_m = meshes.add(draped_cape_trim_mesh(HERO_CAPE_HEIGHT, -1.0, false));
+    let cape_trim_r_m = meshes.add(draped_cape_trim_mesh(HERO_CAPE_HEIGHT, 1.0, false));
     let cape_stripe_m = meshes.add(banner_cloth_mesh(0.07, HERO_CAPE_HEIGHT * 0.80, 0.012));
     let belt_m = meshes.add(marshal_belt_mesh(0.185, 0.145, 0.085));
     let buckle_m = meshes.add(faceted_gem_mesh(0.055, 0.045));
     let tabard_m = meshes.add(banner_cloth_mesh(0.17, 0.38, 0.018));
-    let boot_m = meshes.add(marshal_boot_mesh(0.34));
-    let knee_ring_m = meshes.add(octagonal_ring_mesh(0.068, 0.095, 0.028));
+    let boot_m = meshes.add(fitted_greave_mesh());
+    let knee_ring_m = meshes.add(fitted_greave_cuff_mesh());
+    let sabaton_m = meshes.add(fitted_sabaton_mesh());
+    let clasp_m = meshes.add(cape_clasp_mesh());
     let weapon_shaft_m = meshes.add(marshal_staff_mesh(1.12));
     let weapon_blade_m = meshes.add(crystal_shard_mesh(0.075, 0.44));
     let weapon_guard_m = meshes.add(octagonal_ring_mesh(0.065, 0.115, 0.030));
@@ -323,7 +636,7 @@ fn attach_hero_armour(
                     "HeroArmourPauldronL",
                     pauldron_l_m,
                     obsidian.clone(),
-                    Transform::from_xyz(-0.25, 1.37, 0.0).with_scale(Vec3::splat(HERO_PAULDRON_SCALE)),
+                    Transform::from_xyz(-0.165, 1.405, 0.05),
                     false,
                     false,
                 );
@@ -332,7 +645,7 @@ fn attach_hero_armour(
                     "HeroArmourPauldronR",
                     pauldron_r_m,
                     obsidian.clone(),
-                    Transform::from_xyz(0.25, 1.37, 0.0).with_scale(Vec3::splat(HERO_PAULDRON_SCALE)),
+                    Transform::from_xyz(0.165, 1.405, 0.05),
                     false,
                     false,
                 );
@@ -341,9 +654,7 @@ fn attach_hero_armour(
                     "HeroArmourPauldronTrimL",
                     pauldron_trim_m.clone(),
                     gold.clone(),
-                    Transform::from_xyz(-0.275, 1.41, 0.0)
-                        .with_rotation(Quat::from_rotation_z(0.32))
-                        .with_scale(Vec3::splat(HERO_PAULDRON_SCALE)),
+                    Transform::from_xyz(-0.165, 1.405, 0.05),
                     false,
                     false,
                 );
@@ -352,9 +663,7 @@ fn attach_hero_armour(
                     "HeroArmourPauldronTrimR",
                     pauldron_trim_m,
                     gold.clone(),
-                    Transform::from_xyz(0.275, 1.41, 0.0)
-                        .with_rotation(Quat::from_rotation_z(-0.32))
-                        .with_scale(Vec3::splat(HERO_PAULDRON_SCALE)),
+                    Transform::from_xyz(0.165, 1.405, 0.05),
                     false,
                     false,
                 );
@@ -379,8 +688,7 @@ fn attach_hero_armour(
                             "HeroArmourCapeHem",
                             cape_hem_m,
                             gold.clone(),
-                            Transform::from_xyz(0.0, -HERO_CAPE_HEIGHT, -0.275)
-                                .with_rotation(Quat::from_rotation_x(-0.12)),
+                            Transform::IDENTITY,
                         );
                         for (name, sx) in [
                             ("HeroArmourCapeTrimL", -1.0_f32),
@@ -389,17 +697,11 @@ fn attach_hero_armour(
                             spawn_cape_gold(
                                 c,
                                 name,
-                                cape_trim_m.clone(),
+                                if sx < 0.0 { cape_trim_m.clone() } else { cape_trim_r_m.clone() },
                                 gold.clone(),
-                                Transform::from_xyz(
-                                    sx * HERO_CAPE_WIDTH * 0.60,
-                                    -HERO_CAPE_HEIGHT * 0.50,
-                                    -0.19,
-                                )
-                                .with_rotation(Quat::from_rotation_z(sx * 0.13)),
+                                Transform::IDENTITY,
                             );
                         }
-                        // Royal-purple stripe down the middle of the cape back.
                         spawn_part(
                             c,
                             "HeroArmourCapeStripe",
@@ -411,6 +713,20 @@ fn attach_hero_armour(
                         );
                     });
 
+                // Shoulder clasps where the cape hangs.
+                for sx in [-1.0_f32, 1.0] {
+                    spawn_part(
+                        armour,
+                        "HeroArmourCapeClasp",
+                        clasp_m.clone(),
+                        gold.clone(),
+                        Transform::from_xyz(sx * 0.15, 1.41, -0.12),
+                        false,
+                        false,
+                    );
+                }
+
+                // Royal-purple stripe down the middle of the cape back.
                 // Buckled belt, gold clasp, and front heraldic tabard
                 spawn_part(
                     armour,
@@ -440,36 +756,41 @@ fn attach_hero_armour(
                     true,
                 );
 
-                // Armoured greaves / boots with burnished-gold knee trim rings
+                // HERO-ARMOUR-FIT-1: fitted shin greaves with gold cuffs and fitted sabatons.
+                // On the licensed rig they are moved onto the LowerLeg and Foot bones so they
+                // follow idle and stride; the fallback body keeps them on the armour root.
                 for (tag, sx) in [("L", -0.105_f32), ("R", 0.105)] {
-                    let boot_name = if tag == "L" {
-                        "HeroArmourGreaveL"
-                    } else {
-                        "HeroArmourGreaveR"
-                    };
-                    let ring_name = if tag == "L" {
-                        "HeroArmourKneeTrimL"
-                    } else {
-                        "HeroArmourKneeTrimR"
-                    };
-                    spawn_part(
+                    let side = if tag == "L" { -1.0 } else { 1.0 };
+                    let g = spawn_part(
                         armour,
-                        boot_name,
+                        if tag == "L" { "HeroArmourGreaveL" } else { "HeroArmourGreaveR" },
                         boot_m.clone(),
                         slate.clone(),
-                        Transform::from_xyz(sx, 0.02, 0.01).with_scale(Vec3::new(0.88, 1.0, 0.92)),
+                        Transform::from_xyz(sx, 0.02, 0.01),
                         false,
                         false,
                     );
-                    spawn_part(
+                    let cuff = spawn_part(
                         armour,
-                        ring_name,
+                        if tag == "L" { "HeroArmourKneeTrimL" } else { "HeroArmourKneeTrimR" },
                         knee_ring_m.clone(),
                         gold.clone(),
-                        Transform::from_xyz(sx, 0.36, 0.01),
+                        Transform::from_xyz(sx, 0.02, 0.01),
                         false,
                         false,
                     );
+                    let sab = spawn_part(
+                        armour,
+                        if tag == "L" { "HeroArmourSabatonL" } else { "HeroArmourSabatonR" },
+                        sabaton_m.clone(),
+                        slate.clone(),
+                        Transform::from_xyz(sx, 0.0, 0.06),
+                        false,
+                        false,
+                    );
+                    for (e, kind) in [(g, FitKind::Greave), (cuff, FitKind::Greave), (sab, FitKind::Sabaton)] {
+                        armour.commands().entity(e).insert(HeroBoneFitSlot { side, kind, done: false });
+                    }
                 }
 
                 // Readable diagonal back-slung forged-steel & gold adventurer blade/halberd silhouette
@@ -512,6 +833,49 @@ fn attach_hero_armour(
                 );
             });
     });
+}
+
+
+/// HERO-ARMOUR-FIT-1: move greaves, cuffs and sabatons onto the licensed rig's leg bones
+/// so they follow the legs at idle and through the stride. Parts are built in metres in
+/// the bone's own axes; the bone's x100 scale is cancelled by a 0.01 child scale.
+fn fit_hero_parts_to_bones(
+    mut commands: Commands,
+    mut slots: Query<(Entity, &mut HeroBoneFitSlot, &ChildOf)>,
+    parents: Query<&ChildOf>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+) {
+    for (e, mut slot, child_of) in &mut slots {
+        if slot.done {
+            continue;
+        }
+        let armour_root = child_of.parent();
+        let Ok(body) = parents.get(armour_root).map(|c| c.parent()) else {
+            continue;
+        };
+        // The rig's LowerLeg.L sits on +X and LowerLeg.R on -X; armour "L" is -X.
+        let bone_side = if slot.side < 0.0 { "R" } else { "L" };
+        let want = match slot.kind {
+            FitKind::Greave => format!("LowerLeg.{bone_side}"),
+            FitKind::Sabaton => format!("LowerLeg.{bone_side}"),
+        };
+        let Some(bone) = children
+            .iter_descendants(body)
+            .find(|&d| names.get(d).is_ok_and(|n| n.as_str() == want))
+        else {
+            continue;
+        };
+        let tf = match slot.kind {
+            // LowerLeg local +Y runs from the knee down to the ankle.
+            FitKind::Greave => Transform::from_scale(Vec3::splat(FIT_BONE_SCALE)),
+            // Foot local +Y runs to the toe.
+            FitKind::Sabaton => Transform::from_scale(Vec3::splat(FIT_BONE_SCALE)),
+        };
+        commands.entity(e).insert((ChildOf(bone), tf, HeroBoneFit));
+        slot.done = true;
+        info!("HERO-ARMOUR-FIT-1 fitted {:?} side {} onto {}", slot.kind, slot.side, want);
+    }
 }
 
 /// Keeps the hero's heraldic cloth synced whenever `PlayerLineage` changes.
@@ -698,6 +1062,7 @@ impl Plugin for HeroArmourPlugin {
                 Update,
                 (
                     attach_hero_armour,
+                    fit_hero_parts_to_bones,
                     sync_hero_lineage_cloth,
                     animate_hero_cape,
                     sync_sanctuary_lantern_visibility,
@@ -1021,5 +1386,114 @@ mod tests {
             .iter(app.world())
             .all(|c| c.parent() == cape);
         assert!(hem_parents_ok, "hem and trim ride the cape so they billow with it");
+    }
+
+    fn haf1_positions(m: &Mesh) -> Vec<[f32; 3]> {
+        m.attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|a| a.as_float3())
+            .unwrap()
+            .to_vec()
+    }
+
+    fn haf1_bounds(p: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for v in p {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+        (lo, hi)
+    }
+
+    #[test]
+    fn hero_armour_fit_1_pauldrons_are_rounded_and_hug_the_shoulder() {
+        for side in [-1.0_f32, 1.0] {
+            let p = haf1_positions(&fitted_pauldron_mesh(side));
+            assert!(!p.is_empty());
+            let (lo, hi) = haf1_bounds(&p);
+            let w = hi[0] - lo[0];
+            let d = hi[2] - lo[2];
+            assert!(w < 0.26 && d < 0.24, "pauldron stays close to the shoulder (w {w}, d {d})");
+            assert!(hi[1] - lo[1] < 0.20, "pauldron is a low dome, not a tall slab");
+            // Rounded: the dome narrows toward its top.
+            let top: Vec<f32> = p.iter().filter(|v| v[1] > 0.06).map(|v| v[0].abs()).collect();
+            let mid: Vec<f32> = p.iter().filter(|v| v[1] < 0.02 && v[1] > -0.02).map(|v| v[0].abs()).collect();
+            let tmax = top.iter().cloned().fold(0.0, f32::max);
+            let mmax = mid.iter().cloned().fold(0.0, f32::max);
+            assert!(tmax < mmax, "dome top is narrower than the rim");
+            // Mirrored sides.
+            let l = haf1_bounds(&haf1_positions(&fitted_pauldron_mesh(-side)));
+            assert!((lo[0] + l.1[0]).abs() < 1e-4 && (hi[0] + l.0[0]).abs() < 1e-4, "pauldrons mirror across X");
+        }
+        let rim = haf1_positions(&fitted_pauldron_rim_mesh());
+        let (lo, hi) = haf1_bounds(&rim);
+        assert!(hi[0] - lo[0] < 0.26, "gold rim follows the fitted pauldron");
+    }
+
+    #[test]
+    fn hero_armour_fit_1_greaves_and_sabatons_fit_the_lower_leg_and_foot() {
+        let g = haf1_positions(&fitted_greave_mesh());
+        let (lo, hi) = haf1_bounds(&g);
+        assert!(hi[0] < 0.09 && hi[2] < 0.095, "greave hugs the shin");
+        assert!(lo[1] >= -0.03 && hi[1] <= 0.40 && hi[1] > 0.15, "greave runs from below the knee toward the ankle");
+        let c = haf1_positions(&fitted_greave_cuff_mesh());
+        let (clo, chi) = haf1_bounds(&c);
+        assert!(chi[0] > hi[0] * 0.9 && chi[1] <= 0.04 && clo[1] >= -0.04, "gold cuff sits at the greave top");
+        let s = haf1_positions(&fitted_sabaton_mesh());
+        let (slo, shi) = haf1_bounds(&s);
+        // Foot in LowerLeg space: y about 0.30..0.46 after the lift, toe toward -Z.
+        assert!(slo[1] < 0.31 && shi[1] > 0.42, "sabaton spans the foot height");
+        assert!(slo[2] <= -0.22 && shi[2] >= 0.07, "sabaton runs from heel to toe");
+        assert!(shi[0] < 0.075, "sabaton stays close to the foot");
+        assert!(shi[1] < 0.47, "sabaton sole stays above the ground plane");
+    }
+
+    #[test]
+    fn hero_armour_fit_1_cape_is_a_tapered_draped_cloth_with_trim() {
+        let h = HERO_CAPE_HEIGHT;
+        let p = haf1_positions(&draped_cape_mesh(h));
+        let top = cape_point(0, 1.0, h);
+        let hem = cape_point(CAPE_ROWS.len() - 1, 1.0, h);
+        assert!(hem.x.abs() > top.x.abs() + 0.1, "cape flares from shoulders to hem");
+        assert!(hem.z < top.z - 0.15, "hem curves back and outward");
+        let zs: Vec<f32> = (0..CAPE_COLS + 1)
+            .map(|c| cape_point(3, -1.0 + 2.0 * c as f32 / CAPE_COLS as f32, h).z)
+            .collect();
+        let spread = zs.iter().cloned().fold(f32::MIN, f32::max) - zs.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(spread > 0.01, "mid drape has folds and wrap, not a flat board");
+        assert_eq!(p.len() % 3, 0);
+        assert!(p.len() >= (CAPE_ROWS.len() - 1) * CAPE_COLS * 12, "cape is double-sided");
+        for (edge, hem_flag) in [(-1.0, false), (1.0, false), (0.0, true)] {
+            let t = haf1_positions(&draped_cape_trim_mesh(h, edge, hem_flag));
+            assert!(!t.is_empty(), "gold trim present");
+        }
+        assert!(!haf1_positions(&cape_clasp_mesh()).is_empty());
+    }
+
+    #[test]
+    fn hero_armour_fit_1_peoples_cape_tints_stay_distinct_and_canon() {
+        let all = [
+            Lineage::Human,
+            Lineage::Quellorian,
+            Lineage::Draek,
+            Lineage::Cydruid,
+            Lineage::Ambrosian,
+        ];
+        let cols: Vec<[f32; 3]> = all
+            .iter()
+            .map(|l| {
+                let c = hero_cloth_color(*l).to_srgba();
+                [c.red, c.green, c.blue]
+            })
+            .collect();
+        for i in 0..cols.len() {
+            assert!(!is_brown_or_beige(hero_cloth_color(all[i])), "no brown or beige cloth");
+            for j in i + 1..cols.len() {
+                let d: f32 = (0..3).map(|k| (cols[i][k] - cols[j][k]).abs()).sum();
+                assert!(d > 0.03, "Peoples {:?} and {:?} keep distinct cape tints", all[i], all[j]);
+            }
+        }
     }
 }
