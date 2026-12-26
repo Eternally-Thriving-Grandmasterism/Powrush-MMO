@@ -808,7 +808,7 @@ impl GroupState {
         if s.v != GROUP_V || s.roster.is_empty() || !s.roster.iter().any(|m| m.you) {
             return;
         }
-        self.name = s.name.clone();
+        self.name = shared::cache_sandbox::sanitize_single_line_ugc(&s.name, 64);
         self.peoples = s
             .peoples
             .as_deref()
@@ -816,7 +816,7 @@ impl GroupState {
             .unwrap_or_else(|| {
                 PeoplesId::ALL
                     .into_iter()
-                    .find(|p| default_group_name(*p) == s.name)
+                    .find(|p| default_group_name(*p) == self.name)
                     .unwrap_or(PeoplesId::Human)
             });
         self.peer_sel = 0;
@@ -3153,5 +3153,26 @@ mod tests {
             lines[1].contains("Independent Earth Coalition"),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn scs2_guild_name_strips_bidi_and_controls_and_keeps_valid_names() {
+        let mut s = founded();
+        let mut save = s.to_save();
+        let bidi = char::from_u32(0x202E).unwrap();
+        let nl = char::from_u32(0x0A).unwrap();
+        save.name = format!("Coalition{bidi} Reach{nl}");
+        let mut back = GroupState::default();
+        back.apply_save(&save);
+        assert_eq!(back.name, "Coalition Reach");
+        assert_eq!(back.peoples, PeoplesId::Human);
+
+        save.name = "Cydruids of Heartwood".to_string();
+        save.peoples = None;
+        let mut back = GroupState::default();
+        back.apply_save(&save);
+        assert_eq!(back.name, "Cydruids of Heartwood");
+        assert_eq!(back.peoples, PeoplesId::Cydruid);
+        let _ = &mut s;
     }
 }

@@ -15,6 +15,8 @@ use std::path::Path;
 pub const SAVE_MAX_BYTES: u64 = 1024 * 1024;
 /// Tighter cap for settings JSON (256 KiB).
 pub const SETTINGS_MAX_BYTES: u64 = 256 * 1024;
+/// Settings cap under the name used by the slice-2 follow-up.
+pub const MAX_SETTINGS_BYTES: u64 = SETTINGS_MAX_BYTES;
 /// House name character bound already used by house naming.
 pub const HOUSE_NAME_MAX_CHARS: usize = 32;
 /// Player given-name character bound already used by the persona.
@@ -109,6 +111,11 @@ pub fn read_bounded_utf8(path: &Path, cap: u64) -> Result<String, SandboxError> 
     String::from_utf8(bytes).map_err(|_| SandboxError::InvalidUtf8)
 }
 
+/// Bounded file read used by save loaders.
+pub fn read_bounded_file(path: &Path, cap: u64) -> Result<String, SandboxError> {
+    read_bounded_utf8(path, cap)
+}
+
 /// Bounded JSON text read. The bytes must be UTF-8; callers parse the schema.
 pub fn read_bounded_json_file(path: &Path, cap: u64) -> Result<String, SandboxError> {
     read_bounded_utf8(path, cap)
@@ -116,6 +123,10 @@ pub fn read_bounded_json_file(path: &Path, cap: u64) -> Result<String, SandboxEr
 
 /// One persist filename, or `data/<filename>`. Rejects traversal, absolute
 /// paths, NUL, backslashes, separators inside the filename, and controls.
+pub fn validate_persist_name(named: &str) -> Result<&str, SandboxError> {
+    safe_persist_name(named)
+}
+
 pub fn safe_persist_name(named: &str) -> Result<&str, SandboxError> {
     if named.is_empty() || named.contains('\0') || named.contains('\\') {
         return Err(SandboxError::UnsafeName);
@@ -156,6 +167,10 @@ fn is_stripped_control(c: char) -> bool {
 
 /// Single-line UGC sanitizer: drop C0/C1/BiDi controls, turn other whitespace
 /// into one space, trim, and clamp to `max_chars` characters.
+pub fn sanitize_single_line_ugc(raw: &str, max_chars: usize) -> String {
+    sanitize_ugc_line(raw, max_chars)
+}
+
 pub fn sanitize_ugc_line(raw: &str, max_chars: usize) -> String {
     let mut out = String::new();
     let mut pending_space = false;

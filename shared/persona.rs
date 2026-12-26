@@ -971,7 +971,12 @@ impl PersonaCommit {
             fs::create_dir_all(parent).map_err(|_| CommitError::PersistFailed)?;
         }
         let json = serde_json::to_string_pretty(self).map_err(|_| CommitError::PersistFailed)?;
-        fs::write(&path, json).map_err(|_| CommitError::PersistFailed)?;
+        crate::cache_sandbox::atomic_bounded_write(
+            &path,
+            json.as_bytes(),
+            crate::cache_sandbox::SAVE_MAX_BYTES,
+        )
+        .map_err(|_| CommitError::PersistFailed)?;
         Ok(path)
     }
 
@@ -2326,5 +2331,24 @@ mod tests {
         }
         let at = levels.lines().position(|l| l.contains("Rename note (CLASS-NAMES-2")).expect("CLASS-NAMES-2 note");
         assert_eq!(levels.lines().nth(at + 1), Some(note), "the CLASS-NAMES-3 note sits right after the CLASS-NAMES-2 note");
+    }
+
+    #[test]
+    fn scs2_persona_persist_at_is_atomic_and_refuses_symlink() {
+        let dir = unique_persist_dir();
+        let commit = PersonaCommit::from_soft_draft(&Persona::nameless_steward()).expect("commit");
+        let path = commit.persist_at(&dir).expect("persist");
+        let loaded = PersonaCommit::load_at(&dir).expect("load");
+        assert_eq!(loaded, commit);
+        assert!(!dir.join(format!("{PERSONA_FILE_NAME}.sandbox.tmp")).exists());
+
+        let outside = dir.join("outside.json");
+        fs::write(&outside, b"keep-me").unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        let err = commit.persist_at(&dir).unwrap_err();
+        assert_eq!(err, CommitError::PersistFailed);
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep-me");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
