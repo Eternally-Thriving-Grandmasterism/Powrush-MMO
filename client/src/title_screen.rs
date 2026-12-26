@@ -216,7 +216,7 @@ pub fn title_plate_fits_surface(surface: Vec2, plate: Vec2, safe_inset: f32) -> 
 pub const YARD_WAITING: &str = "the yard is waiting";
 
 /// CARD L2 — Title chrome contract. No People-door rows. No race portraits.
-pub const TITLE_CHROME_PLAY: &str = "Play — first Hands";
+pub const TITLE_CHROME_PLAY: &str = "Play";
 pub const TITLE_CHROME_CONTINUE: &str = "Continue";
 pub const TITLE_CHROME_SETTINGS: &str = "Settings";
 /// CARD LAUNCH-MENU-1 — the two rows `launch_menu` adds above Online grey.
@@ -261,7 +261,7 @@ pub fn title_has_portraits_grid() -> bool {
 
 /// CARD S3 — Play / Continue / Settings chrome + Online grey + no lobby.
 pub fn s3_title_chrome_holds() -> bool {
-    TITLE_CHROME_PLAY == "Play — first Hands"
+    TITLE_CHROME_PLAY == "Play"
         && TITLE_CHROME_CONTINUE == "Continue"
         && TITLE_CHROME_SETTINGS == "Settings"
         && l2_title_chrome_holds()
@@ -384,7 +384,7 @@ pub fn f6_delete_soul_returns_play(raw: &str) -> (String, GardenRosterSoul) {
 /// CARD F7 — Play / Continue / Settings chrome + Online grey. Aftermath
 /// variants are Want-plate words only. 0 meshes. PlaceId stays 3.
 pub fn f7_title_chrome_holds() -> bool {
-    TITLE_CHROME_PLAY == "Play — first Hands"
+    TITLE_CHROME_PLAY == "Play"
         && TITLE_CHROME_CONTINUE == "Continue"
         && TITLE_CHROME_SETTINGS == "Settings"
         && l2_title_chrome_holds()
@@ -1203,7 +1203,7 @@ pub fn persona_creator_may_open(flag: bool) -> bool {
 /// Honest title button label. Grey/disabled when gated off — never a race lobby SKU.
 pub fn persona_title_btn_label(flag: bool) -> &'static str {
     if flag {
-        "Persona · optional"
+        "Character"
     } else {
         "Persona · gated (Hour 1 nameless)"
     }
@@ -6457,7 +6457,7 @@ mod tests {
     #[test]
     fn l2_title_chrome_play_continue_settings_online_grey() {
         assert!(l2_title_chrome_holds());
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert_eq!(ONLINE_STUB_LABEL, "Online — off (no listen)");
@@ -6733,7 +6733,7 @@ mod tests {
     /// CARD L5 — Title chrome strings still Play / Continue / Settings.
     #[test]
     fn l5_title_chrome_play_continue_settings() {
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
@@ -6850,7 +6850,7 @@ mod tests {
     /// CARD L6 — TITLE_CHROME_PLAY / Continue / Settings unchanged.
     #[test]
     fn l6_title_chrome_play_continue_settings() {
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
@@ -7024,7 +7024,7 @@ mod tests {
     /// CARD S1 — TITLE_CHROME_PLAY / Continue / Settings unchanged.
     #[test]
     fn s1_title_chrome_play_continue_settings() {
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
@@ -7042,7 +7042,7 @@ mod tests {
     /// CARD S3 — Title chrome Play / Continue / Settings unchanged.
     #[test]
     fn s3_title_chrome_play_continue_settings() {
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(s3_title_chrome_holds());
@@ -9401,7 +9401,7 @@ mod tests {
         // Play path does not require persona plate; Title Persona lights optional.
         assert_eq!(
             persona_title_btn_label(PERSONA_CREATOR_ENABLED),
-            "Persona · optional"
+            "Character"
         );
     }
 
@@ -9505,7 +9505,7 @@ mod tests {
         s = cycle_story_share(s);
         assert_eq!(s, StoryShare::Private);
         assert!(story_share_btn_label(s).starts_with("Share your story"));
-        assert_eq!(persona_title_btn_label(true), "Persona · optional");
+        assert_eq!(persona_title_btn_label(true), "Character");
         assert!(persona_copy_is_honest(persona_title_btn_label(true)));
         assert!(persona_copy_is_honest(persona_title_btn_label(false)));
     }
@@ -12160,7 +12160,7 @@ mod tests {
         assert!(world.query_filtered::<&TextShadow, With<crate::first_session_guidance::FirstSessionGuidanceText>>().iter(world).next().is_none(), "guide");
         assert!(world.query_filtered::<&TextShadow, With<PauseCueText>>().iter(world).next().is_none(), "pause");
         assert!(rows.iter().any(|(t, d, s)| t == "Steward House · offline first" && !d && !s), "subtitle");
-        assert!(rows.iter().any(|(t, d, s)| t == "Play — first Hands" && !d && !s), "button");
+        assert!(rows.iter().any(|(t, d, s)| t == "Play" && !d && !s), "button");
         assert!(rows.iter().all(|(_, d, s)| d == s), "shadow set {shadowed} display set {display}");
         assert_eq!((display, shadowed), (4, 4));
     }
@@ -13407,5 +13407,36 @@ mod tests {
                 .any(|t| t.starts_with("Name · Mira")),
             "the Name row shows the typed name"
         );
+    }
+
+    /// TITLE-MENU-CLEANUP-1: the returning title menu buttons carry no developer wording.
+    #[test]
+    fn title_menu_cleanup_1_returning_title_labels_have_no_dev_jargon() {
+        use crate::launch_menu::{tag_title_rows, LaunchFocus};
+        let settings = { let _env = crate::test_env::lock(); LocalSettingsState::default() };
+        let mut app = App::new();
+        tag_title_rows(&mut app);
+        app.insert_resource(settings).init_resource::<LaunchFocus>()
+            .add_systems(Startup, spawn_title_screen).add_systems(Update, refresh_title_menu_text_scale);
+        app.update();
+        let world = app.world_mut();
+        let plate = world.query_filtered::<&Children, With<TitlePlate>>().single(world).unwrap().to_vec();
+        let world = &*world;
+        let labels: Vec<String> = plate.iter().filter_map(|row| {
+            let label = *world.get::<Children>(*row)?.first()?;
+            world.get::<TitleMenuScaledLabel>(label)?;
+            Some(world.get::<Text>(label)?.0.clone())
+        }).collect();
+        assert_eq!(labels, ["Play", "Continue", "Settings", "Character", "Credits", "Quit", ONLINE_STUB_LABEL]);
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
+        assert_eq!(persona_title_btn_label(true), "Character");
+        for label in &labels {
+            assert!(!label.contains("first Hands"), "{label}");
+            assert!(!label.contains("Persona · optional"), "{label}");
+            let low = label.to_lowercase();
+            for jargon in ["hands", "slice", "bot", "persona"] {
+                assert!(!low.contains(jargon), "developer wording {jargon:?} in {label:?}");
+            }
+        }
     }
 }

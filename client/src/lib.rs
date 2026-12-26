@@ -628,7 +628,7 @@ mod tests {
             LaunchDoor, TITLE_CHROME_CONTINUE, TITLE_CHROME_PLAY, TITLE_CHROME_SETTINGS,
         };
 
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert_eq!(LaunchDoor::default(), LaunchDoor::Title);
@@ -1285,7 +1285,7 @@ mod tests {
             TITLE_CHROME_CONTINUE, TITLE_CHROME_PLAY, TITLE_CHROME_SETTINGS,
         };
 
-        assert_eq!(TITLE_CHROME_PLAY, "Play — first Hands");
+        assert_eq!(TITLE_CHROME_PLAY, "Play");
         assert_eq!(TITLE_CHROME_CONTINUE, "Continue");
         assert_eq!(TITLE_CHROME_SETTINGS, "Settings");
         assert!(l2_title_chrome_holds());
