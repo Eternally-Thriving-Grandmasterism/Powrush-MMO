@@ -440,7 +440,21 @@ fn track_nearby_node(
     presence: Option<Res<SoftPresence>>,
     nodes: Query<(Entity, &Transform, &MercyHarvestNode)>,
     mut nearby: ResMut<NearbyMercyNode>,
+    travel: Option<Res<crate::hex_travel::HexTravelState>>,
 ) {
+    // HUB-TAUN-1 r2: hidden Sanctuary nodes stay spawned under TAUN, so they
+    // must not become the nearby node or enter harvest reach there.
+    if travel
+        .as_deref()
+        .is_some_and(|t| t.current == shared::hex_travel::PlaceId::Taun)
+    {
+        nearby.entity = None;
+        nearby.name = None;
+        nearby.distance = f32::MAX;
+        nearby.in_range = false;
+        nearby.nodes_exist = false;
+        return;
+    }
     let pos = player_xy(presence.as_deref());
     nearby.nodes_exist = !nodes.is_empty();
     let mut best: Option<(Entity, &'static str, f32)> = None;

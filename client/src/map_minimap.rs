@@ -74,7 +74,7 @@ pub const ZOOM_HALF: [f32; 3] = [14.0, 22.0, 34.0];
 /// Fog file in the user dir.
 pub const FOG_FILE: &str = "powrush_world_map_fog.json";
 /// Selectable capital hub pins shown on the World Map overlay (HUB-AMBROSIAN-1).
-pub const WORLD_MAP_HUB_PINS: [PlaceId; 4] = [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths, PlaceId::TheWell];
+pub const WORLD_MAP_HUB_PINS: [PlaceId; 5] = [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths, PlaceId::TheWell, PlaceId::Taun];
 
 const MINI_SIDE: f32 = 208.0;
 const MINI_N: usize = 26;
@@ -862,6 +862,8 @@ pub(crate) fn spawn_maps(mut commands: Commands) {
                             for hub in WORLD_MAP_HUB_PINS {
                                 let accent = if hub == PlaceId::TheWell {
                                     Color::srgb(0.22, 0.88, 1.00)
+                                } else if hub == PlaceId::Taun {
+                                    Color::srgb(0.62, 0.42, 0.98)
                                 } else {
                                     GOLD
                                 };
@@ -1179,6 +1181,22 @@ fn gather_landmarks(src: LandmarkSources, state: Res<MapState>, mut cache: ResMu
         out.push(Landmark {
             kind: LandmarkKind::Heart,
             pos: Vec2::new(w[0], w[1]),
+        });
+        out.push(Landmark {
+            kind: LandmarkKind::Gate,
+            pos: Vec2::new(r[0], r[1]),
+        });
+        out.push(Landmark {
+            kind: LandmarkKind::Beacon,
+            pos: Vec2::new(l[0], l[1]),
+        });
+    } else if state.place == PlaceId::Taun {
+        let c = crate::taun_hub::CORE_CENTER;
+        let r = crate::taun_hub::RETURN_PAD_SPOT;
+        let l = crate::taun_hub::LIAISON_DAIS_SPOT;
+        out.push(Landmark {
+            kind: LandmarkKind::Heart,
+            pos: Vec2::new(c[0], c[1]),
         });
         out.push(Landmark {
             kind: LandmarkKind::Gate,

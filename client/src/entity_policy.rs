@@ -495,6 +495,7 @@ fn mesh3d_site_count_guard() {
         site!("creator_preview.rs", 6), // CREATOR-PREVIEW-1: preview stage plinth and gold rim, plus the no-file fallback body; CREATOR-APPEARANCE-LOOK-1: freckle spheres on the hero face; CREATOR-HAIR-LOOK-1: sculpted hair curl mesh on the hero Head bone
         site!("stone_foliage_clear.rs", 3), // STONE-FOLIAGE-CLEAR-1: sculpted courtyard tree stone planters
         site!("the_well_hub.rs", 1), // HUB-AMBROSIAN-1: sculpted Ambrosian capital hub The Well
+        site!("taun_hub.rs", 1), // HUB-TAUN-1: sculpted Quellorian orbital capital hub TAUN
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();

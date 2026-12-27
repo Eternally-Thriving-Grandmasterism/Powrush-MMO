@@ -19,6 +19,7 @@ pub mod licences_screen;
 pub mod hex_travel;
 pub mod depths_landing;
 pub mod the_well_hub;
+pub mod taun_hub;
 pub mod heartwood_lip;
 pub mod heartwood_wards;
 pub mod heartwood_plaque;
@@ -458,6 +459,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(hex_travel::HexTravelPlugin);
         app.add_plugins(depths_landing::DepthsLandingPlugin);
         app.add_plugins(the_well_hub::TheWellHubPlugin);
+        app.add_plugins(taun_hub::TaunHubPlugin);
         app.add_plugins(local_settings::LocalSettingsPlugin);
         app.add_plugins(age_gate::AgeGatePlugin);
         app.add_plugins(licences_screen::LicencesScreenPlugin);

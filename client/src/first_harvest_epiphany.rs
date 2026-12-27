@@ -940,7 +940,7 @@ pub(crate) fn update_world_care_prompt(
     mut root: Query<&mut Visibility, With<WorldCarePromptRoot>>,
     mut text_q: Query<&mut Text, With<WorldCarePromptText>>,
     (offer, gate, pads, settings, foe, quests): CareExtras,
-    mut arm: Local<CloseUpOfferArm>,
+    mut arm: Local<CloseUpOfferArm>, travel: Option<Res<HexTravelState>>,
 ) {
     let now = time.elapsed_secs_f64();
     let foe_in_reach = matches!(&foe, (Some(t), Some(p), Some(c), d) if crate::droid::any_foe_in_reach(t.current, c, d.as_deref(), p.position.x, p.position.z)); // SENTRY-FIGHT-1: the Sentry's reach too
@@ -964,6 +964,13 @@ pub(crate) fn update_world_care_prompt(
         show = false;
     }
     if tips_off {
+        show = false;
+    }
+    // HUB-TAUN-1 r2: the Sanctuary care prompt never shows on the TAUN deck.
+    if travel
+        .as_deref()
+        .is_some_and(|t| t.current == PlaceId::Taun)
+    {
         show = false;
     }
     for mut vis in &mut root {
