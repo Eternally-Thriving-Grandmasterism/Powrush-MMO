@@ -102,6 +102,10 @@ struct SessionBlob {
     #[serde(default)] depths_quest_progress: Option<u32>,
     #[serde(default)] depths_quest_tends_at_accept: Option<u32>,
     #[serde(default)] depths_quest_wards_at_accept: Option<u32>,
+    /// TIPS-OPT-IN-1. Gameplay tips preference; None (an older save) loads tips off.
+    #[serde(default)] gameplay_tips_enabled: Option<bool>,
+    /// TIPS-OPT-IN-1. Whether the first-launch Gameplay Tips card was answered.
+    #[serde(default)] gameplay_tips_prompt_seen: Option<bool>,
 }
 
 impl Default for SessionBlob {
@@ -144,6 +148,8 @@ impl Default for SessionBlob {
             depths_quest_progress: None,
             depths_quest_tends_at_accept: None,
             depths_quest_wards_at_accept: None,
+            gameplay_tips_enabled: None,
+            gameplay_tips_prompt_seen: None,
         }
     }
 }
@@ -154,6 +160,8 @@ pub struct LocalSessionPersist {
     pub dirty: bool,
     pub whisper_lived: bool,
     last_saved: Option<String>,
+    /// TIPS-OPT-IN-1. Last tips pair written to the session file.
+    tips_saved: Option<(bool, bool)>,
 }
 
 impl Default for LocalSessionPersist {
@@ -163,6 +171,7 @@ impl Default for LocalSessionPersist {
             dirty: false,
             whisper_lived: false,
             last_saved: None,
+            tips_saved: None,
         }
     }
 }
@@ -189,7 +198,7 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 44] = [
+const LENIENT_KEYS: [&str; 46] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
     "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
@@ -202,6 +211,7 @@ const LENIENT_KEYS: [&str; 44] = [
     "heartwood_quest_tends_at_accept", "heartwood_quest_wards_at_accept",
     "depths_quest_phase", "depths_quest_progress",
     "depths_quest_tends_at_accept", "depths_quest_wards_at_accept",
+    "gameplay_tips_enabled", "gameplay_tips_prompt_seen",
 ];
 
 /// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
@@ -289,8 +299,30 @@ type GearMatsRef<'w> = (
     Option<Res<'w, crate::worker_droid::WorkerDroidState>>,
 );
 
+/// TIPS-OPT-IN-1. Apply the saved Gameplay Tips choice from the session file.
+/// A session written before these fields existed leaves an explicit settings
+/// choice alone, and otherwise keeps tips off with the prompt still pending.
+pub fn apply_gameplay_tips_from_session(
+    settings: &mut shared::local_settings::LocalSettings,
+    enabled: Option<bool>,
+    prompt_seen: Option<bool>,
+) {
+    match prompt_seen {
+        Some(true) => settings.choose_gameplay_tips(enabled.unwrap_or(false)),
+        Some(false) => settings.show_gameplay_tips = None,
+        None => {
+            if enabled == Some(true) {
+                settings.choose_gameplay_tips(true);
+            } else if enabled == Some(false) {
+                settings.choose_gameplay_tips(false);
+            }
+        }
+    }
+}
+
 fn load_local_session(
     mut persist: ResMut<LocalSessionPersist>,
+    tips_settings: Option<ResMut<crate::local_settings::LocalSettingsState>>,
     mut pool: ResMut<SoftRbePool>,
     mut realm: ResMut<SoftPlayerRealm>,
     mut harvest: ResMut<FirstHarvestEpiphany>,
@@ -373,6 +405,9 @@ fn load_local_session(
             blob.depths_quest_wards_at_accept,
         );
     }
+    if let Some(mut settings) = tips_settings {
+        apply_gameplay_tips_from_session(&mut settings.inner, blob.gameplay_tips_enabled, blob.gameplay_tips_prompt_seen);
+    }
     if let Some(mut wd) = worker_droid {
         wd.owned = blob.worker_droid_owned.unwrap_or(false);
         wd.deployed = false;
@@ -396,6 +431,7 @@ fn mark_dirty(
     bond: Res<CompanionBond>,
     mut persist: ResMut<LocalSessionPersist>,
     ledger: Option<Res<RunLedger>>,
+    tips_settings: Option<Res<crate::local_settings::LocalSettingsState>>,
     (materials, crafted, loot_plus, quests, worker_droid): GearMatsRef,
 ) {
     if pool.is_changed()
@@ -409,6 +445,9 @@ fn mark_dirty(
         || loot_plus.as_ref().is_some_and(|p| p.is_changed())
         || quests.as_ref().is_some_and(|q| q.is_changed())
         || worker_droid.as_ref().is_some_and(|d| d.is_changed())
+        || tips_settings.as_ref().is_some_and(|s| {
+            persist.tips_saved != Some((s.inner.gameplay_tips_enabled(), !s.inner.gameplay_tips_choice_pending()))
+        })
     {
         persist.dirty = true;
     }
@@ -416,6 +455,7 @@ fn mark_dirty(
 
 fn save_local_session(
     mut persist: ResMut<LocalSessionPersist>,
+    tips_settings: Option<Res<crate::local_settings::LocalSettingsState>>,
     pool: Res<SoftRbePool>,
     realm: Res<SoftPlayerRealm>,
     harvest: Res<FirstHarvestEpiphany>,
@@ -485,11 +525,19 @@ fn save_local_session(
         plus1_drops: loot_plus.as_ref().map(|p| p.plus1_drops),
         plus2_drops: loot_plus.as_ref().map(|p| p.plus2_drops),
         gear_temper: loot_plus.as_ref().and_then(|p| p.saved_temper()),
+        gameplay_tips_enabled: tips_settings.as_ref().map(|s| s.inner.gameplay_tips_enabled()),
+        gameplay_tips_prompt_seen: tips_settings.as_ref().map(|s| !s.inner.gameplay_tips_choice_pending()),
     };
     persist.dirty = false;
     let Ok(json) = serde_json::to_string_pretty(&blob) else { return };
     if persist.last_saved.as_deref() == Some(json.as_str()) { return; }
-    if save_blob(&blob) { persist.last_saved = Some(json); }
+    if save_blob(&blob) {
+        persist.last_saved = Some(json);
+        persist.tips_saved = Some((
+            blob.gameplay_tips_enabled.unwrap_or(false),
+            blob.gameplay_tips_prompt_seen.unwrap_or(false),
+        ));
+    }
 }
 
 #[cfg(test)]

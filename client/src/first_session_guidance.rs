@@ -793,12 +793,200 @@ pub struct FirstSessionGuidanceText;
 
 pub struct FirstSessionGuidancePlugin;
 
+
+/// TIPS-OPT-IN-1. First-launch Gameplay Tips card, shown once over the yard.
+#[derive(Component)]
+struct TipsOptInCard;
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum TipsOptInButton {
+    ShowTips,
+    KeepOff,
+}
+
+#[derive(Resource, Debug, Clone, Copy, Default)]
+struct TipsOptInHighlight {
+    show_tips: bool,
+}
+
+pub const TIPS_OPT_IN_TITLE: &str = "Gameplay Tips";
+pub const TIPS_OPT_IN_BODY: &str =
+    "The bottom-right tips, such as WASD walk, Space jump, and Shift sprint, stay off unless you show them.";
+pub const TIPS_OPT_IN_SHOW: &str = "Show Tips";
+pub const TIPS_OPT_IN_KEEP: &str = "Keep Off";
+pub const TIPS_OPT_IN_HINT: &str = "Left and Right choose. Enter confirms. Change this later in Settings.";
+
+fn spawn_tips_opt_in_card(mut commands: Commands) {
+    commands
+        .spawn((
+            (
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Percent(18.0),
+                    left: Val::Percent(50.0),
+                    width: Val::Px(460.0),
+                    margin: UiRect::left(Val::Px(-230.0)),
+                    padding: UiRect::axes(Val::Px(22.0), Val::Px(18.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(12.0),
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(2.0)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(TITLE_PLATE_BG.with_alpha(0.96)),
+                BorderColor::all(TITLE_BORDER.with_alpha(0.9)),
+                crate::ui_frame::plate_frame(),
+                Visibility::Hidden,
+                GlobalZIndex(40),
+            ),
+            TipsOptInCard,
+            Name::new("GameplayTipsOptIn"),
+        ))
+        .with_children(|card| {
+            card.spawn((
+                Text::new(TIPS_OPT_IN_TITLE),
+                TextFont { font_size: FontSize::Px(22.0), ..default() },
+                TextColor(TITLE_TEXT_PRIMARY),
+            ));
+            card.spawn((
+                Text::new(TIPS_OPT_IN_BODY),
+                TextFont { font_size: FontSize::Px(15.0), ..default() },
+                TextColor(TITLE_TEXT_PRIMARY),
+                Node { width: Val::Percent(100.0), ..default() },
+            ));
+            card.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(14.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                for (kind, label) in [
+                    (TipsOptInButton::ShowTips, TIPS_OPT_IN_SHOW),
+                    (TipsOptInButton::KeepOff, TIPS_OPT_IN_KEEP),
+                ] {
+                    row.spawn((
+                        bevy::ui_widgets::Button,
+                        Node {
+                            padding: UiRect::axes(Val::Px(18.0), Val::Px(8.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.10, 0.14, 0.20)),
+                        BorderColor::all(TITLE_BORDER.with_alpha(0.8)),
+                        kind,
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(label),
+                            TextFont { font_size: FontSize::Px(16.0), ..default() },
+                            TextColor(TITLE_TEXT_PRIMARY),
+                        ));
+                    });
+                }
+            });
+            card.spawn((
+                Text::new(TIPS_OPT_IN_HINT),
+                TextFont { font_size: FontSize::Px(13.0), ..default() },
+                TextColor(TITLE_TEXT_PRIMARY.with_alpha(0.82)),
+            ));
+        });
+}
+
+fn tips_prompt_open(
+    door: &LaunchDoor,
+    settings: Option<&LocalSettingsState>,
+    gate: Option<&crate::age_gate::AgeGate>,
+) -> bool {
+    *door == LaunchDoor::InYard
+        && settings.is_some_and(|s| s.inner.gameplay_tips_choice_pending())
+        && !gate.is_some_and(|g| g.open)
+}
+
+fn sync_tips_opt_in_card(
+    door: Res<LaunchDoor>,
+    settings: Option<Res<LocalSettingsState>>,
+    gate: Option<Res<crate::age_gate::AgeGate>>,
+    highlight: Res<TipsOptInHighlight>,
+    mut card: Query<(&mut Visibility, &mut Node), With<TipsOptInCard>>,
+    mut buttons: Query<(&TipsOptInButton, &mut BorderColor, &mut BackgroundColor)>,
+) {
+    let show = tips_prompt_open(&door, settings.as_deref(), gate.as_deref());
+    for (mut vis, mut node) in &mut card {
+        vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
+        let display = if show { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    if !show {
+        return;
+    }
+    for (kind, mut border, mut bg) in &mut buttons {
+        let on = (*kind == TipsOptInButton::ShowTips) == highlight.show_tips;
+        *border = BorderColor::all(if on {
+            Color::srgb(0.95, 0.82, 0.42)
+        } else {
+            TITLE_BORDER.with_alpha(0.55)
+        });
+        bg.0 = if on {
+            Color::srgb(0.18, 0.22, 0.30)
+        } else {
+            Color::srgb(0.08, 0.10, 0.15)
+        };
+    }
+}
+
+fn record_tips_choice(settings: &mut LocalSettingsState, on: bool) {
+    settings.inner.choose_gameplay_tips(on);
+    settings.mark_and_persist();
+}
+
+fn tips_opt_in_card_clicks(
+    door: Res<LaunchDoor>,
+    mut settings: Option<ResMut<LocalSettingsState>>,
+    gate: Option<Res<crate::age_gate::AgeGate>>,
+    clicks: Query<&TipsOptInButton, Added<bevy::ui::Pressed>>,
+) {
+    if !tips_prompt_open(&door, settings.as_deref(), gate.as_deref()) {
+        return;
+    }
+    let Some(settings) = settings.as_deref_mut() else { return };
+    for kind in &clicks {
+        record_tips_choice(settings, *kind == TipsOptInButton::ShowTips);
+    }
+}
+
+fn tips_opt_in_card_keys(
+    door: Res<LaunchDoor>,
+    mut settings: Option<ResMut<LocalSettingsState>>,
+    gate: Option<Res<crate::age_gate::AgeGate>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    mut highlight: ResMut<TipsOptInHighlight>,
+) {
+    if !tips_prompt_open(&door, settings.as_deref(), gate.as_deref()) {
+        return;
+    }
+    let Some(keyboard) = keyboard.as_deref() else { return };
+    if keyboard.just_pressed(KeyCode::ArrowLeft) || keyboard.just_pressed(KeyCode::ArrowRight) {
+        highlight.show_tips = !highlight.show_tips;
+    }
+    if keyboard.just_pressed(KeyCode::Enter) {
+        if let Some(settings) = settings.as_deref_mut() {
+            record_tips_choice(settings, highlight.show_tips);
+        }
+    }
+}
+
 impl Plugin for FirstSessionGuidancePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FirstSessionGuidance>()
             .init_resource::<GoalLine>()
             .init_resource::<Signpost>()
-            .add_systems(Startup, (spawn_guidance_strip, load_signpost))
+            .init_resource::<TipsOptInHighlight>()
+            .add_systems(Startup, (spawn_guidance_strip, spawn_tips_opt_in_card, load_signpost))
             .add_systems(
                 Update,
                 (
@@ -810,6 +998,9 @@ impl Plugin for FirstSessionGuidancePlugin {
                     update_signpost,
                     update_guidance_text,
                     update_goal_line,
+                    sync_tips_opt_in_card,
+                    tips_opt_in_card_clicks,
+                    tips_opt_in_card_keys,
                 )
                     .chain(),
             );
@@ -4944,7 +5135,115 @@ mod tests {
         assert!(!back_off.gameplay_tips_choice_pending(), "settled choice does not ask again");
 
         let legacy = LocalSettings::from_json(r#"{"schema":"powrush_settings_v1","hide_slabs":false}"#).unwrap();
-        assert!(legacy.gameplay_tips_enabled(), "a save from before this card keeps tips");
+        assert!(!legacy.gameplay_tips_enabled(), "a save from before this card keeps tips off");
+        assert!(legacy.gameplay_tips_choice_pending(), "a save from before this card still offers the choice");
         assert!(!legacy.hide_slabs);
     }
+
+    fn toi1_app() -> App {
+        use shared::local_settings::LocalSettings;
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<FirstSessionGuidance>()
+            .init_resource::<Signpost>()
+            .insert_resource(LaunchDoor::InYard)
+            .insert_resource(NearbyMercyNode::default())
+            .insert_resource(LivedHourBind::default())
+            .insert_resource(LocalSettingsState {
+                inner: LocalSettings::default(),
+                dirty: false,
+            })
+            .add_plugins(FirstSessionGuidancePlugin);
+        app.update();
+        app
+    }
+
+    fn toi1_card_display(app: &mut App) -> (Visibility, Display) {
+        let mut q = app.world_mut().query_filtered::<(&Visibility, &Node), With<TipsOptInCard>>();
+        let (vis, node) = q.single(app.world()).expect("tips card");
+        (*vis, node.display)
+    }
+
+    #[test]
+    fn toi1_fresh_launch_defaults_tips_off_and_bar_hidden() {
+        let mut app = toi1_app();
+        let settings = &app.world().resource::<LocalSettingsState>().inner;
+        assert!(!settings.gameplay_tips_enabled());
+        assert!(settings.gameplay_tips_choice_pending());
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Hidden, "fresh launch hides the tips bar");
+        assert_eq!(toi1_card_display(&mut app), (Visibility::Visible, Display::Flex), "first launch shows the card");
+    }
+
+    #[test]
+    fn toi1_show_tips_enables_bar_and_marks_prompt_seen() {
+        let mut app = toi1_app();
+        app.world_mut().resource_mut::<TipsOptInHighlight>().show_tips = true;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        let settings = &app.world().resource::<LocalSettingsState>().inner;
+        assert!(settings.gameplay_tips_enabled(), "Show Tips enables tips");
+        assert!(!settings.gameplay_tips_choice_pending(), "prompt seen");
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible);
+        assert_eq!(toi1_card_display(&mut app).0, Visibility::Hidden, "card closes after the choice");
+    }
+
+    #[test]
+    fn toi1_keep_off_keeps_bar_hidden_and_marks_prompt_seen() {
+        let mut app = toi1_app();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        let settings = &app.world().resource::<LocalSettingsState>().inner;
+        assert!(!settings.gameplay_tips_enabled(), "Keep Off leaves tips off");
+        assert!(!settings.gameplay_tips_choice_pending(), "prompt seen");
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Hidden);
+        assert_eq!(toi1_card_display(&mut app).0, Visibility::Hidden);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        assert_eq!(toi1_card_display(&mut app).0, Visibility::Hidden, "card stays closed");
+    }
+
+    #[test]
+    fn toi1_persistence_round_trip_and_old_saves_load_tips_off() {
+        use crate::local_session_persist::apply_gameplay_tips_from_session;
+        use shared::local_settings::LocalSettings;
+        let mut on = LocalSettings::default();
+        on.choose_gameplay_tips(true);
+        let mut loaded = LocalSettings::default();
+        apply_gameplay_tips_from_session(&mut loaded, Some(true), Some(true));
+        assert!(loaded.gameplay_tips_enabled());
+        assert!(!loaded.gameplay_tips_choice_pending());
+
+        let mut off = LocalSettings::default();
+        apply_gameplay_tips_from_session(&mut off, Some(false), Some(true));
+        assert!(!off.gameplay_tips_enabled());
+        assert!(!off.gameplay_tips_choice_pending(), "Keep Off survives reload");
+
+        let mut old = LocalSettings::default();
+        apply_gameplay_tips_from_session(&mut old, None, None);
+        assert!(!old.gameplay_tips_enabled(), "older save loads tips off");
+        assert!(old.gameplay_tips_choice_pending(), "older save still offers the choice");
+
+        let legacy = LocalSettings::from_json(r#"{"schema":"powrush_settings_v1","hide_slabs":false}"#).unwrap();
+        assert!(!legacy.gameplay_tips_enabled());
+    }
+
+    #[test]
+    fn toi1_h_hide_still_works_when_tips_are_enabled() {
+        let mut app = toi1_app();
+        app.world_mut().resource_mut::<LocalSettingsState>().inner.choose_gameplay_tips(true);
+        app.update();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible);
+        app.world_mut().resource_mut::<LivedHourBind>().toggle_guidance();
+        app.update();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Hidden, "H hides opted-in tips");
+        app.world_mut().resource_mut::<LivedHourBind>().toggle_guidance();
+        app.update();
+        assert_eq!(guidance_strip_visibility(&mut app), Visibility::Visible, "second H shows them again");
+    }
+
 }
