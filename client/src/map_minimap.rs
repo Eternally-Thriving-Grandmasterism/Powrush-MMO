@@ -509,7 +509,7 @@ pub struct LandmarkCache(pub Vec<Landmark>);
 // --- Markers ---------------------------------------------------------------------------------
 
 #[derive(Component)]
-struct MinimapRoot;
+pub(crate) struct MinimapRoot;
 #[derive(Component)]
 struct MinimapView;
 #[derive(Component)]
@@ -536,7 +536,7 @@ struct WaypointMark {
     world: bool,
 }
 #[derive(Component)]
-struct ZoneLabel;
+pub(crate) struct ZoneLabel;
 #[derive(Component)]
 struct CoordLabel;
 #[derive(Component)]
@@ -554,7 +554,7 @@ struct ZoomOutBtn;
 #[derive(Component)]
 pub(crate) struct WorldCloseBtn;
 #[derive(Component)]
-struct WorldMapTitle;
+pub(crate) struct WorldMapTitle;
 #[derive(Component, Clone, Copy)]
 pub(crate) struct WorldHubPinBtn(pub(crate) PlaceId);
 

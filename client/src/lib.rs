@@ -159,6 +159,7 @@ pub mod mercy_transporters;
 pub mod steam_abundance_mirror;
 pub mod ui_font;
 pub mod ui_kit;
+pub mod race_ui_theme;
 pub mod ui_theme;
 pub mod ui_frame;
 pub mod launch_menu;
@@ -444,6 +445,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(ui_above_world::UiAboveWorldPlugin);
         app.add_plugins(title_screen::TitleScreenPlugin);
         app.add_plugins(ui_theme::UiThemePlugin);
+        app.add_plugins(race_ui_theme::RaceUiThemePlugin);
         app.add_plugins(launch_menu::FirstRunCreatorPlugin);
         app.add_plugins(launch_menu::LaunchMenuPlugin);
         app.add_plugins(vertical_factory::VerticalFactoryPlugin);

@@ -65,7 +65,7 @@ use crate::difficulty::AreaDifficulty;
 use crate::title_screen::{TITLE_BORDER, TITLE_PLATE_BG, TITLE_TEXT_PRIMARY};
 
 #[derive(Component)]
-struct ClimateStateRoot;
+pub(crate) struct ClimateStateRoot;
 #[derive(Component)]
 struct ClimateStateText;
 
