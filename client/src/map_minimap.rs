@@ -150,6 +150,320 @@ pub fn terrain_at(x: f32, z: f32) -> Terrain {
     Terrain::Yard
 }
 
+// --- HUB-MINIMAP-RENDER-1: charted capital hub floorplans -------------------------------------
+//
+// The four racial capital hubs (The Well, TAUN, TBS, Stalactite City) are civic, fully charted
+// spaces. They draw their own floorplan from the live hub layout constants and hub palette,
+// never Sanctuary terrain and never Sanctuary's fog. Heartwood and Depths share the Sanctuary
+// surrounds layout, so they draw that terrain fully charted instead of a blank fog square.
+// Sanctuary keeps its persistent WorldMapFog exploration loop unchanged.
+
+/// True for every playable place other than Sanctuary: its map is charted, not fog-explored.
+pub fn place_is_charted(place: PlaceId) -> bool {
+    place != PlaceId::Sanctuary
+}
+
+/// Status line under the minimap and on the World Map for the current place.
+fn place_explored_line(place: PlaceId, fog: &WorldMapFog) -> String {
+    if place_is_charted(place) {
+        "Charted".to_string()
+    } else {
+        explored_line(fog)
+    }
+}
+
+fn hub_rgb(c: [f32; 3]) -> Color {
+    Color::srgb(c[0], c[1], c[2])
+}
+
+fn hub_mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+fn near_spot(p: Vec2, s: [f32; 2], r: f32) -> bool {
+    p.distance(Vec2::new(s[0], s[1])) <= r
+}
+
+/// Distance from p to the segment a-b.
+fn seg_dist(p: Vec2, a: [f32; 2], b: [f32; 2]) -> f32 {
+    let a = Vec2::new(a[0], a[1]);
+    let b = Vec2::new(b[0], b[1]);
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+fn on_spoke(p: Vec2, ends: &[[f32; 2]], w: f32) -> bool {
+    ends.iter().any(|&e| seg_dist(p, [0.0, 0.0], e) <= w)
+}
+
+fn in_solids(p: Vec2, solids: &[([f32; 2], f32)], grow: f32) -> bool {
+    solids
+        .iter()
+        .any(|&(c, r)| p.distance(Vec2::new(c[0], c[1])) <= r + grow)
+}
+
+const WELL_RIM: f32 = 22.0;
+const HUB_VOID_WELL: [f32; 3] = [0.05, 0.11, 0.14];
+const HUB_VOID_TAUN: [f32; 3] = [0.05, 0.06, 0.16];
+const HUB_VOID_TBS: [f32; 3] = [0.05, 0.02, 0.04];
+const HUB_VOID_STALACTITE: [f32; 3] = [0.06, 0.05, 0.12];
+
+/// The Well: warm ivory and pewter concentric Prism Choir plazas, gold trim rings, teal
+/// canal ring, cyan well basin, with the choir hall, market and energy district footprints.
+fn the_well_floor(p: Vec2) -> Color {
+    use crate::the_well_hub as w;
+    let r = p.length();
+    if r > WELL_RIM + 0.8 {
+        return hub_rgb(HUB_VOID_WELL);
+    }
+    if r > WELL_RIM - 0.6 {
+        return hub_rgb(w::WELL_GOLD_TRIM);
+    }
+    if in_solids(p, &w::THE_WELL_SOLIDS[3..6], 0.0) {
+        return hub_rgb(w::WELL_TEAL_DOME);
+    }
+    if in_solids(p, &w::THE_WELL_SOLIDS[6..8], 0.0) {
+        return hub_rgb(hub_mix(w::WELL_GOLD_TRIM, w::WELL_LANTERN_GOLD, 0.5));
+    }
+    if in_solids(p, &w::THE_WELL_SOLIDS[8..], 0.0) {
+        return hub_rgb(hub_mix(w::WELL_TEAL_DOME, w::WELL_CYAN_PRISM, 0.35));
+    }
+    if r <= 2.55 {
+        return hub_rgb(w::WELL_CYAN_PRISM);
+    }
+    if r <= 3.35 {
+        return hub_rgb(w::WELL_GOLD_TRIM);
+    }
+    if (3.75..=3.98).contains(&r) || (5.2..=5.55).contains(&r) {
+        return hub_rgb(w::WELL_GOLD_TRIM);
+    }
+    if (11.4..=12.8).contains(&r) {
+        return hub_rgb(w::WELL_WATER_CANAL);
+    }
+    if (17.6..=18.4).contains(&r) {
+        return hub_rgb(w::WELL_PEWTER_RIB);
+    }
+    if near_spot(p, w::RETURN_PAD_SPOT, 3.2) {
+        return hub_rgb(hub_mix(w::WELL_TEAL_DOME, w::WELL_STONE_LIGHT, 0.35));
+    }
+    if near_spot(p, w::LIAISON_PLINTH_SPOT, 2.2) {
+        return hub_rgb(w::WELL_PEWTER_RIB);
+    }
+    if on_spoke(
+        p,
+        &[
+            w::RETURN_PAD_SPOT,
+            w::CHOIR_HALL_SPOT,
+            [-13.0, -0.5],
+            w::ENERGY_HALL_SPOT,
+        ],
+        1.1,
+    ) {
+        return hub_rgb(w::WELL_PEWTER_RIB);
+    }
+    if r <= 11.4 {
+        hub_rgb(w::WELL_STONE_LIGHT)
+    } else {
+        hub_rgb(w::WELL_STONE_MID)
+    }
+}
+
+/// TAUN: cobalt and silver-blue orbital ring deck, pale-gold radial concourses, violet
+/// resonance seams, aurora-blue core, hangar bays west and the resonance chamber east.
+fn taun_floor(p: Vec2) -> Color {
+    use crate::taun_hub as t;
+    let r = p.length();
+    let rim = t::OBSERVATION_RIM_RADIUS;
+    if r > rim + 0.8 {
+        return hub_rgb(HUB_VOID_TAUN);
+    }
+    if r > rim - 0.7 {
+        return hub_rgb(t::TAUN_AURORA_BLUE);
+    }
+    if in_solids(p, &t::TAUN_SOLIDS[3..6], 0.0) {
+        return hub_rgb(hub_mix(t::TAUN_TITANIUM, t::TAUN_AURORA_BLUE, 0.3));
+    }
+    if in_solids(p, &t::TAUN_SOLIDS[6..8], 0.0) {
+        return hub_rgb(t::TAUN_SLATE);
+    }
+    if in_solids(p, &t::TAUN_SOLIDS[8..], 0.0) {
+        return hub_rgb(t::TAUN_VIOLET_SEAM);
+    }
+    if r <= 2.4 {
+        return hub_rgb(t::TAUN_AURORA_BLUE);
+    }
+    if r <= 3.4 {
+        return hub_rgb(t::TAUN_VIOLET_SEAM);
+    }
+    if (7.6..=8.3).contains(&r) || (14.6..=15.3).contains(&r) {
+        return hub_rgb(t::TAUN_VIOLET_SEAM);
+    }
+    if near_spot(p, t::RETURN_PAD_SPOT, 3.0) {
+        return hub_rgb(hub_mix(t::TAUN_TITANIUM, t::TAUN_AURORA_BLUE, 0.45));
+    }
+    if on_spoke(
+        p,
+        &[
+            t::RETURN_PAD_SPOT,
+            t::COMMAND_SPIRE_SPOT,
+            [-rim, 0.0],
+            [rim, 0.0],
+            [-rim * 0.7, rim * 0.7],
+            [rim * 0.7, rim * 0.7],
+            [-rim * 0.7, -rim * 0.7],
+            [rim * 0.7, -rim * 0.7],
+        ],
+        1.0,
+    ) {
+        return hub_rgb(t::TAUN_PALE_GOLD);
+    }
+    if r <= 7.6 {
+        hub_rgb([0.30, 0.42, 0.66])
+    } else {
+        hub_rgb([0.22, 0.32, 0.54])
+    }
+}
+
+/// TBS, The Brood Spire: obsidian and chitin orbital command deck, brass circuitry rings,
+/// crimson-amber psionic conduits, crownstone relay east and bio-forge decks west.
+fn brood_spire_floor(p: Vec2) -> Color {
+    use crate::brood_spire_hub as b;
+    let r = p.length();
+    let rim = b::PERIMETER_RIM_RADIUS;
+    if r > rim + 0.8 {
+        return hub_rgb(HUB_VOID_TBS);
+    }
+    if r > rim - 0.7 {
+        return hub_rgb(b::TBS_CORRUPT_GOLD);
+    }
+    if in_solids(p, &b::TBS_SOLIDS[1..4], 0.0) {
+        return hub_rgb(b::TBS_IRON);
+    }
+    if in_solids(p, &b::TBS_SOLIDS[4..6], 0.0) {
+        return hub_rgb(b::TBS_BANNER_DARK);
+    }
+    if in_solids(p, &b::TBS_SOLIDS[6..7], 0.0) {
+        return hub_rgb(b::TBS_CROWNSTONE_PURPLE);
+    }
+    if in_solids(p, &b::TBS_SOLIDS[7..], 0.0) {
+        return hub_rgb(b::TBS_CORRUPT_GOLD);
+    }
+    if r <= 2.55 {
+        return hub_rgb(b::TBS_PSIONIC_CRIMSON);
+    }
+    if r <= 3.3 {
+        return hub_rgb(b::TBS_GOLD_TRIM);
+    }
+    if (9.6..=10.3).contains(&r) {
+        return hub_rgb(b::TBS_PSIONIC_CRIMSON);
+    }
+    if (15.4..=16.0).contains(&r) {
+        return hub_rgb(b::TBS_CORRUPT_GOLD);
+    }
+    if near_spot(p, b::RETURN_PAD_SPOT, 3.0) {
+        return hub_rgb(b::TBS_IRON);
+    }
+    if on_spoke(
+        p,
+        &[
+            b::RETURN_PAD_SPOT,
+            b::APEX_SPIRE_SPOT,
+            [-rim, 0.0],
+            [rim, 0.0],
+            [-rim * 0.7, -rim * 0.7],
+            [rim * 0.7, -rim * 0.7],
+        ],
+        0.8,
+    ) {
+        return hub_rgb([0.92, 0.50, 0.20]);
+    }
+    if r <= 9.6 {
+        hub_rgb(b::TBS_CHITIN)
+    } else {
+        hub_rgb(hub_mix(b::TBS_OBSIDIAN, b::TBS_CHITIN, 0.5))
+    }
+}
+
+const STALACTITE_OBSIDIAN: [f32; 3] = [0.14, 0.15, 0.21];
+const STALACTITE_SLATE: [f32; 3] = [0.21, 0.23, 0.30];
+const STALACTITE_IRON: [f32; 3] = [0.32, 0.35, 0.42];
+const STALACTITE_BRONZE: [f32; 3] = [0.74, 0.54, 0.28];
+const STALACTITE_TEAL: [f32; 3] = [0.18, 0.62, 0.68];
+const STALACTITE_AMBER: [f32; 3] = [0.92, 0.60, 0.22];
+
+/// Stalactite City: machined iron-slate cavern platform, bronze octagonal rim and plaza
+/// rings, teal-cyan radial conduits, eight stalactite anchor piers, the frame-forge west
+/// and the cartography relay east. No bark, vines or foliage.
+fn stalactite_floor(p: Vec2) -> Color {
+    use crate::stalactite_city_hub as s;
+    let r = p.length();
+    let rim = s::DECK_RADIUS;
+    if r > rim + 0.8 {
+        return hub_rgb(HUB_VOID_STALACTITE);
+    }
+    if r > rim - 0.9 {
+        return hub_rgb(STALACTITE_BRONZE);
+    }
+    if in_solids(p, &s::STALACTITE_SOLIDS[1..9], 0.2) {
+        return hub_rgb(STALACTITE_IRON);
+    }
+    if in_solids(p, &s::STALACTITE_SOLIDS[9..11], 0.0) {
+        return hub_rgb(STALACTITE_IRON);
+    }
+    if in_solids(p, &s::STALACTITE_SOLIDS[11..12], 0.0) {
+        return hub_rgb(STALACTITE_AMBER);
+    }
+    if in_solids(p, &s::STALACTITE_SOLIDS[12..], 0.0) {
+        return hub_rgb(STALACTITE_TEAL);
+    }
+    if r <= 2.9 {
+        return hub_rgb(STALACTITE_IRON);
+    }
+    if r <= 3.6 {
+        return hub_rgb(STALACTITE_TEAL);
+    }
+    if (6.2..=7.4).contains(&r) {
+        return hub_rgb(STALACTITE_BRONZE);
+    }
+    if (10.4..=11.2).contains(&r) {
+        return hub_rgb(STALACTITE_TEAL);
+    }
+    if near_spot(p, s::RETURN_PAD_SPOT, 3.2) {
+        return hub_rgb(hub_mix(STALACTITE_IRON, STALACTITE_BRONZE, 0.45));
+    }
+    // Eight radial conduits out to the anchor piers.
+    let conduit = (0..8).any(|k| {
+        let a = k as f32 * std::f32::consts::FRAC_PI_4;
+        seg_dist(p, [0.0, 0.0], [20.8 * a.cos(), 20.8 * a.sin()]) <= 0.7
+    });
+    if conduit && r > 3.6 {
+        return hub_rgb(STALACTITE_TEAL);
+    }
+    if r <= 10.4 {
+        hub_rgb(STALACTITE_SLATE)
+    } else {
+        hub_rgb(hub_mix(STALACTITE_OBSIDIAN, STALACTITE_SLATE, 0.6))
+    }
+}
+
+/// Charted floor colour for a non-Sanctuary place, or None for Sanctuary (fog + terrain).
+pub fn charted_floor_color(place: PlaceId, x: f32, z: f32) -> Option<Color> {
+    let p = Vec2::new(x, z);
+    Some(match place {
+        PlaceId::Sanctuary => return None,
+        PlaceId::Heartwood | PlaceId::Depths => terrain_at(x, z).color(),
+        PlaceId::TheWell => the_well_floor(p),
+        PlaceId::Taun => taun_floor(p),
+        PlaceId::BroodSpire => brood_spire_floor(p),
+        PlaceId::StalactiteCity => stalactite_floor(p),
+    })
+}
+
 // --- Projection ------------------------------------------------------------------------------
 
 /// A square map view: centre in world (x, z) and half-extent in metres.
@@ -1161,10 +1475,18 @@ fn gather_landmarks(src: LandmarkSources, state: Res<MapState>, mut cache: ResMu
     for t in &src.groves {
         push(LandmarkKind::Grove, t);
     }
-    for t in &src.sentries {
-        push(LandmarkKind::Sentry, t);
+    // HUB-MINIMAP-RENDER-1 r2: the Threshold Sentry (Droid) stays spawned but hidden
+    // outside Heartwood, so its blip is gathered only where the sentry is present.
+    if crate::combat_core::predator_present(state.place) {
+        for t in &src.sentries {
+            push(LandmarkKind::Sentry, t);
+        }
     }
-    if state.place == PlaceId::Sanctuary {
+    // Heartwood and Depths share the Sanctuary surrounds, so they carry its fixed landmarks.
+    if matches!(
+        state.place,
+        PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths
+    ) {
         out.push(Landmark {
             kind: LandmarkKind::Heart,
             pos: Vec2::ZERO,
@@ -1484,7 +1806,9 @@ fn sync_maps(
             (cell.iz as f32 + 0.5) / n as f32,
         );
         let w = view.unproject(uv);
-        let color = if !fog.is_revealed(w.x, w.y) {
+        let color = if let Some(charted) = charted_floor_color(state.place, w.x, w.y) {
+            charted
+        } else if !fog.is_revealed(w.x, w.y) {
             if cell.world {
                 T_FOG_WORLD
             } else {
@@ -1498,11 +1822,13 @@ fn sync_maps(
         }
     }
 
-    // Visible landmarks: discovered (revealed cell) landmarks only.
+    // Visible landmarks: discovered (revealed cell) landmarks only. Charted places
+    // (capital hubs, Heartwood, Depths) show every landmark of that place.
+    let charted = place_is_charted(state.place);
     let visible: Vec<&Landmark> = cache
         .0
         .iter()
-        .filter(|l| fog.is_revealed(l.pos.x, l.pos.y))
+        .filter(|l| charted || fog.is_revealed(l.pos.x, l.pos.y))
         .collect();
 
     for (slot, mut node, mut vis, mut text, mut color) in &mut ui.blips {
@@ -1614,7 +1940,7 @@ fn sync_labels(
         } else if item.coord {
             format!("X {:.1}   Z {:.1}", state.player.x, state.player.y)
         } else if item.mini || item.world {
-            explored_line(&fog)
+            place_explored_line(state.place, &fog)
         } else if item.waypoint {
             waypoint_line.clone()
         } else {
@@ -1624,7 +1950,12 @@ fn sync_labels(
     }
 
     for mut n in &mut fill {
-        let w = Val::Percent(fog.explored_percent().clamp(0.0, 100.0));
+        let pct = if place_is_charted(state.place) {
+            100.0
+        } else {
+            fog.explored_percent()
+        };
+        let w = Val::Percent(pct.clamp(0.0, 100.0));
         if n.width != w {
             n.width = w;
         }
@@ -2187,5 +2518,261 @@ mod tests {
         );
         assert_eq!(world_vis(&mut app), Visibility::Hidden);
     }
-}
+    // --- HUB-MINIMAP-RENDER-1 ---------------------------------------------------------------
 
+    fn hmr1_travel(app: &mut App, place: PlaceId) {
+        app.world_mut()
+            .insert_resource(crate::hex_travel::HexTravelState { current: place });
+        app.update();
+    }
+
+    fn hmr1_cell_colors(app: &mut App, world: bool) -> Vec<Color> {
+        app.world_mut()
+            .query::<(&TerrainCell, &BackgroundColor)>()
+            .iter(app.world())
+            .filter(|(c, _)| c.world == world)
+            .map(|(_, bg)| bg.0)
+            .collect()
+    }
+
+    fn hmr1_shown_glyphs(app: &mut App, world: bool) -> Vec<String> {
+        app.world_mut()
+            .query::<(&BlipSlot, &Visibility, &Text)>()
+            .iter(app.world())
+            .filter(|(b, v, _)| b.world == world && **v != Visibility::Hidden)
+            .map(|(_, _, t)| t.0.clone())
+            .collect()
+    }
+
+    fn hmr1_label(app: &mut App, world: bool) -> String {
+        let mut q = app
+            .world_mut()
+            .query::<(&Text, Has<WorldExploredLabel>, Has<MiniExploredLabel>)>();
+        q.iter(app.world())
+            .find(|(_, w, m)| if world { *w } else { *m })
+            .map(|(t, _, _)| t.0.clone())
+            .unwrap_or_default()
+    }
+
+    fn hmr1_distinct(colors: &[Color]) -> usize {
+        let mut seen: Vec<Color> = Vec::new();
+        for c in colors {
+            if !seen.contains(c) {
+                seen.push(*c);
+            }
+        }
+        seen.len()
+    }
+
+    #[test]
+    fn hmr1_capital_hubs_render_charted_floorplans_and_landmarks() {
+        let hubs = [
+            (PlaceId::TheWell, [0.0, 8.2]),
+            (PlaceId::Taun, [0.0, 8.2]),
+            (PlaceId::BroodSpire, [0.0, 8.2]),
+            (PlaceId::StalactiteCity, [0.0, 14.5]),
+        ];
+        let mut palettes: Vec<Vec<Color>> = Vec::new();
+        for (place, spawn) in hubs {
+            let mut app = app();
+            player(&mut app, Vec3::new(spawn[0], 0.9, spawn[1]), 0.0);
+            hmr1_travel(&mut app, place);
+            assert_eq!(
+                app.world().resource::<WorldMapFog>().revealed_count(),
+                0,
+                "{place:?}: a hub visit never reveals Sanctuary fog"
+            );
+            for world in [false, true] {
+                let colors = hmr1_cell_colors(&mut app, world);
+                let fog = if world { T_FOG_WORLD } else { T_FOG_MINI };
+                let lit = colors.iter().filter(|c| **c != fog).count();
+                assert!(
+                    lit * 2 > colors.len(),
+                    "{place:?} world={world}: floorplan fills the map, lit {lit}/{}",
+                    colors.len()
+                );
+                assert!(
+                    hmr1_distinct(&colors) >= 4,
+                    "{place:?} world={world}: floorplan has distinct hub colours"
+                );
+                assert!(
+                    !colors.contains(&T_FOREST),
+                    "{place:?}: no Sanctuary forest on a capital hub floorplan"
+                );
+                let glyphs = hmr1_shown_glyphs(&mut app, world);
+                for kind in [LandmarkKind::Heart, LandmarkKind::Gate, LandmarkKind::Beacon] {
+                    assert!(
+                        glyphs.iter().any(|g| g == kind.glyph()),
+                        "{place:?} world={world}: {kind:?} landmark visible: {glyphs:?}"
+                    );
+                }
+            }
+            assert_eq!(hmr1_label(&mut app, false), "Charted", "{place:?}");
+            assert_eq!(hmr1_label(&mut app, true), "Charted", "{place:?}");
+            palettes.push(hmr1_cell_colors(&mut app, false));
+        }
+        for i in 0..palettes.len() {
+            for j in (i + 1)..palettes.len() {
+                assert_ne!(
+                    palettes[i], palettes[j],
+                    "hubs {i} and {j} draw distinct floorplans"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hmr1_heartwood_and_depths_render_charted_not_blank() {
+        for place in [PlaceId::Heartwood, PlaceId::Depths] {
+            let mut app = app();
+            player(&mut app, Vec3::new(0.0, 0.9, 4.0), 0.0);
+            hmr1_travel(&mut app, place);
+            for world in [false, true] {
+                let colors = hmr1_cell_colors(&mut app, world);
+                let fog = if world { T_FOG_WORLD } else { T_FOG_MINI };
+                assert!(
+                    colors.iter().all(|c| *c != fog),
+                    "{place:?} world={world}: charted surrounds leave no fog cells"
+                );
+                assert!(hmr1_distinct(&colors) >= 2, "{place:?}");
+            }
+            let glyphs = hmr1_shown_glyphs(&mut app, false);
+            assert!(
+                glyphs.iter().any(|g| g == LandmarkKind::Heart.glyph()),
+                "{place:?}: Sanctuary surrounds landmarks visible: {glyphs:?}"
+            );
+            assert_eq!(hmr1_label(&mut app, false), "Charted");
+            assert_eq!(
+                app.world().resource::<WorldMapFog>().revealed_count(),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn hmr1_sanctuary_fog_is_untouched_by_capital_hub_visits() {
+        let mut app = app();
+        let path = temp_file("hmr1");
+        app.world_mut()
+            .insert_resource(MapFogStore(MapFogStoreTarget::File(path.clone())));
+        let body = player(&mut app, Vec3::new(0.0, 0.9, 0.0), 0.0);
+        app.update();
+        let fog_home = app.world().resource::<WorldMapFog>().clone();
+        assert!(fog_home.revealed_count() > 0);
+        let cells_home = hmr1_cell_colors(&mut app, false);
+        assert_eq!(hmr1_label(&mut app, false), explored_line(&fog_home));
+
+        for place in [
+            PlaceId::TheWell,
+            PlaceId::Taun,
+            PlaceId::BroodSpire,
+            PlaceId::StalactiteCity,
+            PlaceId::Heartwood,
+            PlaceId::Depths,
+        ] {
+            hmr1_travel(&mut app, place);
+            app.world_mut()
+                .get_mut::<Transform>(body)
+                .unwrap()
+                .translation = Vec3::new(40.0, 0.9, -40.0);
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(
+                *app.world().resource::<WorldMapFog>(),
+                fog_home,
+                "{place:?}: visiting a charted place never changes Sanctuary fog"
+            );
+        }
+        assert!(!path.exists(), "no fog save is triggered by hub visits");
+
+        // Stand back at the Sanctuary origin before returning, so the return frame
+        // reveals nothing new.
+        app.world_mut()
+            .get_mut::<Transform>(body)
+            .unwrap()
+            .translation = Vec3::new(0.0, 0.9, 0.0);
+        app.update();
+        hmr1_travel(&mut app, PlaceId::Sanctuary);
+        app.update();
+        assert_eq!(*app.world().resource::<WorldMapFog>(), fog_home);
+        assert_eq!(hmr1_cell_colors(&mut app, false), cells_home);
+        assert_eq!(hmr1_label(&mut app, false), explored_line(&fog_home));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn hmr1_hub_floorplans_follow_live_hub_geometry() {
+        let well = crate::the_well_hub::WELL_CENTER;
+        assert_eq!(
+            charted_floor_color(PlaceId::TheWell, well[0], well[1]),
+            Some(hub_rgb(crate::the_well_hub::WELL_CYAN_PRISM))
+        );
+        let core = crate::taun_hub::CORE_CENTER;
+        assert_eq!(
+            charted_floor_color(PlaceId::Taun, core[0], core[1]),
+            Some(hub_rgb(crate::taun_hub::TAUN_AURORA_BLUE))
+        );
+        let tbs = crate::brood_spire_hub::CORE_CENTER;
+        assert_eq!(
+            charted_floor_color(PlaceId::BroodSpire, tbs[0], tbs[1]),
+            Some(hub_rgb(crate::brood_spire_hub::TBS_PSIONIC_CRIMSON))
+        );
+        let pier = crate::stalactite_city_hub::STALACTITE_SOLIDS[1].0;
+        assert_eq!(
+            charted_floor_color(PlaceId::StalactiteCity, pier[0], pier[1]),
+            Some(hub_rgb(STALACTITE_IRON))
+        );
+        assert_eq!(
+            charted_floor_color(PlaceId::StalactiteCity, 60.0, 60.0),
+            Some(hub_rgb(HUB_VOID_STALACTITE))
+        );
+        assert_eq!(charted_floor_color(PlaceId::Sanctuary, 0.0, 0.0), None);
+        assert_eq!(
+            charted_floor_color(PlaceId::Heartwood, 0.0, 0.0),
+            Some(terrain_at(0.0, 0.0).color())
+        );
+        for place in WORLD_MAP_HUB_PINS {
+            assert_eq!(place_is_charted(place), place != PlaceId::Sanctuary);
+        }
+    }
+    #[test]
+    fn hmr1_threshold_sentry_blip_only_where_the_sentry_is_present() {
+        let droid = crate::droid::DROID_HOME;
+        for place in [
+            PlaceId::Heartwood,
+            PlaceId::TheWell,
+            PlaceId::Taun,
+            PlaceId::BroodSpire,
+            PlaceId::StalactiteCity,
+            PlaceId::Depths,
+            PlaceId::Sanctuary,
+        ] {
+            let mut app = app();
+            player(&mut app, Vec3::new(0.0, 0.9, 4.0), 0.0);
+            app.world_mut().spawn((
+                crate::droid::Droid,
+                Transform::from_xyz(droid[0], 0.45, droid[1]),
+                Visibility::Hidden,
+            ));
+            hmr1_travel(&mut app, place);
+            let cached = app
+                .world()
+                .resource::<LandmarkCache>()
+                .0
+                .iter()
+                .any(|l| l.kind == LandmarkKind::Sentry);
+            let present = place == PlaceId::Heartwood;
+            assert_eq!(cached, present, "{place:?}: sentry landmark cached");
+            for world in [false, true] {
+                let shown = hmr1_shown_glyphs(&mut app, world)
+                    .iter()
+                    .any(|g| g == LandmarkKind::Sentry.glyph());
+                assert_eq!(
+                    shown, present,
+                    "{place:?} world={world}: sentry blip shown"
+                );
+            }
+        }
+    }
+}
