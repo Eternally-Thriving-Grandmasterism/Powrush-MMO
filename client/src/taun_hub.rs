@@ -1214,4 +1214,92 @@ mod tests {
         assert_eq!(app.world().resource::<HexTravelState>().current, PlaceId::Taun);
         assert_eq!(app.world().resource::<crate::map_minimap::MapState>().place, PlaceId::Taun);
     }
+
+    #[test]
+    fn ht1_taun_does_not_track_or_prompt_hidden_sanctuary_nodes() {
+        use crate::first_harvest_epiphany::{
+            update_world_care_prompt, FirstHarvestEpiphany, WorldCarePromptRoot,
+        };
+        use crate::first_session_guidance::{FirstSessionGuidance, GuidanceObjective};
+        use crate::mercy_harvest_nodes::{MercyHarvestNode, MercyHarvestNodesPlugin, NearbyMercyNode};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(HexTravelState {
+                current: PlaceId::Sanctuary,
+            })
+            .insert_resource(SoftPresence {
+                position: Vec3::new(0.0, 0.9, 8.2),
+                ..Default::default()
+            })
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<FirstSessionGuidance>()
+            .add_plugins((MercyHarvestNodesPlugin, bevy::input::InputPlugin))
+            .init_resource::<crate::fabricator::FabricatorYard>()
+            .init_resource::<crate::harvest_feel::SoftRbePool>()
+            .add_systems(Update, update_world_care_prompt);
+        app.world_mut()
+            .resource_mut::<FirstSessionGuidance>()
+            .objective = GuidanceObjective::HarvestWithInteract;
+        app.world_mut()
+            .spawn((WorldCarePromptRoot, Visibility::Hidden));
+        // A Sanctuary mercy node sitting on the TAUN arrival spot.
+        let node = app
+            .world_mut()
+            .spawn((
+                MercyHarvestNode {
+                    name: "Verdant well",
+                    climate_id: 1,
+                    vitality: 1.0,
+                    harvests: 0,
+                    pulse: 0.0,
+                },
+                Transform::from_xyz(0.0, 0.9, 8.2),
+                Visibility::Visible,
+            ))
+            .id();
+
+        let prompt_vis = |app: &mut App| {
+            let mut q = app
+                .world_mut()
+                .query_filtered::<&Visibility, With<WorldCarePromptRoot>>();
+            *q.single(app.world()).unwrap()
+        };
+
+        app.update();
+        let nearby = app.world().resource::<NearbyMercyNode>();
+        assert_eq!(nearby.entity, Some(node), "Sanctuary still tracks its node");
+        assert!(nearby.in_range, "Sanctuary node on the spot is in reach");
+        assert!(nearby.nodes_exist);
+        assert_eq!(
+            prompt_vis(&mut app),
+            Visibility::Visible,
+            "Sanctuary care prompt still shows"
+        );
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Taun;
+        app.update();
+        let nearby = app.world().resource::<NearbyMercyNode>();
+        assert_eq!(nearby.entity, None, "TAUN must not track a Sanctuary node");
+        assert!(!nearby.in_range, "TAUN must not put a Sanctuary node in reach");
+        assert!(!nearby.nodes_exist);
+        assert_eq!(
+            prompt_vis(&mut app),
+            Visibility::Hidden,
+            "TAUN hides the Sanctuary care prompt"
+        );
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        app.update();
+        let nearby = app.world().resource::<NearbyMercyNode>();
+        assert_eq!(nearby.entity, Some(node), "leaving TAUN restores tracking");
+        assert!(nearby.in_range);
+        assert_eq!(
+            prompt_vis(&mut app),
+            Visibility::Visible,
+            "leaving TAUN restores the Sanctuary care prompt"
+        );
+    }
 }
