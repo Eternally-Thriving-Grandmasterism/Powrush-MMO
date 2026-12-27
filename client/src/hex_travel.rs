@@ -124,6 +124,7 @@ const fn door_room_name(place: PlaceId, threshold_near: bool) -> &'static str {
         (PlaceId::TheWell, _) => "The Well",
         (PlaceId::Taun, _) => "TAUN",
         (PlaceId::BroodSpire, _) => "The Brood Spire",
+        (PlaceId::StalactiteCity, _) => "Stalactite City",
     }
 }
 
@@ -779,7 +780,7 @@ fn select_dest(plate: &mut PlacesPlate, current: PlaceId, dest: PlaceId) {
         PlaceId::Sanctuary => PlacesRoom::Sanctuary,
         PlaceId::Heartwood => PlacesRoom::Heartwood,
         PlaceId::Depths => PlacesRoom::Depths,
-        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => return,
+        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => return,
     };
     select_room(plate, current, room);
 }
@@ -1473,7 +1474,7 @@ mod tests {
         assert_ne!(PlacesRoom::Threshold.display_name(), "Threshold");
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert!(!places_eligible(true, false));
         assert!(places_eligible(true, true));
@@ -1700,7 +1701,7 @@ mod tests {
             "disk hexes stay three; Threshold rides Heartwood"
         );
         match now {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
     }
 
@@ -2040,7 +2041,7 @@ mod tests {
     fn l7_local_hexes_stay_three() {
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(
             PeopleLanding::Threshold.place_id(),
@@ -2261,7 +2262,7 @@ mod tests {
     fn f5_place_id_local_hexes_len_three() {
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
     }
@@ -2957,3 +2958,4 @@ mod tests {
         assert!(!above[0].contains("Leave-this-hex"));
     }
 }
+

@@ -543,6 +543,23 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
             ambient_bright: 260.0,
             roughness: 0.42,
         },
+        // HUB-STALACTITE-1: Cydruid Stalactite City (hollows capital hub).
+        // Indigo-violet subterranean dusk, machined dark slate, warm amber lamps.
+        Some(8) => ClimateLook {
+            name: "Stalactite City",
+            ground: Color::srgb(0.14, 0.15, 0.20),
+            ground_tex: None,
+            sky: Color::srgb(0.08, 0.07, 0.19),
+            fog: Color::srgb(0.18, 0.15, 0.34),
+            ambient: Color::srgb(0.56, 0.54, 0.78),
+            node: Color::srgb(0.96, 0.66, 0.24),
+            stone: Color::srgb(0.24, 0.26, 0.32),
+            fence: Color::srgb(0.76, 0.56, 0.30),
+            fog_start: 44.0,
+            fog_end: 138.0,
+            ambient_bright: 280.0,
+            roughness: 0.44,
+        },
         Some(3) => ClimateLook {
             name: "Abyssal Depths",
             ground: Color::srgb(0.04, 0.08, 0.09),
@@ -657,6 +674,7 @@ pub fn dress_realm_for_place(place: PlaceId) -> Option<u8> {
         PlaceId::TheWell => Some(5),
         PlaceId::Taun => Some(6),
         PlaceId::BroodSpire => Some(7),
+        PlaceId::StalactiteCity => Some(8),
     }
 }
 
@@ -1071,7 +1089,7 @@ pub fn warm_lamp_emissive(place: PlaceId, base: Color, mul: f32) -> LinearRgba {
             lin.blue * WARM_LAMP_TINT.blue,
             1.0,
         ),
-        PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => lin.with_alpha(1.0),
+        PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => lin.with_alpha(1.0),
     }
 }
 
@@ -2293,7 +2311,7 @@ pub(crate) fn is_brown_beige_family(c: Color) -> bool {
 pub fn well_glow_scale_for_place(place: PlaceId) -> f32 {
     match place {
         PlaceId::Sanctuary => SANCTUARY_WELL_GLOW_SCALE,
-        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => PLACE_WELL_GLOW_SCALE,
+        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => PLACE_WELL_GLOW_SCALE,
     }
 }
 
@@ -4120,7 +4138,7 @@ mod tests {
     fn f5_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(
             crate::hour_sacred::PeopleLanding::Threshold.place_id(),
@@ -6853,3 +6871,4 @@ fn mean_abs_rgb(a: &bevy::image::Image, b: &bevy::image::Image) -> f32 {
     }
     acc / n
 }
+

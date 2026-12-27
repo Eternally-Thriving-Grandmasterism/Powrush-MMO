@@ -413,7 +413,7 @@ mod tests {
 
         for id in [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths] {
             let _ = match id {
-                PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => 1,
+                PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => 1,
             };
         }
         assert_eq!(PlaceId::Heartwood.display_name(), "Heartwood");
@@ -601,3 +601,4 @@ mod tests {
         assert!(seated(&mgmt) && show == Visibility::Visible && line == want && line.starts_with("Seated — one embassy seat · civic eligibility · "), "E12 management {line}");
     }
 }
+

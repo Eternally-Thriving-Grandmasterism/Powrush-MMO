@@ -3820,7 +3820,7 @@ mod tests {
 
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
     }
 
@@ -8573,3 +8573,4 @@ mod tests {
         assert!((11.0 / d) > 1.35 && (11.0 / d) < 1.50, "scale {}", 11.0 / d);
     }
 }
+

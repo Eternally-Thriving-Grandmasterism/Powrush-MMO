@@ -42,7 +42,7 @@ pub const SANCTUARY_FORGE_SPOT: [f32; 2] = [-8.5, -1.5];
 pub fn forge_spot(place: PlaceId) -> Option<[f32; 2]> {
     match place {
         PlaceId::Sanctuary => Some(SANCTUARY_FORGE_SPOT),
-        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => None,
+        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => None,
     }
 }
 
@@ -500,3 +500,4 @@ mod tests {
         assert_eq!(bad.equipped_name(), None, "unowned equipped name dropped on load");
     }
 }
+

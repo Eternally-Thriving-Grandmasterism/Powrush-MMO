@@ -356,7 +356,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
     }
 
@@ -462,7 +462,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
     }
 
@@ -496,3 +496,4 @@ mod tests {
         assert_ne!(crate::persona::PERSONA_FILE_NAME, "powrush_nevc_stance.json");
     }
 }
+

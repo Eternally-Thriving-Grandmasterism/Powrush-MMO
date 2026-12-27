@@ -21,6 +21,7 @@ pub mod depths_landing;
 pub mod the_well_hub;
 pub mod taun_hub;
 pub mod brood_spire_hub;
+pub mod stalactite_city_hub;
 pub mod heartwood_lip;
 pub mod heartwood_wards;
 pub mod heartwood_plaque;
@@ -462,6 +463,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(the_well_hub::TheWellHubPlugin);
         app.add_plugins(taun_hub::TaunHubPlugin);
         app.add_plugins(brood_spire_hub::BroodSpireHubPlugin);
+        app.add_plugins(stalactite_city_hub::StalactiteCityHubPlugin);
         app.add_plugins(local_settings::LocalSettingsPlugin);
         app.add_plugins(age_gate::AgeGatePlugin);
         app.add_plugins(licences_screen::LicencesScreenPlugin);
@@ -620,7 +622,7 @@ mod tests {
 
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert!(four_place_landings_only());
         for place in LOCAL_HEXES {
@@ -1307,3 +1309,4 @@ mod tests {
         q0_place_id_stays_three();
     }
 }
+

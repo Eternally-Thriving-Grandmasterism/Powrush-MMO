@@ -497,6 +497,7 @@ fn mesh3d_site_count_guard() {
         site!("the_well_hub.rs", 1), // HUB-AMBROSIAN-1: sculpted Ambrosian capital hub The Well
         site!("taun_hub.rs", 1), // HUB-TAUN-1: sculpted Quellorian orbital capital hub TAUN
         site!("brood_spire_hub.rs", 1), // HUB-TBS-1: sculpted Draek orbital capital hub TBS
+        site!("stalactite_city_hub.rs", 1), // HUB-STALACTITE-1: sculpted Cydruid hollows capital hub Stalactite City
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();
@@ -720,3 +721,4 @@ fn creator_hair_look_1_freckles_and_hair_curl_meshes_are_no_collide() {
         assert_eq!(policy(&world, id).ok(), Some(Policy::NoCollide), "{name}");
     }
 }
+

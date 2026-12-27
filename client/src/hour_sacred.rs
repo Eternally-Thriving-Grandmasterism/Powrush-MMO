@@ -1807,7 +1807,7 @@ mod tests {
     fn f5_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert_eq!(
@@ -1960,7 +1960,7 @@ mod tests {
     fn f6_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert_eq!(
@@ -2114,7 +2114,7 @@ mod tests {
     fn f1_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert_eq!(
@@ -2270,7 +2270,7 @@ mod tests {
     fn f2_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert!(four_place_landings_only());
@@ -2434,7 +2434,7 @@ mod tests {
     fn f3_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert!(four_place_landings_only());
@@ -2592,7 +2592,7 @@ mod tests {
     fn f9_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert!(four_place_landings_only());
@@ -2747,7 +2747,7 @@ mod tests {
     fn f4_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert!(four_place_landings_only());
@@ -3026,3 +3026,4 @@ mod tests {
         });
     }
 }
+

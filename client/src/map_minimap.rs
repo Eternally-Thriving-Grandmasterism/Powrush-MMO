@@ -74,7 +74,7 @@ pub const ZOOM_HALF: [f32; 3] = [14.0, 22.0, 34.0];
 /// Fog file in the user dir.
 pub const FOG_FILE: &str = "powrush_world_map_fog.json";
 /// Selectable capital hub pins shown on the World Map overlay (HUB-AMBROSIAN-1).
-pub const WORLD_MAP_HUB_PINS: [PlaceId; 6] = [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths, PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire];
+pub const WORLD_MAP_HUB_PINS: [PlaceId; 7] = [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths, PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire, PlaceId::StalactiteCity];
 
 const MINI_SIDE: f32 = 208.0;
 const MINI_N: usize = 26;
@@ -566,6 +566,7 @@ fn place_name(place: PlaceId) -> &'static str {
         PlaceId::TheWell => "The Well",
         PlaceId::Taun => "TAUN",
         PlaceId::BroodSpire => "TBS",
+        PlaceId::StalactiteCity => "Stalactite City",
     }
 }
 
@@ -866,6 +867,8 @@ pub(crate) fn spawn_maps(mut commands: Commands) {
                                     Color::srgb(0.62, 0.42, 0.98)
                                 } else if hub == PlaceId::BroodSpire {
                                     Color::srgb(0.92, 0.24, 0.56)
+                                } else if hub == PlaceId::StalactiteCity {
+                                    Color::srgb(0.96, 0.66, 0.24)
                                 } else {
                                     GOLD
                                 };
@@ -1212,6 +1215,22 @@ fn gather_landmarks(src: LandmarkSources, state: Res<MapState>, mut cache: ResMu
         let c = crate::brood_spire_hub::CORE_CENTER;
         let r = crate::brood_spire_hub::RETURN_PAD_SPOT;
         let l = crate::brood_spire_hub::COMMAND_DAIS_SPOT;
+        out.push(Landmark {
+            kind: LandmarkKind::Heart,
+            pos: Vec2::new(c[0], c[1]),
+        });
+        out.push(Landmark {
+            kind: LandmarkKind::Gate,
+            pos: Vec2::new(r[0], r[1]),
+        });
+        out.push(Landmark {
+            kind: LandmarkKind::Beacon,
+            pos: Vec2::new(l[0], l[1]),
+        });
+    } else if state.place == PlaceId::StalactiteCity {
+        let c = crate::stalactite_city_hub::CORE_CENTER;
+        let r = crate::stalactite_city_hub::RETURN_PAD_SPOT;
+        let l = crate::stalactite_city_hub::STEWARD_DAIS_SPOT;
         out.push(Landmark {
             kind: LandmarkKind::Heart,
             pos: Vec2::new(c[0], c[1]),
@@ -2169,3 +2188,4 @@ mod tests {
         assert_eq!(world_vis(&mut app), Visibility::Hidden);
     }
 }
+

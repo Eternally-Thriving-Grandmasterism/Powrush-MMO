@@ -302,6 +302,7 @@ fn epiphany_stood_place_name(place: PlaceId, threshold_near: bool) -> &'static s
         PlaceId::TheWell => "The Well",
         PlaceId::Taun => "TAUN",
         PlaceId::BroodSpire => "The Brood Spire",
+        PlaceId::StalactiteCity => "Stalactite City",
     }
 }
 
@@ -966,11 +967,13 @@ pub(crate) fn update_world_care_prompt(
     if tips_off {
         show = false;
     }
-    // HUB-TAUN-1 r2 / HUB-TBS-1: the Sanctuary care prompt never shows on orbital hub decks.
-    if travel
-        .as_deref()
-        .is_some_and(|t| matches!(t.current, PlaceId::Taun | PlaceId::BroodSpire))
-    {
+    // HUB-STALACTITE-1: the Sanctuary care prompt never shows on non-Sanctuary capital hubs.
+    if travel.as_deref().is_some_and(|t| {
+        matches!(
+            t.current,
+            PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity
+        )
+    }) {
         show = false;
     }
     for mut vis in &mut root {
@@ -2830,3 +2833,4 @@ mod tests {
         assert_eq!(vis, Visibility::Visible, "once Sanctuary quests are complete, care prompt returns normally");
     }
 }
+
