@@ -767,6 +767,9 @@ pub enum LandmarkKind {
     Heart,
     Beacon,
     Gate,
+    /// HUB-MAP-QUEST-PINS-1: live capital hub quest objective, or the hub liaison
+    /// when its quest is ready to offer or ready to turn in.
+    Quest,
 }
 
 impl LandmarkKind {
@@ -780,6 +783,7 @@ impl LandmarkKind {
             Self::Heart => "Sanctuary Heart",
             Self::Beacon => "Reach Beacon",
             Self::Gate => "Reach Gate",
+            Self::Quest => "Quest Objective",
         }
     }
 
@@ -793,6 +797,7 @@ impl LandmarkKind {
             Self::Heart => "@",
             Self::Beacon => "O",
             Self::Gate => "#",
+            Self::Quest => "!",
         }
     }
 
@@ -806,7 +811,77 @@ impl LandmarkKind {
             Self::Heart => GOLD_SOFT,
             Self::Beacon => PURPLE_TRIM,
             Self::Gate => Color::srgb(0.80, 0.70, 1.0),
+            Self::Quest => QUEST_PIN,
         }
+    }
+}
+
+/// HUB-MAP-QUEST-PINS-1: bright cyan quest pin, distinct from the gold liaison ring.
+const QUEST_PIN: Color = Color::srgb(0.35, 0.95, 1.0);
+
+/// HUB-MAP-QUEST-PINS-1: World Map legend label for a landmark in the current place.
+/// The four capital hubs name their own core, liaison and return pad.
+pub fn legend_label(kind: LandmarkKind, place: PlaceId) -> &'static str {
+    match (place, kind) {
+        (PlaceId::TheWell, LandmarkKind::Heart) => "Prism Basin",
+        (PlaceId::TheWell, LandmarkKind::Beacon) => "Choir Liaison",
+        (PlaceId::Taun, LandmarkKind::Heart) => "Nexus Core",
+        (PlaceId::Taun, LandmarkKind::Beacon) => "Relay Captain",
+        (PlaceId::BroodSpire, LandmarkKind::Heart) => "Brood Core",
+        (PlaceId::BroodSpire, LandmarkKind::Beacon) => "Dominion Commander",
+        (PlaceId::StalactiteCity, LandmarkKind::Heart) => "Hollows Core",
+        (PlaceId::StalactiteCity, LandmarkKind::Beacon) => "Frame Steward",
+        (
+            PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity,
+            LandmarkKind::Gate,
+        ) => "Return Pad",
+        _ => kind.label(),
+    }
+}
+
+/// Marker on a World Map legend label that names a landmark kind.
+#[derive(Component, Debug, Clone, Copy)]
+struct LegendLabel(LandmarkKind);
+
+/// HUB-MAP-QUEST-PINS-1: one capital hub quest as the map needs it.
+struct HubQuestView {
+    phase: crate::starting_quests::QuestPhase,
+    spots: [[f32; 2]; 3],
+    inspected: [bool; 3],
+    liaison: [f32; 2],
+}
+
+fn hub_quest_view(
+    place: PlaceId,
+    quests: &crate::starting_quests::StartingQuestState,
+) -> Option<HubQuestView> {
+    let inspected = |f: &dyn Fn(usize) -> bool| [f(0), f(1), f(2)];
+    match place {
+        PlaceId::TheWell => Some(HubQuestView {
+            phase: quests.well_phase,
+            spots: crate::quest_the_well::STATION_SPOTS,
+            inspected: inspected(&|i| quests.well_station_inspected(i)),
+            liaison: crate::the_well_hub::LIAISON_PLINTH_SPOT,
+        }),
+        PlaceId::Taun => Some(HubQuestView {
+            phase: quests.taun_phase,
+            spots: crate::quest_taun::BEACON_SPOTS,
+            inspected: inspected(&|i| quests.taun_beacon_inspected(i)),
+            liaison: crate::taun_hub::LIAISON_DAIS_SPOT,
+        }),
+        PlaceId::BroodSpire => Some(HubQuestView {
+            phase: quests.tbs_phase,
+            spots: crate::quest_tbs::NODE_SPOTS,
+            inspected: inspected(&|i| quests.tbs_node_inspected(i)),
+            liaison: crate::brood_spire_hub::COMMAND_DAIS_SPOT,
+        }),
+        PlaceId::StalactiteCity => Some(HubQuestView {
+            phase: quests.stalactite_phase,
+            spots: crate::quest_stalactite::STATION_SPOTS,
+            inspected: inspected(&|i| quests.stalactite_station_inspected(i)),
+            liaison: crate::stalactite_city_hub::STEWARD_DAIS_SPOT,
+        }),
+        _ => None,
     }
 }
 
@@ -1254,7 +1329,8 @@ pub(crate) fn spawn_maps(mut commands: Commands) {
                                     ui_kit::font(16.0),
                                     TextColor(GOLD_SOFT),
                                 ));
-                                let mut row = |glyph: &str, color: Color, label: &str| {
+                                let mut row =
+                                    |glyph: &str, color: Color, label: &str, kind: Option<LandmarkKind>| {
                                     l.spawn((Node {
                                         flex_direction: FlexDirection::Row,
                                         column_gap: Val::Px(8.0),
@@ -1274,14 +1350,17 @@ pub(crate) fn spawn_maps(mut commands: Commands) {
                                                         TextColor(color),
                                                     ));
                                                 });
-                                            r.spawn((
+                                            let mut t = r.spawn((
                                                 Text::new(label),
                                                 ui_kit::font(14.0),
                                                 TextColor(TEXT_MAIN),
                                             ));
+                                            if let Some(k) = kind {
+                                                t.insert(LegendLabel(k));
+                                            }
                                         });
                                 };
-                                row("^", Color::srgb(1.0, 0.97, 0.86), "You");
+                                row("^", Color::srgb(1.0, 0.97, 0.86), "You", None);
                                 for k in [
                                     LandmarkKind::QuestGiver,
                                     LandmarkKind::Forge,
@@ -1292,9 +1371,10 @@ pub(crate) fn spawn_maps(mut commands: Commands) {
                                     LandmarkKind::Beacon,
                                     LandmarkKind::Gate,
                                 ] {
-                                    row(k.glyph(), k.color(), k.label());
+                                    row(k.glyph(), k.color(), k.label(), Some(k));
                                 }
-                                row("+", GOLD_SOFT, "Waypoint Ping");
+                                row("!", QUEST_PIN, "Quest Objective", None);
+                                row("+", GOLD_SOFT, "Waypoint Ping", None);
                                 l.spawn((Node {
                                     height: Val::Px(6.0),
                                     ..default()
@@ -1455,7 +1535,12 @@ struct LandmarkSources<'w, 's> {
     sentries: Query<'w, 's, &'static Transform, With<Droid>>,
 }
 
-fn gather_landmarks(src: LandmarkSources, state: Res<MapState>, mut cache: ResMut<LandmarkCache>) {
+fn gather_landmarks(
+    src: LandmarkSources,
+    state: Res<MapState>,
+    quests: Option<Res<crate::starting_quests::StartingQuestState>>,
+    mut cache: ResMut<LandmarkCache>,
+) {
     let mut out = Vec::new();
     let mut push = |kind: LandmarkKind, t: &Transform| {
         out.push(Landmark {
@@ -1472,8 +1557,12 @@ fn gather_landmarks(src: LandmarkSources, state: Res<MapState>, mut cache: ResMu
     for t in &src.veins {
         push(LandmarkKind::OreVein, t);
     }
-    for t in &src.groves {
-        push(LandmarkKind::Grove, t);
+    // HUB-MAP-QUEST-PINS-1: the Sanctuary glow groves stay spawned but hidden in the
+    // capital hubs, so their blips are gathered only where the groves are shown.
+    if !crate::stalactite_city_hub::hides_sanctuary_scenery(state.place) {
+        for t in &src.groves {
+            push(LandmarkKind::Grove, t);
+        }
     }
     // HUB-MINIMAP-RENDER-1 r2: the Threshold Sentry (Droid) stays spawned but hidden
     // outside Heartwood, so its blip is gathered only where the sentry is present.
@@ -1565,6 +1654,36 @@ fn gather_landmarks(src: LandmarkSources, state: Res<MapState>, mut cache: ResMu
             kind: LandmarkKind::Beacon,
             pos: Vec2::new(l[0], l[1]),
         });
+    }
+    // HUB-MAP-QUEST-PINS-1: live hub quest pins. While the hub quest is active,
+    // each uninspected station carries a quest pin. Before accepting and once all
+    // stations are inspected, the pin sits on the hub liaison instead.
+    if let Some(view) = quests
+        .as_deref()
+        .and_then(|q| hub_quest_view(state.place, q))
+    {
+        use crate::starting_quests::QuestPhase;
+        let pin = |p: [f32; 2]| Landmark {
+            kind: LandmarkKind::Quest,
+            pos: Vec2::new(p[0], p[1]),
+        };
+        match view.phase {
+            QuestPhase::Active => {
+                for (i, spot) in view.spots.iter().enumerate() {
+                    if !view.inspected[i] {
+                        out.push(pin(*spot));
+                    }
+                }
+            }
+            QuestPhase::Available | QuestPhase::ReadyToTurnIn => {
+                out.retain(|l| {
+                    !(l.kind == LandmarkKind::Beacon
+                        && l.pos == Vec2::new(view.liaison[0], view.liaison[1]))
+                });
+                out.push(pin(view.liaison));
+            }
+            QuestPhase::AllCompleted => {}
+        }
     }
     if cache.0 != out {
         cache.0 = out;
@@ -1983,6 +2102,16 @@ fn sync_world_map_title(
     }
 }
 
+/// HUB-MAP-QUEST-PINS-1: legend labels follow the current place.
+fn sync_legend_labels(state: Res<MapState>, mut labels: Query<(&LegendLabel, &mut Text)>) {
+    for (label, mut text) in &mut labels {
+        let want = legend_label(label.0, state.place);
+        if text.0 != want {
+            text.0 = want.to_string();
+        }
+    }
+}
+
 pub struct MapMinimapPlugin;
 
 impl Plugin for MapMinimapPlugin {
@@ -2002,6 +2131,7 @@ impl Plugin for MapMinimapPlugin {
                     sync_maps,
                     sync_labels,
                     sync_world_map_title,
+                    sync_legend_labels,
                     persist_fog,
                 )
                     .chain(),
@@ -2772,6 +2902,361 @@ mod tests {
                     shown, present,
                     "{place:?} world={world}: sentry blip shown"
                 );
+            }
+        }
+    }
+
+    // --- HUB-MAP-QUEST-PINS-1 ---------------------------------------------------------------
+
+    const HMQP1_HUBS: [PlaceId; 4] = [
+        PlaceId::TheWell,
+        PlaceId::Taun,
+        PlaceId::BroodSpire,
+        PlaceId::StalactiteCity,
+    ];
+
+    fn hmqp1_spots(place: PlaceId) -> [[f32; 2]; 3] {
+        match place {
+            PlaceId::TheWell => crate::quest_the_well::STATION_SPOTS,
+            PlaceId::Taun => crate::quest_taun::BEACON_SPOTS,
+            PlaceId::BroodSpire => crate::quest_tbs::NODE_SPOTS,
+            _ => crate::quest_stalactite::STATION_SPOTS,
+        }
+    }
+
+    fn hmqp1_liaison(place: PlaceId) -> [f32; 2] {
+        match place {
+            PlaceId::TheWell => crate::the_well_hub::LIAISON_PLINTH_SPOT,
+            PlaceId::Taun => crate::taun_hub::LIAISON_DAIS_SPOT,
+            PlaceId::BroodSpire => crate::brood_spire_hub::COMMAND_DAIS_SPOT,
+            _ => crate::stalactite_city_hub::STEWARD_DAIS_SPOT,
+        }
+    }
+
+    fn hmqp1_set_quest(
+        app: &mut App,
+        place: PlaceId,
+        phase: crate::starting_quests::QuestPhase,
+        mask: u8,
+    ) {
+        let mut q = app
+            .world_mut()
+            .resource_mut::<crate::starting_quests::StartingQuestState>();
+        match place {
+            PlaceId::TheWell => {
+                q.well_phase = phase;
+                q.well_mask = mask;
+            }
+            PlaceId::Taun => {
+                q.taun_phase = phase;
+                q.taun_mask = mask;
+            }
+            PlaceId::BroodSpire => {
+                q.tbs_phase = phase;
+                q.tbs_mask = mask;
+            }
+            _ => {
+                q.stalactite_phase = phase;
+                q.stalactite_mask = mask;
+            }
+        }
+    }
+
+    fn hmqp1_app(place: PlaceId) -> App {
+        let mut app = app();
+        app.init_resource::<crate::starting_quests::StartingQuestState>();
+        player(&mut app, Vec3::new(0.0, 0.9, 4.0), 0.0);
+        hmr1_travel(&mut app, place);
+        app
+    }
+
+    fn hmqp1_pins(app: &App) -> Vec<Vec2> {
+        let mut pins: Vec<Vec2> = app
+            .world()
+            .resource::<LandmarkCache>()
+            .0
+            .iter()
+            .filter(|l| l.kind == LandmarkKind::Quest)
+            .map(|l| l.pos)
+            .collect();
+        pins.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        pins
+    }
+
+    fn hmqp1_sorted(spots: &[[f32; 2]]) -> Vec<Vec2> {
+        let mut v: Vec<Vec2> = spots.iter().map(|s| Vec2::new(s[0], s[1])).collect();
+        v.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        v
+    }
+
+    fn hmqp1_has(app: &App, kind: LandmarkKind, at: [f32; 2]) -> bool {
+        app.world()
+            .resource::<LandmarkCache>()
+            .0
+            .iter()
+            .any(|l| l.kind == kind && l.pos == Vec2::new(at[0], at[1]))
+    }
+
+    fn hmqp1_legend(app: &mut App) -> Vec<(LandmarkKind, String)> {
+        app.world_mut()
+            .query::<(&LegendLabel, &Text)>()
+            .iter(app.world())
+            .map(|(l, t)| (l.0, t.0.clone()))
+            .collect()
+    }
+
+    fn hmqp1_legend_of(app: &mut App, kind: LandmarkKind) -> String {
+        hmqp1_legend(app)
+            .into_iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, t)| t)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn hmqp1_capital_hub_legend_labels_are_canon_and_sanctuary_is_unchanged() {
+        let want = [
+            (
+                PlaceId::TheWell,
+                ["Prism Basin", "Choir Liaison", "Return Pad"],
+            ),
+            (PlaceId::Taun, ["Nexus Core", "Relay Captain", "Return Pad"]),
+            (
+                PlaceId::BroodSpire,
+                ["Brood Core", "Dominion Commander", "Return Pad"],
+            ),
+            (
+                PlaceId::StalactiteCity,
+                ["Hollows Core", "Frame Steward", "Return Pad"],
+            ),
+        ];
+        let kinds = [
+            LandmarkKind::Heart,
+            LandmarkKind::Beacon,
+            LandmarkKind::Gate,
+        ];
+        for (place, labels) in want {
+            let mut app = hmqp1_app(place);
+            for (kind, label) in kinds.iter().zip(labels) {
+                assert_eq!(legend_label(*kind, place), label, "{place:?} {kind:?}");
+                assert_eq!(
+                    hmqp1_legend_of(&mut app, *kind),
+                    label,
+                    "{place:?} {kind:?} legend row"
+                );
+            }
+        }
+        for place in [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths] {
+            let mut app = hmqp1_app(place);
+            for (kind, label) in kinds
+                .iter()
+                .zip(["Sanctuary Heart", "Reach Beacon", "Reach Gate"])
+            {
+                assert_eq!(legend_label(*kind, place), label, "{place:?} {kind:?}");
+                assert_eq!(
+                    hmqp1_legend_of(&mut app, *kind),
+                    label,
+                    "{place:?} {kind:?} legend row"
+                );
+            }
+        }
+        // Hub labels never leak into the other legend rows.
+        let mut app = hmqp1_app(PlaceId::StalactiteCity);
+        assert_eq!(hmqp1_legend_of(&mut app, LandmarkKind::Grove), "Glow Grove");
+        assert_eq!(
+            hmqp1_legend_of(&mut app, LandmarkKind::QuestGiver),
+            "Warden Vance  !"
+        );
+        // Returning to Sanctuary restores the Sanctuary legend.
+        hmr1_travel(&mut app, PlaceId::Sanctuary);
+        assert_eq!(
+            hmqp1_legend_of(&mut app, LandmarkKind::Heart),
+            "Sanctuary Heart"
+        );
+        assert_eq!(hmqp1_legend_of(&mut app, LandmarkKind::Gate), "Reach Gate");
+    }
+
+    #[test]
+    fn hmqp1_active_hub_quest_pins_clear_station_by_station() {
+        use crate::starting_quests::QuestPhase;
+        for place in HMQP1_HUBS {
+            let spots = hmqp1_spots(place);
+            let liaison = hmqp1_liaison(place);
+            let mut app = hmqp1_app(place);
+
+            // Before accepting: the quest pin sits on the liaison, no station pins.
+            hmqp1_set_quest(&mut app, place, QuestPhase::Available, 0);
+            app.update();
+            assert_eq!(
+                hmqp1_pins(&app),
+                hmqp1_sorted(&[liaison]),
+                "{place:?} available"
+            );
+            assert!(
+                !hmqp1_has(&app, LandmarkKind::Beacon, liaison),
+                "{place:?}: liaison ring replaced by !"
+            );
+
+            // Accepted: all three uninspected stations carry a pin, liaison keeps its ring.
+            hmqp1_set_quest(&mut app, place, QuestPhase::Active, 0);
+            app.update();
+            assert_eq!(
+                hmqp1_pins(&app),
+                hmqp1_sorted(&spots),
+                "{place:?} active, none inspected"
+            );
+            assert!(
+                hmqp1_has(&app, LandmarkKind::Beacon, liaison),
+                "{place:?}: liaison ring stays"
+            );
+            for world in [false, true] {
+                let n = hmr1_shown_glyphs(&mut app, world)
+                    .iter()
+                    .filter(|g| *g == LandmarkKind::Quest.glyph())
+                    .count();
+                assert_eq!(n, 3, "{place:?} world={world}: three quest pins drawn");
+            }
+
+            // Inspect stations one by one, in order 1, 2, 0: each pin clears alone.
+            let mut mask = 0u8;
+            let mut left: Vec<[f32; 2]> = spots.to_vec();
+            for i in [1usize, 2, 0] {
+                mask |= 1 << i;
+                left.retain(|s| *s != spots[i]);
+                hmqp1_set_quest(&mut app, place, QuestPhase::Active, mask);
+                app.update();
+                assert_eq!(
+                    hmqp1_pins(&app),
+                    hmqp1_sorted(&left),
+                    "{place:?} mask {mask}"
+                );
+            }
+
+            // All inspected, ready to turn in: the pin moves to the liaison.
+            hmqp1_set_quest(&mut app, place, QuestPhase::ReadyToTurnIn, 0b111);
+            app.update();
+            assert_eq!(
+                hmqp1_pins(&app),
+                hmqp1_sorted(&[liaison]),
+                "{place:?} ready to turn in"
+            );
+
+            // Completed: no quest pins, liaison ring back.
+            hmqp1_set_quest(&mut app, place, QuestPhase::AllCompleted, 0b111);
+            app.update();
+            assert!(hmqp1_pins(&app).is_empty(), "{place:?} completed");
+            assert!(
+                hmqp1_has(&app, LandmarkKind::Beacon, liaison),
+                "{place:?}: liaison ring after turn-in"
+            );
+            for world in [false, true] {
+                assert!(
+                    !hmr1_shown_glyphs(&mut app, world)
+                        .iter()
+                        .any(|g| g == LandmarkKind::Quest.glyph()),
+                    "{place:?} world={world}: no quest pin after completion"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hmqp1_hub_quest_pins_never_show_in_another_place() {
+        use crate::starting_quests::QuestPhase;
+        for hub in HMQP1_HUBS {
+            for other in [
+                PlaceId::Sanctuary,
+                PlaceId::Heartwood,
+                PlaceId::Depths,
+                PlaceId::TheWell,
+                PlaceId::Taun,
+                PlaceId::BroodSpire,
+                PlaceId::StalactiteCity,
+            ] {
+                if other == hub {
+                    continue;
+                }
+                for phase in [
+                    QuestPhase::Available,
+                    QuestPhase::Active,
+                    QuestPhase::ReadyToTurnIn,
+                ] {
+                    let mut app = hmqp1_app(hub);
+                    hmqp1_set_quest(&mut app, hub, phase, 0);
+                    app.update();
+                    assert!(
+                        !hmqp1_pins(&app).is_empty(),
+                        "{hub:?} {phase:?}: pins in its own hub"
+                    );
+                    hmr1_travel(&mut app, other);
+                    let foreign: Vec<Vec2> = hmqp1_pins(&app);
+                    if HMQP1_HUBS.contains(&other) {
+                        // Another hub shows only its own quest pins (its quest is available).
+                        assert_eq!(
+                            foreign,
+                            hmqp1_sorted(&[hmqp1_liaison(other)]),
+                            "{hub:?} -> {other:?}"
+                        );
+                    } else {
+                        assert!(
+                            foreign.is_empty(),
+                            "{hub:?} {phase:?} -> {other:?}: {foreign:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hmqp1_hidden_sanctuary_groves_leave_no_blips_in_capital_hubs() {
+        let groves = [[3.6, 0.0], [-2.4, 3.1], [1.2, -3.4]];
+        for place in [
+            PlaceId::Sanctuary,
+            PlaceId::Heartwood,
+            PlaceId::Depths,
+            PlaceId::TheWell,
+            PlaceId::Taun,
+            PlaceId::BroodSpire,
+            PlaceId::StalactiteCity,
+        ] {
+            let mut app = hmqp1_app(place);
+            for g in groves {
+                app.world_mut().spawn((
+                    MercyHarvestNode {
+                        name: "Sanctuary ember",
+                        climate_id: 1,
+                        vitality: 1.0,
+                        harvests: 0,
+                        pulse: 0.0,
+                    },
+                    Transform::from_xyz(g[0], 0.92, g[1]),
+                    Visibility::Hidden,
+                ));
+            }
+            app.update();
+            let hub = crate::stalactite_city_hub::hides_sanctuary_scenery(place);
+            let cached = app
+                .world()
+                .resource::<LandmarkCache>()
+                .0
+                .iter()
+                .filter(|l| l.kind == LandmarkKind::Grove)
+                .count();
+            assert_eq!(
+                cached,
+                if hub { 0 } else { 3 },
+                "{place:?}: grove landmarks cached"
+            );
+            if hub {
+                for world in [false, true] {
+                    assert!(
+                        !hmr1_shown_glyphs(&mut app, world)
+                            .iter()
+                            .any(|g| g == LandmarkKind::Grove.glyph()),
+                        "{place:?} world={world}: no grove blip in a capital hub"
+                    );
+                }
             }
         }
     }
