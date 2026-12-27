@@ -197,6 +197,9 @@ pub fn quest_view(state: &StartingQuestState) -> QuestView {
     if state.depths_dialogue {
         return depths_quest_view(state);
     }
+    if state.well_dialogue {
+        return well_quest_view(state);
+    }
     let stage = DialogueStage::from_phase(state.phase);
     let zone = state.sanctuary_zone();
     let completed_titles = state
@@ -259,6 +262,26 @@ fn depths_quest_view(state: &StartingQuestState) -> QuestView {
         objective_label: q.objective_label.to_string(),
         objective: Some(q.objective),
         progress: state.depths_progress.min(q.target),
+        target: q.target,
+        mined: false,
+        forged: false,
+        reward_summary: q.reward.summary.to_string(),
+        completed_titles: Vec::new(),
+    }
+}
+
+fn well_quest_view(state: &StartingQuestState) -> QuestView {
+    let q = crate::quest_the_well::well_quest();
+    let stage = DialogueStage::from_phase(state.well_phase);
+    QuestView {
+        stage,
+        quest_index: 0,
+        title: q.title.to_string(),
+        lore: q.lore.to_string(),
+        turn_in_lore: q.turn_in_lore.to_string(),
+        objective_label: q.objective_label.to_string(),
+        objective: Some(q.objective),
+        progress: state.well_progress.min(q.target),
         target: q.target,
         mined: false,
         forged: false,
@@ -1280,6 +1303,7 @@ impl GuardSources<'_> {
                     shared::hex_travel::PlaceId::Sanctuary
                         | shared::hex_travel::PlaceId::Heartwood
                         | shared::hex_travel::PlaceId::Depths
+                        | shared::hex_travel::PlaceId::TheWell
                 )
             }),
         }
@@ -1483,7 +1507,7 @@ fn drive_portrait_panel(
         .map_or(1.0 / 60.0, |t| t.delta_secs());
     panel.fade = (panel.fade + dt / BODY_FADE_SECS).min(1.0);
     let mut body = topic_body_for(panel.topic, &view, quests.peoples);
-    if (quests.heartwood_dialogue || quests.depths_dialogue)
+    if (quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue)
         && panel.topic == LoreTopic::Quest
         && view.stage == DialogueStage::Completed
     {
@@ -1491,7 +1515,9 @@ fn drive_portrait_panel(
     }
     panel.body = body.clone();
 
-    let zone = if quests.depths_dialogue {
+    let zone = if quests.well_dialogue {
+        crate::quest_the_well::well_zone()
+    } else if quests.depths_dialogue {
         crate::starting_quests::depths_zone()
     } else if quests.heartwood_dialogue {
         crate::starting_quests::heartwood_zone()
@@ -1502,7 +1528,7 @@ fn drive_portrait_panel(
         if view.stage == DialogueStage::Completed && !quests.heartwood_dialogue && !quests.depths_dialogue {
             // r2: the legacy card's completed-chain heading.
             CHAIN_COMPLETE_HEADING.to_string()
-        } else if quests.heartwood_dialogue || quests.depths_dialogue {
+        } else if quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue {
             view.title.clone()
         } else {
             quest_topic_label(&view)

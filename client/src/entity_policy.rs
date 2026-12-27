@@ -494,7 +494,8 @@ fn mesh3d_site_count_guard() {
         site!("hero_armour.rs", 2), // WORLD-ART-HERO-1: sculpted hero armour kit & Sanctuary plaza torch lanterns
         site!("creator_preview.rs", 6), // CREATOR-PREVIEW-1: preview stage plinth and gold rim, plus the no-file fallback body; CREATOR-APPEARANCE-LOOK-1: freckle spheres on the hero face; CREATOR-HAIR-LOOK-1: sculpted hair curl mesh on the hero Head bone
         site!("stone_foliage_clear.rs", 3), // STONE-FOLIAGE-CLEAR-1: sculpted courtyard tree stone planters
-        site!("the_well_hub.rs", 1), // HUB-AMBROSIAN-1: sculpted Ambrosian capital hub The Well
+        site!("the_well_hub.rs", 1),
+        site!("quest_the_well.rs", 8), // QUEST-THE-WELL-1: three Prism Choir stations (5 parts each via one spawn site) and the Liaison quest marker // HUB-AMBROSIAN-1: sculpted Ambrosian capital hub The Well
         site!("taun_hub.rs", 1), // HUB-TAUN-1: sculpted Quellorian orbital capital hub TAUN
         site!("brood_spire_hub.rs", 1), // HUB-TBS-1: sculpted Draek orbital capital hub TBS
         site!("stalactite_city_hub.rs", 1), // HUB-STALACTITE-1: sculpted Cydruid hollows capital hub Stalactite City

@@ -521,7 +521,15 @@ fn update_climate_state_slab(
     });
     // GOALS-ALWAYS-1: the Now card always keeps the current goal as its last line, with H on or off.
     // HUB-AMBROSIAN-1: The Well shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
-    let line = if travel.current == PlaceId::TheWell {
+    // QUEST-THE-WELL-1: while the Prism Choir Stations quest is open, the Now card's
+    // last line is the live quest tracker instead of the plain return-pad prompt.
+    let well_quest_line = starting_quests
+        .as_deref()
+        .filter(|_| travel.current == PlaceId::TheWell)
+        .and_then(|sq| sq.well_hud_tracker_line());
+    let line = if let Some(q) = well_quest_line {
+        format!("{line}\n{q}")
+    } else if travel.current == PlaceId::TheWell {
         format!("{line}\n{}", crate::the_well_hub::RETURN_PAD_PROMPT)
     } else if travel.current == PlaceId::Taun {
         // HUB-TAUN-1: TAUN shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.

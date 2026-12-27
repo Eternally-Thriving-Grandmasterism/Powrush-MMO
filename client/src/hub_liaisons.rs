@@ -147,7 +147,7 @@ struct LiaisonPromptText;
 #[derive(Component)]
 pub(crate) struct LiaisonCardRoot;
 #[derive(Component)]
-struct LiaisonCloseBtn;
+pub(crate) struct LiaisonCloseBtn;
 
 /// Runtime state for the hub Liaison prompt and dialogue card.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
@@ -340,7 +340,7 @@ fn dress_liaison(
 }
 
 #[derive(SystemParam)]
-struct LiaisonInput<'w> {
+pub(crate) struct LiaisonInput<'w> {
     travel: Option<Res<'w, HexTravelState>>,
     presence: Option<Res<'w, SoftPresence>>,
     input: Option<Res<'w, PlayerInput>>,
@@ -349,7 +349,7 @@ struct LiaisonInput<'w> {
     epi: Option<ResMut<'w, crate::first_harvest_epiphany::FirstHarvestEpiphany>>,
 }
 
-fn hub_liaison_interact(
+pub(crate) fn hub_liaison_interact(
     mut state: ResMut<HubLiaisonState>,
     mut ctx: LiaisonInput,
     close_clicks: Query<(), (Added<Pressed>, With<LiaisonCloseBtn>)>,
