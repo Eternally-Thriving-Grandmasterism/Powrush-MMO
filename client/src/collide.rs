@@ -75,6 +75,7 @@ pub(crate) fn prop_solids(place: Option<shared::hex_travel::PlaceId>, realm: Opt
         .chain(crystals_shown(realm).then_some(YARD_CRYSTAL_SPOTS).into_iter().flatten().map(|s| (s.xz(), YARD_CRYSTAL_R)))
         .chain((place == Some(PlaceId::Sanctuary)).then(crate::ore_vein::sanctuary_outcrop_solids).into_iter().flatten())
         .chain((place == Some(PlaceId::Heartwood)).then(crate::ore_vein::heartwood_outcrop_solids).into_iter().flatten())
+        .chain((place == Some(PlaceId::TheWell)).then(crate::the_well_hub::the_well_solids).into_iter().flatten())
 }
 
 /// CARD CONTACT-RUMBLE-1 — ruling 7059724016: fire at a gap at or under ε_in, re-arm only above ε_out (metres).

@@ -73,6 +73,8 @@ pub const REVEAL_RADIUS: f32 = 9.0;
 pub const ZOOM_HALF: [f32; 3] = [14.0, 22.0, 34.0];
 /// Fog file in the user dir.
 pub const FOG_FILE: &str = "powrush_world_map_fog.json";
+/// Selectable capital hub pins shown on the World Map overlay (HUB-AMBROSIAN-1).
+pub const WORLD_MAP_HUB_PINS: [PlaceId; 4] = [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths, PlaceId::TheWell];
 
 const MINI_SIDE: f32 = 208.0;
 const MINI_N: usize = 26;
@@ -551,6 +553,10 @@ struct ZoomInBtn;
 struct ZoomOutBtn;
 #[derive(Component)]
 pub(crate) struct WorldCloseBtn;
+#[derive(Component)]
+struct WorldMapTitle;
+#[derive(Component, Clone, Copy)]
+pub(crate) struct WorldHubPinBtn(pub(crate) PlaceId);
 
 fn place_name(place: PlaceId) -> &'static str {
     match place {
@@ -814,6 +820,7 @@ pub(crate) fn spawn_maps(mut commands: Commands) {
                         },))
                         .with_children(|h| {
                             h.spawn((
+                                WorldMapTitle,
                                 Text::new("WORLD MAP  \u{00B7}  SANCTUARY"),
                                 ui_kit::font(24.0),
                                 TextColor(GOLD_SOFT),
@@ -838,6 +845,46 @@ pub(crate) fn spawn_maps(mut commands: Commands) {
                                     TextColor(GOLD_SOFT),
                                 ));
                             });
+                        });
+                    panel
+                        .spawn((Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(8.0),
+                            ..default()
+                        },))
+                        .with_children(|hubs| {
+                            hubs.spawn((
+                                Text::new("CAPITAL HUBS:"),
+                                ui_kit::font(13.0),
+                                TextColor(TEXT_DIM),
+                            ));
+                            for hub in WORLD_MAP_HUB_PINS {
+                                let accent = if hub == PlaceId::TheWell {
+                                    Color::srgb(0.22, 0.88, 1.00)
+                                } else {
+                                    GOLD
+                                };
+                                hubs.spawn((
+                                    WorldHubPinBtn(hub),
+                                    bevy::ui_widgets::Button,
+                                    Node {
+                                        padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                                        border: UiRect::all(Val::Px(1.5)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(PURPLE_BTN),
+                                    BorderColor::all(accent),
+                                ))
+                                .with_children(|b| {
+                                    b.spawn((
+                                        Text::new(place_name(hub)),
+                                        ui_kit::font(13.0),
+                                        TextColor(GOLD_SOFT),
+                                    ));
+                                });
+                            }
                         });
                     panel
                         .spawn((Node {
@@ -1073,7 +1120,7 @@ fn track_player(
     if let Some(t) = travel.as_deref() {
         state.place = t.current;
     }
-    if fog.reveal_around(pos.x, pos.z) > 0 {
+    if state.place == PlaceId::Sanctuary && fog.reveal_around(pos.x, pos.z) > 0 {
         state.dirty = true;
     }
 }
@@ -1125,6 +1172,22 @@ fn gather_landmarks(src: LandmarkSources, state: Res<MapState>, mut cache: ResMu
             kind: LandmarkKind::Gate,
             pos: Vec2::new(g[0], g[1]),
         });
+    } else if state.place == PlaceId::TheWell {
+        let w = crate::the_well_hub::WELL_CENTER;
+        let r = crate::the_well_hub::RETURN_PAD_SPOT;
+        let l = crate::the_well_hub::LIAISON_PLINTH_SPOT;
+        out.push(Landmark {
+            kind: LandmarkKind::Heart,
+            pos: Vec2::new(w[0], w[1]),
+        });
+        out.push(Landmark {
+            kind: LandmarkKind::Gate,
+            pos: Vec2::new(r[0], r[1]),
+        });
+        out.push(Landmark {
+            kind: LandmarkKind::Beacon,
+            pos: Vec2::new(l[0], l[1]),
+        });
     }
     if cache.0 != out {
         cache.0 = out;
@@ -1165,10 +1228,15 @@ pub fn map_key_claimed(map: &crate::keybind_remap::KeybindMap) -> bool {
 
 fn map_clicks(
     mut state: ResMut<MapState>,
+    mut travel: Option<ResMut<HexTravelState>>,
+    mut bind: Option<ResMut<crate::lived_hour_bind::LivedHourBind>>,
+    mut embassy: Option<ResMut<crate::embassy::EmbassyYard>>,
+    hour: Option<Res<crate::hour_sacred::HourSacred>>,
     mini: Query<(), (Added<Pressed>, With<MinimapView>)>,
     zin: Query<(), (Added<Pressed>, With<ZoomInBtn>)>,
     zout: Query<(), (Added<Pressed>, With<ZoomOutBtn>)>,
     close: Query<(), (Added<Pressed>, With<WorldCloseBtn>)>,
+    hubs: Query<&WorldHubPinBtn, Added<Pressed>>,
     world: Query<&RelativeCursorPosition, (Added<Pressed>, With<WorldMapView>)>,
 ) {
     if !zin.is_empty() {
@@ -1182,6 +1250,32 @@ fn map_clicks(
     }
     if !close.is_empty() {
         state.world_open = false;
+    }
+    if let Some(pin) = hubs.iter().next() {
+        let dest = pin.0;
+        // Same live Settled + book gate as Places confirm_leave. A missing
+        // LivedHourBind never writes travel.current directly.
+        let settled = hour.as_deref().is_some_and(|h| h.complete);
+        let book = hour.as_deref().is_some_and(|h| h.hour_three_complete);
+        let allowed = match (travel.as_deref(), bind.as_deref()) {
+            (Some(travel), Some(_)) => {
+                shared::hex_travel::confirm_leave(settled, book, travel.current, dest).is_ok()
+            }
+            _ => false,
+        };
+        if allowed {
+            if let (Some(mut travel), Some(mut bind)) = (travel.take(), bind.take()) {
+                crate::hex_travel::apply_place(
+                    &mut travel,
+                    &mut bind,
+                    embassy.as_deref_mut(),
+                    dest,
+                    book,
+                );
+            }
+            state.place = dest;
+            state.world_open = false;
+        }
     }
     if state.world_open {
         for cursor in &world {
@@ -1482,6 +1576,27 @@ fn sync_labels(
     }
 }
 
+fn sync_world_map_title(
+    state: Res<MapState>,
+    mut titles: Query<&mut Text, With<WorldMapTitle>>,
+    mut pins: Query<(&WorldHubPinBtn, &mut BackgroundColor)>,
+) {
+    let title = format!("WORLD MAP  \u{00B7}  {}", place_name(state.place).to_uppercase());
+    for mut t in &mut titles {
+        set_text(&mut t, title.clone());
+    }
+    for (pin, mut bg) in &mut pins {
+        let want = if pin.0 == state.place {
+            Color::srgb(0.11, 0.35, 0.41)
+        } else {
+            PURPLE_BTN
+        };
+        if bg.0 != want {
+            bg.0 = want;
+        }
+    }
+}
+
 pub struct MapMinimapPlugin;
 
 impl Plugin for MapMinimapPlugin {
@@ -1500,6 +1615,7 @@ impl Plugin for MapMinimapPlugin {
                     map_clicks,
                     sync_maps,
                     sync_labels,
+                    sync_world_map_title,
                     persist_fog,
                 )
                     .chain(),

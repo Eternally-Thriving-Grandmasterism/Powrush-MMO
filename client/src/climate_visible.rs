@@ -497,7 +497,9 @@ fn update_climate_state_slab(
     let any_to_tend = bind.hour.nodes.iter().any(|c| c.state == NodeState::Glowing);
     let threshold_line = threshold_face.map(|face| threshold_now(face, use_pad.unwrap_or_else(|| use_key_label(settings.as_deref()))));
     let special = compose_climate_slab_line(None, wards_line, depths_line, threshold_line, String::new());
-    let body = if !special.is_empty() {
+    let body = if travel.current == PlaceId::TheWell {
+        "Prism Choir capital".to_string()
+    } else if !special.is_empty() {
         special
     } else if guidance_hidden {
         String::new()
@@ -512,10 +514,15 @@ fn update_climate_state_slab(
         if with_place.chars().count() > crate::abundance_journey_echo::CARD_LINE_MAX && !body.is_empty() { body } else { with_place }
     });
     // GOALS-ALWAYS-1: the Now card always keeps the current goal as its last line, with H on or off.
-    let line = match goal.as_deref().map(|g| g.0.as_str()).filter(|g| !g.is_empty()) {
-        Some(goal) if line.is_empty() => goal.to_string(),
-        Some(goal) => format!("{line}\n{goal}"),
-        None => line,
+    // HUB-AMBROSIAN-1: The Well shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
+    let line = if travel.current == PlaceId::TheWell {
+        format!("{line}\n{}", crate::the_well_hub::RETURN_PAD_PROMPT)
+    } else {
+        match goal.as_deref().map(|g| g.0.as_str()).filter(|g| !g.is_empty()) {
+            Some(goal) if line.is_empty() => goal.to_string(),
+            Some(goal) => format!("{line}\n{goal}"),
+            None => line,
+        }
     };
     let slab_px = settings
         .as_ref()
