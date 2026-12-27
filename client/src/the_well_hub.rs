@@ -1001,4 +1001,68 @@ mod tests {
         assert_eq!(app.world().get::<Visibility>(shrine), Some(&Visibility::Visible));
         assert_eq!(app.world().get::<Visibility>(traveler), Some(&Visibility::Visible));
     }
+
+    fn hub_click_app(settled: bool, book: bool, with_bind: bool) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(crate::map_minimap::MapMinimapPlugin)
+            .insert_resource(HexTravelState { current: PlaceId::Sanctuary })
+            .insert_resource(crate::hour_sacred::HourSacred {
+                session: Default::default(),
+                complete: settled,
+                hour_three_complete: book,
+            });
+        if with_bind {
+            app.insert_resource(LivedHourBind::default());
+        }
+        app.update();
+        let pin = app
+            .world_mut()
+            .spawn((
+                crate::map_minimap::WorldHubPinBtn(PlaceId::TheWell),
+                bevy::ui::Pressed,
+            ))
+            .id();
+        (app, pin)
+    }
+
+    fn press_hub(app: &mut App, pin: Entity, dest: PlaceId) {
+        app.world_mut()
+            .entity_mut(pin)
+            .insert(crate::map_minimap::WorldHubPinBtn(dest));
+        app.world_mut().entity_mut(pin).remove::<bevy::ui::Pressed>();
+        app.update();
+        app.world_mut().entity_mut(pin).insert(bevy::ui::Pressed);
+        app.world_mut().resource_mut::<crate::map_minimap::MapState>().world_open = true;
+        app.update();
+    }
+
+    #[test]
+    fn ha1_world_map_hub_click_respects_settled_book_and_bind() {
+        for dest in [PlaceId::Heartwood, PlaceId::Depths, PlaceId::TheWell] {
+            // Not settled, book held.
+            let (mut app, pin) = hub_click_app(false, true, true);
+            press_hub(&mut app, pin, dest);
+            assert_eq!(app.world().resource::<HexTravelState>().current, PlaceId::Sanctuary, "{dest:?} without settled");
+            assert_eq!(app.world().resource::<crate::map_minimap::MapState>().place, PlaceId::Sanctuary, "{dest:?} without settled");
+
+            // Settled, no book.
+            let (mut app, pin) = hub_click_app(true, false, true);
+            press_hub(&mut app, pin, dest);
+            assert_eq!(app.world().resource::<HexTravelState>().current, PlaceId::Sanctuary, "{dest:?} without book");
+            assert_eq!(app.world().resource::<crate::map_minimap::MapState>().place, PlaceId::Sanctuary, "{dest:?} without book");
+        }
+
+        // LivedHourBind missing must not bypass the gate, even with Settled + book.
+        let (mut app, pin) = hub_click_app(true, true, false);
+        press_hub(&mut app, pin, PlaceId::TheWell);
+        assert_eq!(app.world().resource::<HexTravelState>().current, PlaceId::Sanctuary);
+        assert_eq!(app.world().resource::<crate::map_minimap::MapState>().place, PlaceId::Sanctuary);
+
+        // Settled + book + bind: The Well is reachable from the World Map.
+        let (mut app, pin) = hub_click_app(true, true, true);
+        press_hub(&mut app, pin, PlaceId::TheWell);
+        assert_eq!(app.world().resource::<HexTravelState>().current, PlaceId::TheWell);
+        assert_eq!(app.world().resource::<crate::map_minimap::MapState>().place, PlaceId::TheWell);
+    }
 }

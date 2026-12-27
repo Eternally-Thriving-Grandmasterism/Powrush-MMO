@@ -1231,6 +1231,7 @@ fn map_clicks(
     mut travel: Option<ResMut<HexTravelState>>,
     mut bind: Option<ResMut<crate::lived_hour_bind::LivedHourBind>>,
     mut embassy: Option<ResMut<crate::embassy::EmbassyYard>>,
+    hour: Option<Res<crate::hour_sacred::HourSacred>>,
     mini: Query<(), (Added<Pressed>, With<MinimapView>)>,
     zin: Query<(), (Added<Pressed>, With<ZoomInBtn>)>,
     zout: Query<(), (Added<Pressed>, With<ZoomOutBtn>)>,
@@ -1252,15 +1253,29 @@ fn map_clicks(
     }
     if let Some(pin) = hubs.iter().next() {
         let dest = pin.0;
-        if let Some(mut travel) = travel.take() {
-            if let Some(mut bind) = bind.take() {
-                crate::hex_travel::apply_place(&mut travel, &mut bind, embassy.as_deref_mut(), dest, true);
-            } else {
-                travel.current = dest;
+        // Same live Settled + book gate as Places confirm_leave. A missing
+        // LivedHourBind never writes travel.current directly.
+        let settled = hour.as_deref().is_some_and(|h| h.complete);
+        let book = hour.as_deref().is_some_and(|h| h.hour_three_complete);
+        let allowed = match (travel.as_deref(), bind.as_deref()) {
+            (Some(travel), Some(_)) => {
+                shared::hex_travel::confirm_leave(settled, book, travel.current, dest).is_ok()
             }
+            _ => false,
+        };
+        if allowed {
+            if let (Some(mut travel), Some(mut bind)) = (travel.take(), bind.take()) {
+                crate::hex_travel::apply_place(
+                    &mut travel,
+                    &mut bind,
+                    embassy.as_deref_mut(),
+                    dest,
+                    book,
+                );
+            }
+            state.place = dest;
+            state.world_open = false;
         }
-        state.place = dest;
-        state.world_open = false;
     }
     if state.world_open {
         for cursor in &world {
