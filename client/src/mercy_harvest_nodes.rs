@@ -2070,6 +2070,253 @@ mod tests {
         cc_tap(&mut app, pad, GamepadButton::DPadLeft);
         cc_hook_tempered_and_offer_closed(&app, stock);
     }
+
+    // HUB-SANCTUARY-TEND-GUARD-1 -- hidden Sanctuary harvest nodes must not be
+    // detected or used from the capital hubs. Real node tracking, the real
+    // harvest Use handler and the lived-hour sync run together.
+    fn hstg1_app(place: shared::hex_travel::PlaceId, session: u64) -> (App, Entity) {
+        use crate::first_harvest_epiphany::FirstHarvestEpiphanyPlugin;
+        use crate::lived_sim_bridge::LivedSimBridge;
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::input::InputPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ))
+        .insert_resource(crate::hex_travel::HexTravelState { current: place })
+        .insert_resource(SoftPresence {
+            position: Vec3::new(3.6, 0.92, 0.0),
+            ..Default::default()
+        })
+        .init_resource::<crate::input::PlayerInput>()
+        .init_resource::<crate::first_session_guidance::FirstSessionGuidance>()
+        .init_resource::<crate::thriving_moments::ThrivingMoments>()
+        .init_resource::<crate::abundance_journey_echo::AbundanceJourneyEcho>()
+        .init_resource::<crate::world_answer::WorldAnswer>()
+        .init_resource::<SoftRbePool>()
+        .init_resource::<crate::fabricator::FabricatorYard>()
+        .insert_resource(crate::hour_sacred::HourSacred {
+            session: Default::default(),
+            complete: true,
+            hour_three_complete: true,
+        })
+        .insert_resource(LivedHourBind::default())
+        .init_resource::<LivedSimBridge>()
+        .add_message::<bevy::input::gamepad::GamepadRumbleRequest>()
+        .add_plugins((MercyHarvestNodesPlugin, FirstHarvestEpiphanyPlugin));
+        crate::test_env::single_thread(&mut app);
+        app.world_mut().resource_mut::<LivedSimBridge>().session_id = session;
+        app.update();
+        for _ in 0..3 {
+            app.update();
+        }
+        let mut q = app.world_mut().query::<(Entity, &MercyHarvestNode)>();
+        let node = q
+            .iter(app.world())
+            .find(|(_, n)| n.name == "Sanctuary ember")
+            .map(|(e, _)| e)
+            .expect("Sanctuary ember");
+        (app, node)
+    }
+
+    fn hstg1_use(app: &mut App, down: bool, edge: bool) {
+        {
+            let mut pi = app.world_mut().resource_mut::<crate::input::PlayerInput>();
+            pi.interact_held = down;
+            pi.interact = edge;
+        }
+        app.update();
+    }
+
+    /// Hold E past TEND_HOLD, then release.
+    fn hstg1_hold_e(app: &mut App) {
+        hstg1_use(app, true, true);
+        for _ in 0..6 {
+            hstg1_use(app, true, false);
+        }
+        hstg1_use(app, false, false);
+        for _ in 0..3 {
+            app.update();
+        }
+    }
+
+    /// Tap E: press one frame, release the next.
+    fn hstg1_tap_e(app: &mut App) {
+        hstg1_use(app, true, true);
+        hstg1_use(app, false, false);
+        for _ in 0..3 {
+            app.update();
+        }
+    }
+
+    fn hstg1_events(session: u64, action: &str) -> usize {
+        let path = shared::user_persist::persist_path("data/powrush_lived_events.jsonl");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return 0;
+        };
+        let needle = format!("\"session_id\":{session}");
+        let action_needle = format!("\"action\":\"{action}\"");
+        text.lines()
+            .filter(|l| l.contains(&needle) && l.contains(&action_needle))
+            .count()
+    }
+
+    fn hstg1_node(app: &App, node: Entity) -> (u32, f32) {
+        let n = app.world().get::<MercyHarvestNode>(node).unwrap();
+        (n.harvests, n.pulse)
+    }
+
+    #[test]
+    fn hstg1_sanctuary_hold_e_tends_the_node_at_its_coordinates() {
+        let _dir = hold_user_dir("hstg1-sanctuary");
+        let session = 0x4853_5447_0001;
+        let (mut app, node) = hstg1_app(shared::hex_travel::PlaceId::Sanctuary, session);
+        let nearby = app.world().resource::<NearbyMercyNode>();
+        assert_eq!(nearby.entity, Some(node));
+        assert!(
+            nearby.in_range && nearby.nodes_exist,
+            "Sanctuary detects its node"
+        );
+        hstg1_hold_e(&mut app);
+        let e = app.world().resource::<FirstHarvestEpiphany>();
+        assert_eq!(e.tends_this_session, 1, "hold E tends in Sanctuary");
+        assert!(e.pulse_line.contains("Tended"), "{}", e.pulse_line);
+        assert!(
+            app.world()
+                .resource::<LivedHourBind>()
+                .last_line
+                .starts_with("tended node"),
+            "{}",
+            app.world().resource::<LivedHourBind>().last_line
+        );
+        assert_eq!(hstg1_events(session, "tend"), 1);
+    }
+
+    #[test]
+    fn hstg1_capital_hubs_block_hidden_sanctuary_node_detection_tend_and_take() {
+        let _dir = hold_user_dir("hstg1-hubs");
+        let hubs = [
+            shared::hex_travel::PlaceId::TheWell,
+            shared::hex_travel::PlaceId::Taun,
+            shared::hex_travel::PlaceId::BroodSpire,
+            shared::hex_travel::PlaceId::StalactiteCity,
+        ];
+        for (i, place) in hubs.into_iter().enumerate() {
+            for tap in [false, true] {
+                let session = 0x4853_5447_0100 + (i as u64) * 2 + tap as u64;
+                let (mut app, node) = hstg1_app(place, session);
+                let nearby = app.world().resource::<NearbyMercyNode>();
+                assert_eq!(nearby.entity, None, "{place:?}: hidden node is not nearby");
+                assert!(
+                    !nearby.in_range && !nearby.nodes_exist,
+                    "{place:?}: hidden node stays out of reach"
+                );
+                let before = hstg1_node(&app, node);
+                if tap {
+                    hstg1_tap_e(&mut app);
+                } else {
+                    hstg1_hold_e(&mut app);
+                }
+                let e = app.world().resource::<FirstHarvestEpiphany>();
+                assert_eq!(e.tends_this_session, 0, "{place:?} tap={tap}: no tend");
+                assert_eq!(
+                    e.harvests_this_session, 0,
+                    "{place:?} tap={tap}: no harvest counted"
+                );
+                assert_eq!(
+                    hstg1_node(&app, node),
+                    before,
+                    "{place:?} tap={tap}: hidden node untouched"
+                );
+                assert!(
+                    !e.pulse_line.contains("Taken")
+                        && !e.pulse_line.contains("Take at")
+                        && !e.pulse_line.contains("Tended"),
+                    "{place:?} tap={tap}: {}",
+                    e.pulse_line
+                );
+                let bind = app.world().resource::<LivedHourBind>();
+                assert!(
+                    !bind.last_line.starts_with("tended node"),
+                    "{place:?} tap={tap}: {}",
+                    bind.last_line
+                );
+                assert_eq!(
+                    bind.satchel_count(),
+                    0,
+                    "{place:?} tap={tap}: nothing taken into the satchel"
+                );
+                assert_eq!(
+                    hstg1_events(session, "tend"),
+                    0,
+                    "{place:?} tap={tap}: no tend event"
+                );
+                assert_eq!(
+                    hstg1_events(session, "take"),
+                    0,
+                    "{place:?} tap={tap}: no take event"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hstg1_heartwood_and_depths_keep_their_node_tend_and_take() {
+        let _dir = hold_user_dir("hstg1-native");
+        for (i, place) in [
+            shared::hex_travel::PlaceId::Heartwood,
+            shared::hex_travel::PlaceId::Depths,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let session = 0x4853_5447_0200 + i as u64;
+            let (mut app, node) = hstg1_app(place, session);
+            let nearby = app.world().resource::<NearbyMercyNode>();
+            assert_eq!(nearby.entity, Some(node), "{place:?}: node still tracked");
+            assert!(nearby.in_range, "{place:?}: node still in reach");
+            hstg1_hold_e(&mut app);
+            let e = app.world().resource::<FirstHarvestEpiphany>();
+            assert_eq!(e.tends_this_session, 1, "{place:?}: hold E still tends");
+            assert!(
+                e.pulse_line.contains("Tended"),
+                "{place:?}: {}",
+                e.pulse_line
+            );
+            assert_eq!(
+                hstg1_events(session, "tend"),
+                1,
+                "{place:?}: tend still syncs"
+            );
+
+            let session = 0x4853_5447_0300 + i as u64;
+            let (mut app, node) = hstg1_app(place, session);
+            hstg1_tap_e(&mut app);
+            let e = app.world().resource::<FirstHarvestEpiphany>();
+            assert_eq!(e.harvests_this_session, 1, "{place:?}: tap E still takes");
+            assert_eq!(
+                hstg1_node(&app, node).0,
+                1,
+                "{place:?}: the node records the take"
+            );
+        }
+    }
+
+    #[test]
+    fn hstg1_sanctuary_tap_e_still_takes_the_node() {
+        let _dir = hold_user_dir("hstg1-sanctuary-tap");
+        let session = 0x4853_5447_0002;
+        let (mut app, node) = hstg1_app(shared::hex_travel::PlaceId::Sanctuary, session);
+        hstg1_tap_e(&mut app);
+        let e = app.world().resource::<FirstHarvestEpiphany>();
+        assert_eq!((e.harvests_this_session, e.tends_this_session), (1, 0));
+        assert_eq!(hstg1_node(&app, node).0, 1);
+    }
 }
 
 /// AMEND-74 CARE-TEMPER-1 — Digit1 / pad Left tempers the hook already in hand.

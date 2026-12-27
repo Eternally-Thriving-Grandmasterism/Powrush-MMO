@@ -666,6 +666,7 @@ pub(crate) struct HarvestClock<'w> {
         Option<Res<'w, crate::licences_screen::LicencesScreen>>,
         Option<Res<'w, crate::hex_travel::PlacesPlate>>,
     ),
+    travel: Option<Res<'w, HexTravelState>>,
 }
 
 pub(crate) fn connected_use_label(connected: bool, settings: Option<&crate::local_settings::LocalSettingsState>) -> Option<&'static str> {
@@ -761,6 +762,23 @@ pub(crate) fn handle_interact_harvest(
         if e_press || pad_tap { if state.find_claims_e { state.find_take = true; } else { state.hunt_take = true; } }
         if e_down { hold.holding = true; hold.tended = true; hold.started = now; }
         if e_up { hold.holding = false; hold.tended = false; }
+        return;
+    }
+    // HUB-SANCTUARY-TEND-GUARD-1: in the capital hubs the hidden Sanctuary nodes
+    // are cleared from nearby tracking, which sets nodes_exist false. The take
+    // below reads "no nodes exist" as a free take, so a tap or a released hold
+    // there still counted a harvest, showed the Taken line and synced
+    // "tended node". Refuse the harvest Use in those hubs. A find or hunt that
+    // claims E was already answered above. Heartwood and Depths keep their
+    // realm-native node use.
+    if clock.travel.as_deref().is_some_and(|t| {
+        matches!(
+            t.current,
+            PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity
+        )
+    }) {
+        hold.holding = false;
+        hold.tended = false;
         return;
     }
     let use_label = connected_use_label(!gamepads.is_empty(), clock.settings.as_deref()).unwrap_or("E");
