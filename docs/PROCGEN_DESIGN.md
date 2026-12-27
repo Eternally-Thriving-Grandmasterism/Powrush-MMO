@@ -74,6 +74,31 @@ Sherif's ruling, 2026-10-23 3:44 AM ET (verbatim): *"2 of the hub towns should i
   - Faction players home to their own side's ship (TAUN or TBS).
   - The three Earth hub towns (Sanctuary, Heartwood, Depths) stay
     **neutral** hubs.
+- **6+ hub roadmap (HUB-CANON-DOCS-1).** Sherif, 2026-12-26 9:03-9:05 PM ET
+  (t3630u, t3631u, t3633u), expanded the hubs beyond the 3 Earth hubs to 5+
+  distinct racial capital hubs, including a dedicated Ambrosian hub. Order:
+  Sanctuary, Heartwood, Depths (existing, immutable save IDs), then the
+  Ambrosian capital **The Well**, then orbital **TAUN**, then orbital
+  **The Brood Spire (TBS)**, then the Cydruid stalactite city and
+  Crystal Spires / Threshold. "no sixth People" stays. See
+  `PLAYABLE_RACES.md` section 1.2 and `design/STARTING_AREAS_GDD.md`
+  section 10 (Ambrosian Drive art anchors).
+- **Orbital hub rules:** TAUN and The Brood Spire are hand-made, Peace-only
+  orbital hubs (Peace tag per the council recommendation above) with
+  orbital transit / deployment pads, reached by orbital
+  transit beacons rather than surface hex adjacency. Their wild
+  `resource_belts` / `ore_vein` stay **empty** (resources stay
+  biome-logical on the surface).
+- **Slice order (small PRs):** `HUB-CANON-DOCS-1` (this card) ->
+  `PLACE-ID-HUBS-1` (append-only `PlaceId` variants, exhaustive match
+  audit, lenient save/load, map/travel plumbing) -> `HUB-AMBROSIAN-1`
+  (The Well) -> `HUB-TAUN-1` -> `HUB-TBS-1` -> `HUB-STALACTITE-1`, with one
+  per-hub quest-giver slice after each hub's geometry.
+- **Standing guardrails:** Powrush Lore Canon (GDD and canon lore docs, zero
+  woo-woo, no invented gimmicks); Hard-Surface Foliage Realism
+  (`design/WORLD_BIOMES_INSTANCES_AND_WARS.md` section 6); no wild nodes on
+  civic plazas or orbital decks; lenient save compatibility; look-card
+  tests stay green; Online grey; no P2W.
 - **OPEN / UNKNOWN:** exact orbit (canon only says "low orbit" in
   CODEX_ART_PROMPTS §2); hub interior layout; which Combat zones each hub
   launches to; online scope.
