@@ -145,7 +145,7 @@ struct LiaisonPromptRoot;
 #[derive(Component)]
 struct LiaisonPromptText;
 #[derive(Component)]
-struct LiaisonCardRoot;
+pub(crate) struct LiaisonCardRoot;
 #[derive(Component)]
 struct LiaisonCloseBtn;
 

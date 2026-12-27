@@ -76,7 +76,7 @@ const WATCH_STRIP_FONT_BASE: f32 = ui_kit::TYPE_SMALL;
 const PICKUP_FLASH_FONT_BASE: f32 = ui_kit::TYPE_CUE;
 
 #[derive(Component)]
-struct WatchStripRoot;
+pub(crate) struct WatchStripRoot;
 #[derive(Component)]
 struct WatchStripText;
 /// Watch-strip or pickup-flash base px. Plate type stays on [`SatchelFontBase`].
