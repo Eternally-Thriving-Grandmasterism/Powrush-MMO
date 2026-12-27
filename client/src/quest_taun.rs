@@ -559,6 +559,7 @@ fn taun_liaison_talk(
         state.heartwood_dialogue = false;
         state.depths_dialogue = false;
         state.well_dialogue = false;
+        state.tbs_dialogue = false;
     }
 }
 

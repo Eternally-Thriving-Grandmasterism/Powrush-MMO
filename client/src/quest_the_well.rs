@@ -557,6 +557,7 @@ fn well_liaison_talk(
         state.heartwood_dialogue = false;
         state.depths_dialogue = false;
         state.taun_dialogue = false;
+        state.tbs_dialogue = false;
     }
 }
 

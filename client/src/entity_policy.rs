@@ -498,7 +498,8 @@ fn mesh3d_site_count_guard() {
         site!("quest_the_well.rs", 8), // QUEST-THE-WELL-1: three Prism Choir stations (5 parts each via one spawn site) and the Liaison quest marker // HUB-AMBROSIAN-1: sculpted Ambrosian capital hub The Well
         site!("taun_hub.rs", 1),
         site!("quest_taun.rs", 8), // QUEST-TAUN-1: three Nexus relay beacons (5 parts each via one spawn site) and the Relay Captain quest marker // HUB-TAUN-1: sculpted Quellorian orbital capital hub TAUN
-        site!("brood_spire_hub.rs", 1), // HUB-TBS-1: sculpted Draek orbital capital hub TBS
+        site!("brood_spire_hub.rs", 1),
+        site!("quest_tbs.rs", 8), // QUEST-TBS-1: three psionic relay nodes (5 parts each via one spawn site) and the Dominion Commander quest marker // HUB-TBS-1: sculpted Draek orbital capital hub TBS
         site!("stalactite_city_hub.rs", 1), // HUB-STALACTITE-1: sculpted Cydruid hollows capital hub Stalactite City
         site!("hub_liaisons.rs", 1), // HUB-LIAISONS-1: canon capital hub Liaison / Steward figures
     ];
