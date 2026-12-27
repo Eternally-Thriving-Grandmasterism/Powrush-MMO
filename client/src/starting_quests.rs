@@ -22,6 +22,7 @@ use crate::droid::DroidState;
 use crate::fight_end::DROP_GROW;
 use crate::find_label::{MarkVerb, WorldMark};
 use crate::first_harvest_epiphany::FirstHarvestEpiphany;
+
 #[cfg(test)]
 use crate::first_session_guidance::FirstSessionGuidance;
 use crate::forge::{CraftedGear, FORGED_BLADE};
@@ -46,6 +47,10 @@ pub const QUEST_GIVER_SPOT: [f32; 2] = [-1.6, -2.2];
 /// Clear of spawn (0, 0), the three Heartwood Ore Vein outcrops, the three glows,
 /// the Heartwood ward posts, and the yard trees.
 pub const HEARTWOOD_QUEST_GIVER_SPOT: [f32; 2] = [1.5, 4.0];
+/// QUEST-DEPTHS-1: Depths arrival-side spot (x, z) for the Dominion Commander.
+/// North of spawn (0, 0), clear of the three tended lantern veins, the Deep
+/// Lantern, the Peace node, and the three glows.
+pub const DEPTHS_QUEST_GIVER_SPOT: [f32; 2] = [0.0, 4.6];
 /// Ground talk reach (m) for E Talk at the quest-giver.
 pub const QUEST_TALK_REACH: f32 = 3.2;
 /// WorldMark height (m) above the quest-giver's base.
@@ -425,6 +430,16 @@ pub struct StartingQuestState {
     pub heartwood_watermarks_pending: bool,
     /// Which giver opened the shared dialogue. False is Warden Vance.
     pub heartwood_dialogue: bool,
+    /// QUEST-DEPTHS-1: Iron Muster phase, kept apart from Sanctuary and Heartwood.
+    pub depths_phase: QuestPhase,
+    pub depths_progress: u32,
+    pub depths_baseline_tends: u32,
+    pub depths_carried: u32,
+    pub depths_baseline_wards: u32,
+    pub depths_wards_pending: bool,
+    pub depths_watermarks_pending: bool,
+    /// Which giver opened the shared dialogue. True with heartwood_dialogue false is the Dominion Commander.
+    pub depths_dialogue: bool,
 }
 
 impl Default for StartingQuestState {
@@ -457,6 +472,14 @@ impl Default for StartingQuestState {
             heartwood_wards_pending: false,
             heartwood_watermarks_pending: false,
             heartwood_dialogue: false,
+            depths_phase: QuestPhase::Available,
+            depths_progress: 0,
+            depths_baseline_tends: 0,
+            depths_carried: 0,
+            depths_baseline_wards: 0,
+            depths_wards_pending: false,
+            depths_watermarks_pending: false,
+            depths_dialogue: false,
         }
     }
 }
@@ -488,6 +511,9 @@ impl StartingQuestState {
     pub fn hud_tracker_line(&self, place: PlaceId) -> Option<String> {
         if place == PlaceId::Heartwood {
             return self.heartwood_hud_tracker_line();
+        }
+        if place == PlaceId::Depths {
+            return self.depths_hud_tracker_line();
         }
         if place != PlaceId::Sanctuary || !self.sanctuary_chain_open() {
             return None;
@@ -899,6 +925,162 @@ impl StartingQuestState {
     }
 }
 
+/// QUEST-DEPTHS-1: the Draek Dominion starting zone (Dominion Commander).
+pub fn depths_zone() -> &'static StartingZoneDef {
+    &STARTING_ZONES[4]
+}
+
+pub fn depths_quest() -> &'static QuestDef {
+    &depths_zone().quests[0]
+}
+
+impl StartingQuestState {
+    pub fn depths_hud_tracker_line(&self) -> Option<String> {
+        let zone = depths_zone();
+        let q = depths_quest();
+        match self.depths_phase {
+            QuestPhase::Available => Some(format!("Talk to {} (!)", zone.giver_name)),
+            QuestPhase::Active => Some(format!(
+                "{} ({}/{})",
+                q.objective_label,
+                self.depths_progress.min(q.target),
+                q.target
+            )),
+            QuestPhase::ReadyToTurnIn => Some(format!("Return to {} (?)", zone.giver_name)),
+            QuestPhase::AllCompleted => None,
+        }
+    }
+
+    pub fn accept_depths(&mut self, tends: u32, wards: u32) -> Option<&'static QuestDef> {
+        if self.depths_phase != QuestPhase::Available {
+            return None;
+        }
+        self.depths_phase = QuestPhase::Active;
+        self.depths_progress = 0;
+        self.depths_carried = 0;
+        self.depths_baseline_tends = tends;
+        self.depths_baseline_wards = wards;
+        self.depths_wards_pending = true;
+        // The next sync adopts the live Depths counters as watermarks, so tends
+        // made on this visit before the accept are not credited.
+        self.depths_watermarks_pending = true;
+        Some(depths_quest())
+    }
+
+    /// Count live Depths actions: Peace-node tends (`DepthsPeaceTend.tends`)
+    /// and tended lantern veins (`DepthsVeins` stage). Both counters reset when
+    /// the player leaves Depths. Positive deltas of the last-observed
+    /// watermarks advance the quest. Watermarks advance every frame in every
+    /// zone, so a change made outside Depths is absorbed and is not credited
+    /// on return. A drop (`current < last_seen`) is a counter reset, not progress.
+    pub fn sync_depths_progress(&mut self, in_depths: bool, peace_tends: u32, vein_stage: u32) {
+        let tends = peace_tends;
+        let wards = vein_stage;
+        let q = depths_quest();
+        if self.depths_wards_pending {
+            self.depths_wards_pending = false;
+            self.depths_baseline_wards = wards;
+            if self.depths_watermarks_pending {
+                self.depths_watermarks_pending = false;
+                self.depths_baseline_tends = tends;
+            }
+        } else if self.depths_watermarks_pending {
+            self.depths_watermarks_pending = false;
+            self.depths_baseline_tends = tends;
+            self.depths_baseline_wards = wards;
+        }
+        let glow = tends.saturating_sub(self.depths_baseline_tends);
+        let ward = wards.saturating_sub(self.depths_baseline_wards);
+        self.depths_baseline_tends = tends;
+        self.depths_baseline_wards = wards;
+        let active = matches!(self.depths_phase, QuestPhase::Active | QuestPhase::ReadyToTurnIn);
+        if active && in_depths {
+            self.depths_carried = self.depths_carried.saturating_add(glow.max(ward));
+        }
+        if !active {
+            return;
+        }
+        self.depths_progress = self.depths_carried.min(q.target);
+        if self.depths_progress >= q.target {
+            self.depths_phase = QuestPhase::ReadyToTurnIn;
+        } else {
+            self.depths_phase = QuestPhase::Active;
+        }
+    }
+
+    pub fn complete_depths(
+        &mut self,
+        materials: Option<&mut Materials>,
+        skills: Option<&mut SkillXp>,
+    ) -> Option<(&'static QuestDef, Option<(usize, u32)>)> {
+        if self.depths_phase != QuestPhase::ReadyToTurnIn {
+            return None;
+        }
+        let q = depths_quest();
+        let reward = q.reward;
+        let leveled = skills
+            .and_then(|s| s.gain(reward.skill_index, reward.skill_xp))
+            .map(|lvl| (reward.skill_index, lvl));
+        if let Some(m) = materials {
+            if reward.bandages > 0 {
+                add_capped(&mut m.bandages, reward.bandages);
+            }
+            if reward.ore > 0 {
+                add_capped(&mut m.ore, reward.ore);
+            }
+            if reward.scrap > 0 {
+                add_capped(&mut m.scrap, reward.scrap);
+            }
+        }
+        self.depths_phase = QuestPhase::AllCompleted;
+        self.depths_progress = q.target;
+        Some((q, leveled))
+    }
+
+    pub fn depths_to_save(&self) -> (Option<u8>, Option<u32>, Option<u32>, Option<u32>) {
+        let phase = match self.depths_phase {
+            QuestPhase::Available => 0,
+            QuestPhase::Active => 1,
+            QuestPhase::ReadyToTurnIn => 2,
+            QuestPhase::AllCompleted => 3,
+        };
+        (
+            Some(phase),
+            Some(self.depths_progress),
+            Some(self.depths_baseline_tends),
+            Some(self.depths_baseline_wards),
+        )
+    }
+
+    pub fn restore_depths(
+        &mut self,
+        phase: Option<u8>,
+        progress: Option<u32>,
+        tends_at_accept: Option<u32>,
+        wards_at_accept: Option<u32>,
+    ) {
+        self.depths_phase = match phase {
+            Some(1) => QuestPhase::Active,
+            Some(2) => QuestPhase::ReadyToTurnIn,
+            Some(3) => QuestPhase::AllCompleted,
+            _ => QuestPhase::Available,
+        };
+        let target = depths_quest().target;
+        self.depths_progress = progress.unwrap_or(0).min(target);
+        self.depths_carried = if matches!(self.depths_phase, QuestPhase::Active | QuestPhase::ReadyToTurnIn) {
+            self.depths_progress
+        } else {
+            0
+        };
+        self.depths_baseline_tends = tends_at_accept.unwrap_or(0);
+        self.depths_baseline_wards = wards_at_accept.unwrap_or(0);
+        self.depths_watermarks_pending = matches!(
+            self.depths_phase,
+            QuestPhase::Active | QuestPhase::ReadyToTurnIn
+        );
+    }
+}
+
 /// Core RETURN 7882525173: the quest accept and complete toasts. The clean-yard
 /// HUD hides the Pulse on Classic and Minimal unless the line is registered.
 pub const QUEST_ACCEPTED_PREFIX: &str = "Quest accepted: ";
@@ -940,6 +1122,29 @@ pub struct QuestGiver;
 /// QUEST-HEARTWOOD-1: the Frame Steward root in Heartwood.
 #[derive(Component, Debug)]
 pub struct HeartwoodQuestGiver;
+
+/// QUEST-DEPTHS-1: the Dominion Commander root in Depths.
+#[derive(Component, Debug)]
+pub struct DepthsQuestGiver;
+
+#[derive(Component, Debug)]
+struct DepthsQuestMarkerRoot {
+    base_y: f32,
+}
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum DepthsQuestMarkerPart {
+    Exclaim,
+    Question,
+    Dot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GiverDress {
+    Sanctuary,
+    Heartwood,
+    Depths,
+}
 
 #[derive(Component, Debug)]
 struct HeartwoodQuestMarkerRoot {
@@ -1022,11 +1227,13 @@ impl Plugin for StartingQuestsPlugin {
                 (
                     sync_peoples_and_giver,
                     sync_heartwood_giver,
+                    sync_depths_giver,
                     sync_quest_progress,
                     interact_quest_giver,
                     drive_quest_dialogue,
                     animate_quest_marker,
                     animate_heartwood_quest_marker,
+                    animate_depths_quest_marker,
                 )
                     .chain()
                     // Core RETURN 7882525173 ordering check: run after tend_hunt, which
@@ -1080,7 +1287,7 @@ fn sync_peoples_and_giver(
         for (e, _) in &existing {
             cmd.entity(e).despawn();
         }
-        if place != PlaceId::Heartwood {
+        if place != PlaceId::Heartwood && place != PlaceId::Depths {
             state.dialogue_open = false;
         }
         return;
@@ -1114,7 +1321,7 @@ fn sync_peoples_and_giver(
     let (Some(meshes), Some(mats)) = (meshes.as_deref_mut(), mats.as_deref_mut()) else {
         return;
     };
-    dress_quest_giver(&mut cmd, root, meshes, mats, false);
+    dress_quest_giver(&mut cmd, root, meshes, mats, GiverDress::Sanctuary);
 }
 
 fn dress_quest_giver(
@@ -1122,8 +1329,10 @@ fn dress_quest_giver(
     root: Entity,
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
-    heartwood: bool,
+    dress: GiverDress,
 ) {
+    let heartwood = dress == GiverDress::Heartwood;
+    let depths = dress == GiverDress::Depths;
 
     let m_pedestal = mat_lit(mats, PEDESTAL_INDIGO, 0.2, 0.7);
     let m_cobalt = mat_lit(mats, MARSHAL_COBALT, 0.30, 0.48);
@@ -1292,7 +1501,9 @@ fn dress_quest_giver(
             Transform::from_xyz(0.0, 2.24, 0.0),
             Visibility::Visible,
         ));
-        if heartwood {
+        if depths {
+            marker.insert(DepthsQuestMarkerRoot { base_y: 2.24 });
+        } else if heartwood {
             marker.insert(HeartwoodQuestMarkerRoot { base_y: 2.24 });
         } else {
             marker.insert(QuestMarkerRoot { base_y: 2.24 });
@@ -1305,7 +1516,7 @@ fn dress_quest_giver(
                 Transform::from_xyz(0.0, 0.0, 0.0),
                 Visibility::Visible,
             ));
-            if heartwood { exclaim.insert(HeartwoodQuestMarkerPart::Exclaim); } else { exclaim.insert(QuestMarkerPart::Exclaim); }
+            if depths { exclaim.insert(DepthsQuestMarkerPart::Exclaim); } else if heartwood { exclaim.insert(HeartwoodQuestMarkerPart::Exclaim); } else { exclaim.insert(QuestMarkerPart::Exclaim); }
             let mut question = m.spawn((
                 Name::new("QuestGiverQuestionHook"),
                 Mesh3d(question_hook),
@@ -1313,7 +1524,7 @@ fn dress_quest_giver(
                 Transform::from_xyz(0.0, 0.0, 0.0),
                 Visibility::Hidden,
             ));
-            if heartwood { question.insert(HeartwoodQuestMarkerPart::Question); } else { question.insert(QuestMarkerPart::Question); }
+            if depths { question.insert(DepthsQuestMarkerPart::Question); } else if heartwood { question.insert(HeartwoodQuestMarkerPart::Question); } else { question.insert(QuestMarkerPart::Question); }
             let mut dot = m.spawn((
                 Name::new("QuestGiverMarkerDot"),
                 Mesh3d(dot_mesh),
@@ -1321,7 +1532,7 @@ fn dress_quest_giver(
                 Transform::from_xyz(0.0, 0.0, 0.0),
                 Visibility::Visible,
             ));
-            if heartwood { dot.insert(HeartwoodQuestMarkerPart::Dot); } else { dot.insert(QuestMarkerPart::Dot); }
+            if depths { dot.insert(DepthsQuestMarkerPart::Dot); } else if heartwood { dot.insert(HeartwoodQuestMarkerPart::Dot); } else { dot.insert(QuestMarkerPart::Dot); }
         });
     });
 }
@@ -1371,7 +1582,54 @@ fn sync_heartwood_giver(
     let (Some(meshes), Some(mats)) = (meshes.as_deref_mut(), mats.as_deref_mut()) else {
         return;
     };
-    dress_quest_giver(&mut cmd, root, meshes, mats, true);
+    dress_quest_giver(&mut cmd, root, meshes, mats, GiverDress::Heartwood);
+}
+
+fn sync_depths_giver(
+    mut cmd: Commands,
+    travel: Option<Res<HexTravelState>>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut mats: Option<ResMut<Assets<StandardMaterial>>>,
+    existing: Query<Entity, With<DepthsQuestGiver>>,
+    mut state: ResMut<StartingQuestState>,
+) {
+    let place = travel.map_or(PlaceId::Sanctuary, |t| t.current);
+    if place != PlaceId::Depths {
+        for e in &existing {
+            cmd.entity(e).despawn();
+        }
+        if state.depths_dialogue {
+            state.dialogue_open = false;
+            state.depths_dialogue = false;
+        }
+        return;
+    }
+    if existing.iter().next().is_some() {
+        return;
+    }
+    let zone = depths_zone();
+    let [gx, gz] = DEPTHS_QUEST_GIVER_SPOT;
+    let gy = crate::terrain::terrace_height(gx, gz);
+    let root = cmd
+        .spawn((
+            Name::new("QuestGiverDepths"),
+            DepthsQuestGiver,
+            Transform::from_xyz(gx, gy, gz),
+            Visibility::Visible,
+            WorldMark {
+                place: PlaceId::Depths,
+                age: DROP_GROW,
+                name: zone.giver_name,
+                verb: MarkVerb::Talk,
+                lift: QUEST_MARK_LIFT,
+                claimed: false,
+            },
+        ))
+        .id();
+    let (Some(meshes), Some(mats)) = (meshes.as_deref_mut(), mats.as_deref_mut()) else {
+        return;
+    };
+    dress_quest_giver(&mut cmd, root, meshes, mats, GiverDress::Depths);
 }
 
 #[derive(SystemParam)]
@@ -1389,12 +1647,20 @@ fn sync_quest_progress(
     src: ProgressSources,
     travel: Option<Res<HexTravelState>>,
     wards: Option<Res<crate::heartwood_wards::WardSession>>,
+    depths_peace: Option<Res<crate::depths_landing::DepthsPeaceTend>>,
+    depths_veins: Option<Res<crate::depths_landing::DepthsVeins>>,
 ) {
     // r3: Quest 1 counts hold-E tends only (pool.tends); harvests_completed also counts tap-E takes.
     let tends = src.pool.as_deref().map_or(0, |p| p.tends);
     let in_heartwood = travel.as_deref().is_some_and(|t| t.current == PlaceId::Heartwood);
     let ward_tends = wards.as_deref().map_or(0, |w| w.dress.tends);
     state.sync_heartwood_progress(in_heartwood, tends, ward_tends);
+    let in_depths = travel.as_deref().is_some_and(|t| t.current == PlaceId::Depths);
+    // Hands RETURN 8108608721: pool.tends and ward dress cannot rise in Depths.
+    // Iron Muster reads the live Depths actions instead.
+    let peace_tends = depths_peace.as_deref().map_or(0, |p| p.tends);
+    let vein_stage = depths_veins.as_deref().map_or(0, |v| v.stage() as u32);
+    state.sync_depths_progress(in_depths, peace_tends, vein_stage);
     state.sync_progress(
         tends,
         src.materials.as_deref(),
@@ -1415,12 +1681,14 @@ struct InteractCtx<'w> {
 }
 
 type HeartwoodGiverMarks<'w, 's> = Query<'w, 's, (&'static mut WorldMark, &'static Transform), (With<HeartwoodQuestGiver>, Without<QuestGiver>)>;
+type DepthsGiverMarks<'w, 's> = Query<'w, 's, (&'static mut WorldMark, &'static Transform), (With<DepthsQuestGiver>, Without<QuestGiver>, Without<HeartwoodQuestGiver>)>;
 
 fn interact_quest_giver(
     mut state: ResMut<StartingQuestState>,
     mut ctx: InteractCtx,
     mut givers: Query<(&mut WorldMark, &Transform), With<QuestGiver>>,
     mut heartwood_givers: HeartwoodGiverMarks,
+    mut depths_givers: DepthsGiverMarks,
 ) {
     let in_yard = ctx.door.as_deref().copied().unwrap_or(LaunchDoor::InYard) == LaunchDoor::InYard;
     if !in_yard {
@@ -1434,6 +1702,13 @@ fn interact_quest_giver(
             .epi
             .as_deref()
             .is_some_and(|e| e.use_owned_elsewhere() || e.find_claims_e || e.hunt_claims_e);
+    // Depths marks the whole hex as a Peace landing (depths_near), so Use is
+    // never a Take there. That hex-wide flag must not keep E from the Dominion
+    // Commander. A glow or any other door still owns E.
+    let depths_owned = ctx.nearby.as_deref().is_some_and(|n| n.in_range)
+        || ctx.epi.as_deref().is_some_and(|e| {
+            e.use_owned_elsewhere_except_depths_hex() || e.find_claims_e || e.hunt_claims_e
+        });
     let pressed = ctx.input.as_deref().is_some_and(|i| i.interact);
     let held = ctx.input.as_deref().is_some_and(|i| i.interact_held || i.interact);
 
@@ -1460,6 +1735,11 @@ fn interact_quest_giver(
                 mark.claimed = false;
             }
         }
+        for (mut mark, _) in &mut depths_givers {
+            if mark.claimed {
+                mark.claimed = false;
+            }
+        }
         return;
     }
 
@@ -1475,6 +1755,7 @@ fn interact_quest_giver(
             if pressed {
                 state.dialogue_open = true;
                 state.heartwood_dialogue = false;
+                state.depths_dialogue = false;
             }
         }
     }
@@ -1489,6 +1770,22 @@ fn interact_quest_giver(
             if pressed {
                 state.dialogue_open = true;
                 state.heartwood_dialogue = true;
+                state.depths_dialogue = false;
+            }
+        }
+    }
+    for (mut mark, tf) in &mut depths_givers {
+        let dist = here.map_or(f32::MAX, |p| tf.translation.xz().distance(p));
+        let claimed = giver_gets_e(dist, depths_owned) && !state.dialogue_open;
+        if mark.claimed != claimed {
+            mark.claimed = claimed;
+        }
+        if claimed {
+            claimed_any = true;
+            if pressed {
+                state.dialogue_open = true;
+                state.depths_dialogue = true;
+                state.heartwood_dialogue = false;
             }
         }
     }
@@ -1685,6 +1982,10 @@ pub(crate) fn drive_quest_dialogue(
 
     if state.heartwood_dialogue {
         drive_heartwood_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
+        return;
+    }
+    if state.depths_dialogue {
+        drive_depths_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
         return;
     }
     let zone = state.sanctuary_zone();
@@ -1923,6 +2224,112 @@ fn drive_heartwood_dialogue(
     *just_opened = false;
 }
 
+fn drive_depths_dialogue(
+    cmd: &mut Commands,
+    state: &mut StartingQuestState,
+    keyboard: &mut Option<ResMut<ButtonInput<KeyCode>>>,
+    ui: &mut DialogueUi,
+    rewards: &mut RewardTargets,
+    just_opened: &mut bool,
+    bridge: &mut Option<ResMut<PortraitDialogueBridge>>,
+) {
+    let zone = depths_zone();
+    let q = depths_quest();
+    let lore_copy = if state.depths_phase == QuestPhase::ReadyToTurnIn {
+        q.turn_in_lore
+    } else {
+        q.lore
+    };
+    let btn = match state.depths_phase {
+        QuestPhase::Available => "[E] Accept Quest",
+        QuestPhase::ReadyToTurnIn => "[E] Complete Quest",
+        QuestPhase::Active | QuestPhase::AllCompleted => "[E] Continue",
+    };
+    let title = q.title.to_string();
+    let objective = format!(
+        "Objective: {} ({}/{})",
+        q.objective_label,
+        state.depths_progress.min(q.target),
+        q.target
+    );
+    let reward = format!("Rewards: {}", q.reward.summary);
+    let speaker = format!("{} - {}", zone.giver_name, zone.giver_title);
+    for (field, mut t) in &mut ui.fields {
+        match field {
+            QuestDialogueField::Banner => t.0 = zone.homeland_banner.to_string(),
+            QuestDialogueField::Title => t.0 = title.clone(),
+            QuestDialogueField::Speaker => t.0 = speaker.clone(),
+            QuestDialogueField::Lore => t.0 = lore_copy.to_string(),
+            QuestDialogueField::Objective => t.0 = objective.clone(),
+            QuestDialogueField::Reward => t.0 = reward.clone(),
+            QuestDialogueField::PrimaryLabel => t.0 = btn.to_string(),
+        }
+    }
+    if !*just_opened {
+        *just_opened = true;
+        return;
+    }
+    let esc_pressed = keyboard
+        .as_deref()
+        .is_some_and(|k| k.just_pressed(KeyCode::Escape));
+    let portrait_close = bridge
+        .as_deref_mut()
+        .is_some_and(|b| std::mem::take(&mut b.close_request));
+    let close_clicked = !ui.close_clicks.is_empty() || portrait_close;
+    if esc_pressed || close_clicked {
+        if esc_pressed {
+            if let Some(k) = keyboard.as_deref_mut() {
+                k.clear_just_pressed(KeyCode::Escape);
+            }
+        }
+        state.dialogue_open = false;
+        *just_opened = false;
+        return;
+    }
+    let e_pressed = keyboard
+        .as_deref()
+        .is_some_and(|k| k.just_pressed(KeyCode::KeyE) || k.just_pressed(KeyCode::Enter));
+    let portrait_primary = bridge
+        .as_deref_mut()
+        .is_some_and(|b| std::mem::take(&mut b.primary_request));
+    let primary_clicked = !ui.primary_clicks.is_empty() || portrait_primary;
+    if !e_pressed && !primary_clicked {
+        return;
+    }
+    if let Some(k) = keyboard.as_deref_mut() {
+        k.clear_just_pressed(KeyCode::Enter);
+    }
+    let now = rewards.time.as_deref().map_or(0.0, |t| t.elapsed_secs_f64());
+    match state.depths_phase {
+        QuestPhase::Available => {
+            let tends_now = rewards.pool.as_deref().map_or(0, |p| p.tends);
+            if state.accept_depths(tends_now, 0).is_some() {
+                if let Some(epi) = rewards.epi.as_mut() {
+                    set_pulse(epi, quest_accepted_line(q.title), now + QUEST_PULSE_SECS);
+                }
+                play_find(cmd, rewards.assets.as_deref(), rewards.mute.as_deref());
+            }
+        }
+        QuestPhase::ReadyToTurnIn => {
+            if let Some((done, leveled)) = state.complete_depths(
+                rewards.materials.as_deref_mut(),
+                rewards.skills.as_deref_mut(),
+            ) {
+                if let Some(epi) = rewards.epi.as_mut() {
+                    set_pulse(epi, quest_complete_line(done.title), now + QUEST_PULSE_SECS);
+                }
+                play_find(cmd, rewards.assets.as_deref(), rewards.mute.as_deref());
+                if let Some((skill_idx, lvl)) = leveled {
+                    push_level_up(cmd, skill_idx, lvl);
+                }
+            }
+        }
+        QuestPhase::Active | QuestPhase::AllCompleted => {}
+    }
+    state.dialogue_open = false;
+    *just_opened = false;
+}
+
 fn animate_quest_marker(
     state: Res<StartingQuestState>,
     time: Option<Res<Time>>,
@@ -2031,6 +2438,73 @@ fn animate_heartwood_quest_marker(
                 });
             }
             HeartwoodQuestMarkerPart::Dot => {}
+        }
+        if let Some(h) = &mat_handle {
+            if mat.0 != *h {
+                mat.0 = h.clone();
+            }
+        }
+    }
+}
+
+fn animate_depths_quest_marker(
+    state: Res<StartingQuestState>,
+    time: Option<Res<Time>>,
+    mats: Option<Res<QuestMarkerMats>>,
+    mut roots: Query<
+        (&DepthsQuestMarkerRoot, &mut Transform, &mut Visibility),
+        Without<DepthsQuestMarkerPart>,
+    >,
+    mut parts: Query<
+        (
+            &DepthsQuestMarkerPart,
+            &mut Visibility,
+            &mut MeshMaterial3d<StandardMaterial>,
+        ),
+        Without<DepthsQuestMarkerRoot>,
+    >,
+) {
+    let t = time.as_deref().map_or(0.0, |tm| tm.elapsed_secs());
+    let bob = (t * 2.6).sin() * 0.08;
+    let show_root = state.depths_phase != QuestPhase::AllCompleted;
+    for (mr, mut tf, mut vis) in &mut roots {
+        tf.translation.y = mr.base_y + bob;
+        tf.rotation = Quat::from_rotation_y(t * 0.9);
+        vis.set_if_neq(if show_root {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        });
+    }
+    let show_exclaim = state.depths_phase == QuestPhase::Available;
+    let show_question = matches!(
+        state.depths_phase,
+        QuestPhase::Active | QuestPhase::ReadyToTurnIn
+    );
+    let mat_handle = mats.as_deref().map(|m| {
+        if state.depths_phase == QuestPhase::Active {
+            m.silver.clone()
+        } else {
+            m.gold.clone()
+        }
+    });
+    for (part, mut vis, mut mat) in &mut parts {
+        match part {
+            DepthsQuestMarkerPart::Exclaim => {
+                vis.set_if_neq(if show_exclaim {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                });
+            }
+            DepthsQuestMarkerPart::Question => {
+                vis.set_if_neq(if show_question {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                });
+            }
+            DepthsQuestMarkerPart::Dot => {}
         }
         if let Some(h) = &mat_handle {
             if mat.0 != *h {
@@ -2870,5 +3344,328 @@ mod cp1_tests {
         let mut skills = SkillXp::default();
         st.complete_heartwood(Some(&mut mats), Some(&mut skills)).expect("turn in");
         assert_eq!(st.heartwood_phase, QuestPhase::AllCompleted);
+    }
+
+    fn qdp1_app(place: PlaceId) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(HexTravelState { current: place })
+            .init_resource::<SoftPresence>()
+            .init_resource::<PlayerInput>()
+            .init_resource::<Materials>()
+            .init_resource::<CraftedGear>()
+            .init_resource::<SkillXp>()
+            .add_plugins(StartingQuestsPlugin);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn qdp1_dominion_commander_spawns_clear_and_despawns_on_leaving() {
+        let mut app = qdp1_app(PlaceId::Depths);
+        let spots: Vec<Vec2> = {
+            let mut q = app.world_mut().query::<(&DepthsQuestGiver, &Transform)>();
+            q.iter(app.world()).map(|(_, tf)| tf.translation.xz()).collect()
+        };
+        assert_eq!(spots.len(), 1, "one Dominion Commander in Depths");
+        let at = spots[0];
+        assert!((at - Vec2::new(DEPTHS_QUEST_GIVER_SPOT[0], DEPTHS_QUEST_GIVER_SPOT[1])).length() < 1e-4);
+        assert!(at.length() >= 3.2, "clear of spawn");
+        for [x, z] in crate::depths_landing::VEIN_SPOTS {
+            assert!(at.distance(Vec2::new(x, z)) >= crate::depths_landing::VEIN_USE_RADIUS + 0.6, "clear of lantern vein");
+        }
+        assert!(at.distance(Vec2::new(0.0, -7.4)) >= 2.2, "clear of Deep Lantern");
+        for glow in [Vec2::new(3.6, 0.0), Vec2::new(-2.4, 3.1), Vec2::new(1.2, -3.4)] {
+            assert!(at.distance(glow) >= 2.2, "clear of glow");
+        }
+        assert_eq!(app.world_mut().query::<&QuestGiver>().iter(app.world()).count(), 0);
+        assert_eq!(app.world_mut().query::<&HeartwoodQuestGiver>().iter(app.world()).count(), 0);
+        assert_eq!((depths_zone().giver_name, depths_zone().giver_title), ("Dominion Commander", "Dominion Tactician"));
+        assert_eq!(depths_quest().title, "Iron Muster");
+        assert_eq!(depths_quest().objective_label, "Claim Dominion relay issue");
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        app.update();
+        assert_eq!(app.world_mut().query::<&DepthsQuestGiver>().iter(app.world()).count(), 0, "Dominion Commander despawns on leaving Depths");
+        assert_eq!(app.world_mut().query::<&QuestGiver>().iter(app.world()).count(), 1);
+    }
+
+    #[test]
+    fn qdp1_iron_muster_accept_progress_turn_in_pays_reward() {
+        let mut st = StartingQuestState::default();
+        let q = st.accept_depths(0, 0).expect("accept");
+        assert_eq!(q.title, "Iron Muster");
+        assert_eq!(q.lore, "Weakness is recycled. Report to the Abyssal Depths relay and claim your Dominion issue.");
+        st.sync_depths_progress(true, 0, 0);
+        assert_eq!(st.depths_progress, 0);
+        st.sync_depths_progress(true, 1, 0);
+        assert_eq!(st.depths_phase, QuestPhase::ReadyToTurnIn);
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        let before_xp = skills.xp[COMBAT];
+        let before_ore = mats.ore;
+        let before_scrap = mats.scrap;
+        let (done, _) = st.complete_depths(Some(&mut mats), Some(&mut skills)).expect("turn in");
+        assert_eq!(done.title, "Iron Muster");
+        assert_eq!(skills.xp[COMBAT], before_xp + 30);
+        assert_eq!(mats.ore, before_ore + 1);
+        assert_eq!(mats.scrap, before_scrap + 1);
+        assert_eq!(st.depths_phase, QuestPhase::AllCompleted);
+        assert_eq!(st.phase, QuestPhase::Available, "Sanctuary chain untouched");
+        assert_eq!(st.heartwood_phase, QuestPhase::Available, "Heartwood quest untouched");
+    }
+
+    #[test]
+    fn qdp1_outside_tend_does_not_credit_depths_on_return() {
+        let mut st = StartingQuestState::default();
+        st.accept_depths(2, 0).expect("accept in Depths");
+        st.sync_depths_progress(true, 2, 0);
+        st.sync_depths_progress(false, 2, 0);
+        st.sync_depths_progress(false, 3, 0);
+        assert_eq!(st.depths_progress, 0, "tend outside Depths is not credited");
+        st.sync_depths_progress(true, 3, 0);
+        assert_eq!(st.depths_progress, 0);
+        assert_eq!(st.depths_phase, QuestPhase::Active);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Depths).as_deref(),
+            Some("Claim Dominion relay issue (0/1)")
+        );
+        st.sync_depths_progress(true, 4, 0);
+        assert_eq!(st.depths_progress, 1);
+        assert_eq!(st.depths_phase, QuestPhase::ReadyToTurnIn);
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        st.complete_depths(Some(&mut mats), Some(&mut skills)).expect("turn in");
+        assert_eq!(st.depths_phase, QuestPhase::AllCompleted);
+    }
+
+    #[test]
+    fn qdp1_ward_dress_reset_on_zone_exit_does_not_break_return_progress() {
+        let mut st = StartingQuestState::default();
+        st.accept_depths(0, 1).expect("accept");
+        st.sync_depths_progress(true, 0, 1);
+        assert_eq!(st.depths_progress, 0);
+        st.sync_depths_progress(false, 0, 0);
+        st.sync_depths_progress(false, 1, 0);
+        st.sync_depths_progress(true, 1, 0);
+        assert_eq!(st.depths_progress, 0);
+        assert_eq!(st.depths_phase, QuestPhase::Active);
+        st.sync_depths_progress(true, 1, 1);
+        assert_eq!(st.depths_progress, 1);
+        assert_eq!(st.depths_phase, QuestPhase::ReadyToTurnIn);
+    }
+
+    #[test]
+    fn qdp1_hud_tracker_and_other_chains_stay_intact() {
+        let mut st = StartingQuestState::default();
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Depths).as_deref(),
+            Some("Talk to Dominion Commander (!)")
+        );
+        st.accept_depths(0, 0);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Depths).as_deref(),
+            Some("Claim Dominion relay issue (0/1)")
+        );
+        st.sync_depths_progress(true, 0, 0);
+        st.sync_depths_progress(true, 1, 0);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Depths).as_deref(),
+            Some("Return to Dominion Commander (?)")
+        );
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Sanctuary).as_deref(),
+            Some("Talk to Warden Vance (!)")
+        );
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Heartwood).as_deref(),
+            Some("Talk to Frame Steward (!)")
+        );
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        st.complete_depths(Some(&mut mats), Some(&mut skills));
+        assert_eq!(st.hud_tracker_line(PlaceId::Depths), None);
+
+        let saved = st.to_save();
+        let mut restored = StartingQuestState::from_save(saved, None, None, None);
+        restored.restore_depths(None, None, None, None);
+        assert_eq!(restored.depths_phase, QuestPhase::Available, "older save has no Depths quest");
+        let (phase, progress, tends, wards) = st.depths_to_save();
+        let mut again = StartingQuestState::from_save(st.to_save(), None, None, None);
+        again.restore_depths(phase, progress, tends, wards);
+        assert_eq!(again.depths_phase, QuestPhase::AllCompleted);
+        assert_eq!(again.heartwood_phase, QuestPhase::Available);
+    }
+
+    fn qdp1_live_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(HexTravelState { current: PlaceId::Depths })
+            .init_resource::<SoftPresence>()
+            .init_resource::<PlayerInput>()
+            .init_resource::<Materials>()
+            .init_resource::<CraftedGear>()
+            .init_resource::<SkillXp>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .insert_resource(crate::lived_hour_bind::LivedHourBind {
+                hour: shared::climate_node::LivedHour::new_demo(),
+                climate: shared::hex_travel::depths_stub_climate(),
+                standing: shared::hex_travel::depths_stub_standing(),
+                week: shared::week_audit::WeekAudit::default(),
+                last_line: String::new(),
+                guidance_hidden: false,
+                focus_id: None,
+                climate_slab: None,
+            })
+            .add_plugins(crate::depths_landing::DepthsLandingPlugin)
+            .add_plugins(StartingQuestsPlugin);
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        app
+    }
+
+    fn qdp1_press_use(app: &mut App, x: f32, z: f32) {
+        {
+            let mut presence = app.world_mut().resource_mut::<SoftPresence>();
+            presence.position = Vec3::new(x, 0.9, z);
+        }
+        app.world_mut().resource_mut::<PlayerInput>().interact = false;
+        app.update();
+        app.world_mut().resource_mut::<PlayerInput>().interact = true;
+        app.update();
+        app.world_mut().resource_mut::<PlayerInput>().interact = false;
+        app.update();
+    }
+
+    #[test]
+    fn qdp1_live_peace_node_tend_advances_iron_muster() {
+        let dir = std::env::temp_dir().join(format!("powrush-qdp1-peace-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let _lock = crate::test_env::lock();
+        let prev = std::env::var(shared::user_persist::USER_DIR_OVERRIDE_ENV).ok();
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &dir);
+
+        let mut app = qdp1_live_app();
+        app.world_mut().resource_mut::<StartingQuestState>().accept_depths(0, 0).expect("accept");
+        app.update();
+        assert_eq!(app.world().resource::<StartingQuestState>().depths_progress, 0);
+        assert_eq!(
+            app.world().resource::<StartingQuestState>().hud_tracker_line(PlaceId::Depths).as_deref(),
+            Some("Claim Dominion relay issue (0/1)")
+        );
+
+        qdp1_press_use(&mut app, 0.0, 1.1);
+        assert!(app.world().resource::<crate::depths_landing::DepthsPeaceTend>().tends >= 1, "live Peace-node tend");
+        let st = app.world().resource::<StartingQuestState>();
+        assert_eq!(st.depths_progress, 1, "Peace-node tend advances Iron Muster");
+        assert_eq!(st.depths_phase, QuestPhase::ReadyToTurnIn);
+        assert_eq!(
+            st.hud_tracker_line(PlaceId::Depths).as_deref(),
+            Some("Return to Dominion Commander (?)")
+        );
+        let mut mats = Materials::default();
+        let mut skills = SkillXp::default();
+        let before_ore = mats.ore;
+        app.world_mut().resource_mut::<StartingQuestState>().complete_depths(Some(&mut mats), Some(&mut skills)).expect("turn in");
+        assert_eq!(mats.ore, before_ore + 1);
+        assert_eq!(app.world().resource::<StartingQuestState>().depths_phase, QuestPhase::AllCompleted);
+
+        match prev {
+            Some(value) => std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, value),
+            None => std::env::remove_var(shared::user_persist::USER_DIR_OVERRIDE_ENV),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qdp1_live_vein_tend_advances_iron_muster() {
+        let dir = std::env::temp_dir().join(format!("powrush-qdp1-vein-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let _lock = crate::test_env::lock();
+        let prev = std::env::var(shared::user_persist::USER_DIR_OVERRIDE_ENV).ok();
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &dir);
+
+        let mut app = qdp1_live_app();
+        app.world_mut().resource_mut::<StartingQuestState>().accept_depths(0, 0).expect("accept");
+        app.update();
+        let [x, z] = crate::depths_landing::VEIN_SPOTS[0];
+        qdp1_press_use(&mut app, x, z);
+        assert!(app.world().resource::<crate::depths_landing::DepthsVeins>().stage() >= 1, "live vein tend");
+        assert_eq!(app.world().resource::<crate::depths_landing::DepthsPeaceTend>().tends, 0, "vein owns the Use");
+        let st = app.world().resource::<StartingQuestState>();
+        assert_eq!(st.depths_progress, 1, "vein tend advances Iron Muster");
+        assert_eq!(st.depths_phase, QuestPhase::ReadyToTurnIn);
+
+        match prev {
+            Some(value) => std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, value),
+            None => std::env::remove_var(shared::user_persist::USER_DIR_OVERRIDE_ENV),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qdp1_live_leave_reset_does_not_credit_on_return() {
+        let dir = std::env::temp_dir().join(format!("powrush-qdp1-leave-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let _lock = crate::test_env::lock();
+        let prev = std::env::var(shared::user_persist::USER_DIR_OVERRIDE_ENV).ok();
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &dir);
+
+        let mut app = qdp1_live_app();
+        // A Peace tend before accept must not be credited by the accept.
+        qdp1_press_use(&mut app, 0.0, 1.1);
+        assert!(app.world().resource::<crate::depths_landing::DepthsPeaceTend>().tends >= 1);
+        app.world_mut().resource_mut::<StartingQuestState>().accept_depths(0, 0).expect("accept");
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<StartingQuestState>().depths_progress, 0, "pre-accept tend is not credited");
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        app.update();
+        assert_eq!(app.world().resource::<crate::depths_landing::DepthsPeaceTend>().tends, 0, "leaving Depths resets Peace tends");
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+        app.update();
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Depths;
+        app.update();
+        app.update();
+        let st = app.world().resource::<StartingQuestState>();
+        assert_eq!(st.depths_progress, 0, "reset on exit is not progress on return");
+        assert_eq!(st.depths_phase, QuestPhase::Active);
+
+        qdp1_press_use(&mut app, 0.0, 1.1);
+        let st = app.world().resource::<StartingQuestState>();
+        assert_eq!(st.depths_progress, 1, "a new Depths tend after return completes the objective");
+        assert_eq!(st.depths_phase, QuestPhase::ReadyToTurnIn);
+
+        match prev {
+            Some(value) => std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, value),
+            None => std::env::remove_var(shared::user_persist::USER_DIR_OVERRIDE_ENV),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qdp1_depths_peace_flag_does_not_block_talk() {
+        let mut app = qdp1_app(PlaceId::Depths);
+        app.insert_resource(FirstHarvestEpiphany {
+            depths_near: true,
+            ..Default::default()
+        });
+        {
+            let mut presence = app.world_mut().resource_mut::<SoftPresence>();
+            presence.position = Vec3::new(DEPTHS_QUEST_GIVER_SPOT[0], 0.0, DEPTHS_QUEST_GIVER_SPOT[1] + 0.6);
+        }
+        app.world_mut().resource_mut::<PlayerInput>().interact = true;
+        app.update();
+        let st = app.world().resource::<StartingQuestState>();
+        assert!(st.dialogue_open, "E opens Dominion Commander dialogue on the Depths Peace hex");
+        assert!(st.depths_dialogue);
     }
 }

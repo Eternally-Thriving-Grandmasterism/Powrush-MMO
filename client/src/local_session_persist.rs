@@ -97,6 +97,11 @@ struct SessionBlob {
     #[serde(default)] heartwood_quest_progress: Option<u32>,
     #[serde(default)] heartwood_quest_tends_at_accept: Option<u32>,
     #[serde(default)] heartwood_quest_wards_at_accept: Option<u32>,
+    /// QUEST-DEPTHS-1. Iron Muster progress; None (an older save) loads fresh.
+    #[serde(default)] depths_quest_phase: Option<u8>,
+    #[serde(default)] depths_quest_progress: Option<u32>,
+    #[serde(default)] depths_quest_tends_at_accept: Option<u32>,
+    #[serde(default)] depths_quest_wards_at_accept: Option<u32>,
 }
 
 impl Default for SessionBlob {
@@ -135,6 +140,10 @@ impl Default for SessionBlob {
             heartwood_quest_progress: None,
             heartwood_quest_tends_at_accept: None,
             heartwood_quest_wards_at_accept: None,
+            depths_quest_phase: None,
+            depths_quest_progress: None,
+            depths_quest_tends_at_accept: None,
+            depths_quest_wards_at_accept: None,
         }
     }
 }
@@ -180,7 +189,7 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 40] = [
+const LENIENT_KEYS: [&str; 44] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
     "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
@@ -191,6 +200,8 @@ const LENIENT_KEYS: [&str; 40] = [
     "sanctuary_quest_predator_down_at_accept", "sanctuary_quest_sentry_down_at_accept",
     "heartwood_quest_phase", "heartwood_quest_progress",
     "heartwood_quest_tends_at_accept", "heartwood_quest_wards_at_accept",
+    "depths_quest_phase", "depths_quest_progress",
+    "depths_quest_tends_at_accept", "depths_quest_wards_at_accept",
 ];
 
 /// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
@@ -355,6 +366,12 @@ fn load_local_session(
             blob.heartwood_quest_tends_at_accept,
             blob.heartwood_quest_wards_at_accept,
         );
+        q.restore_depths(
+            blob.depths_quest_phase,
+            blob.depths_quest_progress,
+            blob.depths_quest_tends_at_accept,
+            blob.depths_quest_wards_at_accept,
+        );
     }
     if let Some(mut wd) = worker_droid {
         wd.owned = blob.worker_droid_owned.unwrap_or(false);
@@ -456,6 +473,10 @@ fn save_local_session(
         heartwood_quest_progress: quests.as_ref().and_then(|q| q.heartwood_to_save().1),
         heartwood_quest_tends_at_accept: quests.as_ref().and_then(|q| q.heartwood_to_save().2),
         heartwood_quest_wards_at_accept: quests.as_ref().and_then(|q| q.heartwood_to_save().3),
+        depths_quest_phase: quests.as_ref().and_then(|q| q.depths_to_save().0),
+        depths_quest_progress: quests.as_ref().and_then(|q| q.depths_to_save().1),
+        depths_quest_tends_at_accept: quests.as_ref().and_then(|q| q.depths_to_save().2),
+        depths_quest_wards_at_accept: quests.as_ref().and_then(|q| q.depths_to_save().3),
         skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
         mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
         smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),
