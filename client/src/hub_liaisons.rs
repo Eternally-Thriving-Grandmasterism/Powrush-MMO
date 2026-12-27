@@ -71,7 +71,7 @@ pub const HUB_LIAISONS: [HubLiaison; 4] = [
         banner: "Quellorian Alliance - The Auroral Unification Nexus",
         motto: "Through harmony, we transcend.",
         lines: [
-            "Relay Captain: canon office of the Quellorian Alliance.",
+            "Relay Captain: the Quellorian Alliance office at TAUN.",
             "Disciplined, formal, precise. Resonance is Alliance technology.",
         ],
         spot: crate::taun_hub::LIAISON_DAIS_SPOT,
@@ -99,7 +99,7 @@ pub const HUB_LIAISONS: [HubLiaison; 4] = [
         banner: "Cydruids of Heartwood - Stalactite City",
         motto: "The frame is worn. The grove is practiced. The person remains.",
         lines: [
-            "Frame Steward: canon office of the Cydruids of Heartwood.",
+            "Frame Steward: the Cydruids of Heartwood office at Stalactite City.",
             "Cydruids are humans housed in cyborg frames.",
         ],
         spot: crate::stalactite_city_hub::STEWARD_DAIS_SPOT,
@@ -730,6 +730,7 @@ mod tests {
                 assert!(!low.contains("harmonic well"), "{s}");
                 assert!(!low.contains("conclave"), "{s}");
                 assert!(!low.contains("rootbound"), "{s}");
+                assert!(!low.contains("canon"), "meta copy: {s}");
                 assert!(s.is_ascii(), "non-ASCII copy: {s}");
             }
         }
@@ -765,5 +766,86 @@ mod tests {
         app.update();
         assert_eq!(app.world_mut().query::<&LiaisonCardRoot>().iter(app.world()).count(), 0);
         assert_eq!(app.world_mut().query::<&LiaisonPromptRoot>().iter(app.world()).count(), 0);
+    }
+
+    #[test]
+    fn hl1_rig_no_liaison_wears_leaf_bark_green_skin_or_jade() {
+        // Leaf / green skin: green clearly leads both other channels.
+        fn is_leaf_or_green_skin(c: Color) -> bool {
+            let c = c.to_srgba();
+            c.green > c.red + 0.08 && c.green > c.blue + 0.08
+        }
+        // Bark brown: warm, R > G > B with a clear spread, darker than tan.
+        fn is_bark(c: Color) -> bool {
+            let c = c.to_srgba();
+            c.red > c.green && c.green > c.blue && c.red - c.blue >= 0.12 && c.red <= 0.34
+        }
+        // Jade: the normalised linear hue of the Heartwood jade floor tint.
+        let hue = |c: LinearRgba| {
+            let m = c.red.max(c.green).max(c.blue).max(1e-6);
+            [c.red / m, c.green / m, c.blue / m]
+        };
+        let jade = hue(crate::climate_plane::HEARTWOOD_GROUND_TINT.to_linear());
+        let is_jade = |c: Color| {
+            let l = c.to_linear();
+            l.red.max(l.green).max(l.blue) > 0.02
+                && hue(l).iter().zip(jade).all(|(a, b)| (a - b).abs() < 0.03)
+        };
+        // Non-vacuous: the guards catch leaf, green skin, bark and jade controls.
+        assert!(is_leaf_or_green_skin(Color::srgb(0.30, 0.70, 0.30)));
+        assert!(is_leaf_or_green_skin(Color::srgb(0.45, 0.78, 0.40)));
+        assert!(is_bark(Color::srgb(0.45, 0.30, 0.18)) || is_bark(Color::srgb(0.30, 0.22, 0.14)));
+        assert!(is_jade(crate::climate_plane::HEARTWOOD_GROUND_TINT));
+        assert!(is_jade(Color::linear_rgb(0.021, 0.28, 0.21)));
+
+        for place in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire, PlaceId::StalactiteCity] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+                .init_asset::<Mesh>()
+                .init_asset::<StandardMaterial>()
+                .insert_resource(HexTravelState { current: place })
+                .insert_resource(SoftPresence::default())
+                .insert_resource(PlayerInput::default())
+                .insert_resource(MapState::default())
+                .insert_resource(ButtonInput::<KeyCode>::default())
+                .add_plugins(HubLiaisonsPlugin);
+            app.update();
+            let world = app.world_mut();
+            let roots: Vec<Entity> = world
+                .query::<(Entity, &HubLiaisonNpc)>()
+                .iter(world)
+                .filter(|(_, n)| n.place == place)
+                .map(|(e, _)| e)
+                .collect();
+            assert_eq!(roots.len(), 1, "{place:?}: exactly one Liaison");
+            let mut stack = roots.clone();
+            let mut checked = 0u32;
+            while let Some(e) = stack.pop() {
+                if let Some(children) = world.get::<Children>(e) {
+                    stack.extend(children.iter());
+                }
+                if let Some(mat) = world.get::<MeshMaterial3d<StandardMaterial>>(e) {
+                    let m = world.resource::<Assets<StandardMaterial>>().get(&mat.0).expect("material");
+                    for c in [m.base_color, Color::LinearRgba(m.emissive)] {
+                        assert!(!is_leaf_or_green_skin(c), "{place:?} leaf/green skin {:?}", c.to_srgba());
+                        assert!(!is_bark(c), "{place:?} bark {:?}", c.to_srgba());
+                        assert!(!is_jade(c), "{place:?} jade {:?}", c.to_srgba());
+                        checked += 1;
+                    }
+                }
+                if let Some(mesh) = world.get::<Mesh3d>(e) {
+                    if let Some(bevy::mesh::VertexAttributeValues::Float32x4(cols)) =
+                        world.resource::<Assets<Mesh>>().get(&mesh.0).and_then(|m| m.attribute(Mesh::ATTRIBUTE_COLOR))
+                    {
+                        for v in cols {
+                            let c = Color::linear_rgba(v[0], v[1], v[2], v[3]);
+                            assert!(!is_leaf_or_green_skin(c) && !is_bark(c) && !is_jade(c), "{place:?} vertex {v:?}");
+                        }
+                    }
+                }
+            }
+            // 17 child parts per figure, base + emissive each.
+            assert!(checked >= 34, "{place:?}: only {checked} child material colours walked");
+        }
     }
 }
