@@ -461,6 +461,13 @@ pub struct StartingQuestState {
     pub tbs_mask: u8,
     /// Which giver opened the shared dialogue. True is the Dominion Commander in TBS.
     pub tbs_dialogue: bool,
+    /// QUEST-STALACTITE-1: Conduit Relay Check phase, kept apart from the other chains.
+    pub stalactite_phase: QuestPhase,
+    pub stalactite_progress: u32,
+    /// Bit i is set when frame conduit station i has been inspected.
+    pub stalactite_mask: u8,
+    /// Which giver opened the shared dialogue. True is the Frame Steward in Stalactite City.
+    pub stalactite_dialogue: bool,
 }
 
 impl Default for StartingQuestState {
@@ -513,6 +520,10 @@ impl Default for StartingQuestState {
             tbs_progress: 0,
             tbs_mask: 0,
             tbs_dialogue: false,
+            stalactite_phase: QuestPhase::Available,
+            stalactite_progress: 0,
+            stalactite_mask: 0,
+            stalactite_dialogue: false,
         }
     }
 }
@@ -556,6 +567,9 @@ impl StartingQuestState {
         }
         if place == PlaceId::BroodSpire {
             return self.tbs_hud_tracker_line();
+        }
+        if place == PlaceId::StalactiteCity {
+            return self.stalactite_hud_tracker_line();
         }
         if place != PlaceId::Sanctuary || !self.sanctuary_chain_open() {
             return None;
@@ -1329,7 +1343,7 @@ fn sync_peoples_and_giver(
         for (e, _) in &existing {
             cmd.entity(e).despawn();
         }
-        if place != PlaceId::Heartwood && place != PlaceId::Depths && place != PlaceId::TheWell && place != PlaceId::Taun && place != PlaceId::BroodSpire {
+        if place != PlaceId::Heartwood && place != PlaceId::Depths && place != PlaceId::TheWell && place != PlaceId::Taun && place != PlaceId::BroodSpire && place != PlaceId::StalactiteCity {
             state.dialogue_open = false;
         }
         return;
@@ -2028,6 +2042,10 @@ pub(crate) fn drive_quest_dialogue(
     }
     if state.depths_dialogue {
         drive_depths_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
+        return;
+    }
+    if state.stalactite_dialogue {
+        crate::quest_stalactite::drive_stalactite_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
         return;
     }
     if state.tbs_dialogue {

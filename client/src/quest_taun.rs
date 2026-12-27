@@ -560,6 +560,7 @@ fn taun_liaison_talk(
         state.depths_dialogue = false;
         state.well_dialogue = false;
         state.tbs_dialogue = false;
+        state.stalactite_dialogue = false;
     }
 }
 

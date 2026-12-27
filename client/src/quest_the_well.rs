@@ -558,6 +558,7 @@ fn well_liaison_talk(
         state.depths_dialogue = false;
         state.taun_dialogue = false;
         state.tbs_dialogue = false;
+        state.stalactite_dialogue = false;
     }
 }
 
