@@ -43,6 +43,40 @@ Four Places remain: Sanctuary · Heartwood · Threshold · Depths. Market is not
 
 Cydruid lands Heartwood. Heartwood Place may stay living-wood; **the Cydruid is not a tree.** Cite steward C0 · this Cydruid block.
 
+### 1.2 Racial capital hubs (Sherif, 2026-12-26) - supersedes "no fifth Place"
+
+**Cite:** Sherif, 2026-12-26 9:03-9:05 PM ET (t3630u, t3631u, t3633u):
+Powrush-MMO expands beyond the 3 initial Earth hubs to 5+ distinct racial
+capital hub realms in the spirit of World of Warcraft (Stormwind, Ironforge
+and the like), and gets a dedicated Ambrosian hub aimed at the Google Drive
+set art and the powrush.com look. The 4-seat council (Wild, Hands, Clerk,
+Core) mapped the roadmap the same evening.
+
+- The 2026-09-19 lines "no fifth Place" (this section and the D0 stamp at
+  the end of this file) and "same Sanctuary Place as Human, not a 5th room"
+  (Ambrosian row above) are **superseded as a cap on Places**. They stay
+  true only for the Hour-1 door landings, which this card does not move.
+- **Kept unchanged:** "no sixth People" (five playable Peoples); "Rootbound"
+  stays reserved for the non-playable enslaved species (section 7); Cydruids
+  stay humans in cyborg frames (C0); a playable Draek may embrace the
+  Dominion or walk the Unbound path.
+- **Roadmap of capital hubs** (none of the new ones has a `PlaceId` yet;
+  `shared/hex_travel.rs` `PlaceId` is still Sanctuary / Heartwood / Depths):
+  1. Sanctuary Prime (Human; Ambrosian Hour-1 landing at the well)
+  2. Verdant Heartwood (Cydruid)
+  3. Abyssal Depths (Draek landing)
+  4. **The Well** - dedicated Ambrosian Prism Choir capital hub
+  5. **The Auroral Unification Nexus (TAUN)** - Quellorian orbital
+     mothership capital (`PROCGEN_DESIGN.md` section 3a)
+  6. **The Brood Spire (TBS)** - Draek orbital mothership capital
+     (`PROCGEN_DESIGN.md` section 3a)
+  7. Next tier: the Cydruid upside-down stalactite city in Earth's hollows,
+     and Crystal Spires / Threshold if promoted to its own Place.
+- Existing Sanctuary, Heartwood and Depths save IDs and coordinates stay
+  immutable. New `PlaceId` variants are append-only with lenient save/load.
+- The Ambrosian hub keeps the canon name **"The Well"**; "Harmonic Well" is
+  not canon (`design/STARTING_AREAS_GDD.md` section 4).
+
 Doors ignite after one Tend. Crossing a door is one-way this session. Peace recall = vision home, not a hub. This section does not authorize `client/**` work or L2 cook.
 
 ---
@@ -346,5 +380,7 @@ Each race has clear mechanical asymmetry while remaining narratively and visuall
 *This document completes the core playable race foundation for Powrush-MMO. All future gameplay, narrative, audio, and visual systems should reference these five races symmetrically and with maximal immersion.*
 
 `stamp: D0-2026-09-19-EDEN-PLANE-LAW | 5 doors = 5 Peoples · landings = 4 Places only (Human Sanctuary yard · Cydruid Heartwood · Quellorian Threshold · Draek Depths teal way-home · Ambrosian Sanctuary well-from-above, same Place as Human); no sixth People; no fifth Place; 0 meshes; Title Online grey; cite steward 2026-09-19 God-plane + this Peoples list; Garden law in PLACE_DRESS_SPEC §2.1; no client/shared/L2`
+
+`note: HUB-CANON-DOCS-1 (2026-12-26) | the "no fifth Place" clause of the D0 stamp above is superseded as a cap on Places by Sherif 2026-12-26 (section 1.2); "no sixth People" stays; Hour-1 landings unchanged`
 
 `stamp: C0-2026-09-19-CYDRUID-NOT-TREANT | Cydruid = human housed in a cyborg frame (Chakra: human body kept, machine worn · Vessel: human head/brain in robot body); nature = practice / attunement, not species; Heartwood Place may stay living-wood — the person is not a tree; STRIKE bark · vines · heartwood-core-as-body · living-wood limbs as the People · treant-lean / tree-like species; ART_BIBLE teal / leaf-metal = trim / metal accents, not bark-skin; 0 meshes; Title Online grey; cite steward C0 · D0 Eden @ 2afff36 · this Cydruid block · X status 1998585780420427986 (cite only); no client/shared/L2 / #459`

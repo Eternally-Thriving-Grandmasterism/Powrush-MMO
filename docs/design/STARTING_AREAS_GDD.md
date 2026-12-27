@@ -243,3 +243,79 @@ live in `client/src/endgame_loop.rs`.
 
 "Rival" always means another guild's defenders in a guild war, never a new
 people or faction.
+
+## 10. Racial capital hubs beyond the Hour-1 landings (HUB-CANON-DOCS-1)
+
+Sherif, 2026-12-26 9:03-9:05 PM ET (t3630u, t3631u, t3633u), ruled that
+Powrush-MMO expands beyond the 3 initial Earth hubs to 5+ distinct racial
+capital hub realms, with a dedicated Ambrosian hub aimed at the Google Drive
+set art and the powrush.com look. This supersedes the "no fifth Place" cap
+(see `PLAYABLE_RACES.md` section 1.2). Sections 2-7 above still describe the
+Hour-1 landings, which this card does not move. "no sixth People" stays.
+
+| Order | Hub | People | Tier |
+|---|---|---|---|
+| existing | Sanctuary Prime | Human (Ambrosian Hour-1 landing) | Earth hub |
+| existing | Verdant Heartwood | Cydruid | Earth hub |
+| existing | Abyssal Depths landing | Draek | Earth hub |
+| next | **The Well** | Ambrosian Prism Choir | dedicated capital |
+| then | The Auroral Unification Nexus (TAUN) | Quellorian | orbital mothership |
+| then | The Brood Spire (TBS) | Draek | orbital mothership |
+| later | Cydruid upside-down stalactite city | Cydruid | hollows capital |
+| later | Crystal Spires / Threshold, if promoted | Quellorian | ground capital |
+
+### 10.1 The Well - dedicated Ambrosian capital hub
+
+- **Name:** **"The Well"** (Prism Choir). "Harmonic Well" is not canon and
+  stays banned (section 4).
+- **People and office:** Ambrosian Prism Choir; the Prism Choir Liaison
+  office under Lyrisse, Voice of the Prism Choir (`FACTION_LEADERS.md`
+  sections 1 and 6), is the quest-giver hook for a later slice.
+- **Look target:** Sherif's Google Drive set art in the powrush.com painted
+  look. Drive files are cited by name and id only; no image is committed.
+  Accepted style folder `1Bqt2osAm1-6bXEB4U_RNo5Qd_4q58liv`, subfolder
+  "Corrected Powrush Art" `1ABL1iwwnVkTeZWKxkpghhdqMbiZxmoOC`:
+
+| File | Drive id | Use for The Well |
+|---|---|---|
+| `Ambrosian-Settlement-v2.png` | `1IV7xzZd71xx-gC-b-q4SzgbDbK4lrC2a` | terraced stone plaza, stairs, water channels, domed halls with teal ribbed roofs, cyan-lit ring on the plaza |
+| `Ambrosian-Buildings-v2.png` | `1qqyWjwy9EDwh6trrCmv2wXIUTYjrWIKu` | building shells: dome, ribs, gold edge trim, cyan gem focal |
+| `Ambrosian-Market-Square.png` | `1rMy4EESGQkKXJX18u5B-rAFWeyemNOfo` | civic square: ribbed arched pavilions, teal awnings, inlaid stone paving, fountain |
+| `Ambrosian-Energy-District.png` | `1xn5RfoSPerUjqITtKP8zME2aFuk7-pOA` | barrel-vault halls, cyan orb focal |
+
+  These four are on the viewed-and-citable list in
+  [`VISUAL_TARGET.md`](../VISUAL_TARGET.md).
+- **Found, not adopted:** `Ambrosian-Faction-Capital.png`
+  (`1h3bg07ZwSM8QMx88XcBzoT3_w3woZh5i`), a terraced hillside capital of
+  teal-and-gold domes with waterfalls and a round cyan-lit plaza, sits in
+  the Drive subfolder "Hold" (`1XVAg4xCm9pnvL32k3DrddvyZyVD2pslQ`) beside
+  the other peoples' `*-Faction-Capital.png` sheets. No repo doc cites the
+  Hold folder, so it is recorded here for Sherif to confirm or reject, not
+  adopted as a target.
+- **powrush.com:** the public pages (`/`, `/world.html`, `/systems.html`,
+  `/play.html`) carry Quellorian, Human and Cydruid plates and no
+  Ambrosian-named plate (checked 2026-12-26). The documented powrush.com
+  plate is the Quellorian waterfall city
+  (`visual-pass/TARGET_BOARD.md`). The powrush.com painted look (palette,
+  golden-hour light, haze) is the style target.
+- **Palette:** section 4 look (pearl and blush-pink iridescence, prism-cool
+  whites and golds) and `ART_BIBLE.md` "prism cool" stay until Sherif rules
+  **GAP-AMBROSIAN-ACCENT** (`VISUAL_TARGET.md`). No hex is invented.
+- **Resources:** no wild resource nodes on civic plazas. Crystal, herbs and
+  other materials sit in biome-logical belts outside the hub
+  (`WORLD_BIOMES_INSTANCES_AND_WARS.md` sections 1 and 6).
+- **Realism:** Hard-Surface Foliage Realism
+  (`WORLD_BIOMES_INSTANCES_AND_WARS.md` section 6): no grass or foliage
+  through stone, paving or plinths.
+
+### 10.2 Orbital and next-tier hubs
+
+- **TAUN** and **The Brood Spire (TBS)** are hand-made, Peace-only orbital
+  mothership hubs (Peace tag per the council recommendation in
+  `PROCGEN_DESIGN.md` section 3a) with orbital transit / deployment pads, reached by
+  orbital transit rather than surface hex adjacency, with empty wild
+  `resource_belts` / `ore_vein` (`PROCGEN_DESIGN.md` section 3a).
+- **Cydruid stalactite city** (section 5) and **Crystal Spires / Threshold**
+  (section 6) follow as the next tier.
+- Existing `Sanctuary`, `Heartwood` and `Depths` save IDs and coordinates
+  stay immutable.
