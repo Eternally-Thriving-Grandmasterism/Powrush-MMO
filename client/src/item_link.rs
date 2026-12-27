@@ -4,11 +4,17 @@
 //! Sherif 2026-12-26 12:38-12:39 PM ET (t3608u, t3609u): items are linkable in
 //! chat, and a delete/salvage confirmation shows the name in its quality colour
 //! with brackets, plus the icon with a quality-coloured border and glow.
+//!
+//! ITEM-LINKS-GLOW-1: the Item links log icons now carry the same quality
+//! border, outer glow and glow ring as Inventory, the preview and the salvage
+//! confirmations; Rare and Epic link text is brightened for legible contrast
+//! on the dark link log and both confirmation backgrounds; and each icon gets
+//! a quality-coloured Outline ring outside its border so the glow reads.
 
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
 use bevy::ui_widgets::Button;
-use bevy::ui::BoxShadow;
+use bevy::ui::{BoxShadow, Outline, ShadowStyle};
 
 use crate::loot_plus::{drop_label, gear_display_name, LootPlusState};
 use crate::salvage::SalvageTarget;
@@ -28,8 +34,8 @@ impl ItemQuality {
         match self {
             Self::Common => Color::srgb(0.95, 0.95, 0.95),
             Self::Uncommon => Color::srgb(0.12, 1.0, 0.0),
-            Self::Rare => Color::srgb(0.0, 0.44, 0.87),
-            Self::Epic => Color::srgb(0.64, 0.21, 0.93),
+            Self::Rare => Color::srgb(0.45, 0.76, 1.0),
+            Self::Epic => Color::srgb(0.85, 0.60, 1.0),
         }
     }
 
@@ -63,6 +69,26 @@ impl ItemQuality {
         }
     }
 
+    /// Glow alpha: subtle on Common, stronger and warmer by tier.
+    pub fn glow_alpha(self) -> f32 {
+        match self {
+            Self::Common => 0.45,
+            Self::Uncommon => 0.65,
+            Self::Rare => 0.80,
+            Self::Epic => 0.95,
+        }
+    }
+
+    /// Outer glow-ring (Outline) width in px.
+    pub fn ring_px(self) -> f32 {
+        match self {
+            Self::Common => 1.0,
+            Self::Uncommon => 1.0,
+            Self::Rare => 1.5,
+            Self::Epic => 2.0,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Common => "Common",
@@ -76,6 +102,62 @@ impl ItemQuality {
 /// Bracketed item reference, including any +N already in the display name.
 pub fn bracketed_item_link(display_name: &str) -> String {
     format!("[{display_name}]")
+}
+
+/// WoW-style bracketed item link: "[Item Name]", or "[Item Name +N]" when
+/// tempered above 0.
+pub fn format_item_link(name: &str, temper: u8) -> String {
+    bracketed_item_link(&gear_display_name(name, temper))
+}
+
+/// Crisp per-quality look for an item icon badge and its bracketed link.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QualityVisual {
+    pub text_color: Color,
+    pub border_color: Color,
+    pub glow_color: Color,
+    pub icon_bg: Color,
+    pub glyph: &'static str,
+}
+
+/// Dark icon tile fill behind the quality emblem.
+pub const ICON_BG: Color = Color::srgb(0.08, 0.07, 0.10);
+
+pub fn quality_visual(quality: ItemQuality) -> QualityVisual {
+    let c = quality.color();
+    let s = c.to_srgba();
+    QualityVisual {
+        text_color: c,
+        border_color: c,
+        glow_color: Color::srgba(s.red, s.green, s.blue, quality.glow_alpha()),
+        icon_bg: ICON_BG,
+        glyph: "diamond",
+    }
+}
+
+/// Conquer Online-style outer glow ring drawn just outside the icon border.
+pub fn icon_outline(quality: ItemQuality) -> Outline {
+    let v = quality_visual(quality);
+    let g = v.glow_color.to_srgba();
+    Outline {
+        width: Val::Px(quality.ring_px()),
+        offset: Val::Px(1.0),
+        color: Color::srgba(g.red, g.green, g.blue, (g.alpha * 0.8).min(1.0)),
+    }
+}
+
+/// Relative luminance contrast ratio between two colours (WCAG).
+pub fn contrast_ratio(a: Color, b: Color) -> f32 {
+    fn lin(u: f32) -> f32 {
+        if u <= 0.04045 { u / 12.92 } else { ((u + 0.055) / 1.055).powf(2.4) }
+    }
+    fn lum(c: Color) -> f32 {
+        let s = c.to_srgba();
+        0.2126 * lin(s.red) + 0.7152 * lin(s.green) + 0.0722 * lin(s.blue)
+    }
+    let (x, y) = (lum(a), lum(b));
+    let (hi, lo) = if x >= y { (x, y) } else { (y, x) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 /// Quality for a salvage/delete target.
@@ -139,15 +221,21 @@ pub fn held_link_items(
     out
 }
 
+/// Two-layer outer glow: a tight bright halo plus a wider soft bloom.
 pub fn icon_shadow(quality: ItemQuality) -> BoxShadow {
-    let c = quality.color().to_srgba();
-    BoxShadow::new(
-        Color::srgba(c.red, c.green, c.blue, 0.85),
-        Val::Px(0.0),
-        Val::Px(0.0),
-        Val::Px(quality.glow_spread_px()),
-        Val::Px(quality.glow_blur_px()),
-    )
+    let v = quality_visual(quality);
+    let g = v.glow_color.to_srgba();
+    let layer = |alpha: f32, spread: f32, blur: f32| ShadowStyle {
+        color: Color::srgba(g.red, g.green, g.blue, alpha),
+        x_offset: Val::Px(0.0),
+        y_offset: Val::Px(0.0),
+        spread_radius: Val::Px(spread),
+        blur_radius: Val::Px(blur),
+    };
+    BoxShadow(vec![
+        layer(g.alpha, quality.glow_spread_px(), quality.glow_blur_px() * 0.5),
+        layer(g.alpha * 0.7, quality.glow_spread_px() + 1.0, quality.glow_blur_px() * 1.4),
+    ])
 }
 
 /// Local item-link log. Powrush has no public chat box, so linked items post here.
@@ -199,6 +287,8 @@ pub(crate) struct ConfirmItemIconGlyph;
 #[derive(Component)]
 pub(crate) struct ItemLinkLogEmblem(pub usize);
 #[derive(Component)]
+pub(crate) struct ItemLinkLogIcon(pub usize);
+#[derive(Component)]
 pub(crate) struct ItemLinkTipEmblem;
 #[derive(Component)]
 pub(crate) struct ConfirmLinkSpan;
@@ -209,15 +299,21 @@ pub(crate) struct ConfirmSuffixSpan;
 
 
 type IconRowNode<'w, 's> = Query<'w, 's, &'static mut Node, With<ItemLinkIconRow>>;
-type IconTileQ<'w, 's> = Query<'w, 's, (&'static ItemLinkIconTile, &'static mut Node, &'static mut BorderColor, &'static mut BoxShadow), (Without<ItemLinkIconRow>, Without<ConfirmItemIcon>)>;
-type LogRootQ<'w, 's> = Query<'w, 's, (&'static mut Node, &'static mut Visibility), (With<ItemLinkLogRoot>, Without<ItemLinkTipRoot>)>;
-type LogLineQ<'w, 's> = Query<'w, 's, (&'static ItemLinkLogLine, &'static mut Node, &'static Children), (Without<ItemLinkLogRoot>, Without<ItemLinkTipRoot>, Without<ItemLinkTipIcon>)>;
+type IconTileQ<'w, 's> = Query<'w, 's, (&'static ItemLinkIconTile, &'static mut Node, &'static mut BorderColor, &'static mut BoxShadow, &'static mut Outline), (Without<ItemLinkIconRow>, Without<ConfirmItemIcon>)>;
+type LogRootQ<'w, 's> = Query<'w, 's, (&'static mut Node, &'static mut Visibility), (With<ItemLinkLogRoot>, Without<ItemLinkTipRoot>, Without<ItemLinkLogIcon>)>;
+type LogLineQ<'w, 's> = Query<'w, 's, (&'static ItemLinkLogLine, &'static mut Node, &'static Children), (Without<ItemLinkLogRoot>, Without<ItemLinkTipRoot>, Without<ItemLinkTipIcon>, Without<ItemLinkLogIcon>)>;
 type LogTextQ<'w, 's> = Query<'w, 's, (&'static mut Text, &'static mut TextColor), Without<ItemLinkTipText>>;
-type TipRootQ<'w, 's> = Query<'w, 's, (&'static mut Node, &'static mut Visibility), (With<ItemLinkTipRoot>, Without<ItemLinkLogRoot>)>;
-type TipIconQ<'w, 's> = Query<'w, 's, (&'static mut BorderColor, &'static mut BoxShadow, &'static mut Node), (With<ItemLinkTipIcon>, Without<ItemLinkTipRoot>, Without<ItemLinkLogRoot>)>;
+type TipRootQ<'w, 's> = Query<'w, 's, (&'static mut Node, &'static mut Visibility), (With<ItemLinkTipRoot>, Without<ItemLinkLogRoot>, Without<ItemLinkLogIcon>)>;
+type TipIconQ<'w, 's> = Query<'w, 's, (&'static mut BorderColor, &'static mut BoxShadow, &'static mut Node, &'static mut Outline), (With<ItemLinkTipIcon>, Without<ItemLinkTipRoot>, Without<ItemLinkLogRoot>)>;
 type ConfirmLinkQ<'w, 's> = Query<'w, 's, (&'static mut TextSpan, &'static mut TextColor), (With<ConfirmLinkSpan>, Without<ConfirmPrefixSpan>, Without<ConfirmSuffixSpan>, Without<ConfirmItemIconGlyph>)>;
 
-type ConfirmIconQ<'w, 's> = Query<'w, 's, (&'static mut Node, &'static mut BorderColor, &'static mut BoxShadow), With<ConfirmItemIcon>>;
+type LogIconQ<'w, 's> = Query<
+    'w,
+    's,
+    (&'static ItemLinkLogIcon, &'static mut Node, &'static mut BorderColor, &'static mut BoxShadow, &'static mut Outline),
+    (Without<ItemLinkTipIcon>, Without<ItemLinkIconTile>, Without<ItemLinkLogLine>, Without<ItemLinkLogRoot>, Without<ItemLinkTipRoot>),
+>;
+type ConfirmIconQ<'w, 's> = Query<'w, 's, (&'static mut Node, &'static mut BorderColor, &'static mut BoxShadow, &'static mut Outline), With<ConfirmItemIcon>>;
 type ConfirmPrefixQ<'w, 's> = Query<'w, 's, &'static mut TextSpan, (With<ConfirmPrefixSpan>, Without<ConfirmLinkSpan>, Without<ConfirmSuffixSpan>)>;
 type ConfirmSuffixQ<'w, 's> = Query<'w, 's, &'static mut TextSpan, (With<ConfirmSuffixSpan>, Without<ConfirmPrefixSpan>, Without<ConfirmLinkSpan>)>;
 
@@ -235,7 +331,9 @@ pub struct ItemLinkPlugin;
 impl Plugin for ItemLinkPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ItemLinkLog>()
-            .add_systems(Startup, (spawn_item_link_surfaces, attach_inventory_link_ui).chain())
+            .add_systems(Startup, spawn_item_link_surfaces)
+            // PostStartup: Inventory surfaces are spawned in Startup by HumanInventoryPlugin.
+            .add_systems(PostStartup, attach_inventory_link_ui)
             .add_systems(Update, (sync_inventory_icons, handle_item_link_input, sync_link_log, sync_confirm_item_look).chain());
     }
 }
@@ -304,6 +402,7 @@ fn spawn_item_link_surfaces(mut commands: Commands) {
                 ))
                 .with_children(|line| {
                     line.spawn((
+                        ItemLinkLogIcon(i),
                         Node {
                             width: Val::Px(18.0),
                             height: Val::Px(18.0),
@@ -315,6 +414,7 @@ fn spawn_item_link_surfaces(mut commands: Commands) {
                         BackgroundColor(Color::srgb(0.08, 0.07, 0.10)),
                         BorderColor::all(Color::WHITE),
                         icon_shadow(ItemQuality::Common),
+                        icon_outline(ItemQuality::Common),
                     ))
                     .with_children(|tile| {
                         let (node, bg, rot) = emblem_bundle(7.0);
@@ -356,6 +456,7 @@ fn spawn_item_link_surfaces(mut commands: Commands) {
                 BackgroundColor(Color::srgb(0.08, 0.07, 0.10)),
                 BorderColor::all(Color::WHITE),
                 icon_shadow(ItemQuality::Common),
+                icon_outline(ItemQuality::Common),
             ))
             .with_children(|tile| {
                 let (node, bg, rot) = emblem_bundle(10.0);
@@ -407,6 +508,7 @@ pub(crate) fn attach_inventory_link_ui(
                     BackgroundColor(Color::srgb(0.08, 0.07, 0.10)),
                     BorderColor::all(Color::WHITE),
                     icon_shadow(ItemQuality::Common),
+                    icon_outline(ItemQuality::Common),
                 ))
                 .with_children(|tile| {
                     let (node, bg, rot) = emblem_bundle(10.0);
@@ -442,6 +544,7 @@ pub(crate) fn attach_inventory_link_ui(
             BackgroundColor(Color::srgb(0.08, 0.07, 0.10)),
             BorderColor::all(Color::WHITE),
             icon_shadow(ItemQuality::Common),
+            icon_outline(ItemQuality::Common),
         ))
         .with_children(|tile| {
             let (node, bg, rot) = emblem_bundle(10.0);
@@ -493,12 +596,13 @@ fn sync_inventory_icons(
     for mut node in &mut row {
         node.display = if show { Display::Flex } else { Display::None };
     }
-    for (tile, mut node, mut border, mut shadow) in &mut tiles {
+    for (tile, mut node, mut border, mut shadow, mut outline) in &mut tiles {
         if let Some(item) = items.get(tile.0).filter(|_| show) {
             node.display = Display::Flex;
             node.border = UiRect::all(Val::Px(item.quality.border_px()));
             *border = BorderColor::all(item.quality.color());
             *shadow = icon_shadow(item.quality);
+            *outline = icon_outline(item.quality);
         } else {
             node.display = Display::None;
         }
@@ -553,6 +657,7 @@ struct LinkEmblems<'w, 's> {
     tip: Query<'w, 's, &'static mut BackgroundColor, (With<ItemLinkTipEmblem>, Without<ItemLinkLogEmblem>)>,
     tip_text: Query<'w, 's, (&'static mut Text, &'static mut TextColor), With<ItemLinkTipText>>,
     tip_icon: TipIconQ<'w, 's>,
+    log_icon: LogIconQ<'w, 's>,
 }
 
 fn sync_link_log(
@@ -582,6 +687,14 @@ fn sync_link_log(
             }
         }
     }
+    for (icon, mut node, mut border, mut shadow, mut outline) in &mut emblems.log_icon {
+        if let Some(item) = log.rows.get(icon.0) {
+            node.border = UiRect::all(Val::Px(item.quality.border_px()));
+            *border = BorderColor::all(quality_visual(item.quality).border_color);
+            *shadow = icon_shadow(item.quality);
+            *outline = icon_outline(item.quality);
+        }
+    }
     for (emblem, mut bg) in &mut emblems.log {
         if let Some(item) = log.rows.get(emblem.0) {
             *bg = BackgroundColor(item.quality.color());
@@ -601,9 +714,10 @@ fn sync_link_log(
             }
             *color = TextColor(item.quality.color());
         }
-        for (mut border, mut shadow, mut node) in &mut emblems.tip_icon {
+        for (mut border, mut shadow, mut node, mut outline) in &mut emblems.tip_icon {
             *border = BorderColor::all(item.quality.color());
             *shadow = icon_shadow(item.quality);
+            *outline = icon_outline(item.quality);
             node.border = UiRect::all(Val::Px(item.quality.border_px()));
         }
         for mut bg in &mut emblems.tip {
@@ -628,7 +742,7 @@ fn sync_confirm_item_look(
         SalvagePromptStage::Step2HighQuality(t) => Some((t, true)),
     };
     let Some((target, step2)) = staged else {
-        for (mut node, _, _) in &mut icon {
+        for (mut node, _, _, _) in &mut icon {
             node.display = Display::None;
         }
         return;
@@ -661,11 +775,12 @@ fn sync_confirm_item_look(
             span.0 = suf.clone();
         }
     }
-    for (mut node, mut border, mut shadow) in &mut icon {
+    for (mut node, mut border, mut shadow, mut outline) in &mut icon {
         node.display = Display::Flex;
         node.border = UiRect::all(Val::Px(quality.border_px()));
         *border = BorderColor::all(quality.color());
         *shadow = icon_shadow(quality);
+        *outline = icon_outline(quality);
     }
     for mut color in &mut glyph {
         *color = BackgroundColor(quality.color());
@@ -682,8 +797,8 @@ mod tests {
         assert_eq!(bracketed_item_link("Forged Blade +3"), "[Forged Blade +3]");
         assert_eq!(ItemQuality::Common.color(), Color::srgb(0.95, 0.95, 0.95));
         assert_eq!(ItemQuality::Uncommon.color(), Color::srgb(0.12, 1.0, 0.0));
-        assert_eq!(ItemQuality::Rare.color(), Color::srgb(0.0, 0.44, 0.87));
-        assert_eq!(ItemQuality::Epic.color(), Color::srgb(0.64, 0.21, 0.93));
+        assert_eq!(ItemQuality::Rare.color(), Color::srgb(0.45, 0.76, 1.0));
+        assert_eq!(ItemQuality::Epic.color(), Color::srgb(0.85, 0.60, 1.0));
         assert_eq!(quality_of_target(&SalvageTarget::PlusDrop(1)), ItemQuality::Common);
         assert_eq!(quality_of_target(&SalvageTarget::PlusDrop(2)), ItemQuality::Uncommon);
         assert_eq!(
@@ -705,8 +820,8 @@ mod tests {
             assert!(pair[1].glow_spread_px() >= pair[0].glow_spread_px());
         }
         let shadow = icon_shadow(ItemQuality::Epic);
-        assert_eq!(shadow.0.len(), 1);
-        assert_eq!(shadow.0[0].blur_radius, Val::Px(ItemQuality::Epic.glow_blur_px()));
+        assert_eq!(shadow.0.len(), 2);
+        assert_eq!(shadow.0[1].blur_radius, Val::Px(ItemQuality::Epic.glow_blur_px() * 1.4));
     }
 
     #[test]
@@ -738,4 +853,217 @@ mod tests {
         assert!(crate::salvage::step1_prompt_line(&target).contains("[Plain Blade +2]"));
         assert!(crate::salvage::step2_prompt_line(&target).contains("[Plain Blade +2]"));
     }
+
+    const ILG1_TIERS: [ItemQuality; 4] =
+        [ItemQuality::Common, ItemQuality::Uncommon, ItemQuality::Rare, ItemQuality::Epic];
+
+    #[test]
+    fn ilg1_format_item_link_base_and_tempered() {
+        assert_eq!(format_item_link("Forged Blade", 0), "[Forged Blade]");
+        assert_eq!(format_item_link("Forged Blade", 3), "[Forged Blade +3]");
+        assert_eq!(format_item_link("Plain Blade", 1), "[Plain Blade +1]");
+        assert_eq!(format_item_link("Neighbour's Mend Spindle", 0), "[Neighbour's Mend Spindle]");
+        // Temper is capped at the Temper +9 track.
+        assert_eq!(format_item_link("Forged Blade", 200), format!("[Forged Blade +{}]", crate::loot_plus::TEMPER_MAX));
+    }
+
+    #[test]
+    fn ilg1_quality_visuals_distinct_and_glow_escalates() {
+        let vis: Vec<QualityVisual> = ILG1_TIERS.iter().map(|q| quality_visual(*q)).collect();
+        for i in 0..vis.len() {
+            for j in (i + 1)..vis.len() {
+                assert_ne!(vis[i].text_color, vis[j].text_color);
+                assert_ne!(vis[i].border_color, vis[j].border_color);
+                assert_ne!(vis[i].glow_color, vis[j].glow_color);
+            }
+            assert_eq!(vis[i].text_color, vis[i].border_color, "link text matches icon border");
+            assert_eq!(vis[i].icon_bg, ICON_BG);
+        }
+        for pair in ILG1_TIERS.windows(2) {
+            assert!(pair[1].glow_alpha() > pair[0].glow_alpha());
+            assert!(pair[1].glow_blur_px() > pair[0].glow_blur_px());
+            assert!(pair[1].border_px() > pair[0].border_px());
+            assert!(pair[1].ring_px() >= pair[0].ring_px());
+            let a = icon_shadow(pair[0]);
+            let b = icon_shadow(pair[1]);
+            assert_eq!((a.0.len(), b.0.len()), (2, 2));
+            assert_eq!(a.0[1].blur_radius, Val::Px(pair[0].glow_blur_px() * 1.4));
+            assert_eq!(b.0[1].blur_radius, Val::Px(pair[1].glow_blur_px() * 1.4));
+        }
+        let ring = icon_outline(ItemQuality::Epic);
+        assert_eq!(ring.width, Val::Px(ItemQuality::Epic.ring_px()));
+        assert_eq!(ring.offset, Val::Px(1.0));
+    }
+
+    #[test]
+    fn ilg1_link_text_contrast_is_legible_on_every_surface() {
+        let surfaces = [
+            Color::srgb(0.04, 0.03, 0.07),
+            crate::salvage::STEP1_BG,
+            crate::salvage::STEP2_BG,
+            Color::srgb(0.05, 0.04, 0.08),
+        ];
+        for q in ILG1_TIERS {
+            for bg in surfaces {
+                let ratio = contrast_ratio(quality_visual(q).text_color, bg);
+                assert!(ratio >= 4.5, "{} contrast {ratio} on {bg:?}", q.label());
+            }
+        }
+        // The earlier Rare blue fell below 4.5 on the confirmations.
+        assert!(contrast_ratio(Color::srgb(0.0, 0.44, 0.87), crate::salvage::STEP2_BG) < 4.5);
+    }
+
+    fn ilg1_app() -> App {
+        let bind = { let _env = crate::test_env::lock(); crate::lived_hour_bind::LivedHourBind::default() };
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::MinimalPlugins,
+            bevy::input::InputPlugin,
+            crate::human_inventory::HumanInventoryPlugin,
+            ItemLinkPlugin,
+        ))
+        .insert_resource(bind)
+        .init_resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>()
+        .init_resource::<crate::human_soft_panels::HumanSoftPanels>()
+        .init_resource::<crate::rbe_allocate_choice::RbeAllocateChoice>()
+        .init_resource::<crate::harvest_feel::SoftRbePool>()
+        .init_resource::<crate::title_screen::HouseLabel>()
+        .init_resource::<crate::loot_drops::FoundFinds>();
+        crate::test_env::single_thread(&mut app);
+        let mut finds = crate::loot_drops::FoundFinds::default();
+        finds.names.push("Neighbour's Mend Spindle");
+        app.insert_resource(finds);
+        let mut gear = crate::forge::CraftedGear::default();
+        gear.add(crate::forge::FORGED_BLADE);
+        app.insert_resource(gear);
+        app.insert_resource(LootPlusState { plus1_drops: 1, plus2_drops: 1, ..Default::default() });
+        app.world_mut().resource_mut::<crate::human_inventory::HumanInventory>().open = true;
+        app.update();
+        app.update();
+        app
+    }
+
+    fn ilg1_icon_look(app: &App, e: Entity) -> (Display, BorderColor, usize, Outline) {
+        let w = app.world();
+        let n = w.get::<Node>(e).unwrap();
+        (n.display, *w.get::<BorderColor>(e).unwrap(), w.get::<BoxShadow>(e).unwrap().0.len(), *w.get::<Outline>(e).unwrap())
+    }
+
+    #[test]
+    fn ilg1_linking_item_into_feed_shows_quality_icon_and_inspects() {
+        let mut app = ilg1_app();
+        let items = held_link_items(
+            app.world().get_resource::<crate::loot_drops::FoundFinds>(),
+            app.world().get_resource::<crate::forge::CraftedGear>(),
+            app.world().get_resource::<LootPlusState>(),
+        );
+        assert!(items.len() >= 3, "{items:?}");
+        // Shift-click each Inventory icon tile to post it to the Item links feed.
+        for i in 0..items.len() {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
+            let tile = {
+                let w = app.world_mut();
+                w.query::<(Entity, &ItemLinkIconTile)>().iter(w).find(|(_, t)| t.0 == i).map(|(e, _)| e).unwrap()
+            };
+            app.world_mut().entity_mut(tile).insert(bevy::ui::Pressed);
+            app.update();
+            app.world_mut().entity_mut(tile).remove::<bevy::ui::Pressed>();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::ShiftLeft);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+            app.update();
+        }
+        let rows = app.world().resource::<ItemLinkLog>().rows.clone();
+        assert_eq!(rows.len(), items.len());
+        for (i, item) in rows.iter().enumerate() {
+            let line = {
+                let w = app.world_mut();
+                w.query::<(Entity, &ItemLinkLogLine)>().iter(w).find(|(_, l)| l.0 == i).map(|(e, _)| e).unwrap()
+            };
+            assert_eq!(app.world().get::<Node>(line).unwrap().display, Display::Flex);
+            let kids: Vec<Entity> = app.world().get::<Children>(line).unwrap().iter().collect();
+            let text = kids.iter().find_map(|k| app.world().get::<Text>(*k).map(|t| (t.0.clone(), app.world().get::<TextColor>(*k).unwrap().0))).unwrap();
+            assert_eq!(text.0, item.link_text());
+            assert!(text.0.starts_with('[') && text.0.ends_with(']'));
+            assert_eq!(text.1, item.quality.color());
+            let icon = kids.iter().copied().find(|k| app.world().get::<ItemLinkLogIcon>(*k).is_some()).expect("log icon");
+            let (_, border, layers, ring) = ilg1_icon_look(&app, icon);
+            assert_eq!(border, BorderColor::all(item.quality.color()), "log icon border follows quality");
+            assert_eq!(layers, 2);
+            assert_eq!(ring.width, Val::Px(item.quality.ring_px()));
+            assert_eq!(app.world().get::<Node>(icon).unwrap().border, UiRect::all(Val::Px(item.quality.border_px())));
+        }
+        // Clicking a posted link opens the inspect preview.
+        let line0 = {
+            let w = app.world_mut();
+            w.query::<(Entity, &ItemLinkLogLine)>().iter(w).find(|(_, l)| l.0 == 0).map(|(e, _)| e).unwrap()
+        };
+        app.world_mut().entity_mut(line0).insert(bevy::ui::Pressed);
+        app.update();
+        app.world_mut().entity_mut(line0).remove::<bevy::ui::Pressed>();
+        app.update();
+        let seen = app.world().resource::<ItemLinkLog>().inspected.clone().expect("inspected");
+        assert_eq!(seen, rows[0]);
+        let tip = {
+            let w = app.world_mut();
+            w.query_filtered::<Entity, With<ItemLinkTipIcon>>().single(w).unwrap()
+        };
+        let (_, border, layers, _) = ilg1_icon_look(&app, tip);
+        assert_eq!(border, BorderColor::all(seen.quality.color()));
+        assert_eq!(layers, 2);
+        let tip_text = {
+            let w = app.world_mut();
+            w.query_filtered::<&Text, With<ItemLinkTipText>>().single(w).unwrap().0.clone()
+        };
+        assert!(tip_text.starts_with(&seen.link_text()), "{tip_text}");
+    }
+
+    fn ilg1_check_confirm(app: &mut App, target: &SalvageTarget) {
+        let quality = quality_of_target(target);
+        let icon = {
+            let w = app.world_mut();
+            w.query_filtered::<Entity, With<ConfirmItemIcon>>().single(w).unwrap()
+        };
+        let (display, border, layers, ring) = ilg1_icon_look(app, icon);
+        assert_eq!(display, Display::Flex, "confirm icon visible");
+        assert_eq!(border, BorderColor::all(quality.color()));
+        assert_eq!(layers, 2, "confirm icon glows");
+        assert_eq!(ring, icon_outline(quality));
+        let (span, color) = {
+            let w = app.world_mut();
+            let (s, c) = w.query_filtered::<(&TextSpan, &TextColor), With<ConfirmLinkSpan>>().single(w).unwrap();
+            (s.0.clone(), c.0)
+        };
+        assert_eq!(span, bracketed_item_link(&target.display_name()));
+        assert_eq!(color, quality.color());
+    }
+
+    #[test]
+    fn ilg1_salvage_confirm_windows_show_glowing_icon_and_bracketed_link() {
+        let mut app = ilg1_app();
+        let step1 = SalvageTarget::Crafted { name: crate::forge::FORGED_BLADE.to_string(), temper: 3, equipped: false };
+        app.world_mut().resource_mut::<crate::salvage::SalvageConfirmState>().stage =
+            crate::salvage::SalvagePromptStage::Step1(step1.clone());
+        app.update();
+        ilg1_check_confirm(&mut app, &step1);
+        assert_eq!(quality_of_target(&step1), ItemQuality::Rare);
+
+        app.world_mut().resource_mut::<crate::salvage::SalvageConfirmState>().stage =
+            crate::salvage::SalvagePromptStage::Step2HighQuality(step1.clone());
+        app.update();
+        ilg1_check_confirm(&mut app, &step1);
+
+        let named = SalvageTarget::NamedFind { name: "Neighbour's Mend Spindle".into(), temper: 1, shown_temper: 0, equipped: false };
+        app.world_mut().resource_mut::<crate::salvage::SalvageConfirmState>().stage =
+            crate::salvage::SalvagePromptStage::Step2HighQuality(named.clone());
+        app.update();
+        ilg1_check_confirm(&mut app, &named);
+        assert_eq!(quality_of_target(&named), ItemQuality::Epic);
+
+        let plus = SalvageTarget::PlusDrop(1);
+        app.world_mut().resource_mut::<crate::salvage::SalvageConfirmState>().stage =
+            crate::salvage::SalvagePromptStage::Step1(plus.clone());
+        app.update();
+        ilg1_check_confirm(&mut app, &plus);
+    }
+
 }
