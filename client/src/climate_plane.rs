@@ -509,6 +509,23 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
             ambient_bright: 320.0,
             roughness: 0.42,
         },
+        // HUB-TAUN-1: TAUN (Quellorian orbital mothership capital hub).
+        // Deep orbital twilight sky, pale-gold deck plating, violet seam light.
+        Some(6) => ClimateLook {
+            name: "TAUN", // TAUN_SKY
+            ground: Color::srgb(0.80, 0.77, 0.70),
+            ground_tex: None,
+            sky: Color::srgb(0.10, 0.09, 0.24),
+            fog: Color::srgb(0.30, 0.26, 0.48),
+            ambient: Color::srgb(0.62, 0.62, 0.86),
+            node: Color::srgb(0.62, 0.42, 0.98),
+            stone: Color::srgb(0.88, 0.84, 0.74),
+            fence: Color::srgb(0.86, 0.74, 0.46),
+            fog_start: 48.0,
+            fog_end: 150.0,
+            ambient_bright: 300.0,
+            roughness: 0.36,
+        },
         Some(3) => ClimateLook {
             name: "Abyssal Depths",
             ground: Color::srgb(0.04, 0.08, 0.09),
@@ -621,7 +638,8 @@ pub fn dress_realm_for_place(place: PlaceId) -> Option<u8> {
         PlaceId::Heartwood => Some(2),
         PlaceId::Depths => Some(3),
         PlaceId::TheWell => Some(5),
-        PlaceId::Taun | PlaceId::BroodSpire => Some(0),
+        PlaceId::Taun => Some(6),
+        PlaceId::BroodSpire => Some(0),
     }
 }
 

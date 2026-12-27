@@ -499,6 +499,8 @@ fn update_climate_state_slab(
     let special = compose_climate_slab_line(None, wards_line, depths_line, threshold_line, String::new());
     let body = if travel.current == PlaceId::TheWell {
         "Prism Choir capital".to_string()
+    } else if travel.current == PlaceId::Taun {
+        crate::taun_hub::ARRIVAL_LINE.to_string()
     } else if !special.is_empty() {
         special
     } else if guidance_hidden {
@@ -517,6 +519,9 @@ fn update_climate_state_slab(
     // HUB-AMBROSIAN-1: The Well shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
     let line = if travel.current == PlaceId::TheWell {
         format!("{line}\n{}", crate::the_well_hub::RETURN_PAD_PROMPT)
+    } else if travel.current == PlaceId::Taun {
+        // HUB-TAUN-1: TAUN shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
+        format!("{line}\n{}", crate::taun_hub::RETURN_PAD_PROMPT)
     } else {
         match goal.as_deref().map(|g| g.0.as_str()).filter(|g| !g.is_empty()) {
             Some(goal) if line.is_empty() => goal.to_string(),

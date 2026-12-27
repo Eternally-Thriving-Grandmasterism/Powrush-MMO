@@ -716,6 +716,14 @@ fn hide_sanctuary_wild_nodes_in_the_well(
         }
     } else if *was_here {
         *was_here = false;
+        // HUB-TAUN-1: hopping straight from The Well into TAUN keeps Sanctuary
+        // scenery hidden (TAUN hides it too); restore only outside both hubs.
+        if travel
+            .as_deref()
+            .is_some_and(|t| crate::taun_hub::hides_sanctuary_scenery(t.current))
+        {
+            return;
+        }
         for mut vis in &mut nodes {
             vis.set_if_neq(Visibility::Inherited);
         }
