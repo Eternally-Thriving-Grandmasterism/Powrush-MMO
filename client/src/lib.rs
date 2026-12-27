@@ -22,6 +22,7 @@ pub mod the_well_hub;
 pub mod taun_hub;
 pub mod brood_spire_hub;
 pub mod stalactite_city_hub;
+pub mod hub_liaisons;
 pub mod heartwood_lip;
 pub mod heartwood_wards;
 pub mod heartwood_plaque;
@@ -464,6 +465,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(taun_hub::TaunHubPlugin);
         app.add_plugins(brood_spire_hub::BroodSpireHubPlugin);
         app.add_plugins(stalactite_city_hub::StalactiteCityHubPlugin);
+        app.add_plugins(hub_liaisons::HubLiaisonsPlugin);
         app.add_plugins(local_settings::LocalSettingsPlugin);
         app.add_plugins(age_gate::AgeGatePlugin);
         app.add_plugins(licences_screen::LicencesScreenPlugin);
