@@ -319,6 +319,11 @@ pub fn resolve_cast_dir(class: CastClass, from: Vec2, aim: Vec2, lock: Option<Ai
     }
 }
 
+/// JOURNAL-MINIMAP-LAYOUT-1. Below the minimap rendered bottom edge (313).
+pub const AIM_BADGE_TOP: f32 = 322.0;
+/// Selector opens one chip step under the aim badge.
+pub const AIM_SELECTOR_TOP: f32 = 352.0;
+
 /// HUD badge text, e.g. "[;] Aim: Light · KBM".
 pub fn badge_text(level: AimAssistLevel, mode: InputMode) -> String {
     format!("[;] Aim: {} · {}", level.label(), mode.label())
@@ -512,7 +517,7 @@ fn in_yard(door: Option<&LaunchDoor>) -> bool {
 // --- Systems -------------------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_aim_ui(
+pub(crate) fn spawn_aim_ui(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -523,7 +528,7 @@ fn spawn_aim_ui(
             bevy::ui_widgets::Button,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(292.0),
+                top: Val::Px(AIM_BADGE_TOP),
                 right: Val::Px(14.0),
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
                 border: UiRect::all(Val::Px(1.5)),
@@ -549,7 +554,7 @@ fn spawn_aim_ui(
             AimSelector,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(322.0),
+                top: Val::Px(AIM_SELECTOR_TOP),
                 right: Val::Px(14.0),
                 padding: UiRect::all(Val::Px(8.0)),
                 border: UiRect::all(Val::Px(1.5)),
