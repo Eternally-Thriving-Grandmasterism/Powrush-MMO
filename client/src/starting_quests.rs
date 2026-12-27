@@ -454,6 +454,13 @@ pub struct StartingQuestState {
     pub taun_mask: u8,
     /// Which giver opened the shared dialogue. True is the Relay Captain in TAUN.
     pub taun_dialogue: bool,
+    /// QUEST-TBS-1: Psionic Relay Nodes phase, kept apart from the other chains.
+    pub tbs_phase: QuestPhase,
+    pub tbs_progress: u32,
+    /// Bit i is set when psionic relay node i has been inspected.
+    pub tbs_mask: u8,
+    /// Which giver opened the shared dialogue. True is the Dominion Commander in TBS.
+    pub tbs_dialogue: bool,
 }
 
 impl Default for StartingQuestState {
@@ -502,6 +509,10 @@ impl Default for StartingQuestState {
             taun_progress: 0,
             taun_mask: 0,
             taun_dialogue: false,
+            tbs_phase: QuestPhase::Available,
+            tbs_progress: 0,
+            tbs_mask: 0,
+            tbs_dialogue: false,
         }
     }
 }
@@ -542,6 +553,9 @@ impl StartingQuestState {
         }
         if place == PlaceId::Taun {
             return self.taun_hud_tracker_line();
+        }
+        if place == PlaceId::BroodSpire {
+            return self.tbs_hud_tracker_line();
         }
         if place != PlaceId::Sanctuary || !self.sanctuary_chain_open() {
             return None;
@@ -1315,7 +1329,7 @@ fn sync_peoples_and_giver(
         for (e, _) in &existing {
             cmd.entity(e).despawn();
         }
-        if place != PlaceId::Heartwood && place != PlaceId::Depths && place != PlaceId::TheWell && place != PlaceId::Taun {
+        if place != PlaceId::Heartwood && place != PlaceId::Depths && place != PlaceId::TheWell && place != PlaceId::Taun && place != PlaceId::BroodSpire {
             state.dialogue_open = false;
         }
         return;
@@ -2014,6 +2028,10 @@ pub(crate) fn drive_quest_dialogue(
     }
     if state.depths_dialogue {
         drive_depths_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
+        return;
+    }
+    if state.tbs_dialogue {
+        crate::quest_tbs::drive_tbs_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
         return;
     }
     if state.taun_dialogue {

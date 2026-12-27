@@ -203,6 +203,9 @@ pub fn quest_view(state: &StartingQuestState) -> QuestView {
     if state.taun_dialogue {
         return taun_quest_view(state);
     }
+    if state.tbs_dialogue {
+        return tbs_quest_view(state);
+    }
     let stage = DialogueStage::from_phase(state.phase);
     let zone = state.sanctuary_zone();
     let completed_titles = state
@@ -305,6 +308,26 @@ fn taun_quest_view(state: &StartingQuestState) -> QuestView {
         objective_label: q.objective_label.to_string(),
         objective: Some(q.objective),
         progress: state.taun_progress.min(q.target),
+        target: q.target,
+        mined: false,
+        forged: false,
+        reward_summary: q.reward.summary.to_string(),
+        completed_titles: Vec::new(),
+    }
+}
+
+fn tbs_quest_view(state: &StartingQuestState) -> QuestView {
+    let q = crate::quest_tbs::tbs_quest();
+    let stage = DialogueStage::from_phase(state.tbs_phase);
+    QuestView {
+        stage,
+        quest_index: 0,
+        title: q.title.to_string(),
+        lore: q.lore.to_string(),
+        turn_in_lore: q.turn_in_lore.to_string(),
+        objective_label: q.objective_label.to_string(),
+        objective: Some(q.objective),
+        progress: state.tbs_progress.min(q.target),
         target: q.target,
         mined: false,
         forged: false,
@@ -1328,6 +1351,7 @@ impl GuardSources<'_> {
                         | shared::hex_travel::PlaceId::Depths
                         | shared::hex_travel::PlaceId::TheWell
                         | shared::hex_travel::PlaceId::Taun
+                        | shared::hex_travel::PlaceId::BroodSpire
                 )
             }),
         }
@@ -1531,7 +1555,7 @@ fn drive_portrait_panel(
         .map_or(1.0 / 60.0, |t| t.delta_secs());
     panel.fade = (panel.fade + dt / BODY_FADE_SECS).min(1.0);
     let mut body = topic_body_for(panel.topic, &view, quests.peoples);
-    if (quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue || quests.taun_dialogue)
+    if (quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue || quests.taun_dialogue || quests.tbs_dialogue)
         && panel.topic == LoreTopic::Quest
         && view.stage == DialogueStage::Completed
     {
@@ -1539,7 +1563,9 @@ fn drive_portrait_panel(
     }
     panel.body = body.clone();
 
-    let zone = if quests.taun_dialogue {
+    let zone = if quests.tbs_dialogue {
+        crate::quest_tbs::tbs_zone()
+    } else if quests.taun_dialogue {
         crate::quest_taun::taun_zone()
     } else if quests.well_dialogue {
         crate::quest_the_well::well_zone()
@@ -1554,7 +1580,7 @@ fn drive_portrait_panel(
         if view.stage == DialogueStage::Completed && !quests.heartwood_dialogue && !quests.depths_dialogue {
             // r2: the legacy card's completed-chain heading.
             CHAIN_COMPLETE_HEADING.to_string()
-        } else if quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue || quests.taun_dialogue {
+        } else if quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue || quests.taun_dialogue || quests.tbs_dialogue {
             view.title.clone()
         } else {
             quest_topic_label(&view)

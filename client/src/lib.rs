@@ -25,6 +25,7 @@ pub mod stalactite_city_hub;
 pub mod hub_liaisons;
 pub mod quest_the_well; // QUEST-THE-WELL-1: Prism Choir Stations with the Prism Choir Liaison in The Well
 pub mod quest_taun; // QUEST-TAUN-1: Nexus Relay Beacons with the Relay Captain in TAUN
+pub mod quest_tbs; // QUEST-TBS-1: Psionic Relay Nodes with the Dominion Commander in TBS
 pub mod heartwood_lip;
 pub mod heartwood_wards;
 pub mod heartwood_plaque;
@@ -472,6 +473,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(hub_liaisons::HubLiaisonsPlugin);
         app.add_plugins(quest_the_well::QuestTheWellPlugin);
         app.add_plugins(quest_taun::QuestTaunPlugin);
+        app.add_plugins(quest_tbs::QuestTbsPlugin);
         app.add_plugins(local_settings::LocalSettingsPlugin);
         app.add_plugins(age_gate::AgeGatePlugin);
         app.add_plugins(licences_screen::LicencesScreenPlugin);

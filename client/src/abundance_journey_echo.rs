@@ -483,6 +483,10 @@ fn update_goals_body(
     if let Some(entry) = starting_quests.as_deref().and_then(|sq| sq.taun_journal_entry(state.snapshot().place)) {
         body = format!("{entry}\n{body}");
     }
+    // QUEST-TBS-1: the J Goals journal lists the Psionic Relay Nodes quest.
+    if let Some(entry) = starting_quests.as_deref().and_then(|sq| sq.tbs_journal_entry(state.snapshot().place)) {
+        body = format!("{entry}\n{body}");
+    }
     for mut text in &mut q {
         if text.as_str() != body { **text = body.clone(); }
     }

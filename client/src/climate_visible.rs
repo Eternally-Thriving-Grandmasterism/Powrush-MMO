@@ -533,6 +533,12 @@ fn update_climate_state_slab(
         .as_deref()
         .filter(|_| travel.current == PlaceId::Taun)
         .and_then(|sq| sq.taun_hud_tracker_line());
+    // QUEST-TBS-1: while the Psionic Relay Nodes quest is open, the Now card's
+    // last line is the live quest tracker instead of the plain return-pad prompt.
+    let tbs_quest_line = starting_quests
+        .as_deref()
+        .filter(|_| travel.current == PlaceId::BroodSpire)
+        .and_then(|sq| sq.tbs_hud_tracker_line());
     let line = if let Some(q) = well_quest_line {
         format!("{line}\n{q}")
     } else if travel.current == PlaceId::TheWell {
@@ -542,6 +548,8 @@ fn update_climate_state_slab(
     } else if travel.current == PlaceId::Taun {
         // HUB-TAUN-1: TAUN shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
         format!("{line}\n{}", crate::taun_hub::RETURN_PAD_PROMPT)
+    } else if let Some(q) = tbs_quest_line {
+        format!("{line}\n{q}")
     } else if travel.current == PlaceId::BroodSpire {
         // HUB-TBS-1: TBS shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
         format!("{line}\n{}", crate::brood_spire_hub::RETURN_PAD_PROMPT)
