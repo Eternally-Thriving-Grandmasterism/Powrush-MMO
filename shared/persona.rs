@@ -1816,7 +1816,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         for place in LOCAL_HEXES {
             assert_ne!(place.as_str(), "garden");
@@ -1938,7 +1938,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         for place in LOCAL_HEXES {
             assert_ne!(place.as_str(), "garden");
@@ -2035,7 +2035,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         for place in LOCAL_HEXES {
             assert_ne!(place.as_str(), "garden");
@@ -2159,7 +2159,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         for place in LOCAL_HEXES {
             assert_ne!(place.as_str(), "garden");
@@ -2352,3 +2352,4 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+

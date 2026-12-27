@@ -181,7 +181,7 @@ pub fn want_for_place(place: PlaceId) -> &'static str {
         PlaceId::Sanctuary => SANCTUARY_WANT,
         PlaceId::Heartwood => HEARTWOOD_WANT,
         PlaceId::Depths => DEPTHS_WANT,
-        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => SANCTUARY_WANT,
+        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => SANCTUARY_WANT,
     }
 }
 
@@ -1111,6 +1111,7 @@ fn stood_place_name(place: PlaceId, threshold_near: bool) -> &'static str {
         PlaceId::TheWell => "The Well",
         PlaceId::Taun => "TAUN",
         PlaceId::BroodSpire => "The Brood Spire",
+        PlaceId::StalactiteCity => "Stalactite City",
     }
 }
 
@@ -3221,7 +3222,7 @@ mod tests {
 
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert_eq!(
@@ -3411,7 +3412,7 @@ mod tests {
 
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {}
         }
         assert_eq!(PeopleLanding::Threshold.place_id(), PlaceId::Heartwood);
         assert_eq!(
@@ -5251,3 +5252,4 @@ mod tests {
     }
 
 }
+

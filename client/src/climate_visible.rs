@@ -247,7 +247,7 @@ pub fn well_glow(place: PlaceId, mood: f32, pulse: f32) -> (f32, f32, f32) {
 fn well_point_intensity(place: PlaceId, mul: f32) -> f32 {
     let (base, span) = match place {
         PlaceId::Sanctuary => (120.0, 540.0),
-        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => (80.0, 420.0),
+        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => (80.0, 420.0),
     };
     base + span * mul
 }
@@ -255,7 +255,7 @@ fn well_point_intensity(place: PlaceId, mul: f32) -> f32 {
 fn well_point_range(place: PlaceId, mul: f32) -> f32 {
     let (base, span) = match place {
         PlaceId::Sanctuary => (3.6, 4.4),
-        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => (3.0, 4.0),
+        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => (3.0, 4.0),
     };
     base + span * mul
 }
@@ -503,6 +503,8 @@ fn update_climate_state_slab(
         crate::taun_hub::ARRIVAL_LINE.to_string()
     } else if travel.current == PlaceId::BroodSpire {
         crate::brood_spire_hub::ARRIVAL_LINE.to_string()
+    } else if travel.current == PlaceId::StalactiteCity {
+        crate::stalactite_city_hub::ARRIVAL_LINE.to_string()
     } else if !special.is_empty() {
         special
     } else if guidance_hidden {
@@ -527,6 +529,9 @@ fn update_climate_state_slab(
     } else if travel.current == PlaceId::BroodSpire {
         // HUB-TBS-1: TBS shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
         format!("{line}\n{}", crate::brood_spire_hub::RETURN_PAD_PROMPT)
+    } else if travel.current == PlaceId::StalactiteCity {
+        // HUB-STALACTITE-1: Stalactite City shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
+        format!("{line}\n{}", crate::stalactite_city_hub::RETURN_PAD_PROMPT)
     } else {
         match goal.as_deref().map(|g| g.0.as_str()).filter(|g| !g.is_empty()) {
             Some(goal) if line.is_empty() => goal.to_string(),
@@ -576,6 +581,7 @@ fn place_clarity_label(current: PlaceId) -> &'static str {
         PlaceId::TheWell => "The Well",
         PlaceId::Taun => "TAUN",
         PlaceId::BroodSpire => "TBS",
+        PlaceId::StalactiteCity => "Stalactite City",
     }
 }
 
@@ -2492,3 +2498,4 @@ Answer the muster beacon · J Goals");
         assert_eq!(world.resource::<LivedHourBind>().focus_id, None, "no node near: focus clears");
     }
 }
+

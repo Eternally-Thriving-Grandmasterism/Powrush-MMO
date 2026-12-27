@@ -127,7 +127,7 @@ pub fn near_return_pad(x: f32, z: f32) -> bool {
 /// True for the hand-made capital hubs that hide Sanctuary-only scenery
 /// (The Well, TAUN, and The Brood Spire). Leaving all three restores it.
 pub fn hides_sanctuary_scenery(place: PlaceId) -> bool {
-    matches!(place, PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire)
+    matches!(place, PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity)
 }
 
 /// Marker on every spawned Brood Spire entity so despawn on exit is total.
@@ -940,7 +940,7 @@ mod tests {
         assert!(WORLD_MAP_HUB_PINS.contains(&PlaceId::Sanctuary));
         assert!(WORLD_MAP_HUB_PINS.contains(&PlaceId::Heartwood));
         assert!(WORLD_MAP_HUB_PINS.contains(&PlaceId::Depths));
-        assert_eq!(WORLD_MAP_HUB_PINS.len(), 6);
+        assert_eq!(WORLD_MAP_HUB_PINS.len(), 7);
 
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
@@ -1229,3 +1229,4 @@ mod tests {
         assert_eq!(prompt_vis(&mut app), Visibility::Visible);
     }
 }
+

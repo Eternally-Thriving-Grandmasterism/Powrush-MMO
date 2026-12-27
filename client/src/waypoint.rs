@@ -105,6 +105,7 @@ pub fn waypoint_rgb(place: PlaceId) -> [f32; 3] {
         PlaceId::TheWell => [0.35, 0.92, 0.95],
         PlaceId::Taun => [0.55, 0.85, 1.0],
         PlaceId::BroodSpire => [0.95, 0.42, 0.30],
+        PlaceId::StalactiteCity => [0.96, 0.68, 0.28],
     }
 }
 
@@ -555,3 +556,4 @@ mod tests {
         }
     }
 }
+

@@ -63,20 +63,23 @@ pub enum PlaceId {
     Taun,
     /// Draek orbital mothership hub (The Brood Spire / TBS).
     BroodSpire,
+    /// Cydruid hollows capital hub (Orin Hollowell's upside-down stalactite city).
+    StalactiteCity,
 }
 
 /// Every active Earth local hex the yard can stand on today.
 /// Kept at the three original Earth hubs until per-hub geometry cards land.
 pub const LOCAL_HEXES: [PlaceId; 3] = [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths];
 
-/// All six canonical PlaceId variants in append-only order (PLACE-ID-HUBS-1).
-pub const ALL_PLACES: [PlaceId; 6] = [
+/// All seven canonical PlaceId variants in append-only order (PLACE-ID-HUBS-1 / HUB-STALACTITE-1).
+pub const ALL_PLACES: [PlaceId; 7] = [
     PlaceId::Sanctuary,
     PlaceId::Heartwood,
     PlaceId::Depths,
     PlaceId::TheWell,
     PlaceId::Taun,
     PlaceId::BroodSpire,
+    PlaceId::StalactiteCity,
 ];
 
 /// Orbital mothership hubs (Peace-only, empty wild resource belts and ore veins).
@@ -110,6 +113,7 @@ impl PlaceId {
             PlaceId::TheWell => "the_well",
             PlaceId::Taun => "taun",
             PlaceId::BroodSpire => "brood_spire",
+            PlaceId::StalactiteCity => "stalactite_city",
         }
     }
 
@@ -121,6 +125,7 @@ impl PlaceId {
             PlaceId::TheWell => "The Well",
             PlaceId::Taun => "TAUN",
             PlaceId::BroodSpire => "The Brood Spire",
+            PlaceId::StalactiteCity => "Stalactite City",
         }
     }
 
@@ -133,6 +138,7 @@ impl PlaceId {
             PlaceId::TheWell => "The Well",
             PlaceId::Taun => "TAUN",
             PlaceId::BroodSpire => "The Brood Spire",
+            PlaceId::StalactiteCity => "Stalactite City",
         }
     }
 
@@ -145,6 +151,7 @@ impl PlaceId {
             PlaceId::TheWell => "The Well",
             PlaceId::Taun => "The Auroral Unification Nexus",
             PlaceId::BroodSpire => "The Brood Spire",
+            PlaceId::StalactiteCity => "Stalactite City",
         }
     }
 
@@ -177,6 +184,11 @@ impl PlaceId {
             | "the_brood_spire"
             | "the brood spire"
             | "tbs" => Some(PlaceId::BroodSpire),
+            "stalactite_city"
+            | "stalactite-city"
+            | "stalactitecity"
+            | "stalactite city"
+            | "stalactite" => Some(PlaceId::StalactiteCity),
             _ => None,
         }
     }
@@ -394,7 +406,7 @@ pub fn stub_hex_file(place: PlaceId) -> HexClimateFile {
             file
         }
         PlaceId::Depths => depths_stub_file(),
-        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => hub_stub_file(place),
+        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => hub_stub_file(place),
     }
 }
 
@@ -594,7 +606,7 @@ pub fn may_enter(place: PlaceId, book_held: bool) -> bool {
         // One turn, after the book. Not a first-hour door.
         PlaceId::Depths => book_held,
         // Racial capital hubs require the book; interiors arrive in HUB-AMBROSIAN-1 / HUB-TAUN-1 / HUB-TBS-1.
-        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => book_held,
+        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => book_held,
     }
 }
 
@@ -683,7 +695,7 @@ pub fn plan_travel(
     }
     if matches!(
         dest,
-        PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire
+        PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity
     ) && dest_was_missing
     {
         load_to.climate.tons_moved = 0;
@@ -756,7 +768,7 @@ pub fn deliver_haul(from: PlaceId, dest: &mut HexClimateFile, fab: &mut Fabricat
     }
     match to {
         PlaceId::Heartwood | PlaceId::Depths => {}
-        PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {
+        PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => {
             return false
         }
     }
@@ -1314,7 +1326,7 @@ mod tests {
         let places = src.split("pub enum PlaceId {").nth(1).unwrap().split('}').next().unwrap();
         assert_eq!(
             (places.matches(',').count(), LOCAL_HEXES.len(), ALL_PLACES.len()),
-            (6, 3, 6),
+            (7, 3, 7),
             "{places}"
         );
         let mut depths = depths_stub_climate();
@@ -1346,7 +1358,7 @@ mod tests {
 
     #[test]
     fn pih1_six_place_ids_immutable_originals_and_canon_names() {
-        assert_eq!(ALL_PLACES.len(), 6);
+        assert_eq!(ALL_PLACES.len(), 7);
         assert_eq!(
             LOCAL_HEXES,
             [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths]
@@ -1401,6 +1413,9 @@ mod tests {
         assert!(!PlaceId::TheWell.is_orbital());
         assert!(PlaceId::Taun.is_orbital());
         assert!(PlaceId::BroodSpire.is_orbital());
+        assert_eq!(PlaceId::StalactiteCity.as_str(), "stalactite_city");
+        assert_eq!(PlaceId::StalactiteCity.display_name(), "Stalactite City");
+        assert!(!PlaceId::StalactiteCity.is_orbital());
     }
 
     #[test]
@@ -1417,7 +1432,7 @@ mod tests {
         }
 
         // Unknown / future PlaceId strings fall back safely to Sanctuary in both CurrentHex and serde.
-        for unknown in ["stalactite_city", "unknown_future_hub", "Harmonic Well", ""] {
+        for unknown in ["crystal_spires_future", "unknown_future_hub", "Harmonic Well", ""] {
             let cur_json = format!(r#"{{"v":1,"hex_id":"{unknown}"}}"#);
             let cur = CurrentHex::from_json(&cur_json).expect("lenient current hex");
             assert_eq!(cur.place(), PlaceId::Sanctuary, "unknown={unknown}");
@@ -1438,7 +1453,7 @@ mod tests {
         let mut from_standing = sanctuary_fresh_standing();
         from_standing.declared_lethal = true;
 
-        for hub in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire] {
+        for hub in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire, PlaceId::StalactiteCity] {
             // Direct serde round-trip.
             let encoded = serde_json::to_string(&hub).expect("serialize PlaceId");
             let decoded: PlaceId = serde_json::from_str(&encoded).expect("deserialize PlaceId");
@@ -1472,3 +1487,5 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+

@@ -146,6 +146,7 @@ fn fabricator_stood_place_name(place: PlaceId, threshold_near: bool) -> &'static
         PlaceId::TheWell => "The Well",
         PlaceId::Taun => "TAUN",
         PlaceId::BroodSpire => "The Brood Spire",
+        PlaceId::StalactiteCity => "Stalactite City",
     }
 }
 
@@ -680,7 +681,7 @@ mod tests {
         for id in [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths] {
             assert_ne!(id.display_name(), "Threshold-near");
             let _ = match id {
-                PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => 1,
+                PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => 1,
             };
         }
         assert!(!STEWARD_ONLINE_YES);
@@ -1648,3 +1649,4 @@ mod tests {
         });
     }
 }
+

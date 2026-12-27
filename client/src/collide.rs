@@ -78,6 +78,7 @@ pub(crate) fn prop_solids(place: Option<shared::hex_travel::PlaceId>, realm: Opt
         .chain((place == Some(PlaceId::TheWell)).then(crate::the_well_hub::the_well_solids).into_iter().flatten())
         .chain((place == Some(PlaceId::Taun)).then(crate::taun_hub::taun_solids).into_iter().flatten())
         .chain((place == Some(PlaceId::BroodSpire)).then(crate::brood_spire_hub::brood_spire_solids).into_iter().flatten())
+        .chain((place == Some(PlaceId::StalactiteCity)).then(crate::stalactite_city_hub::stalactite_city_solids).into_iter().flatten())
 }
 
 /// CARD CONTACT-RUMBLE-1 — ruling 7059724016: fire at a gap at or under ε_in, re-arm only above ε_out (metres).
@@ -584,3 +585,4 @@ mod tests {
         assert!(sys.contains("if fire { crate::move_sfx::play_step("), "CONTACT-SFX-PIN-1: the step plays on `fire` alone, outside the rumble gate");
     }
 }
+

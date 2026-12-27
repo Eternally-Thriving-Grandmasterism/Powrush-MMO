@@ -442,12 +442,15 @@ fn track_nearby_node(
     mut nearby: ResMut<NearbyMercyNode>,
     travel: Option<Res<crate::hex_travel::HexTravelState>>,
 ) {
-    // HUB-TAUN-1 r2 / HUB-TBS-1: hidden Sanctuary nodes stay spawned under
-    // orbital hubs, so they must not become the nearby node or enter reach.
+    // HUB-STALACTITE-1: hidden Sanctuary nodes stay spawned under non-Sanctuary
+    // capital hubs, so they must not become the nearby node or enter reach.
     if travel.as_deref().is_some_and(|t| {
         matches!(
             t.current,
-            shared::hex_travel::PlaceId::Taun | shared::hex_travel::PlaceId::BroodSpire
+            shared::hex_travel::PlaceId::TheWell
+                | shared::hex_travel::PlaceId::Taun
+                | shared::hex_travel::PlaceId::BroodSpire
+                | shared::hex_travel::PlaceId::StalactiteCity
         )
     }) {
         nearby.entity = None;
@@ -1375,7 +1378,7 @@ mod tests {
         for id in [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths] {
             assert_ne!(id.display_name(), "Threshold-near");
             let _ = match id {
-                PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => 1,
+                PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => 1,
             };
         }
         assert!(
@@ -2106,3 +2109,4 @@ fn care_digit1_on_fab(
     }
     outcome
 }
+

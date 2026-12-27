@@ -128,7 +128,7 @@ impl ResourceBelt {
             PlaceId::Heartwood => heartwood_terrain_fits(self),
             // Depths is one wet-stone landing with no mineable ore and no
             // authored groves, so no Depths belt can fit.
-            PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => false,
+            PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => false,
         }
     }
 }
@@ -1055,7 +1055,7 @@ mod tests {
         use crate::ore_vein::vein_spots;
 
         // Orbital hubs (TAUN, The Brood Spire) and The Well civic plaza have zero wild belts and zero ore veins.
-        for place in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire] {
+        for place in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire, PlaceId::StalactiteCity] {
             assert_eq!(
                 RESOURCE_BELTS.iter().filter(|b| b.place == place).count(),
                 0,
@@ -1074,7 +1074,7 @@ mod tests {
         assert_eq!(diff.tier(PlaceId::Sanctuary), DifficultyTier::Sheltered);
         assert_eq!(diff.tier(PlaceId::Heartwood), DifficultyTier::Steady);
         assert_eq!(diff.tier(PlaceId::Depths), DifficultyTier::Steady);
-        for hub in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire] {
+        for hub in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire, PlaceId::StalactiteCity] {
             assert_eq!(diff.tier(hub), DifficultyTier::Sheltered);
             assert!(diff
                 .pick(hub, DifficultyTier::Steady, true, GateFacts { total_level: 99, wellsworn: true })
@@ -1082,3 +1082,4 @@ mod tests {
         }
     }
 }
+

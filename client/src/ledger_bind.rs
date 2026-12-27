@@ -741,7 +741,7 @@ mod tests {
             house_week_from_rooms(PlaceId::Sanctuary, &sanctuary, |place| match place {
                 PlaceId::Heartwood => Some(heartwood.clone()),
                 PlaceId::Depths => Some(quiet_depths.clone()),
-                PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => None,
+                PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => None,
             });
         assert_eq!(with_quiet_depths, bill.week);
     }
@@ -763,7 +763,7 @@ mod tests {
         depths.climate.restored_count = 6;
 
         let week = house_week_from_rooms(PlaceId::Sanctuary, &sanctuary, |place| match place {
-            PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => None,
+            PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => None,
             PlaceId::Heartwood => Some(heartwood.clone()),
             PlaceId::Depths => Some(depths.clone()),
         });
@@ -797,7 +797,7 @@ mod tests {
             match place {
                 PlaceId::Heartwood => Some(heartwood.clone()),
                 PlaceId::Depths => Some(depths.clone()),
-                PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => None,
+                PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity => None,
             }
         });
 
@@ -1366,3 +1366,4 @@ mod tests {
         app.world_mut().write_message(KeyboardInput { key_code: soft_play_bindings::INTERACT, logical_key: Key::Character("e".into()), state: ButtonState::Pressed, repeat: false, text: None, window: Entity::PLACEHOLDER }); app.update();
         assert_eq!(board_state(&app), Some(ContractState::Taken), "no settings, E binds one step"); }
 }
+

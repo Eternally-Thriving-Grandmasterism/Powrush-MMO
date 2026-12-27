@@ -126,7 +126,8 @@ pub fn in_water(place: PlaceId, x: f32, z: f32) -> bool {
         | PlaceId::Depths
         | PlaceId::TheWell
         | PlaceId::Taun
-        | PlaceId::BroodSpire => false,
+        | PlaceId::BroodSpire
+        | PlaceId::StalactiteCity => false,
     }
 }
 
@@ -713,3 +714,4 @@ mod tests {
         assert!(heartwood_lip_is_valid());
     }
 }
+
