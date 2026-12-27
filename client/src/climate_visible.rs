@@ -501,6 +501,8 @@ fn update_climate_state_slab(
         "Prism Choir capital".to_string()
     } else if travel.current == PlaceId::Taun {
         crate::taun_hub::ARRIVAL_LINE.to_string()
+    } else if travel.current == PlaceId::BroodSpire {
+        crate::brood_spire_hub::ARRIVAL_LINE.to_string()
     } else if !special.is_empty() {
         special
     } else if guidance_hidden {
@@ -522,6 +524,9 @@ fn update_climate_state_slab(
     } else if travel.current == PlaceId::Taun {
         // HUB-TAUN-1: TAUN shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
         format!("{line}\n{}", crate::taun_hub::RETURN_PAD_PROMPT)
+    } else if travel.current == PlaceId::BroodSpire {
+        // HUB-TBS-1: TBS shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
+        format!("{line}\n{}", crate::brood_spire_hub::RETURN_PAD_PROMPT)
     } else {
         match goal.as_deref().map(|g| g.0.as_str()).filter(|g| !g.is_empty()) {
             Some(goal) if line.is_empty() => goal.to_string(),
@@ -570,7 +575,7 @@ fn place_clarity_label(current: PlaceId) -> &'static str {
         PlaceId::Heartwood => "Heartwood",
         PlaceId::TheWell => "The Well",
         PlaceId::Taun => "TAUN",
-        PlaceId::BroodSpire => "The Brood Spire",
+        PlaceId::BroodSpire => "TBS",
     }
 }
 

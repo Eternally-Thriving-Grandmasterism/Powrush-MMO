@@ -496,6 +496,7 @@ fn mesh3d_site_count_guard() {
         site!("stone_foliage_clear.rs", 3), // STONE-FOLIAGE-CLEAR-1: sculpted courtyard tree stone planters
         site!("the_well_hub.rs", 1), // HUB-AMBROSIAN-1: sculpted Ambrosian capital hub The Well
         site!("taun_hub.rs", 1), // HUB-TAUN-1: sculpted Quellorian orbital capital hub TAUN
+        site!("brood_spire_hub.rs", 1), // HUB-TBS-1: sculpted Draek orbital capital hub TBS
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();
