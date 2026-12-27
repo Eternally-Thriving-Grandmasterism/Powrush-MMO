@@ -442,12 +442,14 @@ fn track_nearby_node(
     mut nearby: ResMut<NearbyMercyNode>,
     travel: Option<Res<crate::hex_travel::HexTravelState>>,
 ) {
-    // HUB-TAUN-1 r2: hidden Sanctuary nodes stay spawned under TAUN, so they
-    // must not become the nearby node or enter harvest reach there.
-    if travel
-        .as_deref()
-        .is_some_and(|t| t.current == shared::hex_travel::PlaceId::Taun)
-    {
+    // HUB-TAUN-1 r2 / HUB-TBS-1: hidden Sanctuary nodes stay spawned under
+    // orbital hubs, so they must not become the nearby node or enter reach.
+    if travel.as_deref().is_some_and(|t| {
+        matches!(
+            t.current,
+            shared::hex_travel::PlaceId::Taun | shared::hex_travel::PlaceId::BroodSpire
+        )
+    }) {
         nearby.entity = None;
         nearby.name = None;
         nearby.distance = f32::MAX;

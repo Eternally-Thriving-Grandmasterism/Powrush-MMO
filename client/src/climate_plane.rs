@@ -526,6 +526,23 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
             ambient_bright: 300.0,
             roughness: 0.36,
         },
+        // HUB-TBS-1: TBS (The Brood Spire, Draek orbital mothership capital hub).
+        // Deep crimson-violet orbital night sky, dark obsidian deck, red-purple psionic glow.
+        Some(7) => ClimateLook {
+            name: "TBS", // TBS_SKY
+            ground: Color::srgb(0.14, 0.12, 0.16),
+            ground_tex: None,
+            sky: Color::srgb(0.11, 0.04, 0.14),
+            fog: Color::srgb(0.24, 0.10, 0.24),
+            ambient: Color::srgb(0.58, 0.42, 0.62),
+            node: Color::srgb(0.92, 0.24, 0.56),
+            stone: Color::srgb(0.23, 0.20, 0.26),
+            fence: Color::srgb(0.78, 0.60, 0.26),
+            fog_start: 46.0,
+            fog_end: 145.0,
+            ambient_bright: 260.0,
+            roughness: 0.42,
+        },
         Some(3) => ClimateLook {
             name: "Abyssal Depths",
             ground: Color::srgb(0.04, 0.08, 0.09),
@@ -639,7 +656,7 @@ pub fn dress_realm_for_place(place: PlaceId) -> Option<u8> {
         PlaceId::Depths => Some(3),
         PlaceId::TheWell => Some(5),
         PlaceId::Taun => Some(6),
-        PlaceId::BroodSpire => Some(0),
+        PlaceId::BroodSpire => Some(7),
     }
 }
 

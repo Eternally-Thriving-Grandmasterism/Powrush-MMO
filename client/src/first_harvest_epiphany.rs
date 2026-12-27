@@ -966,10 +966,10 @@ pub(crate) fn update_world_care_prompt(
     if tips_off {
         show = false;
     }
-    // HUB-TAUN-1 r2: the Sanctuary care prompt never shows on the TAUN deck.
+    // HUB-TAUN-1 r2 / HUB-TBS-1: the Sanctuary care prompt never shows on orbital hub decks.
     if travel
         .as_deref()
-        .is_some_and(|t| t.current == PlaceId::Taun)
+        .is_some_and(|t| matches!(t.current, PlaceId::Taun | PlaceId::BroodSpire))
     {
         show = false;
     }
