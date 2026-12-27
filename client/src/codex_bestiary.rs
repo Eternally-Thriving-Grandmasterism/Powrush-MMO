@@ -395,6 +395,7 @@ pub fn place_entries(place: PlaceId, p: PeoplesId) -> Vec<CodexId> {
             }
         }
         PlaceId::Depths => vec![CodexId::AbyssalDepths],
+        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => Vec::new(),
     }
 }
 

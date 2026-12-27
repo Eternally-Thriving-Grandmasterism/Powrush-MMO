@@ -49,18 +49,57 @@ pub const PLACES_TITLE: &str = "Places";
 pub const PLACES_ROW: &str = "Places";
 
 /// Disk-only hex / place. Not a shard on a wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// Existing Sanctuary, Heartwood and Depths variants stay immutable in order
+/// and save string; racial capital hubs append after them (PLACE-ID-HUBS-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceId {
     Sanctuary,
     Heartwood,
     /// One Peace landing. Own hex file. Not Market. Not a listen.
     Depths,
+    /// Dedicated Ambrosian Prism Choir capital hub (canon name: "The Well").
+    TheWell,
+    /// Quellorian orbital mothership hub (The Auroral Unification Nexus).
+    Taun,
+    /// Draek orbital mothership hub (The Brood Spire / TBS).
+    BroodSpire,
 }
 
-/// Every local hex the yard can stand on. A later local hex joins this list,
-/// and the pause plate must reach the same door on each one.
+/// Every active Earth local hex the yard can stand on today.
+/// Kept at the three original Earth hubs until per-hub geometry cards land.
 pub const LOCAL_HEXES: [PlaceId; 3] = [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths];
+
+/// All six canonical PlaceId variants in append-only order (PLACE-ID-HUBS-1).
+pub const ALL_PLACES: [PlaceId; 6] = [
+    PlaceId::Sanctuary,
+    PlaceId::Heartwood,
+    PlaceId::Depths,
+    PlaceId::TheWell,
+    PlaceId::Taun,
+    PlaceId::BroodSpire,
+];
+
+/// Orbital mothership hubs (Peace-only, empty wild resource belts and ore veins).
+pub const ORBITAL_HUBS: [PlaceId; 2] = [PlaceId::Taun, PlaceId::BroodSpire];
+
+impl Serialize for PlaceId {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for PlaceId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Ok(PlaceId::parse(&raw).unwrap_or(PlaceId::Sanctuary))
+    }
+}
 
 impl PlaceId {
     pub const fn as_str(self) -> &'static str {
@@ -68,6 +107,9 @@ impl PlaceId {
             PlaceId::Sanctuary => "sanctuary",
             PlaceId::Heartwood => "heartwood",
             PlaceId::Depths => "depths",
+            PlaceId::TheWell => "the_well",
+            PlaceId::Taun => "taun",
+            PlaceId::BroodSpire => "brood_spire",
         }
     }
 
@@ -76,6 +118,9 @@ impl PlaceId {
             PlaceId::Sanctuary => "Sanctuary",
             PlaceId::Heartwood => "Heartwood",
             PlaceId::Depths => "Depths",
+            PlaceId::TheWell => "The Well",
+            PlaceId::Taun => "TAUN",
+            PlaceId::BroodSpire => "The Brood Spire",
         }
     }
 
@@ -85,7 +130,32 @@ impl PlaceId {
             PlaceId::Sanctuary => "Sanctuary Prime",
             PlaceId::Heartwood => "Heartwood",
             PlaceId::Depths => "Depths",
+            PlaceId::TheWell => "The Well",
+            PlaceId::Taun => "TAUN",
+            PlaceId::BroodSpire => "The Brood Spire",
         }
+    }
+
+    /// Full canon title for lore / transit banners.
+    pub const fn full_title(self) -> &'static str {
+        match self {
+            PlaceId::Sanctuary => "Sanctuary Prime",
+            PlaceId::Heartwood => "Heartwood",
+            PlaceId::Depths => "Depths",
+            PlaceId::TheWell => "The Well",
+            PlaceId::Taun => "The Auroral Unification Nexus",
+            PlaceId::BroodSpire => "The Brood Spire",
+        }
+    }
+
+    /// True for the orbital mothership hubs (TAUN and The Brood Spire).
+    pub const fn is_orbital(self) -> bool {
+        matches!(self, PlaceId::Taun | PlaceId::BroodSpire)
+    }
+
+    /// True for the three original Earth local hexes.
+    pub const fn is_earth_local_hex(self) -> bool {
+        matches!(self, PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths)
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
@@ -95,11 +165,23 @@ impl PlaceId {
             }
             "heartwood" => Some(PlaceId::Heartwood),
             "depths" => Some(PlaceId::Depths),
+            "the_well" | "the-well" | "thewell" | "the well" => Some(PlaceId::TheWell),
+            "taun"
+            | "the-auroral-unification-nexus"
+            | "the_auroral_unification_nexus"
+            | "the auroral unification nexus" => Some(PlaceId::Taun),
+            "brood_spire"
+            | "brood-spire"
+            | "broodspire"
+            | "the-brood-spire"
+            | "the_brood_spire"
+            | "the brood spire"
+            | "tbs" => Some(PlaceId::BroodSpire),
             _ => None,
         }
     }
 
-    /// Both U2 places teach Peace E. Heartwood is a stub, not Frontier.
+    /// Both U2 places and orbital capital hubs teach Peace E.
     pub const fn peace_hex(self) -> HexFlag {
         HexFlag::Peace
     }
@@ -312,7 +394,28 @@ pub fn stub_hex_file(place: PlaceId) -> HexClimateFile {
             file
         }
         PlaceId::Depths => depths_stub_file(),
+        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => hub_stub_file(place),
     }
+}
+
+/// Fresh isolated Peace stub for a racial capital hub (empty stock, never a Sanctuary copy).
+pub fn hub_stub_file(place: PlaceId) -> HexClimateFile {
+    let climate = ShardClimate {
+        hex_id: place.as_str().into(),
+        tons_moved: 0,
+        restored_count: 0,
+        reserve_pool: 0,
+        seed_u64: None,
+        gen_epoch: None,
+        ..ShardClimate::default()
+    };
+    let standing = ShardStanding {
+        hex_id: place.as_str().into(),
+        declared_lethal: false,
+        tariff_paid: 0,
+        ..ShardStanding::default()
+    };
+    HexClimateFile::from_parts(place, climate, standing)
 }
 
 /// Depths landing climate. Empty stock. Peace. Not a Sanctuary copy. Not Market.
@@ -490,6 +593,8 @@ pub fn may_enter(place: PlaceId, book_held: bool) -> bool {
         PlaceId::Heartwood => book_held,
         // One turn, after the book. Not a first-hour door.
         PlaceId::Depths => book_held,
+        // Racial capital hubs require the book; interiors arrive in HUB-AMBROSIAN-1 / HUB-TAUN-1 / HUB-TBS-1.
+        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => book_held,
     }
 }
 
@@ -576,7 +681,11 @@ pub fn plan_travel(
         load_to.standing.declared_lethal = false;
         load_to.lamp_empty = true;
     }
-    if dest == PlaceId::Depths && dest_was_missing {
+    if matches!(
+        dest,
+        PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire
+    ) && dest_was_missing
+    {
         load_to.climate.tons_moved = 0;
         load_to.climate.restored_count = 0;
         load_to.climate.seed_u64 = None;
@@ -647,7 +756,9 @@ pub fn deliver_haul(from: PlaceId, dest: &mut HexClimateFile, fab: &mut Fabricat
     }
     match to {
         PlaceId::Heartwood | PlaceId::Depths => {}
-        PlaceId::Sanctuary => return false,
+        PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {
+            return false
+        }
     }
     if !fab.take_crate() {
         return false;
@@ -1195,12 +1306,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// HL5 — still three PlaceIds and three local hexes; the House bill speaks tons and restored only.
+    /// HL5 / PLACE-ID-HUBS-1 - six PlaceId variants (3 Earth local hexes + TheWell, Taun, BroodSpire);
+    /// the House bill still speaks tons and restored only.
     #[test]
     fn hl5_three_places_and_the_house_bill_stays_tons_and_restored() {
         let src = include_str!("hex_travel.rs").split("#[cfg(test)]").next().unwrap();
         let places = src.split("pub enum PlaceId {").nth(1).unwrap().split('}').next().unwrap();
-        assert_eq!((places.matches(',').count(), LOCAL_HEXES.len()), (3, 3), "{places}");
+        assert_eq!(
+            (places.matches(',').count(), LOCAL_HEXES.len(), ALL_PLACES.len()),
+            (6, 3, 6),
+            "{places}"
+        );
         let mut depths = depths_stub_climate();
         depths.tons_moved = 1;
         let line = crate::pause_ledger_face::house_week_line(&house_week_footer(&[sanctuary_fresh_climate(), depths]));
@@ -1225,6 +1341,134 @@ mod tests {
         let big = dir.join("powrush_hex_current.json");
         fs::write(&big, vec![b'x'; (crate::cache_sandbox::SAVE_MAX_BYTES as usize) + 8]).unwrap();
         assert!(read_current_at(&dir).is_none(), "oversize current hex is refused");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pih1_six_place_ids_immutable_originals_and_canon_names() {
+        assert_eq!(ALL_PLACES.len(), 6);
+        assert_eq!(
+            LOCAL_HEXES,
+            [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths]
+        );
+        assert_eq!(ORBITAL_HUBS, [PlaceId::Taun, PlaceId::BroodSpire]);
+
+        // Existing 3 Earth hubs keep immutable save strings, display names, and chip names.
+        assert_eq!(
+            (
+                PlaceId::Sanctuary.as_str(),
+                PlaceId::Sanctuary.display_name(),
+                PlaceId::Sanctuary.chip_name(),
+            ),
+            ("sanctuary", "Sanctuary", "Sanctuary Prime")
+        );
+        assert_eq!(
+            (
+                PlaceId::Heartwood.as_str(),
+                PlaceId::Heartwood.display_name(),
+                PlaceId::Heartwood.chip_name(),
+            ),
+            ("heartwood", "Heartwood", "Heartwood")
+        );
+        assert_eq!(
+            (
+                PlaceId::Depths.as_str(),
+                PlaceId::Depths.display_name(),
+                PlaceId::Depths.chip_name(),
+            ),
+            ("depths", "Depths", "Depths")
+        );
+
+        // 3 new racial capital hubs match HUB-CANON-DOCS-1 canon names.
+        assert_eq!(PlaceId::TheWell.as_str(), "the_well");
+        assert_eq!(PlaceId::TheWell.display_name(), "The Well");
+        assert_ne!(PlaceId::TheWell.display_name(), "Harmonic Well");
+        assert_eq!(PlaceId::parse("Harmonic Well"), None);
+        assert_eq!(PlaceId::parse("harmonic_well"), None);
+
+        assert_eq!(PlaceId::Taun.as_str(), "taun");
+        assert_eq!(PlaceId::Taun.display_name(), "TAUN");
+        assert_eq!(PlaceId::Taun.full_title(), "The Auroral Unification Nexus");
+
+        assert_eq!(PlaceId::BroodSpire.as_str(), "brood_spire");
+        assert_eq!(PlaceId::BroodSpire.display_name(), "The Brood Spire");
+        assert_eq!(PlaceId::parse("tbs"), Some(PlaceId::BroodSpire));
+
+        for p in LOCAL_HEXES {
+            assert!(p.is_earth_local_hex());
+            assert!(!p.is_orbital());
+        }
+        assert!(!PlaceId::TheWell.is_orbital());
+        assert!(PlaceId::Taun.is_orbital());
+        assert!(PlaceId::BroodSpire.is_orbital());
+    }
+
+    #[test]
+    fn pih1_old_save_compat_and_lenient_unknown_fallback() {
+        // Legacy v0 and v1 CurrentHex saves for the 3 original hubs load identically.
+        for (raw, expected) in [
+            (r#"{"hex_id":"sanctuary"}"#, PlaceId::Sanctuary),
+            (r#"{"hex_id":"local-hex"}"#, PlaceId::Sanctuary),
+            (r#"{"v":1,"hex_id":"heartwood"}"#, PlaceId::Heartwood),
+            (r#"{"v":1,"hex_id":"depths"}"#, PlaceId::Depths),
+        ] {
+            let cur = CurrentHex::from_json(raw).expect("legacy current hex parses");
+            assert_eq!(cur.place(), expected, "raw={raw}");
+        }
+
+        // Unknown / future PlaceId strings fall back safely to Sanctuary in both CurrentHex and serde.
+        for unknown in ["stalactite_city", "unknown_future_hub", "Harmonic Well", ""] {
+            let cur_json = format!(r#"{{"v":1,"hex_id":"{unknown}"}}"#);
+            let cur = CurrentHex::from_json(&cur_json).expect("lenient current hex");
+            assert_eq!(cur.place(), PlaceId::Sanctuary, "unknown={unknown}");
+
+            let direct: PlaceId = serde_json::from_str(&format!(r#""{unknown}""#))
+                .expect("lenient PlaceId serde");
+            assert_eq!(direct, PlaceId::Sanctuary, "serde unknown={unknown}");
+        }
+    }
+
+    #[test]
+    fn pih1_new_hubs_save_load_round_trip_and_isolation() {
+        let dir = scratch("pih1-hubs-rt");
+        let mut from_climate = sanctuary_fresh_climate();
+        from_climate.tons_moved = 42;
+        from_climate.restored_count = 7;
+        from_climate.seed_u64 = Some(999);
+        let mut from_standing = sanctuary_fresh_standing();
+        from_standing.declared_lethal = true;
+
+        for hub in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire] {
+            // Direct serde round-trip.
+            let encoded = serde_json::to_string(&hub).expect("serialize PlaceId");
+            let decoded: PlaceId = serde_json::from_str(&encoded).expect("deserialize PlaceId");
+            assert_eq!(decoded, hub);
+
+            // CurrentHex disk round-trip.
+            write_current_at(&dir, hub).expect("write current hub");
+            assert_eq!(read_current_at(&dir), Some(hub));
+
+            // Travel plan + disk hex round-trip stays isolated from Sanctuary counters.
+            let loaded = apply_travel_at(
+                &dir,
+                true,
+                true,
+                PlaceId::Sanctuary,
+                hub,
+                &from_climate,
+                &from_standing,
+            )
+            .expect("travel to hub");
+            assert_eq!(loaded.hex_id, hub.as_str());
+            assert_eq!(loaded.climate.tons_moved, 0);
+            assert_eq!(loaded.climate.restored_count, 0);
+            assert_eq!(loaded.climate.seed_u64, None);
+            assert!(!loaded.standing.declared_lethal);
+
+            let disk = read_hex_at(&dir, hub).expect("read hub hex from disk");
+            assert_eq!(disk.hex_id, hub.as_str());
+            assert_eq!(disk.climate.tons_moved, 0);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -299,6 +299,9 @@ fn epiphany_stood_place_name(place: PlaceId, threshold_near: bool) -> &'static s
         PlaceId::Depths => "Depths",
         PlaceId::Heartwood if threshold_near => "Threshold-near",
         PlaceId::Heartwood => "Heartwood",
+        PlaceId::TheWell => "The Well",
+        PlaceId::Taun => "TAUN",
+        PlaceId::BroodSpire => "The Brood Spire",
     }
 }
 

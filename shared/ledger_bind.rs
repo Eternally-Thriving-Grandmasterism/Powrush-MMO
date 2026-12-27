@@ -769,7 +769,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
         }
     }
 
@@ -881,7 +881,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
         }
         for place in LOCAL_HEXES {
             assert_ne!(place.as_str(), "ah");
@@ -1014,7 +1014,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
         }
         assert!(!F2_AH_IS_PLACE);
     }
@@ -1160,7 +1160,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
         }
         assert!(!F2_AH_IS_PLACE);
         assert!(!HostileTakeLedgerRow::is_place());
@@ -1264,7 +1264,7 @@ mod tests {
         use crate::hex_travel::{PlaceId, LOCAL_HEXES};
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
         }
         assert!(!F2_AH_IS_PLACE);
         assert!(!OfflineDoubleServe::is_place());

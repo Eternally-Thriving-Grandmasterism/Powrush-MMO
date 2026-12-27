@@ -128,7 +128,7 @@ impl ResourceBelt {
             PlaceId::Heartwood => heartwood_terrain_fits(self),
             // Depths is one wet-stone landing with no mineable ore and no
             // authored groves, so no Depths belt can fit.
-            PlaceId::Depths => false,
+            PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => false,
         }
     }
 }
@@ -1047,5 +1047,38 @@ mod tests {
         assert!(detail.select(east, true, true, PlaceId::Sanctuary, &fog));
         detail.clear_if_inactive(true, true, PlaceId::Heartwood, &fog);
         assert_eq!(detail.selected, None);
+    }
+
+    #[test]
+    fn pih1_orbital_and_civic_hubs_have_empty_wild_resources_and_peace_difficulty() {
+        use crate::difficulty::{AreaDifficulty, DifficultyTier, GateFacts};
+        use crate::ore_vein::vein_spots;
+
+        // Orbital hubs (TAUN, The Brood Spire) and The Well civic plaza have zero wild belts and zero ore veins.
+        for place in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire] {
+            assert_eq!(
+                RESOURCE_BELTS.iter().filter(|b| b.place == place).count(),
+                0,
+                "{place:?} must have zero wild resource_belts"
+            );
+            assert!(
+                vein_spots(place).is_empty(),
+                "{place:?} must have zero wild ore_vein spots"
+            );
+            let probe = belt(place, BeltKind::OreSeam, BeltHabitat::RockyRidge, BeltDensity::Rich, [0.0, 0.0], 4.0, "probe");
+            assert!(!probe.terrain_fits(), "{place:?} must reject wild belt terrain_fits");
+        }
+
+        // Legacy 3-slot AreaDifficulty save stays backward-compatible and keeps new Peace hubs Sheltered.
+        let mut diff = AreaDifficulty::from_save(Some(1), Some([0, 2, 0]), Some([1, 1, 0]));
+        assert_eq!(diff.tier(PlaceId::Sanctuary), DifficultyTier::Sheltered);
+        assert_eq!(diff.tier(PlaceId::Heartwood), DifficultyTier::Steady);
+        assert_eq!(diff.tier(PlaceId::Depths), DifficultyTier::Steady);
+        for hub in [PlaceId::TheWell, PlaceId::Taun, PlaceId::BroodSpire] {
+            assert_eq!(diff.tier(hub), DifficultyTier::Sheltered);
+            assert!(diff
+                .pick(hub, DifficultyTier::Steady, true, GateFacts { total_level: 99, wellsworn: true })
+                .is_err());
+        }
     }
 }

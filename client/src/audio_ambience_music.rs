@@ -127,7 +127,7 @@ pub fn zone_from_world(realm: Option<u8>, place: Option<PlaceId>) -> AudioZone {
         None => match place {
             Some(PlaceId::Heartwood) => AudioZone::Heartwood,
             Some(PlaceId::Depths) => AudioZone::Depths,
-            Some(PlaceId::Sanctuary) | None => AudioZone::Sanctuary,
+            Some(PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire) | None => AudioZone::Sanctuary,
         },
         Some(_) => AudioZone::Sanctuary,
     }

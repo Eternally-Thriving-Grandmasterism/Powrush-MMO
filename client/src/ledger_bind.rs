@@ -741,7 +741,7 @@ mod tests {
             house_week_from_rooms(PlaceId::Sanctuary, &sanctuary, |place| match place {
                 PlaceId::Heartwood => Some(heartwood.clone()),
                 PlaceId::Depths => Some(quiet_depths.clone()),
-                PlaceId::Sanctuary => None,
+                PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => None,
             });
         assert_eq!(with_quiet_depths, bill.week);
     }
@@ -763,7 +763,7 @@ mod tests {
         depths.climate.restored_count = 6;
 
         let week = house_week_from_rooms(PlaceId::Sanctuary, &sanctuary, |place| match place {
-            PlaceId::Sanctuary => None,
+            PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => None,
             PlaceId::Heartwood => Some(heartwood.clone()),
             PlaceId::Depths => Some(depths.clone()),
         });
@@ -797,7 +797,7 @@ mod tests {
             match place {
                 PlaceId::Heartwood => Some(heartwood.clone()),
                 PlaceId::Depths => Some(depths.clone()),
-                PlaceId::Sanctuary => None,
+                PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => None,
             }
         });
 
