@@ -206,6 +206,22 @@ impl FirstHarvestEpiphany {
             || wards_may_claim_use(self.wards_near, self.well_in_reach)
     }
 
+    /// QUEST-DEPTHS-1: same as use_owned_elsewhere, but the hex-wide Depths
+    /// Peace flag does not count. The Dominion Commander can still take E.
+    pub fn use_owned_elsewhere_except_depths_hex(&self) -> bool {
+        self.peace_visitor
+            || self.beacon_voice
+            || self.ledger_bind
+            || self.embassy_lamp
+            || self.redemption_near
+            || self.hybrid_near
+            || self.well_near
+            || self.threshold_near
+            || self.plaque_near
+            || self.wellsworn_near
+            || wards_may_claim_use(self.wards_near, self.well_in_reach)
+    }
+
     pub fn prompt_visible(&self, now: f64, guidance: &FirstSessionGuidance) -> bool {
         if self.first_harvest_lived && now > self.prompt_until {
             return false;

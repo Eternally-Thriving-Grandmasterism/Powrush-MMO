@@ -194,6 +194,9 @@ pub fn quest_view(state: &StartingQuestState) -> QuestView {
     if state.heartwood_dialogue {
         return heartwood_quest_view(state);
     }
+    if state.depths_dialogue {
+        return depths_quest_view(state);
+    }
     let stage = DialogueStage::from_phase(state.phase);
     let zone = state.sanctuary_zone();
     let completed_titles = state
@@ -236,6 +239,26 @@ fn heartwood_quest_view(state: &StartingQuestState) -> QuestView {
         objective_label: q.objective_label.to_string(),
         objective: Some(q.objective),
         progress: state.heartwood_progress.min(q.target),
+        target: q.target,
+        mined: false,
+        forged: false,
+        reward_summary: q.reward.summary.to_string(),
+        completed_titles: Vec::new(),
+    }
+}
+
+fn depths_quest_view(state: &StartingQuestState) -> QuestView {
+    let q = crate::starting_quests::depths_quest();
+    let stage = DialogueStage::from_phase(state.depths_phase);
+    QuestView {
+        stage,
+        quest_index: 0,
+        title: q.title.to_string(),
+        lore: q.lore.to_string(),
+        turn_in_lore: q.turn_in_lore.to_string(),
+        objective_label: q.objective_label.to_string(),
+        objective: Some(q.objective),
+        progress: state.depths_progress.min(q.target),
         target: q.target,
         mined: false,
         forged: false,
@@ -656,6 +679,75 @@ pub enum PortraitPart {
     Visor,
 }
 
+#[derive(Component)]
+struct MarshalPortraitRoot;
+
+#[derive(Component)]
+struct DraekPortraitRoot;
+
+/// QUEST-DEPTHS-1: Draek Dominion Commander medallion.
+/// Obsidian and violet chitin plates, overlapping pauldrons, amethyst eyes.
+fn spawn_draek_medallion(p: &mut ChildSpawnerCommands) {
+    const OBSIDIAN: Color = Color::srgb(0.07, 0.05, 0.10);
+    const CHITIN: Color = Color::srgb(0.28, 0.12, 0.42);
+    const PLATE: Color = Color::srgb(0.42, 0.20, 0.62);
+    const AMETHYST: Color = Color::srgb(0.72, 0.38, 0.98);
+    const SEAM: Color = Color::srgb(0.58, 0.28, 0.86);
+    p.spawn((Node {
+        width: Val::Px(MEDALLION),
+        height: Val::Px(MEDALLION),
+        ..default()
+    },))
+        .with_children(|m| {
+            m.spawn((circle(MEDALLION), BackgroundColor(SEAM)));
+            m.spawn((circle(MEDALLION - 10.0), BackgroundColor(OBSIDIAN)));
+            m.spawn((
+                circle(MEDALLION - 18.0),
+                BackgroundColor(CHITIN),
+                BorderColor::all(PLATE),
+            ));
+            // Overlapping chitin pauldrons.
+            m.spawn((abs(10.0, 96.0, 50.0, 30.0, 8.0), BackgroundColor(PLATE)));
+            m.spawn((abs(90.0, 96.0, 50.0, 30.0, 8.0), BackgroundColor(PLATE)));
+            m.spawn((abs(16.0, 104.0, 38.0, 18.0, 6.0), BackgroundColor(OBSIDIAN)));
+            m.spawn((abs(96.0, 104.0, 38.0, 18.0, 6.0), BackgroundColor(OBSIDIAN)));
+            // Plated cuirass with a violet seam.
+            m.spawn((abs(40.0, 108.0, 70.0, 40.0, 8.0), BackgroundColor(CHITIN)));
+            m.spawn((abs(72.0, 112.0, 6.0, 30.0, 2.0), BackgroundColor(SEAM)));
+            // Angular helm, not a reptile snout.
+            m.spawn((abs(46.0, 36.0, 58.0, 62.0, 6.0), BackgroundColor(OBSIDIAN)));
+            m.spawn((abs(50.0, 40.0, 50.0, 18.0, 4.0), BackgroundColor(PLATE)));
+            m.spawn((abs(42.0, 58.0, 12.0, 32.0, 3.0), BackgroundColor(CHITIN)));
+            m.spawn((abs(96.0, 58.0, 12.0, 32.0, 3.0), BackgroundColor(CHITIN)));
+            // Amethyst eyes.
+            m.spawn((abs(56.0, 66.0, 12.0, 8.0, 3.0), BackgroundColor(AMETHYST)));
+            m.spawn((abs(82.0, 66.0, 12.0, 8.0, 3.0), BackgroundColor(AMETHYST)));
+            m.spawn((abs(48.0, 54.0, 54.0, 5.0, 2.0), BackgroundColor(SEAM)));
+        });
+}
+
+fn sync_draek_portrait(
+    quests: Option<Res<StartingQuestState>>,
+    mut marshal: Query<&mut Visibility, (With<MarshalPortraitRoot>, Without<DraekPortraitRoot>)>,
+    mut draek: Query<&mut Visibility, (With<DraekPortraitRoot>, Without<MarshalPortraitRoot>)>,
+) {
+    let show_draek = quests.as_deref().is_some_and(|q| q.depths_dialogue && q.dialogue_open);
+    for mut vis in &mut marshal {
+        vis.set_if_neq(if show_draek {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+    for mut vis in &mut draek {
+        vis.set_if_neq(if show_draek {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
 /// Layered stylized portrait medallion of the Sanctuary Marshal.
 fn spawn_medallion(p: &mut ChildSpawnerCommands) {
     p.spawn((Node {
@@ -781,7 +873,30 @@ fn spawn_panel(mut cmd: Commands) {
                     ..default()
                 })
                 .with_children(|left| {
-                    spawn_medallion(left);
+                    left.spawn((
+                        MarshalPortraitRoot,
+                        Node {
+                            width: Val::Px(MEDALLION),
+                            height: Val::Px(MEDALLION),
+                            ..default()
+                        },
+                        Visibility::Inherited,
+                    ))
+                    .with_children(|slot| {
+                        spawn_medallion(slot);
+                    });
+                    left.spawn((
+                        DraekPortraitRoot,
+                        Node {
+                            width: Val::Px(MEDALLION),
+                            height: Val::Px(MEDALLION),
+                            ..default()
+                        },
+                        Visibility::Hidden,
+                    ))
+                    .with_children(|slot| {
+                        spawn_draek_medallion(slot);
+                    });
                     left.spawn((
                         Text::new(role_subtitle(&WARDEN_VANCE)),
                         ui_kit::font(15.0),
@@ -1162,7 +1277,9 @@ impl GuardSources<'_> {
             in_sanctuary: self.travel.as_deref().is_none_or(|t| {
                 matches!(
                     t.current,
-                    shared::hex_travel::PlaceId::Sanctuary | shared::hex_travel::PlaceId::Heartwood
+                    shared::hex_travel::PlaceId::Sanctuary
+                        | shared::hex_travel::PlaceId::Heartwood
+                        | shared::hex_travel::PlaceId::Depths
                 )
             }),
         }
@@ -1366,7 +1483,7 @@ fn drive_portrait_panel(
         .map_or(1.0 / 60.0, |t| t.delta_secs());
     panel.fade = (panel.fade + dt / BODY_FADE_SECS).min(1.0);
     let mut body = topic_body_for(panel.topic, &view, quests.peoples);
-    if quests.heartwood_dialogue
+    if (quests.heartwood_dialogue || quests.depths_dialogue)
         && panel.topic == LoreTopic::Quest
         && view.stage == DialogueStage::Completed
     {
@@ -1374,16 +1491,18 @@ fn drive_portrait_panel(
     }
     panel.body = body.clone();
 
-    let zone = if quests.heartwood_dialogue {
+    let zone = if quests.depths_dialogue {
+        crate::starting_quests::depths_zone()
+    } else if quests.heartwood_dialogue {
         crate::starting_quests::heartwood_zone()
     } else {
         quests.sanctuary_zone()
     };
     let title = if panel.topic == LoreTopic::Quest {
-        if view.stage == DialogueStage::Completed && !quests.heartwood_dialogue {
+        if view.stage == DialogueStage::Completed && !quests.heartwood_dialogue && !quests.depths_dialogue {
             // r2: the legacy card's completed-chain heading.
             CHAIN_COMPLETE_HEADING.to_string()
-        } else if quests.heartwood_dialogue {
+        } else if quests.heartwood_dialogue || quests.depths_dialogue {
             view.title.clone()
         } else {
             quest_topic_label(&view)
@@ -1582,6 +1701,7 @@ impl Plugin for NpcDialoguePortraitPlugin {
                     close_dialogue_under_other_panels
                         .before(crate::starting_quests::drive_quest_dialogue),
                     drive_portrait_panel.after(crate::starting_quests::drive_quest_dialogue),
+                    sync_draek_portrait.after(drive_portrait_panel),
                 ),
             )
             .add_systems(
