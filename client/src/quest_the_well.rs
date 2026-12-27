@@ -556,6 +556,7 @@ fn well_liaison_talk(
         state.well_dialogue = true;
         state.heartwood_dialogue = false;
         state.depths_dialogue = false;
+        state.taun_dialogue = false;
     }
 }
 
@@ -937,7 +938,8 @@ mod tests {
         assert_eq!(st.hud_tracker_line(PlaceId::Sanctuary).as_deref(), Some("Talk to Warden Vance (!)"));
         assert_eq!(st.hud_tracker_line(PlaceId::Heartwood).as_deref(), Some("Talk to Frame Steward (!)"));
         assert_eq!(st.hud_tracker_line(PlaceId::Depths).as_deref(), Some("Talk to Dominion Commander (!)"));
-        assert_eq!(st.hud_tracker_line(PlaceId::Taun), None);
+        // QUEST-TAUN-1: TAUN now carries its own Relay Captain quest tracker.
+        assert_eq!(st.hud_tracker_line(PlaceId::Taun).as_deref(), Some("Talk to Relay Captain (!)"), "TAUN quest tracker");
         assert_eq!(well_zone().place, PlaceId::TheWell);
         assert_eq!(well_quest().target, 3);
     }

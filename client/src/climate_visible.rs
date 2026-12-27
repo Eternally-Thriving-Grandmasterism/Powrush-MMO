@@ -527,10 +527,18 @@ fn update_climate_state_slab(
         .as_deref()
         .filter(|_| travel.current == PlaceId::TheWell)
         .and_then(|sq| sq.well_hud_tracker_line());
+    // QUEST-TAUN-1: while the Nexus Relay Beacons quest is open, the Now card's
+    // last line is the live quest tracker instead of the plain return-pad prompt.
+    let taun_quest_line = starting_quests
+        .as_deref()
+        .filter(|_| travel.current == PlaceId::Taun)
+        .and_then(|sq| sq.taun_hud_tracker_line());
     let line = if let Some(q) = well_quest_line {
         format!("{line}\n{q}")
     } else if travel.current == PlaceId::TheWell {
         format!("{line}\n{}", crate::the_well_hub::RETURN_PAD_PROMPT)
+    } else if let Some(q) = taun_quest_line {
+        format!("{line}\n{q}")
     } else if travel.current == PlaceId::Taun {
         // HUB-TAUN-1: TAUN shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
         format!("{line}\n{}", crate::taun_hub::RETURN_PAD_PROMPT)
