@@ -476,7 +476,11 @@ fn update_goals_body(
     if !echo.panel_open { return; }
     let mut body = goals_text(&derive_goals(&state.snapshot()));
     // QUEST-THE-WELL-1: the J Goals journal lists the Prism Choir Stations quest.
+    // QUEST-TAUN-1: the J Goals journal lists the Nexus Relay Beacons quest.
     if let Some(entry) = starting_quests.as_deref().and_then(|sq| sq.well_journal_entry(state.snapshot().place)) {
+        body = format!("{entry}\n{body}");
+    }
+    if let Some(entry) = starting_quests.as_deref().and_then(|sq| sq.taun_journal_entry(state.snapshot().place)) {
         body = format!("{entry}\n{body}");
     }
     for mut text in &mut q {

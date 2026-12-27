@@ -447,6 +447,13 @@ pub struct StartingQuestState {
     pub well_mask: u8,
     /// Which giver opened the shared dialogue. True is the Prism Choir Liaison in The Well.
     pub well_dialogue: bool,
+    /// QUEST-TAUN-1: Nexus Relay Beacons phase, kept apart from the other chains.
+    pub taun_phase: QuestPhase,
+    pub taun_progress: u32,
+    /// Bit i is set when Nexus relay beacon i has been inspected.
+    pub taun_mask: u8,
+    /// Which giver opened the shared dialogue. True is the Relay Captain in TAUN.
+    pub taun_dialogue: bool,
 }
 
 impl Default for StartingQuestState {
@@ -491,6 +498,10 @@ impl Default for StartingQuestState {
             well_progress: 0,
             well_mask: 0,
             well_dialogue: false,
+            taun_phase: QuestPhase::Available,
+            taun_progress: 0,
+            taun_mask: 0,
+            taun_dialogue: false,
         }
     }
 }
@@ -528,6 +539,9 @@ impl StartingQuestState {
         }
         if place == PlaceId::TheWell {
             return self.well_hud_tracker_line();
+        }
+        if place == PlaceId::Taun {
+            return self.taun_hud_tracker_line();
         }
         if place != PlaceId::Sanctuary || !self.sanctuary_chain_open() {
             return None;
@@ -1301,7 +1315,7 @@ fn sync_peoples_and_giver(
         for (e, _) in &existing {
             cmd.entity(e).despawn();
         }
-        if place != PlaceId::Heartwood && place != PlaceId::Depths && place != PlaceId::TheWell {
+        if place != PlaceId::Heartwood && place != PlaceId::Depths && place != PlaceId::TheWell && place != PlaceId::Taun {
             state.dialogue_open = false;
         }
         return;
@@ -2000,6 +2014,10 @@ pub(crate) fn drive_quest_dialogue(
     }
     if state.depths_dialogue {
         drive_depths_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
+        return;
+    }
+    if state.taun_dialogue {
+        crate::quest_taun::drive_taun_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
         return;
     }
     if state.well_dialogue {
