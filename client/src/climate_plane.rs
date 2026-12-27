@@ -492,6 +492,23 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
         // stays (living_day Depths night — do not fight). Not Sanctuary
         // warm-yard, not Heartwood living-wood, not Threshold pipe/edge, not
         // gold sink / Market / fifth Place.
+        // HUB-AMBROSIAN-1: The Well (Ambrosian Prism Choir capital hub).
+        // Crisp azure-gold highland sky, sunlit dressed travertine stone, cyan Prism focal.
+        Some(5) => ClimateLook {
+            name: "The Well", // THE_WELL_SKY
+            ground: Color::srgb(0.66, 0.65, 0.62),
+            ground_tex: None,
+            sky: Color::srgb(0.46, 0.66, 0.84),
+            fog: Color::srgb(0.76, 0.78, 0.82),
+            ambient: Color::srgb(0.84, 0.90, 0.96),
+            node: Color::srgb(0.22, 0.88, 1.00),
+            stone: Color::srgb(0.73, 0.76, 0.80),
+            fence: Color::srgb(0.11, 0.35, 0.41),
+            fog_start: 44.0,
+            fog_end: 130.0,
+            ambient_bright: 320.0,
+            roughness: 0.42,
+        },
         Some(3) => ClimateLook {
             name: "Abyssal Depths",
             ground: Color::srgb(0.04, 0.08, 0.09),
@@ -603,7 +620,8 @@ pub fn dress_realm_for_place(place: PlaceId) -> Option<u8> {
         PlaceId::Sanctuary => Some(0),
         PlaceId::Heartwood => Some(2),
         PlaceId::Depths => Some(3),
-        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => Some(0),
+        PlaceId::TheWell => Some(5),
+        PlaceId::Taun | PlaceId::BroodSpire => Some(0),
     }
 }
 
