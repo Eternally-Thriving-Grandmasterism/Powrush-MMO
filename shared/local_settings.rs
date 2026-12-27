@@ -657,10 +657,10 @@ where
     Ok(canonical_hud_preset(&raw))
 }
 
-/// TIPS-OPT-IN-1. A saved settings file with no show_gameplay_tips key is a returning
-/// player from before tips became opt-in, so tips stay on for them.
+/// TIPS-OPT-IN-1. A saved settings file with no show_gameplay_tips key loads with
+/// tips off and the first-launch choice still pending, same as a fresh launch.
 fn legacy_show_gameplay_tips() -> Option<bool> {
-    Some(true)
+    None
 }
 
 impl Default for LocalSettings {
@@ -2364,11 +2364,11 @@ mod tests {
         assert_eq!((s.nintendo_face.as_str(), s.sprint_mode.as_str(), s.sprint_cycled, s.show_use_prompt), ("auto", "trigger", false, true));
         let mut later = serde_json::to_value(LocalSettings::default()).unwrap();
         for (k, v) in serde_json::from_str::<serde_json::Value>(raw).unwrap().as_object().unwrap() { later[k] = v.clone(); }
-        // TIPS-OPT-IN-1: a file from before this card has no show_gameplay_tips key, so it keeps tips on.
-        // Today's fresh default is unset (tips off), so compare every other added field.
+        // TIPS-OPT-IN-1 r2: a file from before this card has no show_gameplay_tips key, so tips stay off.
         let mut loaded = serde_json::to_value(&s).unwrap();
         let mut rebuilt = serde_json::to_value(LocalSettings::from_json(&later.to_string()).unwrap()).unwrap();
-        assert_eq!(loaded.get("show_gameplay_tips").and_then(|v| v.as_bool()), Some(true), "legacy save keeps gameplay tips");
+        assert!(loaded.get("show_gameplay_tips").map(|v| v.is_null()).unwrap_or(true), "legacy save keeps gameplay tips off");
+        assert!(!s.gameplay_tips_enabled(), "legacy save keeps gameplay tips off");
         loaded.as_object_mut().unwrap().remove("show_gameplay_tips");
         rebuilt.as_object_mut().unwrap().remove("show_gameplay_tips");
         assert_eq!(loaded, rebuilt, "added fields default");

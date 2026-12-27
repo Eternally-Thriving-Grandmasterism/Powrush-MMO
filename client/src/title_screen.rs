@@ -809,6 +809,8 @@ struct SettingsMouseLookBtn;
 #[derive(Component)]
 struct SettingsHideSlabsBtn;
 #[derive(Component)]
+struct SettingsGameplayTipsBtn;
+#[derive(Component)]
 struct SettingsLookLabel;
 #[derive(Component)]
 struct SettingsMuteLabel;
@@ -819,6 +821,8 @@ struct SettingsInvertLabel;
 struct SettingsMouseLookLabel;
 #[derive(Component)]
 struct SettingsHideLabel;
+#[derive(Component)]
+struct SettingsGameplayTipsLabel;
 #[derive(Component)]
 struct SettingsBrightnessBtn;
 #[derive(Component)]
@@ -1729,6 +1733,7 @@ impl Plugin for TitleScreenPlugin {
                 ),
             )
             .add_systems(Update, refresh_title_menu_text_scale)
+            .add_systems(Update, (gameplay_tips_settings_clicks, refresh_gameplay_tips_settings_label).chain())
             .add_systems(Update, control_preset_clicks)
             .add_systems(Update, refresh_combat_text_settings_labels.after(combat_text_settings_clicks))
             .add_systems(Update, combat_text_settings_clicks.before(crate::hud_presets::apply_hud_layout_commands))
@@ -2251,12 +2256,9 @@ fn settle_gameplay_tips_choice(
     persona: Res<PersonaCreatorState>,
     mut settings: ResMut<LocalSettingsState>,
 ) {
-    let left_title = *door != LaunchDoor::Title;
-    let _ = &persona;
-    if left_title && settings.inner.gameplay_tips_choice_pending() {
-        settings.inner.settle_gameplay_tips_choice();
-        settings.mark_and_persist();
-    }
+    // TIPS-OPT-IN-1 r2: entering the yard no longer records off. The Sanctuary
+    // Gameplay Tips card asks once, with Show Tips and Keep Off.
+    let _ = (&door, &persona, &settings);
 }
 
 fn spawn_settings_notice(
@@ -2592,6 +2594,12 @@ TextColor(TITLE_TEXT_PRIMARY),
                     "Hide guidance · off",
                     SettingsHideSlabsBtn,
                     SettingsHideLabel,
+                );
+                spawn_comfort_row(
+                    comfort,
+                    "Gameplay tips: off",
+                    SettingsGameplayTipsBtn,
+                    SettingsGameplayTipsLabel,
                 );
                 spawn_comfort_row(
                     comfort,
@@ -5054,6 +5062,39 @@ fn refresh_local_settings_labels(
     for (mut text, mut font_face) in &mut texts.p7() {
         set_btn_section_text(&mut text, &lan);
         set_btn_section_font(&mut font_face, font);
+    }
+}
+
+
+
+fn gameplay_tips_settings_clicks(
+    label: Res<HouseLabel>,
+    mut settings: ResMut<LocalSettingsState>,
+    tips: Query<(), (Added<bevy::ui::Pressed>, With<SettingsGameplayTipsBtn>)>,
+) {
+    if !label.settings_open {
+        return;
+    }
+    for _ in &tips {
+        let next = !settings.inner.gameplay_tips_enabled();
+        settings.inner.choose_gameplay_tips(next);
+        settings.mark_and_persist();
+    }
+}
+
+fn refresh_gameplay_tips_settings_label(
+    settings: Res<LocalSettingsState>,
+    mut labels: Query<&mut Text, With<SettingsGameplayTipsLabel>>,
+) {
+    let text = if settings.inner.gameplay_tips_enabled() {
+        "Gameplay tips: on"
+    } else {
+        "Gameplay tips: off"
+    };
+    for mut label in &mut labels {
+        if label.as_str() != text {
+            **label = text.to_string();
+        }
     }
 }
 
