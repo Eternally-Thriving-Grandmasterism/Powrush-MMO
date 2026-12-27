@@ -102,6 +102,10 @@ struct SessionBlob {
     #[serde(default)] depths_quest_progress: Option<u32>,
     #[serde(default)] depths_quest_tends_at_accept: Option<u32>,
     #[serde(default)] depths_quest_wards_at_accept: Option<u32>,
+    /// QUEST-THE-WELL-1. Prism Choir Stations progress; None (an older save) loads fresh.
+    #[serde(default)] well_quest_phase: Option<u8>,
+    #[serde(default)] well_quest_progress: Option<u32>,
+    #[serde(default)] well_quest_stations: Option<u8>,
     /// TIPS-OPT-IN-1. Gameplay tips preference; None (an older save) loads tips off.
     #[serde(default)] gameplay_tips_enabled: Option<bool>,
     /// TIPS-OPT-IN-1. Whether the first-launch Gameplay Tips card was answered.
@@ -148,6 +152,9 @@ impl Default for SessionBlob {
             depths_quest_progress: None,
             depths_quest_tends_at_accept: None,
             depths_quest_wards_at_accept: None,
+            well_quest_phase: None,
+            well_quest_progress: None,
+            well_quest_stations: None,
             gameplay_tips_enabled: None,
             gameplay_tips_prompt_seen: None,
         }
@@ -198,7 +205,7 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 46] = [
+const LENIENT_KEYS: [&str; 49] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
     "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
@@ -211,6 +218,7 @@ const LENIENT_KEYS: [&str; 46] = [
     "heartwood_quest_tends_at_accept", "heartwood_quest_wards_at_accept",
     "depths_quest_phase", "depths_quest_progress",
     "depths_quest_tends_at_accept", "depths_quest_wards_at_accept",
+    "well_quest_phase", "well_quest_progress", "well_quest_stations",
     "gameplay_tips_enabled", "gameplay_tips_prompt_seen",
 ];
 
@@ -404,6 +412,11 @@ fn load_local_session(
             blob.depths_quest_tends_at_accept,
             blob.depths_quest_wards_at_accept,
         );
+        q.restore_well(
+            blob.well_quest_phase,
+            blob.well_quest_progress,
+            blob.well_quest_stations,
+        );
     }
     if let Some(mut settings) = tips_settings {
         apply_gameplay_tips_from_session(&mut settings.inner, blob.gameplay_tips_enabled, blob.gameplay_tips_prompt_seen);
@@ -517,6 +530,9 @@ fn save_local_session(
         depths_quest_progress: quests.as_ref().and_then(|q| q.depths_to_save().1),
         depths_quest_tends_at_accept: quests.as_ref().and_then(|q| q.depths_to_save().2),
         depths_quest_wards_at_accept: quests.as_ref().and_then(|q| q.depths_to_save().3),
+        well_quest_phase: quests.as_ref().and_then(|q| q.well_to_save().0),
+        well_quest_progress: quests.as_ref().and_then(|q| q.well_to_save().1),
+        well_quest_stations: quests.as_ref().and_then(|q| q.well_to_save().2),
         skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
         mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
         smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),

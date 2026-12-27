@@ -440,6 +440,13 @@ pub struct StartingQuestState {
     pub depths_watermarks_pending: bool,
     /// Which giver opened the shared dialogue. True with heartwood_dialogue false is the Dominion Commander.
     pub depths_dialogue: bool,
+    /// QUEST-THE-WELL-1: Prism Choir Stations phase, kept apart from the other chains.
+    pub well_phase: QuestPhase,
+    pub well_progress: u32,
+    /// Bit i is set when Prism Choir station i has been inspected.
+    pub well_mask: u8,
+    /// Which giver opened the shared dialogue. True is the Prism Choir Liaison in The Well.
+    pub well_dialogue: bool,
 }
 
 impl Default for StartingQuestState {
@@ -480,6 +487,10 @@ impl Default for StartingQuestState {
             depths_wards_pending: false,
             depths_watermarks_pending: false,
             depths_dialogue: false,
+            well_phase: QuestPhase::Available,
+            well_progress: 0,
+            well_mask: 0,
+            well_dialogue: false,
         }
     }
 }
@@ -514,6 +525,9 @@ impl StartingQuestState {
         }
         if place == PlaceId::Depths {
             return self.depths_hud_tracker_line();
+        }
+        if place == PlaceId::TheWell {
+            return self.well_hud_tracker_line();
         }
         if place != PlaceId::Sanctuary || !self.sanctuary_chain_open() {
             return None;
@@ -1185,7 +1199,7 @@ struct QuestMarkerMats {
 pub struct QuestDialogueRoot;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-enum QuestDialogueField {
+pub(crate) enum QuestDialogueField {
     Banner,
     Title,
     Speaker,
@@ -1196,10 +1210,10 @@ enum QuestDialogueField {
 }
 
 #[derive(Component, Debug)]
-struct QuestDialoguePrimaryBtn;
+pub(crate) struct QuestDialoguePrimaryBtn;
 
 #[derive(Component, Debug)]
-struct QuestDialogueCloseBtn;
+pub(crate) struct QuestDialogueCloseBtn;
 
 /// NPC-DIALOGUE-PORTRAIT-1: button requests from the regal NPC Dialogue & Portrait
 /// panel. This card's driver still owns accept / complete / continue / Esc (and
@@ -1287,7 +1301,7 @@ fn sync_peoples_and_giver(
         for (e, _) in &existing {
             cmd.entity(e).despawn();
         }
-        if place != PlaceId::Heartwood && place != PlaceId::Depths {
+        if place != PlaceId::Heartwood && place != PlaceId::Depths && place != PlaceId::TheWell {
             state.dialogue_open = false;
         }
         return;
@@ -1799,24 +1813,24 @@ fn interact_quest_giver(
 
 #[derive(SystemParam)]
 pub(crate) struct RewardTargets<'w> {
-    materials: Option<ResMut<'w, Materials>>,
+    pub(crate) materials: Option<ResMut<'w, Materials>>,
     crafted: Option<ResMut<'w, CraftedGear>>,
-    skills: Option<ResMut<'w, SkillXp>>,
-    epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
+    pub(crate) skills: Option<ResMut<'w, SkillXp>>,
+    pub(crate) epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
     pool: Option<Res<'w, crate::harvest_feel::SoftRbePool>>,
     combat: Option<Res<'w, CombatState>>,
     droid: Option<Res<'w, DroidState>>,
-    time: Option<Res<'w, Time>>,
-    assets: Option<Res<'w, AssetServer>>,
-    mute: Option<Res<'w, MasterMuteGain>>,
+    pub(crate) time: Option<Res<'w, Time>>,
+    pub(crate) assets: Option<Res<'w, AssetServer>>,
+    pub(crate) mute: Option<Res<'w, MasterMuteGain>>,
 }
 
 #[derive(SystemParam)]
 pub(crate) struct DialogueUi<'w, 's> {
-    roots: Query<'w, 's, &'static mut Visibility, With<QuestDialogueRoot>>,
-    fields: Query<'w, 's, (&'static QuestDialogueField, &'static mut Text)>,
-    primary_clicks: Query<'w, 's, (), (Added<Pressed>, With<QuestDialoguePrimaryBtn>)>,
-    close_clicks: Query<'w, 's, (), (Added<Pressed>, With<QuestDialogueCloseBtn>)>,
+    pub(crate) roots: Query<'w, 's, &'static mut Visibility, With<QuestDialogueRoot>>,
+    pub(crate) fields: Query<'w, 's, (&'static QuestDialogueField, &'static mut Text)>,
+    pub(crate) primary_clicks: Query<'w, 's, (), (Added<Pressed>, With<QuestDialoguePrimaryBtn>)>,
+    pub(crate) close_clicks: Query<'w, 's, (), (Added<Pressed>, With<QuestDialogueCloseBtn>)>,
 }
 
 fn spawn_quest_dialogue_ui(mut cmd: Commands) {
@@ -1986,6 +2000,10 @@ pub(crate) fn drive_quest_dialogue(
     }
     if state.depths_dialogue {
         drive_depths_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
+        return;
+    }
+    if state.well_dialogue {
+        crate::quest_the_well::drive_well_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
         return;
     }
     let zone = state.sanctuary_zone();
