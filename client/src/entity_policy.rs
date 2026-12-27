@@ -498,6 +498,7 @@ fn mesh3d_site_count_guard() {
         site!("taun_hub.rs", 1), // HUB-TAUN-1: sculpted Quellorian orbital capital hub TAUN
         site!("brood_spire_hub.rs", 1), // HUB-TBS-1: sculpted Draek orbital capital hub TBS
         site!("stalactite_city_hub.rs", 1), // HUB-STALACTITE-1: sculpted Cydruid hollows capital hub Stalactite City
+        site!("hub_liaisons.rs", 1), // HUB-LIAISONS-1: canon capital hub Liaison / Steward figures
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }
     let listed: Vec<&str> = rows.iter().map(|row| row.0).collect();
