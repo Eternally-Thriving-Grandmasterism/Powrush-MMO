@@ -1171,7 +1171,7 @@ fn spawn_group_ui(mut commands: Commands) {
             bevy::ui_widgets::Button,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(322.0),
+                top: Val::Px(crate::hud_first_run::MENU_TOP),
                 right: Val::Px(14.0),
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
                 border: UiRect::all(Val::Px(1.5)),

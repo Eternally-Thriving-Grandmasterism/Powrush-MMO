@@ -984,6 +984,223 @@ mod tests {
             assert_eq!(on_disk()["flow_total"].as_f64(), Some(7.5), "a change to the allocate totals alone writes the file again");
         });
     }
+
+    /// JOURNAL-MINIMAP-LAYOUT-1. Logical rect (left, top, right, bottom) of one UI root.
+    fn jml1_rect<M: Component>(app: &mut App) -> (f32, f32, f32, f32) {
+        let w = app.world_mut();
+        let e = w
+            .query_filtered::<Entity, With<M>>()
+            .single(w)
+            .expect("one root");
+        let n = app.world().get::<bevy::ui::ComputedNode>(e).expect("computed");
+        let t = app
+            .world()
+            .get::<bevy::ui::UiGlobalTransform>(e)
+            .expect("transform")
+            .translation;
+        let inv = n.inverse_scale_factor;
+        let size = n.size() * inv;
+        let c = t * inv;
+        (
+            c.x - size.x * 0.5,
+            c.y - size.y * 0.5,
+            c.x + size.x * 0.5,
+            c.y + size.y * 0.5,
+        )
+    }
+
+    fn jml1_app(preset: crate::hud_presets::HudPresetId) -> App {
+        jml1_app_at(preset, 1280, 720)
+    }
+
+    /// JOURNAL-MINIMAP-LAYOUT-1 r2. Same app at a chosen window size. The
+    /// primary window drives the preset layout's view width.
+    fn jml1_app_at(preset: crate::hud_presets::HudPresetId, w: u32, h: u32) -> App {
+        let mut app = App::new();
+        app.set_error_handler(bevy::ecs::error::warn);
+        app.insert_resource(crate::local_settings::LocalSettingsState {
+            inner: shared::local_settings::LocalSettings::peace_defaults(),
+            dirty: false,
+        })
+        .add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::input::InputPlugin,
+            bevy::text::TextPlugin,
+            bevy::ui::UiPlugin,
+            crate::ui_font::UiFontPlugin,
+            crate::hud_presets::HudLayoutPlugin,
+        ))
+        .add_systems(
+            Startup,
+            (
+                crate::map_minimap::spawn_maps,
+                crate::aim_assist::spawn_aim_ui,
+                crate::hud_first_run::spawn_menu_chip,
+            ),
+        )
+        .init_asset::<Image>()
+        .init_asset::<TextureAtlasLayout>()
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .insert_resource(AbundanceJourneyEcho {
+            panel_open: true,
+            ..default()
+        })
+        .add_systems(Startup, spawn_echo_panel);
+        app.world_mut().spawn((
+            Camera2d,
+            bevy::ui::IsDefaultUiCamera,
+            Camera {
+                computed: bevy::camera::ComputedCameraValues {
+                    target_info: Some(bevy::camera::RenderTargetInfo {
+                        physical_size: UVec2::new(w, h),
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+        ));
+        app.world_mut().spawn((
+            bevy::window::Window {
+                resolution: bevy::window::WindowResolution::new(w, h),
+                ..default()
+            },
+            bevy::window::PrimaryWindow,
+        ));
+        app
+        .insert_resource(crate::hud_presets::ActiveHudPreset { id: Some(preset) })
+        .insert_resource(crate::title_screen::LaunchDoor::InYard);
+        for _ in 0..4 {
+            app.update();
+        }
+        app
+    }
+
+    /// JOURNAL-MINIMAP-LAYOUT-1. The open J Goals plate stays left of the minimap,
+    /// and its left edge stays right of the Now card (right edge 436 at 1280).
+    #[test]
+    fn jml1_journal_clears_minimap_and_now_card_at_1280x720() {
+        for preset in [
+            crate::hud_presets::HudPresetId::Classic,
+            crate::hud_presets::HudPresetId::Minimal,
+        ] {
+            let mut app = jml1_app(preset);
+            let j = jml1_rect::<JourneyEchoRoot>(&mut app);
+            let m = jml1_rect::<crate::map_minimap::MinimapRoot>(&mut app);
+            assert!(
+                j.2 < m.0,
+                "{preset:?}: journal right {} must be left of minimap left {}",
+                j.2,
+                m.0
+            );
+            assert!(
+                j.0 > 436.0,
+                "{preset:?}: journal left {} must clear the Now card (right 436)",
+                j.0
+            );
+            assert!((j.2 - j.0 - 360.0).abs() < 1.0, "{preset:?}: journal width kept");
+        }
+    }
+
+    fn jml1_overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+        a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+    }
+
+    /// JOURNAL-MINIMAP-LAYOUT-1 r2. The open J Goals plate clears the minimap,
+    /// the left status slabs / Now card, and the aim pill, stays inside the
+    /// window, and occupant_rect reports the rendered place and width.
+    fn jml1_check(preset: crate::hud_presets::HudPresetId, w: u32, h: u32, left_hud_right: f32) {
+        let mut app = jml1_app_at(preset, w, h);
+        let j = jml1_rect::<JourneyEchoRoot>(&mut app);
+        let m = jml1_rect::<crate::map_minimap::MinimapRoot>(&mut app);
+        let a = jml1_rect::<crate::aim_assist::AimBadge>(&mut app);
+        assert!(
+            j.2 <= m.0,
+            "{preset:?} {w}x{h}: journal right {} must be left of minimap left {}",
+            j.2,
+            m.0
+        );
+        assert!(
+            j.0 >= left_hud_right,
+            "{preset:?} {w}x{h}: journal left {} must clear the left HUD (right {left_hud_right})",
+            j.0
+        );
+        assert!(
+            !jml1_overlap(j, m),
+            "{preset:?} {w}x{h}: journal {j:?} overlaps minimap {m:?}"
+        );
+        assert!(
+            !jml1_overlap(j, a),
+            "{preset:?} {w}x{h}: journal {j:?} overlaps aim pill {a:?}"
+        );
+        assert!(
+            j.0 >= 0.0 && j.1 >= 0.0 && j.2 <= w as f32 && j.3 <= h as f32,
+            "{preset:?} {w}x{h}: journal {j:?} must stay inside the window"
+        );
+        let layout = crate::hud_presets::preset(preset);
+        let (anchor, occupant) = layout
+            .anchors
+            .iter()
+            .find_map(|anchor| {
+                anchor
+                    .occupants
+                    .iter()
+                    .find(|occupant| occupant.id == crate::hud_anchor_registry::ID_JOURNEY)
+                    .map(|occupant| (anchor, occupant))
+            })
+            .expect("journey occupant");
+        let o = crate::hud_presets::occupant_rect(
+            anchor,
+            occupant,
+            crate::hud_presets::HudHeightModel::B,
+            w as f32,
+            h as f32,
+        );
+        assert!(
+            (o.x0 as f32 - j.0).abs() < 1.0
+                && (o.x1 as f32 - j.2).abs() < 1.0
+                && (o.y0 as f32 - j.1).abs() < 1.0,
+            "{preset:?} {w}x{h}: occupant_rect {o:?} must match rendered journal {j:?}"
+        );
+    }
+
+    /// JOURNAL-MINIMAP-LAYOUT-1 r2. Classic and Minimal at 1280x720 and
+    /// 1024x640, plus widths between where Minimal used to overlap.
+    #[test]
+    fn jml1_journal_clears_minimap_now_card_and_aim_pill_at_both_windows() {
+        use crate::hud_presets::HudPresetId;
+        for (w, h) in [(1280, 720), (1024, 640), (1100, 720), (1150, 720)] {
+            // Classic left status slabs reach right 536; the Now card ends at 436.
+            jml1_check(HudPresetId::Classic, w, h, 436.0);
+            jml1_check(HudPresetId::Classic, w, h, 536.0);
+            // Minimal EDGE_STATUS slabs reach right 536.
+            jml1_check(HudPresetId::Minimal, w, h, 536.0);
+        }
+    }
+
+    /// JOURNAL-MINIMAP-LAYOUT-1. The aim pill starts below the minimap bottom,
+    /// and [Tab] Menu starts below the aim pill.
+    #[test]
+    fn jml1_aim_pill_and_menu_clear_minimap_bottom_at_1280x720() {
+        let mut app = jml1_app(crate::hud_presets::HudPresetId::Classic);
+        let m = jml1_rect::<crate::map_minimap::MinimapRoot>(&mut app);
+        let a = jml1_rect::<crate::aim_assist::AimBadge>(&mut app);
+        let menu = jml1_rect::<crate::hud_first_run::SystemMenuChip>(&mut app);
+        assert!(
+            a.1 > m.3,
+            "aim pill top {} must be below minimap bottom {}",
+            a.1,
+            m.3
+        );
+        assert!(
+            menu.1 > a.3,
+            "menu top {} must be below aim pill bottom {}",
+            menu.1,
+            a.3
+        );
+    }
 }
 
 /// GOALS-BOOK-1 tests.

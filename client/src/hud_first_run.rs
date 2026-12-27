@@ -45,7 +45,7 @@ pub const MENU_KEY: KeyCode = KeyCode::Tab;
 
 /// Chip geometry shared with the existing right-rail chips.
 pub const CHIP_RIGHT: f32 = 14.0;
-pub const MENU_TOP: f32 = 322.0;
+pub const MENU_TOP: f32 = 352.0;
 pub const CHIP_STEP: f32 = 32.0;
 const CHIP_H: f32 = 26.0;
 const _: () = assert!(CHIP_STEP >= CHIP_H, "stacked chips never touch");
@@ -121,7 +121,7 @@ pub struct RailPlan {
 
 /// Pure layout rule, tested by `hfr1_*`.
 pub fn rail_plan(mode: ShortcutMode, revealed: Revealed, expanded: bool) -> RailPlan {
-    let base = [322, 354, 386];
+    let base = [352, 384, 416];
     match mode {
         ShortcutMode::Always => RailPlan {
             menu_chip: false,
@@ -166,7 +166,7 @@ impl Plugin for HudFirstRunPlugin {
     }
 }
 
-fn spawn_menu_chip(mut commands: Commands) {
+pub(crate) fn spawn_menu_chip(mut commands: Commands) {
     commands
         .spawn((
             SystemMenuChip,
@@ -349,7 +349,7 @@ fn apply_rail_plan(
                 node.top = want;
             }
         } else {
-            let want = Val::Px([322.0, 354.0, 386.0][idx]);
+            let want = Val::Px([352.0, 384.0, 416.0][idx]);
             if node.top != want {
                 node.top = want;
             }
@@ -382,7 +382,7 @@ mod tests {
         let always = rail_plan(ShortcutMode::Always, Revealed::default(), false);
         assert_eq!(always.chips, [true; 3]);
         assert!(!always.menu_chip);
-        assert_eq!(always.tops, [322, 354, 386]);
+        assert_eq!(always.tops, [352, 384, 416]);
         let never = rail_plan(
             ShortcutMode::Never,
             Revealed {
@@ -411,7 +411,7 @@ mod tests {
             true,
         );
         assert_eq!(g.chips, [true, false, false]);
-        assert_eq!(g.tops[0], 354);
+        assert_eq!(g.tops[0], 384);
         let c = rail_plan(
             ShortcutMode::Auto,
             Revealed {
@@ -421,7 +421,7 @@ mod tests {
             true,
         );
         assert_eq!(c.chips, [false, true, false]);
-        assert_eq!(c.tops[1], 354);
+        assert_eq!(c.tops[1], 384);
         let e = rail_plan(
             ShortcutMode::Auto,
             Revealed {
@@ -441,7 +441,7 @@ mod tests {
             true,
         );
         assert_eq!(all.chips, [true; 3]);
-        assert_eq!(all.tops, [354, 386, 418]);
+        assert_eq!(all.tops, [384, 416, 448]);
         let folded = rail_plan(
             ShortcutMode::Auto,
             Revealed {
@@ -461,7 +461,7 @@ mod tests {
     #[test]
     fn hfr1_rail_clears_minimap_codex_and_aim_chip_at_1280x800() {
         // Codex hint top 262, Aim chip top 292, chips are about 26 px tall.
-        const { assert!(MENU_TOP >= 292.0 + CHIP_H) };
+        const { assert!(MENU_TOP >= crate::aim_assist::AIM_BADGE_TOP + CHIP_H) };
         let all = rail_plan(
             ShortcutMode::Auto,
             Revealed {
@@ -590,7 +590,7 @@ mod tests {
                 .map(|n| n.top)
                 .unwrap()
         };
-        assert_eq!(top(&mut app), Val::Px(418.0));
+        assert_eq!(top(&mut app), Val::Px(448.0));
 
         // Idle for more than 3 s folds the chips away again.
         for _ in 0..16 {

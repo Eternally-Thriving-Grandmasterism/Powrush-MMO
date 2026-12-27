@@ -54,6 +54,8 @@ pub const EDGE_MARGIN_PX: i32 = 16;
 pub const ANCHOR_GAP_PX: i32 = 8;
 /// Q20. Right offset above y 180: touch column (right 24 + 44) plus the 8 px gap.
 pub const RIGHT_CLEAR_COLUMN_PX: f32 = 76.0;
+/// JOURNAL-MINIMAP-LAYOUT-1. Minimap right inset 14 + outer width 224 + 16 px gap.
+pub const JOURNEY_MINIMAP_CLEAR_RIGHT_PX: f32 = 254.0;
 /// Q20. Right offset beside TouchUse: right 28 + 44 plus the 8 px gap.
 pub const RIGHT_CLEAR_USE_PX: f32 = 80.0;
 /// Q20. First top-right row under the touch column.
@@ -782,6 +784,49 @@ pub fn anchor_rect(anchor: &HudAnchor, view_w: f32, view_h: f32) -> HudRect {
     )
 }
 
+/// JOURNAL-MINIMAP-LAYOUT-1 r2. Gap kept between the Journey plate and the
+/// left status slabs, and between the plate and the minimap.
+const JOURNEY_SIDE_GAP_PX: f32 = 16.0;
+/// Right edge of the left status slabs (left 16 + width 520), Classic and Minimal.
+const JOURNEY_LEFT_STATUS_RIGHT_PX: f32 = 536.0;
+
+/// JOURNAL-MINIMAP-LAYOUT-1 r2. Where a right-anchored Journey plate goes:
+/// corner, offset and width. It stays left of the minimap (right 254, top
+/// 16). While the full 360 px width keeps its left edge clear of the left
+/// status slabs, the width is unchanged (1280x720 and wider). On narrower
+/// windows (1024x640) the plate narrows so its left edge stays 16 px right
+/// of the left status slabs, instead of running into them. The one style
+/// write and occupant_rect both read this, so the overlap solver sees the
+/// rendered place. None for a Journey plate that is not top-right anchored
+/// (Management keeps its top-left window slot). With no known view width the
+/// full width is kept.
+fn journey_placement(
+    anchor: &HudAnchor,
+    occupant: &HudOccupant,
+    view_w: Option<f32>,
+) -> Option<(HudCorner, HudOffset, f32)> {
+    if occupant.id != ID_JOURNEY || anchor.corner != HudCorner::TopRight {
+        return None;
+    }
+    let mut width = occupant.width;
+    if let Some(view_w) = view_w {
+        let room = view_w
+            - JOURNEY_MINIMAP_CLEAR_RIGHT_PX
+            - (JOURNEY_LEFT_STATUS_RIGHT_PX + JOURNEY_SIDE_GAP_PX);
+        if room < width {
+            width = room.max(0.0);
+        }
+    }
+    Some((
+        HudCorner::TopRight,
+        HudOffset {
+            x: JOURNEY_MINIMAP_CLEAR_RIGHT_PX,
+            y: anchor.offset.y,
+        },
+        width,
+    ))
+}
+
 pub fn occupant_rect(
     anchor: &HudAnchor,
     occupant: &HudOccupant,
@@ -794,6 +839,9 @@ pub fn occupant_rect(
         HudHeightModel::A => metrics.height_a,
         HudHeightModel::B => occupant.height_b,
     };
+    if let Some((corner, offset, width)) = journey_placement(anchor, occupant, Some(view_w)) {
+        return placed_rect(corner, offset, width, height, view_w, view_h);
+    }
     placed_rect(
         anchor.corner,
         anchor.offset,
@@ -1996,7 +2044,17 @@ fn apply_active_preset(
     for (slab, mut style) in &mut styles {
         if let Some((anchor, occupant)) = slab_on(&layout, slab.0) {
             let width = slab_width_for(using_overrides, base, anchor, occupant);
-            write_hud_anchor_style(&mut style, anchor.corner, anchor.offset, width);
+            // JOURNAL-MINIMAP-LAYOUT-1: a right-anchored Journey plate sits left of the
+            // top-right minimap (right 14, width 224) with a 16 px gap. Folded into the
+            // one write so a settled frame stays quiet.
+            // r2: narrow windows narrow the plate so it clears the left status slabs.
+            // The same journey_placement feeds occupant_rect below.
+            match journey_placement(anchor, occupant, view.map(|(view_w, _)| view_w)) {
+                Some((corner, offset, journey_width)) => {
+                    write_hud_anchor_style(&mut style, corner, offset, journey_width.min(width));
+                }
+                None => write_hud_anchor_style(&mut style, anchor.corner, anchor.offset, width),
+            }
         }
     }
 
@@ -2248,8 +2306,8 @@ mod tests {
                 HudHeightModel::A,
                 3,
                 33,
-                26,
-                32,
+                28,
+                33,
             ),
             (
                 HudPresetId::Classic,
@@ -2258,8 +2316,8 @@ mod tests {
                 HudHeightModel::B,
                 3,
                 33,
-                26,
-                37,
+                28,
+                38,
             ),
             // STONE-FOLIAGE-CLEAR-1: EDGE_STATUS moved TopRight -> TopLeft to clear minimap (fewer R4 covers with WINDOW).
             (
@@ -2289,8 +2347,8 @@ mod tests {
                 HudHeightModel::A,
                 3,
                 76,
-                24,
-                38,
+                27,
+                39,
             ),
             (
                 HudPresetId::Minimal,
@@ -2299,8 +2357,8 @@ mod tests {
                 HudHeightModel::B,
                 3,
                 76,
-                24,
-                39,
+                27,
+                40,
             ),
             (
                 HudPresetId::Management,
@@ -2370,9 +2428,9 @@ mod tests {
 
     fn t1_section35_cell(id: HudPresetId, view_w: f32, view_h: f32, b: usize) -> (usize, usize, usize, usize) {
         match (id, view_w as i32, view_h as i32) {
-            (HudPresetId::Classic, 1280, 720) => (3, 33, 26, 35 + 6 * b),
+            (HudPresetId::Classic, 1280, 720) => (3, 33, 28, 36 + 6 * b),
             (HudPresetId::Classic, 1920, 1080) => (3, 33, 10, 12),
-            (HudPresetId::Minimal, 1280, 720) => (3, 76, 24, 40 + 3 * b),
+            (HudPresetId::Minimal, 1280, 720) => (3, 76, 27, 41 + 3 * b),
             (HudPresetId::Minimal, 1920, 1080) => (3, 76, 0, 14),
             (HudPresetId::Management, 1280, 720) => (3, 40, 6, 35 + 8 * b),
             (HudPresetId::Management, 1920, 1080) => (3, 40, 0, 10 + b),
@@ -3058,8 +3116,8 @@ mod tests {
                     (ID_WHISPER, rect(302, 16, 722, 85), rect(430, 16, 850, 85)),
                     (
                         ID_JOURNEY,
-                        rect(588, 16, 948, 296),
-                        rect(844, 16, 1204, 296),
+                        rect(552, 16, 770, 296),
+                        rect(666, 16, 1026, 296),
                     ),
                     (ID_PEER, rect(664, 572, 944, 624), rect(920, 732, 1200, 784)),
                     (
@@ -3154,8 +3212,8 @@ mod tests {
                     (ID_WHISPER, rect(302, 16, 722, 85), rect(430, 16, 850, 85)),
                     (
                         ID_JOURNEY,
-                        rect(588, 16, 948, 296),
-                        rect(844, 16, 1204, 296),
+                        rect(552, 16, 770, 296),
+                        rect(666, 16, 1026, 296),
                     ),
                     (ID_PEER, rect(664, 572, 944, 624), rect(920, 732, 1200, 784)),
                     (
@@ -3379,7 +3437,7 @@ mod tests {
             ID_WHISPER => centre(420.0),
             ID_ALLOCATE => top_right(16.0, 76.0, 520.0),
             ID_MERCY => top_right(16.0, 76.0, 360.0),
-            ID_JOURNEY => top_right(16.0, 76.0, 360.0),
+            ID_JOURNEY => top_right(16.0, 254.0, 360.0),
             ID_REALM => top_right(16.0, 76.0, 300.0),
             ID_WATCH => bottom_right(76.0, 80.0, 340.0),
             ID_PEER => bottom_right(16.0, 80.0, 280.0),
