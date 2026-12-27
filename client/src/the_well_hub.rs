@@ -686,6 +686,21 @@ fn hide_sanctuary_wild_nodes_in_the_well(
     travel: Option<Res<HexTravelState>>,
     mut was_here: Local<bool>,
     mut nodes: Query<&mut Visibility, With<crate::mercy_harvest_nodes::MercyHarvestNode>>,
+    mut shrines: Query<
+        &mut Visibility,
+        (
+            With<crate::world_props::GlowShrinePedestal>,
+            Without<crate::mercy_harvest_nodes::MercyHarvestNode>,
+        ),
+    >,
+    mut travelers: Query<
+        &mut Visibility,
+        (
+            With<crate::local_human_sim::PracticeTraveler>,
+            Without<crate::mercy_harvest_nodes::MercyHarvestNode>,
+            Without<crate::world_props::GlowShrinePedestal>,
+        ),
+    >,
 ) {
     let here = travel.as_deref().is_some_and(|t| t.current == PlaceId::TheWell);
     if here {
@@ -693,9 +708,21 @@ fn hide_sanctuary_wild_nodes_in_the_well(
         for mut vis in &mut nodes {
             vis.set_if_neq(Visibility::Hidden);
         }
+        for mut vis in &mut shrines {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        for mut vis in &mut travelers {
+            vis.set_if_neq(Visibility::Hidden);
+        }
     } else if *was_here {
         *was_here = false;
         for mut vis in &mut nodes {
+            vis.set_if_neq(Visibility::Inherited);
+        }
+        for mut vis in &mut shrines {
+            vis.set_if_neq(Visibility::Inherited);
+        }
+        for mut vis in &mut travelers {
             vis.set_if_neq(Visibility::Inherited);
         }
     }
@@ -913,5 +940,65 @@ mod tests {
             serde_json::from_str::<PlaceId>("\"UnknownFutureHub\"").unwrap(),
             PlaceId::Sanctuary
         );
+    }
+
+    #[test]
+    fn ha1_hides_sanctuary_shrines_and_travelers_in_the_well() {
+        let mut app = well_test_app(PlaceId::Sanctuary);
+        let shrine = app
+            .world_mut()
+            .spawn((
+                crate::world_props::GlowShrinePedestal,
+                Visibility::Visible,
+                Name::new("GlowShrine:test"),
+            ))
+            .id();
+        let traveler = app
+            .world_mut()
+            .spawn((
+                crate::local_human_sim::PracticeTraveler::for_test(),
+                Visibility::Inherited,
+                Name::new("Ren"),
+            ))
+            .id();
+        let node = app
+            .world_mut()
+            .spawn((
+                crate::mercy_harvest_nodes::MercyHarvestNode {
+                    name: "Sanctuary ember",
+                    climate_id: 1,
+                    vitality: 1.0,
+                    harvests: 0,
+                    pulse: 0.0,
+                },
+                Visibility::Visible,
+            ))
+            .id();
+        app.update();
+        assert_ne!(app.world().get::<Visibility>(shrine), Some(&Visibility::Hidden));
+        assert_ne!(app.world().get::<Visibility>(traveler), Some(&Visibility::Hidden));
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::TheWell;
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(shrine), Some(&Visibility::Hidden));
+        assert_eq!(app.world().get::<Visibility>(traveler), Some(&Visibility::Hidden));
+        assert_eq!(app.world().get::<Visibility>(node), Some(&Visibility::Hidden));
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(shrine), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Visibility>(traveler), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Visibility>(node), Some(&Visibility::Inherited));
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+        app.world_mut().entity_mut(shrine).insert(Visibility::Visible);
+        app.world_mut().entity_mut(traveler).insert(Visibility::Visible);
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(shrine), Some(&Visibility::Visible));
+        assert_eq!(app.world().get::<Visibility>(traveler), Some(&Visibility::Visible));
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Depths;
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(shrine), Some(&Visibility::Visible));
+        assert_eq!(app.world().get::<Visibility>(traveler), Some(&Visibility::Visible));
     }
 }

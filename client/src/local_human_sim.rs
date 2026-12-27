@@ -32,10 +32,17 @@ const WELLS: [Vec3; 3] = [
 ];
 
 #[derive(Component)]
-struct PracticeTraveler {
+pub(crate) struct PracticeTraveler {
     well: usize,
     phase: f32,
     walk_rate: f32,
+}
+
+impl PracticeTraveler {
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        Self { well: 2, phase: 0.0, walk_rate: 1.0 }
+    }
 }
 
 #[derive(Component)]
