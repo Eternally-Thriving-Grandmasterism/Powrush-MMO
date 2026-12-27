@@ -557,6 +557,9 @@ fn place_name(place: PlaceId) -> &'static str {
         PlaceId::Sanctuary => "Sanctuary",
         PlaceId::Heartwood => "Heartwood",
         PlaceId::Depths => "Depths",
+        PlaceId::TheWell => "The Well",
+        PlaceId::Taun => "TAUN",
+        PlaceId::BroodSpire => "The Brood Spire",
     }
 }
 

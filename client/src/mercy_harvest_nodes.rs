@@ -1359,7 +1359,7 @@ mod tests {
         for id in [PlaceId::Sanctuary, PlaceId::Heartwood, PlaceId::Depths] {
             assert_ne!(id.display_name(), "Threshold-near");
             let _ = match id {
-                PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths => 1,
+                PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => 1,
             };
         }
         assert!(

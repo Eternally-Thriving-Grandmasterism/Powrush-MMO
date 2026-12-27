@@ -247,7 +247,7 @@ pub fn well_glow(place: PlaceId, mood: f32, pulse: f32) -> (f32, f32, f32) {
 fn well_point_intensity(place: PlaceId, mul: f32) -> f32 {
     let (base, span) = match place {
         PlaceId::Sanctuary => (120.0, 540.0),
-        PlaceId::Heartwood | PlaceId::Depths => (80.0, 420.0),
+        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => (80.0, 420.0),
     };
     base + span * mul
 }
@@ -255,7 +255,7 @@ fn well_point_intensity(place: PlaceId, mul: f32) -> f32 {
 fn well_point_range(place: PlaceId, mul: f32) -> f32 {
     let (base, span) = match place {
         PlaceId::Sanctuary => (3.6, 4.4),
-        PlaceId::Heartwood | PlaceId::Depths => (3.0, 4.0),
+        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => (3.0, 4.0),
     };
     base + span * mul
 }
@@ -556,6 +556,9 @@ fn place_clarity_label(current: PlaceId) -> &'static str {
         PlaceId::Sanctuary => "Sanctuary",
         PlaceId::Depths => "Depths",
         PlaceId::Heartwood => "Heartwood",
+        PlaceId::TheWell => "The Well",
+        PlaceId::Taun => "TAUN",
+        PlaceId::BroodSpire => "The Brood Spire",
     }
 }
 

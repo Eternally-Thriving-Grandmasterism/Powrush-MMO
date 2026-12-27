@@ -603,6 +603,7 @@ pub fn dress_realm_for_place(place: PlaceId) -> Option<u8> {
         PlaceId::Sanctuary => Some(0),
         PlaceId::Heartwood => Some(2),
         PlaceId::Depths => Some(3),
+        PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => Some(0),
     }
 }
 
@@ -1017,7 +1018,7 @@ pub fn warm_lamp_emissive(place: PlaceId, base: Color, mul: f32) -> LinearRgba {
             lin.blue * WARM_LAMP_TINT.blue,
             1.0,
         ),
-        PlaceId::Depths => lin.with_alpha(1.0),
+        PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => lin.with_alpha(1.0),
     }
 }
 
@@ -2239,7 +2240,7 @@ pub(crate) fn is_brown_beige_family(c: Color) -> bool {
 pub fn well_glow_scale_for_place(place: PlaceId) -> f32 {
     match place {
         PlaceId::Sanctuary => SANCTUARY_WELL_GLOW_SCALE,
-        PlaceId::Heartwood | PlaceId::Depths => PLACE_WELL_GLOW_SCALE,
+        PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => PLACE_WELL_GLOW_SCALE,
     }
 }
 
@@ -4066,7 +4067,7 @@ mod tests {
     fn f5_place_id_local_hexes_len_three() {
         assert_eq!(shared::hex_travel::LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
         }
         assert_eq!(
             crate::hour_sacred::PeopleLanding::Threshold.place_id(),

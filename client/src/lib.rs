@@ -614,7 +614,7 @@ mod tests {
 
         assert_eq!(LOCAL_HEXES.len(), 3);
         match PlaceId::Sanctuary {
-            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths => {}
+            PlaceId::Sanctuary | PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {}
         }
         assert!(four_place_landings_only());
         for place in LOCAL_HEXES {

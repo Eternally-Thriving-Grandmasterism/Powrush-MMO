@@ -267,7 +267,7 @@ impl LivedHourBind {
     pub fn apply_place(&mut self, dest: PlaceId) {
         match dest {
             PlaceId::Sanctuary => self.load_sanctuary_climate(),
-            PlaceId::Heartwood | PlaceId::Depths => {
+            PlaceId::Heartwood | PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => {
                 let file = read_hex_named(dest).unwrap_or_else(|| stub_hex_file(dest));
                 self.climate = file.climate;
                 self.standing = file.standing;

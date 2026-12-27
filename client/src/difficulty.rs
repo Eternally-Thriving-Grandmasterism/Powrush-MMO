@@ -54,12 +54,12 @@ pub enum PickError { Locked, StepUpOnlyAtEntry }
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GateFacts { pub total_level: u32, pub wellsworn: bool }
 pub fn wellsworn_ok(rank: Option<WellswornRank>) -> bool { matches!(rank, Some(WellswornRank::Sworn | WellswornRank::Stave | WellswornRank::Wellkeeper)) }
-pub const fn slot(place: PlaceId) -> usize { match place { PlaceId::Sanctuary => 0, PlaceId::Heartwood => 1, PlaceId::Depths => 2 } }
+pub const fn slot(place: PlaceId) -> usize { match place { PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => 0, PlaceId::Heartwood => 1, PlaceId::Depths => 2 } }
 pub fn gate(tier: DifficultyTier, place: PlaceId, clears: u8, f: GateFacts) -> Result<(), PickError> {
     use DifficultyTier::*;
     let open = match tier {
         Sheltered => true,
-        _ if place == PlaceId::Sanctuary => false,
+        _ if matches!(place, PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire) => false,
         Steady => true,
         Sworn => f.total_level >= SWORN_TOTAL_LEVEL && clears & (Sheltered.bit() | Steady.bit()) != 0,
         Unbroken => f.total_level >= UNBROKEN_TOTAL_LEVEL && clears & Sworn.bit() != 0 && f.wellsworn,
@@ -73,7 +73,7 @@ pub struct AreaDifficulty { pub default: DifficultyTier, pub area: [Option<Diffi
     pub stepped_down: [bool; 3] }
 impl AreaDifficulty {
     pub fn tier(&self, place: PlaceId) -> DifficultyTier {
-        if place == PlaceId::Sanctuary { DifficultyTier::Sheltered } else { self.area[slot(place)].unwrap_or(self.default) }
+        if matches!(place, PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire) { DifficultyTier::Sheltered } else { self.area[slot(place)].unwrap_or(self.default) }
     }
     pub fn shown(&self, place: PlaceId) -> DifficultyTier { self.pending[slot(place)].unwrap_or(self.tier(place)) }
     /// Lower is always allowed. Higher only at area entry, and only once unlocked.

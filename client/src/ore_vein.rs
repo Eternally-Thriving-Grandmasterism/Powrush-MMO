@@ -44,7 +44,7 @@ pub fn vein_spots(place: PlaceId) -> &'static [[f32; 2]] {
     match place {
         PlaceId::Sanctuary => &SANCTUARY_VEINS,
         PlaceId::Heartwood => &HEARTWOOD_VEINS,
-        PlaceId::Depths => &[],
+        PlaceId::Depths | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire => &[],
     }
 }
 

@@ -102,6 +102,9 @@ pub fn waypoint_rgb(place: PlaceId) -> [f32; 3] {
         PlaceId::Sanctuary => [1.0, 0.80, 0.16],
         PlaceId::Heartwood => [0.82, 0.66, 1.0],
         PlaceId::Depths => [0.25, 0.95, 0.85],
+        PlaceId::TheWell => [0.35, 0.92, 0.95],
+        PlaceId::Taun => [0.55, 0.85, 1.0],
+        PlaceId::BroodSpire => [0.95, 0.42, 0.30],
     }
 }
 
