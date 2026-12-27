@@ -561,6 +561,7 @@ fn tbs_liaison_talk(
         state.depths_dialogue = false;
         state.well_dialogue = false;
         state.taun_dialogue = false;
+        state.stalactite_dialogue = false;
     }
 }
 

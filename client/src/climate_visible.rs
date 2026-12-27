@@ -539,6 +539,12 @@ fn update_climate_state_slab(
         .as_deref()
         .filter(|_| travel.current == PlaceId::BroodSpire)
         .and_then(|sq| sq.tbs_hud_tracker_line());
+    // QUEST-STALACTITE-1: while the Conduit Relay Check quest is open, the Now card's
+    // last line is the live quest tracker instead of the plain return-pad prompt.
+    let stalactite_quest_line = starting_quests
+        .as_deref()
+        .filter(|_| travel.current == PlaceId::StalactiteCity)
+        .and_then(|sq| sq.stalactite_hud_tracker_line());
     let line = if let Some(q) = well_quest_line {
         format!("{line}\n{q}")
     } else if travel.current == PlaceId::TheWell {
@@ -553,6 +559,8 @@ fn update_climate_state_slab(
     } else if travel.current == PlaceId::BroodSpire {
         // HUB-TBS-1: TBS shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
         format!("{line}\n{}", crate::brood_spire_hub::RETURN_PAD_PROMPT)
+    } else if let Some(q) = stalactite_quest_line {
+        format!("{line}\n{q}")
     } else if travel.current == PlaceId::StalactiteCity {
         // HUB-STALACTITE-1: Stalactite City shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
         format!("{line}\n{}", crate::stalactite_city_hub::RETURN_PAD_PROMPT)

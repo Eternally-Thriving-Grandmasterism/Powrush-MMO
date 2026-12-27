@@ -71,6 +71,14 @@ pub fn stalactite_city_solids() -> impl Iterator<Item = (Vec2, f32)> {
         .map(|&(c, r)| (Vec2::new(c[0], c[1]), r))
 }
 
+/// True when (x, z) is clear of every Stalactite City collision solid by at least clearance m.
+pub fn point_clear_of_solids(x: f32, z: f32, clearance: f32) -> bool {
+    let p = Vec2::new(x, z);
+    STALACTITE_SOLIDS
+        .iter()
+        .all(|&(c, r)| p.distance(Vec2::new(c[0], c[1])) >= r + clearance)
+}
+
 /// True when (x, z) is within interaction reach of the south return pad.
 pub fn near_return_pad(x: f32, z: f32) -> bool {
     let dx = x - RETURN_PAD_SPOT[0];

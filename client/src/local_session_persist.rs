@@ -114,6 +114,10 @@ struct SessionBlob {
     #[serde(default)] tbs_quest_phase: Option<u8>,
     #[serde(default)] tbs_quest_progress: Option<u32>,
     #[serde(default)] tbs_quest_nodes: Option<u8>,
+    /// QUEST-STALACTITE-1. Conduit Relay Check progress; None (an older save) loads fresh.
+    #[serde(default)] stalactite_quest_phase: Option<u8>,
+    #[serde(default)] stalactite_quest_progress: Option<u32>,
+    #[serde(default)] stalactite_quest_stations: Option<u8>,
     /// TIPS-OPT-IN-1. Gameplay tips preference; None (an older save) loads tips off.
     #[serde(default)] gameplay_tips_enabled: Option<bool>,
     /// TIPS-OPT-IN-1. Whether the first-launch Gameplay Tips card was answered.
@@ -169,6 +173,9 @@ impl Default for SessionBlob {
             tbs_quest_phase: None,
             tbs_quest_progress: None,
             tbs_quest_nodes: None,
+            stalactite_quest_phase: None,
+            stalactite_quest_progress: None,
+            stalactite_quest_stations: None,
             gameplay_tips_enabled: None,
             gameplay_tips_prompt_seen: None,
         }
@@ -219,7 +226,7 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 55] = [
+const LENIENT_KEYS: [&str; 58] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
     "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
@@ -235,6 +242,7 @@ const LENIENT_KEYS: [&str; 55] = [
     "well_quest_phase", "well_quest_progress", "well_quest_stations",
     "taun_quest_phase", "taun_quest_progress", "taun_quest_beacons",
     "tbs_quest_phase", "tbs_quest_progress", "tbs_quest_nodes",
+    "stalactite_quest_phase", "stalactite_quest_progress", "stalactite_quest_stations",
     "gameplay_tips_enabled", "gameplay_tips_prompt_seen",
 ];
 
@@ -443,6 +451,11 @@ fn load_local_session(
             blob.tbs_quest_progress,
             blob.tbs_quest_nodes,
         );
+        q.restore_stalactite(
+            blob.stalactite_quest_phase,
+            blob.stalactite_quest_progress,
+            blob.stalactite_quest_stations,
+        );
     }
     if let Some(mut settings) = tips_settings {
         apply_gameplay_tips_from_session(&mut settings.inner, blob.gameplay_tips_enabled, blob.gameplay_tips_prompt_seen);
@@ -565,6 +578,9 @@ fn save_local_session(
         tbs_quest_phase: quests.as_ref().and_then(|q| q.tbs_to_save().0),
         tbs_quest_progress: quests.as_ref().and_then(|q| q.tbs_to_save().1),
         tbs_quest_nodes: quests.as_ref().and_then(|q| q.tbs_to_save().2),
+        stalactite_quest_phase: quests.as_ref().and_then(|q| q.stalactite_to_save().0),
+        stalactite_quest_progress: quests.as_ref().and_then(|q| q.stalactite_to_save().1),
+        stalactite_quest_stations: quests.as_ref().and_then(|q| q.stalactite_to_save().2),
         skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
         mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
         smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),
