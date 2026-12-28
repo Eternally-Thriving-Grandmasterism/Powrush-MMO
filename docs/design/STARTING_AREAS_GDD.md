@@ -244,6 +244,14 @@ live in `client/src/endgame_loop.rs`.
 "Rival" always means another guild's defenders in a guild war, never a new
 people or faction.
 
+Clarification (UNPLAYABLE-FACTIONS-CANON-1): "never a new people or faction"
+above keeps its guild-war meaning for the word "Rival", and no sixth
+playable People is ever added. It does not bar unplayable canon NPC
+factions. Sherif, 2026-12-27 (t3681u, t3682u), authorized unplayable canon
+NPC factions with distinct styles, themes, headquarters, questlines and
+world roles. They are tracked in
+[`UNPLAYABLE_FACTIONS.md`](UNPLAYABLE_FACTIONS.md).
+
 ## 10. Racial capital hubs beyond the Hour-1 landings (HUB-CANON-DOCS-1)
 
 Sherif, 2026-12-26 9:03-9:05 PM ET (t3630u, t3631u, t3633u), ruled that

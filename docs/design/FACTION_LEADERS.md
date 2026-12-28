@@ -150,6 +150,10 @@ The fled-sect rumor in [DRAEK_ORIGIN_AND_THE_GREAT_BETRAYAL](../DRAEK_ORIGIN_AND
 
 **Lieutenants later.** Broken-Link Speaker. Clinic Lead. Standing Witness. Camp Keeper.
 
+Unplayable canon NPC factions, including this camp and the planned hubs,
+are tracked in [`UNPLAYABLE_FACTIONS.md`](UNPLAYABLE_FACTIONS.md)
+(UNPLAYABLE-FACTIONS-CANON-1).
+
 ## 9. The Hivelord
 
 Kept as written in [THE_HIVELORD](../THE_HIVELORD.md). Supreme leader of the Draek Dominion. True name unknown. Seat: the Brood Spire, in the suit, Crownstone at the helmet. Voice: deep, layered, slow, several voices out of step ([VOICE_ACTING_DIRECTION](../VOICE_ACTING_DIRECTION.md) §3). This file adds no new line of dialogue and no personal name. He is the grand-faction figurehead on the Dominion side. Vrendak is the People's hopeful face. They are enemies.

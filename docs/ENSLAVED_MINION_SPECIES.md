@@ -17,6 +17,46 @@ These species add immense narrative weight, moral complexity, and gameplay varie
 
 ---
 
+## 1.1 Canon roster and reconciliation (UNPLAYABLE-FACTIONS-CANON-1)
+
+This file is the primary five-species mechanical roster of enslaved minion
+species: the Veythari (2.1), the Korrath (2.2), the Sylvaris (2.3), the
+Luminari Exiles (2.4) and the Voidweavers (2.5). The five progresses in
+`shared/species_redemption.rs` match these five.
+
+[`PLAYABLE_RACES.md`](PLAYABLE_RACES.md) section 7 names the Vesh'kar, the
+Hollow Singers and the Rootbound as examples among dozens of enslaved
+species. Those three stay as secondary or regional examples. Nothing here
+retires or renames them:
+
+- **The Rootbound**: an Earth-side exonym and siege-caste title for the
+  Sylvaris. Both are strictly non-playable alien bio-weapons, with zero
+  bleed into the playable Cydruid cyborg frames.
+- **The Hollow Singers**: a colloquial exonym for broken choral or psychic
+  cohorts.
+- **The Vesh'kar**: a minor background enslaved species, with no separate
+  ECS slot.
+
+Canon guards:
+
+- **Luminari Exiles.** The Luminari Exiles are distinct from the Aetherion
+  Luminari Alliance. They are not Alliance members. Section 2.4 describes
+  them as a splinter group of Quellorians who fell to the Draeks.
+- **Victims to free.** [`design/LEGACY_GDD_RECONCILIATION.md`](design/LEGACY_GDD_RECONCILIATION.md)
+  line 76: "Enslaved species are victims to free. A whole people is not a
+  burn list." Any contested Korrath warband stronghold is a rogue or
+  breakaway warband, with an honour-duel and a Crownstone-break and
+  redemption path. It is never a whole-species burn list. See
+  [`design/UNPLAYABLE_FACTIONS.md`](design/UNPLAYABLE_FACTIONS.md).
+- **Art and anti-woo.** Any future in-client rendering must pass
+  `!is_brown_beige_family`, including no brown or muddy tones on the
+  Sylvaris. Keep zero tree-people bleed into the Cydruids, who are humans
+  in cyborg frames. Keep the Veythari, the Luminari Exiles and the Hollow
+  Singers strictly science-fiction and bio-neural, not woo-woo mysticism.
+  The palette words already written in sections 2.1 and 2.3 ("sickly
+  greens", "browns") are flagged against these guards and are not
+  rewritten by this card.
+
 ## 2. The Enslaved Species
 
 ### 2.1 The Veythari (The Shattered Swarm)

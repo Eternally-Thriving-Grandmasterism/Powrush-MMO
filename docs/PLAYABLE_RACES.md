@@ -357,6 +357,24 @@ The Draek Dominion has conquered and enslaved **dozens of sentient species** ove
 - **The Rootbound** — Ancient plant-like people turned into living siege engines.
 - Many others exist as unnamed hordes.
 
+**Canon reconciliation (UNPLAYABLE-FACTIONS-CANON-1, additive, no retcon).**
+[`ENSLAVED_MINION_SPECIES.md`](ENSLAVED_MINION_SPECIES.md) is the primary
+five-species mechanical roster: the Veythari, the Korrath, the Sylvaris, the
+Luminari Exiles and the Voidweavers, matching the five progresses in
+`shared/species_redemption.rs`. The three names above stay as secondary or
+regional examples among the dozens of enslaved species:
+
+- **The Rootbound**: an Earth-side exonym and siege-caste title for the
+  Sylvaris. The Rootbound and the Sylvaris are strictly non-playable alien
+  bio-weapons, with zero bleed into the playable Cydruid cyborg frames.
+- **The Hollow Singers**: a colloquial exonym for broken choral or psychic
+  cohorts.
+- **The Vesh'kar**: a minor background enslaved species, with no separate
+  ECS slot.
+
+See [`design/UNPLAYABLE_FACTIONS.md`](design/UNPLAYABLE_FACTIONS.md) for the
+unplayable NPC faction hubs.
+
 These enslaved races are **not playable** in their current broken state. However, successful Crownstone Trilemma paths (especially Capture & Repurpose or Sabotage leading to civil war) can create opportunities for partial redemption or rebellion of these species in future content.
 
 ---
