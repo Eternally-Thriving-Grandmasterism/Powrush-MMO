@@ -1134,6 +1134,7 @@ fn sync_well_ground_plane(
         let want = if here {
             WELL_GROUND_DROP_Y
         } else if current != Some(PlaceId::Taun)
+            && current != Some(PlaceId::StalactiteCity)
             && (tf.translation.y - WELL_GROUND_DROP_Y).abs() < 1e-4
         {
             CLIMATE_GROUND_Y

@@ -173,18 +173,19 @@ pub fn hub_atmos_key(place: AtmosPlace) -> Option<AtmosKey> {
             fog_end: 460.0,
         },
         // Stalactite City (C0-clean): deep slate-charcoal cavern vault
-        // zenith, machined steel-slate mid-band, warm amber-copper conduit
-        // horizon glow, no sun disc, crisp cavern key and ambient fill,
-        // closer cavern distance fog.
+        // zenith, machined steel-slate mid-band, cool cyan-indigo hollows
+        // horizon dusk (HUB-ARCH-STALACTITE-1: was warm amber-copper, which
+        // painted a flat orange band outside the deck), no sun disc, cool
+        // indigo-slate cavern key and ambient fill, closer cavern fog.
         AtmosPlace::StalactiteCity => AtmosKey {
             zenith: [0.09, 0.10, 0.13],
             mid: [0.22, 0.24, 0.29],
-            horizon: [0.80, 0.50, 0.24],
-            sun_disc: [1.00, 0.72, 0.40],
-            sun_color: [1.00, 0.80, 0.58],
+            horizon: [0.20, 0.30, 0.50],
+            sun_disc: [0.62, 0.78, 1.00],
+            sun_color: [0.72, 0.80, 1.00],
             sun_illuminance: 9_200.0,
             sun_elevation_deg: 44.0,
-            ambient: [0.66, 0.60, 0.54],
+            ambient: [0.56, 0.62, 0.86],
             ambient_brightness: 270.0,
             fog_start: 26.0,
             fog_end: 170.0,
@@ -1908,7 +1909,7 @@ mod tests {
         }
         // Design reads: Well indigo-sapphire zenith and gold horizon; TAUN dark
         // space zenith and cyan-blue horizon; Brood crimson zenith and amber
-        // horizon; Stalactite slate vault and amber-copper horizon.
+        // horizon; Stalactite slate vault and cool cyan-indigo horizon.
         let well = has1_key(AtmosPlace::TheWell);
         assert!(well.zenith[2] > well.zenith[0] + 0.25 && well.horizon[0] > well.horizon[2]);
         let taun = has1_key(AtmosPlace::Taun);
@@ -1917,7 +1918,7 @@ mod tests {
         assert!(tbs.zenith[0] > tbs.zenith[2] && tbs.zenith[0] > tbs.zenith[1]);
         assert!(tbs.horizon[0] > tbs.horizon[1] && tbs.horizon[1] > tbs.horizon[2]);
         let stalc = has1_key(AtmosPlace::StalactiteCity);
-        assert!(stalc.horizon[0] > stalc.horizon[1] && stalc.horizon[1] > stalc.horizon[2]);
+        assert!(stalc.horizon[2] > stalc.horizon[1] && stalc.horizon[1] > stalc.horizon[0]);
         // Stalactite cavern fog closes in nearer than every other hub.
         for other in [well, taun, tbs] {
             assert!(stalc.fog_end < other.fog_end, "cavern fog closer");
@@ -2076,5 +2077,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn stalactite_arch_cavern_sky_horizon_fog_and_fill_are_cool() {
+        let k = has1_key(AtmosPlace::StalactiteCity);
+        let fog = fog_color_for(&k);
+        let mut samples = vec![
+            ("zenith", k.zenith),
+            ("mid", k.mid),
+            ("horizon", k.horizon),
+            ("sun disc", k.sun_disc),
+            ("sun", k.sun_color),
+            ("ambient", k.ambient),
+            ("fog", fog),
+        ];
+        for j in 0..=40 {
+            samples.push((
+                "dome",
+                sky_color_at_for(
+                    AtmosPlace::StalactiteCity,
+                    &k,
+                    -1.0 + 2.0 * j as f32 / 40.0,
+                ),
+            ));
+        }
+        for (name, c) in samples {
+            assert!(
+                c[2] >= c[0],
+                "Stalactite City {name} {c:?} is warm, not cool indigo"
+            );
+            assert!(
+                !crate::climate_plane::is_brown_beige_family(Color::srgb(c[0], c[1], c[2])),
+                "Stalactite City {name} {c:?} is brown/beige"
+            );
+        }
+        // The old warm amber-copper horizon is gone.
+        assert_ne!(k.horizon, [0.80, 0.50, 0.24]);
     }
 }

@@ -1054,7 +1054,7 @@ mod tests {
     fn qsc1_stations_clear_of_solids_pad_dais_and_standards() {
         for (i, [x, z]) in STATION_SPOTS.iter().enumerate() {
             assert!(point_clear_of_solids(*x, *z, 0.7), "conduit station {i} hits a solid");
-            assert!((*x * *x + *z * *z).sqrt() < crate::stalactite_city_hub::DECK_RADIUS - 1.0, "conduit station {i} stays on the civic plaza");
+            assert!(crate::stalactite_city_hub::stalactite_deck_walkable(Vec2::new(*x, *z), 1.0), "conduit station {i} stays on the foundry deck");
             assert!(ground_dist(crate::stalactite_city_hub::RETURN_PAD_SPOT, *x, *z) > crate::stalactite_city_hub::RETURN_PAD_REACH + STATION_REACH);
             assert!(ground_dist(crate::stalactite_city_hub::STEWARD_DAIS_SPOT, *x, *z) > LIAISON_TALK_REACH + STATION_REACH);
             for b in [-2.6_f32, 2.6] {
