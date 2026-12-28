@@ -860,6 +860,8 @@ pub enum LandmarkKind {
     /// HUB-MAP-QUEST-PINS-1: live capital hub quest objective, or the hub liaison
     /// when its quest is ready to offer or ready to turn in.
     Quest,
+    /// UNBOUND-CAMP-1: the canon Unbound camp on the fractured Earth fringe (Depths only).
+    UnboundCamp,
 }
 
 impl LandmarkKind {
@@ -874,6 +876,7 @@ impl LandmarkKind {
             Self::Beacon => "Reach Beacon",
             Self::Gate => "Reach Gate",
             Self::Quest => "Quest Objective",
+            Self::UnboundCamp => "Unbound Camp",
         }
     }
 
@@ -888,6 +891,7 @@ impl LandmarkKind {
             Self::Beacon => "O",
             Self::Gate => "#",
             Self::Quest => "!",
+            Self::UnboundCamp => "U",
         }
     }
 
@@ -902,12 +906,16 @@ impl LandmarkKind {
             Self::Beacon => PURPLE_TRIM,
             Self::Gate => Color::srgb(0.80, 0.70, 1.0),
             Self::Quest => QUEST_PIN,
+            Self::UnboundCamp => UNBOUND_CAMP_PIN,
         }
     }
 }
 
 /// HUB-MAP-QUEST-PINS-1: bright cyan quest pin, distinct from the gold liaison ring.
 const QUEST_PIN: Color = Color::srgb(0.35, 0.95, 1.0);
+
+/// UNBOUND-CAMP-1: deep crimson camp pin.
+const UNBOUND_CAMP_PIN: Color = Color::srgb(0.95, 0.30, 0.38);
 
 /// HUB-MAP-QUEST-PINS-1: World Map legend label for a landmark in the current place.
 /// The four capital hubs name their own core, liaison and return pad.
@@ -1680,7 +1688,16 @@ fn gather_landmarks(
             kind: LandmarkKind::Gate,
             pos: Vec2::new(g[0], g[1]),
         });
-    } else if state.place == PlaceId::TheWell {
+    }
+    // UNBOUND-CAMP-1: the Unbound camp landmark reads on the Depths minimap and World Map.
+    if state.place == PlaceId::Depths {
+        let c = crate::unbound_camp::CAMP_CENTER;
+        out.push(Landmark {
+            kind: LandmarkKind::UnboundCamp,
+            pos: Vec2::new(c[0], c[1]),
+        });
+    }
+    if state.place == PlaceId::TheWell {
         let w = crate::the_well_hub::WELL_CENTER;
         let r = crate::the_well_hub::RETURN_PAD_SPOT;
         let l = crate::the_well_hub::LIAISON_PLINTH_SPOT;
