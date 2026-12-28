@@ -66,11 +66,16 @@ const CACHE_SLATE: [f32; 3] = [0.21, 0.23, 0.29];
 const CACHE_CRIMSON: [f32; 3] = [0.62, 0.06, 0.14];
 const CACHE_DULL_GOLD: [f32; 3] = [0.95, 0.76, 0.24];
 const CACHE_STEEL: [f32; 3] = [0.55, 0.57, 0.64];
-pub const PALETTE: [[f32; 3]; 5] = [CACHE_CHARCOAL, CACHE_SLATE, CACHE_CRIMSON, CACHE_DULL_GOLD, CACHE_STEEL];
+pub const PALETTE: [[f32; 3]; 6] = [CACHE_CHARCOAL, CACHE_SLATE, CACHE_CRIMSON, CACHE_DULL_GOLD, CACHE_STEEL, CACHE_BLUE];
 
 /// Cache part heights. Every part sits on the part below; the base sits on the ground (y = 0).
-pub const CACHE_BASE_H: f32 = 0.46;
-pub const CACHE_LID_H: f32 = 0.12;
+pub const CACHE_BASE_H: f32 = 0.92;
+pub const CACHE_LID_H: f32 = 0.16;
+/// Rectangular salvage-crate body width (x) and depth (z), metres.
+pub const CACHE_W: f32 = 1.80;
+pub const CACHE_D: f32 = 1.20;
+/// Cool blue body so the crate stands out from the dark Depths floor.
+const CACHE_BLUE: [f32; 3] = [0.16, 0.48, 0.88];
 
 pub const UNBOUND_QUESTS: &[QuestDef] = &[QuestDef {
     id: "unbound_salvage",
@@ -371,29 +376,66 @@ fn here_depths(travel: Option<&HexTravelState>) -> bool {
     travel.is_some_and(|t| t.current == PlaceId::Depths)
 }
 
-fn lit(mats: &mut Assets<StandardMaterial>, rgb: [f32; 3], metallic: f32, roughness: f32) -> Handle<StandardMaterial> {
-    mats.add(StandardMaterial {
-        base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
-        metallic,
-        perceptual_roughness: roughness,
-        ..default()
-    })
-}
-
-fn glow(mats: &mut Assets<StandardMaterial>, rgb: [f32; 3], boost: f32) -> Handle<StandardMaterial> {
-    mats.add(StandardMaterial {
-        base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
-        emissive: LinearRgba::from(Color::srgb(rgb[0], rgb[1], rgb[2])) * boost,
-        metallic: 0.3,
-        perceptual_roughness: 0.3,
-        ..default()
-    })
-}
-
 fn unlit(mats: &mut Assets<StandardMaterial>, rgb: [f32; 3]) -> Handle<StandardMaterial> {
     mats.add(StandardMaterial {
         base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
         unlit: true,
+        ..default()
+    })
+}
+
+/// Rectangular salvage-crate part built from axis-aligned boxes (centre, size).
+/// Faces carry fixed shading so the crate reads as a solid box in the dark Depths.
+fn crate_boxes(boxes: &[(Vec3, Vec3)]) -> Mesh {
+    let mut pos: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    for &(centre, size) in boxes {
+        let h = size * 0.5;
+        // Outward normal, two in-plane axes (u cross v = normal), shade.
+        let faces = [
+            (Vec3::Y, Vec3::Z, Vec3::X, 1.0),
+            (Vec3::NEG_Y, Vec3::X, Vec3::Z, 0.55),
+            (Vec3::X, Vec3::Y, Vec3::Z, 0.72),
+            (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.72),
+            (Vec3::Z, Vec3::X, Vec3::Y, 0.88),
+            (Vec3::NEG_Z, Vec3::Y, Vec3::X, 0.88),
+        ];
+        for (n, u, v, shade) in faces {
+            let c = centre + n * h;
+            let du = u * h;
+            let dv = v * h;
+            let quad = [c - du - dv, c + du - dv, c + du + dv, c - du + dv];
+            for i in [0, 1, 2, 0, 2, 3] {
+                pos.push(quad[i].to_array());
+                normals.push(n.to_array());
+                colors.push([shade, shade, shade, 1.0]);
+                uvs.push([0.0, 0.0]);
+            }
+        }
+    }
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
+}
+
+fn crate_box(size: [f32; 3], x: f32, bottom: f32, z: f32) -> (Vec3, Vec3) {
+    (Vec3::new(x, bottom + size[1] * 0.5, z), Vec3::from_array(size))
+}
+
+/// Unfogged crate paint: the Depths fog must not hide a salvage cache.
+fn crate_paint(mats: &mut Assets<StandardMaterial>, rgb: [f32; 3]) -> Handle<StandardMaterial> {
+    mats.add(StandardMaterial {
+        base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
+        unlit: true,
+        fog_enabled: false,
         ..default()
     })
 }
@@ -423,21 +465,45 @@ fn sync_unbound_caches(
         let (Some(meshes), Some(mats)) = (assets.meshes.as_deref_mut(), assets.mats.as_deref_mut()) else {
             return;
         };
-        let charcoal = glow(mats, CACHE_STEEL, 0.6);
-        let slate = glow(mats, CACHE_DULL_GOLD, 0.5);
-        let steel = lit(mats, CACHE_STEEL, 0.65, 0.30);
-        let gem_sealed = glow(mats, CACHE_CRIMSON, 1.6);
-        let gem_open = glow(mats, CACHE_DULL_GOLD, 1.8);
+        let body_mat = crate_paint(mats, CACHE_BLUE);
+        let lid_mat = crate_paint(mats, CACHE_STEEL);
+        let steel = crate_paint(mats, CACHE_DULL_GOLD);
+        let gem_sealed = crate_paint(mats, CACHE_CRIMSON);
+        let gem_open = crate_paint(mats, CACHE_DULL_GOLD);
         cmd.insert_resource(UnboundQuestMats {
             gold: unlit(mats, crate::starting_quests::MARKER_GOLD),
             silver: unlit(mats, crate::starting_quests::MARKER_SILVER),
             gem_sealed: gem_sealed.clone(),
             gem_open: gem_open.clone(),
         });
-        let base = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(0.78, CACHE_BASE_H, 0.06));
-        let lid = meshes.add(crate::prop_shapes::octagonal_plinth_mesh(0.62, CACHE_LID_H, 0.03));
-        let band = meshes.add(crate::prop_shapes::octagonal_ring_mesh(0.62, 0.80, 0.07));
-        let gem = meshes.add(crate::prop_shapes::crystal_shard_mesh(0.26, 1.3));
+        let base = meshes.add(crate_boxes(&[crate_box([CACHE_W, CACHE_BASE_H, CACHE_D], 0.0, 0.0, 0.0)]));
+        let mut lid_parts = vec![crate_box([CACHE_W + 0.10, CACHE_LID_H, CACHE_D + 0.10], 0.0, 0.0, 0.0)];
+        // Carrying handles on both ends of the lid, level with the lid slab.
+        for x in [-1.0_f32, 1.0] {
+            lid_parts.push(crate_box([0.14, CACHE_LID_H, 0.50], x * (CACHE_W * 0.5 + 0.10), 0.0, 0.0));
+        }
+        let lid = meshes.add(crate_boxes(&lid_parts));
+        // Reinforcing frame: corner posts, top and bottom rails, and two straps.
+        let mut frame = Vec::new();
+        for x in [-CACHE_W * 0.5, CACHE_W * 0.5] {
+            for z in [-CACHE_D * 0.5, CACHE_D * 0.5] {
+                frame.push(crate_box([0.12, CACHE_BASE_H, 0.12], x * 0.98, 0.0, z * 0.98));
+            }
+        }
+        for y in [0.0_f32, CACHE_BASE_H - 0.10] {
+            for z in [-CACHE_D * 0.5, CACHE_D * 0.5] {
+                frame.push(crate_box([CACHE_W, 0.10, 0.08], 0.0, y, z));
+            }
+            for x in [-CACHE_W * 0.5, CACHE_W * 0.5] {
+                frame.push(crate_box([0.08, 0.10, CACHE_D], x, y, 0.0));
+            }
+        }
+        for x in [-0.45_f32, 0.45] {
+            frame.push(crate_box([0.10, CACHE_BASE_H, CACHE_D + 0.10], x, 0.0, 0.0));
+        }
+        let band = meshes.add(crate_boxes(&frame));
+        // Status lock on top of the lid: crimson sealed, gold once recovered.
+        let gem = meshes.add(crate_boxes(&[crate_box([0.42, 0.14, 0.42], 0.0, 0.0, 0.0)]));
         for (index, [x, z]) in CACHE_SPOTS.iter().enumerate() {
             let done = state.unbound_cache_recovered(index)
                 || matches!(state.unbound_phase, QuestPhase::ReadyToTurnIn | QuestPhase::AllCompleted);
@@ -457,9 +523,9 @@ fn sync_unbound_caches(
             ))
             .with_children(|p| {
                 // UNBOUND-QUEST-1: single Mesh3d spawn site for the caches (entity_policy site guard).
-                p.spawn((Name::new("UnboundSalvageCacheBase"), Mesh3d(base.clone()), MeshMaterial3d(charcoal.clone()), Transform::from_xyz(0.0, 0.0, 0.0)));
-                p.spawn((Name::new("UnboundSalvageCacheBand"), Mesh3d(band.clone()), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, CACHE_BASE_H - 0.08, 0.0)));
-                p.spawn((Name::new("UnboundSalvageCacheLid"), Mesh3d(lid.clone()), MeshMaterial3d(slate.clone()), Transform::from_xyz(0.0, CACHE_BASE_H, 0.0)));
+                p.spawn((Name::new("UnboundSalvageCacheBase"), Mesh3d(base.clone()), MeshMaterial3d(body_mat.clone()), Transform::from_xyz(0.0, 0.0, 0.0)));
+                p.spawn((Name::new("UnboundSalvageCacheBand"), Mesh3d(band.clone()), MeshMaterial3d(steel.clone()), Transform::from_xyz(0.0, 0.0, 0.0)));
+                p.spawn((Name::new("UnboundSalvageCacheLid"), Mesh3d(lid.clone()), MeshMaterial3d(lid_mat.clone()), Transform::from_xyz(0.0, CACHE_BASE_H, 0.0)));
                 p.spawn((
                     Name::new("UnboundSalvageCacheGem"),
                     CacheGem,
@@ -1176,6 +1242,43 @@ mod tests {
     }
 
     #[test]
+    fn ubq1_caches_survive_hunt_cleanup_and_keep_their_materials_non_brown() {
+        let mut app = ubq_app(PlaceId::Depths);
+        app.init_resource::<crate::combat_core::CombatState>()
+            .init_resource::<crate::droid::DroidState>()
+            .init_resource::<crate::mercy_harvest_nodes::NearbyMercyNode>();
+        app.add_plugins(crate::hunt_skin::HuntSkinPlugin);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(0.5)));
+        app.update();
+        let before: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<UnboundSalvageCache>>().iter(app.world()).collect();
+        assert_eq!(before.len(), 3);
+        app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(CACHE_SPOTS[0][0], 0.9, CACHE_SPOTS[0][1]);
+        for _ in 0..20 {
+            app.update();
+        }
+        let after: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<UnboundSalvageCache>>().iter(app.world()).collect();
+        assert_eq!(after.len(), 3);
+        for e in &before {
+            assert!(after.contains(e), "hunt cleanup must neither remove nor respawn a salvage cache");
+        }
+        let world = app.world();
+        let mats = world.resource::<Assets<StandardMaterial>>();
+        for &e in &after {
+            assert_eq!(world.get::<Transform>(e).unwrap().scale, Vec3::ONE);
+            for child in descendants(world, e) {
+                if let Some(m) = world.get::<MeshMaterial3d<StandardMaterial>>(child) {
+                    let mat = mats.get(&m.0).expect("cache material");
+                    let linear = mat.base_color.to_linear();
+                    for shade in [0.55_f32, 0.72, 0.88, 1.0] {
+                        let c = Color::linear_rgb(linear.red * shade, linear.green * shade, linear.blue * shade);
+                        assert!(!crate::climate_plane::is_brown_beige_family(c), "cache colour {:?}", c.to_srgba());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn ubq1_caches_clear_of_camp_spawn_commander_lantern_and_veins_and_rest_on_ground() {
         let rail = crate::terrain::PLAY_HALF - 1.0;
         let camp = Vec2::from_array(crate::unbound_camp::CAMP_CENTER);
@@ -1235,6 +1338,26 @@ mod tests {
             assert!(base.1.abs() < 1e-4, "cache {idx} base rests on the ground: {}", base.1);
             for (name, lo, _) in &lows {
                 assert!(*lo >= -1e-4, "{name} sinks below the ground: {lo}");
+            }
+            // All eight corners of the rectangular crate body: four on the ground, four under the lid.
+            for sx in [-1.0_f32, 1.0] {
+                for sy in [0.0_f32, 1.0] {
+                    for sz in [-1.0_f32, 1.0] {
+                        let corner = root_tf.transform_point(Vec3::new(sx * CACHE_W * 0.5, sy * CACHE_BASE_H, sz * CACHE_D * 0.5));
+                        let found = descendants(world, root).into_iter().any(|e| {
+                            let is_base = world.get::<Name>(e).is_some_and(|n| n.as_str() == "UnboundSalvageCacheBase");
+                            let (Some(m), Some(tf)) = (world.get::<Mesh3d>(e), world.get::<Transform>(e)) else { return false };
+                            is_base && world.resource::<Assets<Mesh>>().get(&m.0).is_some_and(|mesh| {
+                                matches!(mesh.attribute(Mesh::ATTRIBUTE_POSITION), Some(bevy::mesh::VertexAttributeValues::Float32x3(pos))
+                                    if pos.iter().any(|p| root_tf.transform_point(tf.transform_point(Vec3::from_array(*p))).distance(corner) < 1e-4))
+                            })
+                        });
+                        assert!(found, "cache {idx} crate corner {corner:?}");
+                        if sy == 0.0 {
+                            assert!(corner.y.abs() < 1e-4, "cache {idx} bottom corner on the ground");
+                        }
+                    }
+                }
             }
             let lid = lows.iter().find(|p| p.0 == "UnboundSalvageCacheLid").unwrap();
             assert!((lid.1 - base.2).abs() < 1e-4, "lid sits flush on the base: {} vs {}", lid.1, base.2);
