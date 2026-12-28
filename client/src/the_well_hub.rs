@@ -1119,19 +1119,23 @@ const CLIMATE_GROUND_Y: f32 = 0.0;
 const WELL_GROUND_DROP_Y: f32 = -0.60;
 
 /// Lowers the shared climate ground plane under The Well while the player is
-/// there, and restores it on leaving. Only this hub moves it.
+/// there, and restores it on leaving. While TAUN is current, TAUN's own
+/// ground sync owns the plane (both hubs use the same lowered height).
 fn sync_well_ground_plane(
     travel: Option<Res<HexTravelState>>,
     mut grounds: Query<(&Name, &mut Transform)>,
 ) {
-    let here = travel.as_deref().is_some_and(|t| t.current == PlaceId::TheWell);
+    let current = travel.as_deref().map(|t| t.current);
+    let here = current == Some(PlaceId::TheWell);
     for (name, mut tf) in &mut grounds {
         if name.as_str() != "ClimateGround" {
             continue;
         }
         let want = if here {
             WELL_GROUND_DROP_Y
-        } else if (tf.translation.y - WELL_GROUND_DROP_Y).abs() < 1e-4 {
+        } else if current != Some(PlaceId::Taun)
+            && (tf.translation.y - WELL_GROUND_DROP_Y).abs() < 1e-4
+        {
             CLIMATE_GROUND_Y
         } else {
             continue;

@@ -1039,7 +1039,10 @@ mod tests {
     fn qt1_beacons_clear_of_solids_pad_dais_and_standards() {
         for (i, [x, z]) in BEACON_SPOTS.iter().enumerate() {
             assert!(point_clear_of_solids(*x, *z, 0.7), "beacon {i} hits a solid");
-            assert!((*x * *x + *z * *z).sqrt() < crate::taun_hub::OBSERVATION_RIM_RADIUS - 1.0, "beacon {i} stays on the orbital deck");
+            assert!(
+                crate::taun_hub::taun_deck_walkable(Vec2::new(*x, *z), 1.0),
+                "beacon {i} stays on the trident orbital deck"
+            );
             assert!(ground_dist(crate::taun_hub::RETURN_PAD_SPOT, *x, *z) > crate::taun_hub::RETURN_PAD_USE_RADIUS + BEACON_REACH);
             assert!(ground_dist(crate::taun_hub::LIAISON_DAIS_SPOT, *x, *z) > LIAISON_TALK_REACH + BEACON_REACH);
             for b in [-2.6_f32, 2.6] {
