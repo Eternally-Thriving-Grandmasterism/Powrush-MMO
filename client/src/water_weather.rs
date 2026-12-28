@@ -345,7 +345,10 @@ struct Ww1Materials {
 
 /// HUB-AMBIENT-FX-1: capital hub ambient mote tints (sRGB), slot parity picks
 /// the first or second tint.
-pub const WELL_MOTE_RGB: [[f32; 3]; 2] = [[0.42, 0.94, 1.00], [0.97, 0.95, 0.90]];
+/// r2: deep prism cyan-cerulean and cool prism violet-sapphire. The r1 pair
+/// (pale prism-cyan and alabaster) washed out on The Well's bright sunlit
+/// alabaster and teal stone, and alabaster tripped the brown-beige family.
+pub const WELL_MOTE_RGB: [[f32; 3]; 2] = [[0.00, 0.50, 0.98], [0.50, 0.16, 0.98]];
 pub const TAUN_MOTE_RGB: [[f32; 3]; 2] = [[0.10, 0.86, 1.00], [0.62, 0.40, 1.00]];
 pub const BROOD_MOTE_RGB: [[f32; 3]; 2] = [[1.00, 0.56, 0.16], [0.96, 0.20, 0.26]];
 pub const STALACTITE_MOTE_RGB: [[f32; 3]; 2] = [[0.96, 0.60, 0.28], [0.58, 0.64, 0.74]];
@@ -818,6 +821,17 @@ struct Ww1Queries<'w, 's> {
     petals: Query<'w, 's, PetalRow, PetalFilter>,
     rain: Query<'w, 's, RainRow, RainFilter>,
     splashes: Query<'w, 's, SplashRow, SplashFilter>,
+    /// World camera, used to keep The Well motes inside the view in front of
+    /// the player (r2).
+    cameras: Query<
+        'w,
+        's,
+        &'static GlobalTransform,
+        (
+            With<Camera3d>,
+            Without<crate::ui_above_world::LivedUiCamera>,
+        ),
+    >,
 }
 
 fn update_water_weather(mut inp: Ww1Inputs, mut q: Ww1Queries) {
@@ -1241,6 +1255,21 @@ fn update_hub_ambient(inp: &mut Ww1Inputs, q: &mut Ww1Queries, hub: usize) {
         .as_ref()
         .map(|p| p.position)
         .unwrap_or(Vec3::new(0.0, PLAY_FLOOR_Y, 0.0));
+    // Ground-plane view direction from the camera toward the player. The Well
+    // spawn faces north (-Z) with the camera south of it, so -Z is the
+    // fallback when no world camera exists (headless tests).
+    let view_fwd = q
+        .cameras
+        .iter()
+        .next()
+        .map(|cam| {
+            let d = anchor - cam.translation();
+            Vec3::new(d.x, 0.0, d.z)
+        })
+        .filter(|d| d.length_squared() > 0.01)
+        .map(|d| d.normalize())
+        .unwrap_or(Vec3::NEG_Z);
+    let view_right = Vec3::new(-view_fwd.z, 0.0, view_fwd.x);
 
     for (mote, mut tf, mut vis, _) in q.motes.iter_mut() {
         if !show || mote.slot >= hub_budget {
@@ -1269,11 +1298,22 @@ fn update_hub_ambient(inp: &mut Ww1Inputs, q: &mut Ww1Queries, hub: usize) {
         } else {
             0.3 * (wave_t * 1.3 + mote.seed * 3.0).sin()
         };
-        tf.translation = Vec3::new(
-            anchor.x + angle.cos() * radius + drift,
-            PLAY_FLOOR_Y + height,
-            anchor.z + angle.sin() * radius,
-        );
+        if hub == 0 {
+            // r2: The Well motes sit in the camera's view in front of the
+            // player (the full ring left all but one mote out of frame or
+            // behind the flanking spawn pylons), rising gently and swaying.
+            let ahead = 1.2 + fract_pos(mote.seed * 3.17) * 7.6;
+            let side = (fract_pos(mote.seed * 7.91) - 0.5) * 9.0
+                + 0.35 * (wave_t * 0.7 + mote.seed * 3.0).sin();
+            let xz = anchor + view_fwd * ahead + view_right * side;
+            tf.translation = Vec3::new(xz.x, PLAY_FLOOR_Y + height, xz.z);
+        } else {
+            tf.translation = Vec3::new(
+                anchor.x + angle.cos() * radius + drift,
+                PLAY_FLOOR_Y + height,
+                anchor.z + angle.sin() * radius,
+            );
+        }
         tf.rotation = Quat::from_rotation_y(wave_t * 0.6 + mote.seed);
         let flicker = if hub == 2 || hub == 3 { 2.6 } else { 1.4 };
         let pulse = 0.75 + 0.30 * (wave_t * flicker + mote.seed * 6.0).sin();
@@ -1935,5 +1975,64 @@ mod tests {
             hfx1_count_visible::<WeatherRain>(&mut app),
             water_weather_plan(GraphicsPreset::Medium).rain_count
         );
+    }
+
+    // ----- HUB-AMBIENT-FX-1 r2 -----
+    fn hfx1_visible_mote_positions(app: &mut App) -> Vec<Vec3> {
+        let mut q = app
+            .world_mut()
+            .query::<(&WeatherMote, &Visibility, &Transform)>();
+        q.iter(app.world())
+            .filter(|(_, v, _)| **v != Visibility::Hidden)
+            .map(|(_, _, t)| t.translation)
+            .collect()
+    }
+
+    #[test]
+    fn hfx1_r2_no_hub_mote_colour_trips_brown_beige_family() {
+        for (_, place) in HFX1_HUBS {
+            let pal = hub_mote_palette(place).expect("hub palette");
+            for c in pal {
+                assert!(
+                    !crate::climate_plane::is_brown_beige_family(Color::srgb(c[0], c[1], c[2])),
+                    "{place:?}: mote tint {c:?} trips is_brown_beige_family"
+                );
+            }
+        }
+        // The r1 Well alabaster is exactly the colour the check must catch.
+        assert!(crate::climate_plane::is_brown_beige_family(Color::srgb(
+            0.97, 0.95, 0.90
+        )));
+        let well = hub_mote_palette(AtmosPlace::TheWell).expect("well palette");
+        for c in well {
+            assert!(c[2] > c[0] + 0.40, "Well mote tint must stay cool: {c:?}");
+        }
+    }
+
+    #[test]
+    fn hfx1_r2_well_motes_sit_in_front_of_the_player_in_view() {
+        let mut app = ww1_test_app(Some(5), GraphicsPreset::High);
+        let anchor = app.world().resource::<SoftPresence>().position;
+        app.update();
+        app.update();
+        let pts = hfx1_visible_mote_positions(&mut app);
+        assert_eq!(
+            pts.len(),
+            water_weather_plan(GraphicsPreset::High).mote_count
+        );
+        for p in pts {
+            // No camera in the headless app: the view fallback is north (-Z),
+            // matching The Well spawn facing.
+            let ahead = anchor.z - p.z;
+            assert!(
+                (1.0..=9.0).contains(&ahead),
+                "Well mote must sit in front of the player, ahead={ahead}"
+            );
+            assert!(
+                (p.x - anchor.x).abs() <= 5.0,
+                "Well mote must stay near the view centre line, dx={}",
+                p.x - anchor.x
+            );
+        }
     }
 }
