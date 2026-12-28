@@ -924,7 +924,7 @@ fn apply_atmosphere(
 /// hubs keep the dome hidden and use the hub clear colour. In Threshold,
 /// Heartwood and the Depths the dome is kept hidden; the Sanctuary is left
 /// to sky_backdrop.
-fn show_hub_sky_dome(
+pub(crate) fn show_hub_sky_dome(
     realm: Option<Res<SoftPlayerRealm>>,
     travel: Option<Res<HexTravelState>>,
     settings: Option<Res<LocalSettingsState>>,
