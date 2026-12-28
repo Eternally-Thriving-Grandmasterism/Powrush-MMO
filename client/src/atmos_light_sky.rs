@@ -30,6 +30,14 @@
 //! FogWriteSet::ArrivalBeat; PostUpdate runs after shard_climate's
 //! lean_fog_toward_place. No FogWriteSet member is added.
 //!
+//! HUB-ATMOS-SKY-1: the four racial capital hubs no longer fall back to the
+//! Sanctuary look. The Well (5), TAUN (6), The Brood Spire (7) and Stalactite
+//! City (8) each get their own static sky dome palette, horizon glow, sun,
+//! ambient fill and distance fog (see hub_atmos_key). The orbital decks and
+//! the cavern vault hide the sun disc. With no realm mirror, the place in
+//! HexTravelState decides. Threshold (1, 4), Heartwood (2) and the Depths (3)
+//! are still left exactly as their own writers paint them.
+//!
 //! Contact: info@Rathor.ai | Yoi ⚡
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -38,11 +46,13 @@ use bevy::prelude::*;
 
 use shared::local_settings::GraphicsPreset;
 
+use crate::hex_travel::HexTravelState;
 use crate::human_presence::SoftPresence;
 use crate::living_day::LivingDay;
 use crate::living_practice_loop::SoftPlayerRealm;
 use crate::local_settings::{LocalFeedbackFeel, LocalSettingsState};
 use crate::sky_backdrop::SkyBackdropPart;
+use shared::hex_travel::PlaceId;
 
 /// Sun disc distance from the player (m), inside the 900 m dome.
 pub const SUN_DISC_DISTANCE: f32 = 760.0;
@@ -70,6 +80,133 @@ pub enum AtmosPhase {
 /// exactly as their own writers paint them.
 pub fn in_sanctuary(realm: Option<u8>) -> bool {
     !matches!(realm, Some(1) | Some(2) | Some(3) | Some(4))
+}
+
+/// Which atmosphere this module paints for the player's current place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtmosPlace {
+    /// Sanctuary (0, or no realm mirror and no hub/zone place).
+    Sanctuary,
+    /// The Well, Ambrosian Prism Choir capital (realm 5).
+    TheWell,
+    /// TAUN, Quellorian orbital mothership capital (realm 6).
+    Taun,
+    /// The Brood Spire, Draek orbital mothership capital (realm 7).
+    BroodSpire,
+    /// Stalactite City, Cydruid subterranean hollows capital (realm 8).
+    StalactiteCity,
+    /// Threshold (1, 4), Heartwood (2), Depths (3): their own writers paint.
+    Zone,
+}
+
+/// Realm mirror first: 5..=8 are the capital hubs, 1..=4 the zones, 0 the
+/// Sanctuary. With no realm mirror, the HexTravelState place decides.
+pub fn atmos_place(realm: Option<u8>, place: Option<PlaceId>) -> AtmosPlace {
+    match realm {
+        Some(1) | Some(2) | Some(3) | Some(4) => AtmosPlace::Zone,
+        Some(5) => AtmosPlace::TheWell,
+        Some(6) => AtmosPlace::Taun,
+        Some(7) => AtmosPlace::BroodSpire,
+        Some(8) => AtmosPlace::StalactiteCity,
+        Some(0) => AtmosPlace::Sanctuary,
+        None => match place {
+            Some(PlaceId::Heartwood) | Some(PlaceId::Depths) => AtmosPlace::Zone,
+            Some(PlaceId::TheWell) => AtmosPlace::TheWell,
+            Some(PlaceId::Taun) => AtmosPlace::Taun,
+            Some(PlaceId::BroodSpire) => AtmosPlace::BroodSpire,
+            Some(PlaceId::StalactiteCity) => AtmosPlace::StalactiteCity,
+            Some(PlaceId::Sanctuary) | None => AtmosPlace::Sanctuary,
+        },
+        Some(_) => AtmosPlace::Sanctuary,
+    }
+}
+
+/// Static hub palette (sRGB). Hub skies do not follow the LivingDay mood.
+pub fn hub_atmos_key(place: AtmosPlace) -> Option<AtmosKey> {
+    Some(match place {
+        // The Well: luminous crystalline sanctuary. Deep indigo-sapphire
+        // zenith, iridescent cyan-violet prism mid-band, warm alabaster-gold
+        // horizon glow, radiant prism sun, crisp clear fog.
+        AtmosPlace::TheWell => AtmosKey {
+            zenith: [0.07, 0.10, 0.42],
+            mid: [0.40, 0.46, 0.88],
+            horizon: [0.98, 0.88, 0.66],
+            sun_disc: [0.92, 0.96, 1.00],
+            sun_color: [1.00, 0.95, 0.86],
+            sun_illuminance: 12_500.0,
+            sun_elevation_deg: 30.0,
+            ambient: [0.70, 0.76, 1.00],
+            ambient_brightness: 330.0,
+            fog_start: 80.0,
+            fog_end: 640.0,
+        },
+        // TAUN: deep orbital space zenith, cool aurora-indigo mid-band,
+        // electric cyan-blue orbital horizon ring, no sun disc, crisp cool
+        // deck light and clean ambient fill.
+        AtmosPlace::Taun => AtmosKey {
+            zenith: [0.02, 0.03, 0.12],
+            mid: [0.14, 0.12, 0.40],
+            horizon: [0.18, 0.70, 0.96],
+            sun_disc: [0.60, 0.86, 1.00],
+            sun_color: [0.78, 0.88, 1.00],
+            sun_illuminance: 11_000.0,
+            sun_elevation_deg: 38.0,
+            ambient: [0.58, 0.66, 0.96],
+            ambient_brightness: 310.0,
+            fog_start: 70.0,
+            fog_end: 560.0,
+        },
+        // The Brood Spire: deep obsidian-crimson orbital zenith, dark
+        // burgundy-violet mid-band, amber-crimson forge-hull horizon glow,
+        // no sun disc, warm bronze-crimson key and readable ambient fill.
+        AtmosPlace::BroodSpire => AtmosKey {
+            zenith: [0.12, 0.02, 0.05],
+            mid: [0.30, 0.06, 0.20],
+            horizon: [0.88, 0.34, 0.14],
+            sun_disc: [1.00, 0.50, 0.30],
+            sun_color: [1.00, 0.66, 0.46],
+            sun_illuminance: 9_800.0,
+            sun_elevation_deg: 20.0,
+            ambient: [0.80, 0.56, 0.52],
+            ambient_brightness: 290.0,
+            fog_start: 56.0,
+            fog_end: 460.0,
+        },
+        // Stalactite City (C0-clean): deep slate-charcoal cavern vault
+        // zenith, machined steel-slate mid-band, warm amber-copper conduit
+        // horizon glow, no sun disc, crisp cavern key and ambient fill,
+        // closer cavern distance fog.
+        AtmosPlace::StalactiteCity => AtmosKey {
+            zenith: [0.09, 0.10, 0.13],
+            mid: [0.22, 0.24, 0.29],
+            horizon: [0.80, 0.50, 0.24],
+            sun_disc: [1.00, 0.72, 0.40],
+            sun_color: [1.00, 0.80, 0.58],
+            sun_illuminance: 9_200.0,
+            sun_elevation_deg: 44.0,
+            ambient: [0.66, 0.60, 0.54],
+            ambient_brightness: 270.0,
+            fog_start: 26.0,
+            fog_end: 170.0,
+        },
+        AtmosPlace::Sanctuary | AtmosPlace::Zone => return None,
+    })
+}
+
+/// The sun disc shows in the Sanctuary and in The Well only.
+pub fn sun_disc_shown(place: AtmosPlace) -> bool {
+    matches!(place, AtmosPlace::Sanctuary | AtmosPlace::TheWell)
+}
+
+/// Crown colour at the very top of the dome for each painted place.
+fn crown_for(place: AtmosPlace) -> [f32; 3] {
+    match place {
+        AtmosPlace::TheWell => [0.30, 0.22, 0.70],
+        AtmosPlace::Taun => [0.01, 0.01, 0.06],
+        AtmosPlace::BroodSpire => [0.06, 0.01, 0.03],
+        AtmosPlace::StalactiteCity => [0.05, 0.05, 0.07],
+        AtmosPlace::Sanctuary | AtmosPlace::Zone => [0.34, 0.18, 0.66],
+    }
 }
 
 /// One palette key (sRGB), plus light and fog numbers.
@@ -236,6 +373,11 @@ fn smooth(t: f32) -> f32 {
 
 /// Sky colour (sRGB) at normalised dome height `h` in -1..=1.
 pub fn sky_color_at(key: &AtmosKey, h: f32) -> [f32; 3] {
+    sky_color_at_for(AtmosPlace::Sanctuary, key, h)
+}
+
+/// Sky colour (sRGB) at normalised dome height, with the place's crown.
+pub fn sky_color_at_for(place: AtmosPlace, key: &AtmosKey, h: f32) -> [f32; 3] {
     let h = if h.is_finite() {
         h.clamp(-1.0, 1.0)
     } else {
@@ -243,7 +385,7 @@ pub fn sky_color_at(key: &AtmosKey, h: f32) -> [f32; 3] {
     };
     if h >= 0.0 {
         // Royal-purple crown at the very top of the dome.
-        let crown = lerp3(key.zenith, [0.34, 0.18, 0.66], 0.30);
+        let crown = lerp3(key.zenith, crown_for(place), 0.30);
         if h < 0.10 {
             key.horizon
         } else if h < 0.34 {
@@ -343,7 +485,7 @@ pub struct AtmosState {
     wrote: Option<SavedLook>,
     /// The Sanctuary atmosphere wrote the dome vertex colours.
     dome_painted: bool,
-    /// The Sanctuary look was applied on the previous frame.
+    /// The Sanctuary or capital hub look was applied on the previous frame.
     in_sanctuary: bool,
 }
 
@@ -416,6 +558,7 @@ fn paint_key(key: &AtmosKey) -> [f32; 9] {
 struct AtmosInputs<'w> {
     day: Option<Res<'w, LivingDay>>,
     realm: Option<Res<'w, SoftPlayerRealm>>,
+    travel: Option<Res<'w, HexTravelState>>,
     presence: Option<Res<'w, SoftPresence>>,
     settings: Option<Res<'w, LocalSettingsState>>,
     feel: Option<Res<'w, LocalFeedbackFeel>>,
@@ -432,7 +575,13 @@ type DiscRow<'w> = (
     &'w MeshMaterial3d<StandardMaterial>,
 );
 type DiscFilter = (With<AtmosSunDisc>, Without<DirectionalLight>);
-type DomeRow<'w> = (Entity, &'w SkyBackdropPart, &'w Mesh3d, &'w mut Transform);
+type DomeRow<'w> = (
+    Entity,
+    &'w SkyBackdropPart,
+    &'w Mesh3d,
+    &'w mut Transform,
+    Option<&'w mut Visibility>,
+);
 type DomeFilter = (Without<AtmosSunDisc>, Without<DirectionalLight>);
 
 fn hide_discs(discs: &mut Query<DiscRow, DiscFilter>) {
@@ -525,7 +674,7 @@ fn restore_saved_look(
             .as_ref()
             .and_then(|w| w.domes.iter().find(|(e, _, _)| *e == entity))
             .map(|(_, t, _)| *t);
-        if let Ok((_, part, mesh, mut tf)) = domes.get_mut(entity) {
+        if let Ok((_, part, mesh, mut tf, _)) = domes.get_mut(entity) {
             if *part != SkyBackdropPart::Dome {
                 continue;
             }
@@ -555,9 +704,12 @@ fn apply_atmosphere(
     mut domes: Query<DomeRow, DomeFilter>,
 ) {
     let realm = inputs.realm.as_ref().and_then(|r| r.current);
-    if !in_sanctuary(realm) {
-        // Outside the Sanctuary: hide the sun disc, restore the saved look once
-        // on the way out, and otherwise write nothing.
+    let place_id = inputs.travel.as_ref().map(|t| t.current);
+    let place = atmos_place(realm, place_id);
+    if place == AtmosPlace::Zone {
+        // Outside the Sanctuary and the capital hubs: hide the sun disc,
+        // restore the saved look once on the way out, and otherwise write
+        // nothing.
         hide_discs(&mut discs);
         if inputs.state.in_sanctuary {
             inputs.state.in_sanctuary = false;
@@ -597,7 +749,7 @@ fn apply_atmosphere(
         mood_position(phase)
     };
     inputs.state.mood = mood;
-    let key = atmos_key(mood);
+    let key = hub_atmos_key(place).unwrap_or_else(|| atmos_key(mood));
     let player = inputs
         .presence
         .as_ref()
@@ -618,8 +770,8 @@ fn apply_atmosphere(
             fogs: fogs.iter().map(|(e, f)| (e, f.clone())).collect(),
             domes: domes
                 .iter()
-                .filter(|(_, part, _, _)| **part == SkyBackdropPart::Dome)
-                .map(|(e, _, mesh, tf)| {
+                .filter(|(_, part, _, _, _)| **part == SkyBackdropPart::Dome)
+                .map(|(e, _, mesh, tf, _)| {
                     let cols = meshes
                         .and_then(|m| m.get(&mesh.0))
                         .and_then(|m| m.attribute(Mesh::ATTRIBUTE_COLOR))
@@ -671,8 +823,9 @@ fn apply_atmosphere(
         };
     }
 
-    // Sun disc: Medium and up in the Sanctuary.
-    let disc_on = plan.sun_disc;
+    // Sun disc: Medium and up in the Sanctuary and The Well; hidden on the
+    // orbital decks (TAUN, The Brood Spire) and in the cavern (Stalactite City).
+    let disc_on = plan.sun_disc && sun_disc_shown(place);
     for (mut tf, mut vis, mat) in &mut discs {
         let want = if disc_on {
             Visibility::Inherited
@@ -698,7 +851,7 @@ fn apply_atmosphere(
     // Dome: follow player XZ, repaint gradient when the palette changed.
     let stamp = paint_key(&key);
     let repaint = plan.repaint_dome && inputs.state.last_painted != Some(stamp);
-    for (_, part, mesh, mut tf) in &mut domes {
+    for (_, part, mesh, mut tf, _) in &mut domes {
         if *part != SkyBackdropPart::Dome {
             continue;
         }
@@ -721,7 +874,7 @@ fn apply_atmosphere(
                         let cols: Vec<[f32; 4]> = heights
                             .iter()
                             .map(|h| {
-                                let c = sky_color_at(&key, *h);
+                                let c = sky_color_at_for(place, &key, *h);
                                 let f = |v: f32| v.clamp(0.0, 1.0).powf(2.2);
                                 [f(c[0]), f(c[1]), f(c[2]), 1.0]
                             })
@@ -750,8 +903,8 @@ fn apply_atmosphere(
         fogs: fogs.iter().map(|(e, f)| (e, f.clone())).collect(),
         domes: domes
             .iter()
-            .filter(|(_, part, _, _)| **part == SkyBackdropPart::Dome)
-            .map(|(e, _, mesh, tf)| {
+            .filter(|(_, part, _, _, _)| **part == SkyBackdropPart::Dome)
+            .map(|(e, _, mesh, tf, _)| {
                 let cols = meshes
                     .and_then(|m| m.get(&mesh.0))
                     .and_then(|m| m.attribute(Mesh::ATTRIBUTE_COLOR))
@@ -762,13 +915,60 @@ fn apply_atmosphere(
     });
 }
 
+/// PostUpdate: the capital hubs hide the Sanctuary backdrop dome in Update
+/// (show_backdrop_for_realm). Show the dome again in a hub on Medium and up
+/// so the hub sky gradient draws, before visibility is propagated and checked
+/// in PostUpdate. A Last write would land after that check, and the next
+/// Update would hide the dome again, so it would never draw. Low / Mobile
+/// hubs keep the dome hidden and use the hub clear colour. In Threshold,
+/// Heartwood and the Depths the dome is kept hidden; the Sanctuary is left
+/// to sky_backdrop.
+fn show_hub_sky_dome(
+    realm: Option<Res<SoftPlayerRealm>>,
+    travel: Option<Res<HexTravelState>>,
+    settings: Option<Res<LocalSettingsState>>,
+    mut domes: Query<(&SkyBackdropPart, &mut Visibility)>,
+) {
+    let realm = realm.as_ref().and_then(|r| r.current);
+    let place_id = travel.as_ref().map(|t| t.current);
+    let place = atmos_place(realm, place_id);
+    let want = if hub_atmos_key(place).is_some() {
+        let preset = settings
+            .as_ref()
+            .map(|s| s.inner.graphics_preset)
+            .unwrap_or(GraphicsPreset::Medium);
+        if atmos_plan(preset).repaint_dome {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    } else if place == AtmosPlace::Zone {
+        // Threshold, Heartwood, Depths: the backdrop dome stays hidden.
+        Visibility::Hidden
+    } else {
+        // Sanctuary: sky_backdrop owns the dome.
+        return;
+    };
+    for (part, mut vis) in &mut domes {
+        if *part == SkyBackdropPart::Dome && *vis != want {
+            *vis = want;
+        }
+    }
+}
+
 pub struct AtmosLightSkyPlugin;
 
 impl Plugin for AtmosLightSkyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AtmosState>()
             .add_systems(Startup, spawn_sun_disc)
-            .add_systems(Last, apply_atmosphere);
+            .add_systems(Last, apply_atmosphere)
+            .add_systems(
+                PostUpdate,
+                show_hub_sky_dome
+                    .after(crate::sky_backdrop::show_backdrop_for_realm)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+            );
     }
 }
 
@@ -1445,6 +1645,436 @@ mod tests {
                 "realm {outside:?}: zone values intact"
             );
             assert_eq!(disc_vis(&mut app), Visibility::Hidden);
+        }
+    }
+
+    // HUB-ATMOS-SKY-1 ------------------------------------------------------
+
+    const HAS1_HUBS: [(Option<u8>, AtmosPlace); 4] = [
+        (Some(5), AtmosPlace::TheWell),
+        (Some(6), AtmosPlace::Taun),
+        (Some(7), AtmosPlace::BroodSpire),
+        (Some(8), AtmosPlace::StalactiteCity),
+    ];
+
+    fn has1_key(place: AtmosPlace) -> AtmosKey {
+        hub_atmos_key(place).expect("hub palette")
+    }
+
+    fn dome_vis(app: &mut App) -> Option<Visibility> {
+        let world = app.world_mut();
+        let mut q = world.query::<(&SkyBackdropPart, Option<&Visibility>)>();
+        q.iter(world)
+            .find(|(p, _)| **p == SkyBackdropPart::Dome)
+            .unwrap()
+            .1
+            .copied()
+    }
+
+    fn set_travel(app: &mut App, place: PlaceId) {
+        app.insert_resource(HexTravelState { current: place });
+    }
+
+    /// The applied look equals the hub palette (clear, ambient, sun, fog, dome).
+    fn assert_hub_applied(app: &mut App, place: AtmosPlace, label: &str) {
+        let key = has1_key(place);
+        let plan = atmos_plan(GraphicsPreset::Medium);
+        assert_eq!(
+            app.world().resource::<ClearColor>().0,
+            srgb(key.zenith),
+            "{label}: clear colour is the hub zenith"
+        );
+        let amb = app.world().resource::<GlobalAmbientLight>().clone();
+        assert_eq!(amb.color, srgb(key.ambient), "{label}: hub ambient colour");
+        assert!(
+            (amb.brightness - key.ambient_brightness).abs() < 1e-2,
+            "{label}: hub ambient brightness"
+        );
+        let (sun, st) = sun_of(app);
+        assert_eq!(sun.color, srgb(key.sun_color), "{label}: hub sun colour");
+        assert!(
+            (sun.illuminance - key.sun_illuminance).abs() < 1e-2,
+            "{label}: hub sun illuminance"
+        );
+        assert!(
+            (st.translation - sun_transform(&key, Vec3::ZERO).translation).length() < 1e-2,
+            "{label}: hub sun pose"
+        );
+        let fog = fog_of(app);
+        assert_eq!(fog.color, srgb(key.horizon), "{label}: hub fog is horizon");
+        let (fs, fe) = fog_range_for(&key, plan);
+        match fog.falloff {
+            FogFalloff::Linear { start, end } => {
+                assert!(
+                    (start - fs).abs() < 1e-3 && (end - fe).abs() < 1e-3,
+                    "{label}: hub fog range {start}..{end}"
+                );
+            }
+            other => panic!("linear fog, got {other:?}"),
+        }
+        // Dome repainted with the hub gradient (top vertex carries the crown blend).
+        let h = dome_handle(app);
+        let mesh = app.world().resource::<Assets<Mesh>>().get(&h).unwrap();
+        let pos = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .to_vec();
+        let cols = dome_cols(app);
+        let (top, _) = pos
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1[1].partial_cmp(&b.1[1]).unwrap())
+            .unwrap();
+        let want = sky_color_at_for(place, &key, pos[top][1] / crate::sky_backdrop::DOME_RADIUS);
+        for c in 0..3 {
+            assert!(
+                (cols[top][c] - want[c].powf(2.2)).abs() < 1e-3,
+                "{label}: dome crown repainted for the hub"
+            );
+        }
+        let (hz, _) = pos
+            .iter()
+            .enumerate()
+            .min_by(|a, b| a.1[1].abs().partial_cmp(&b.1[1].abs()).unwrap())
+            .unwrap();
+        let want = sky_color_at_for(place, &key, pos[hz][1] / crate::sky_backdrop::DOME_RADIUS);
+        for c in 0..3 {
+            assert!(
+                (cols[hz][c] - want[c].powf(2.2)).abs() < 1e-3,
+                "{label}: dome horizon repainted for the hub"
+            );
+        }
+        let want_disc = if sun_disc_shown(place) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if sun_disc_shown(place) {
+            assert_ne!(disc_vis(app), Visibility::Hidden, "{label}: disc shown");
+        } else {
+            assert_eq!(disc_vis(app), want_disc, "{label}: disc hidden");
+        }
+    }
+
+    #[test]
+    fn has1_realm_and_place_mapping_routes_each_capital_hub() {
+        assert_eq!(atmos_place(Some(5), None), AtmosPlace::TheWell);
+        assert_eq!(atmos_place(Some(6), None), AtmosPlace::Taun);
+        assert_eq!(atmos_place(Some(7), None), AtmosPlace::BroodSpire);
+        assert_eq!(atmos_place(Some(8), None), AtmosPlace::StalactiteCity);
+        // The realm mirror wins over the travel place.
+        assert_eq!(
+            atmos_place(Some(5), Some(PlaceId::Taun)),
+            AtmosPlace::TheWell
+        );
+        assert_eq!(
+            atmos_place(Some(0), Some(PlaceId::Taun)),
+            AtmosPlace::Sanctuary
+        );
+        for zone in [1, 2, 3, 4] {
+            assert_eq!(
+                atmos_place(Some(zone), Some(PlaceId::TheWell)),
+                AtmosPlace::Zone,
+                "realm {zone} keeps its own writers"
+            );
+        }
+        assert_eq!(atmos_place(None, None), AtmosPlace::Sanctuary);
+        assert_eq!(
+            atmos_place(None, Some(PlaceId::Sanctuary)),
+            AtmosPlace::Sanctuary
+        );
+        assert_eq!(
+            atmos_place(None, Some(PlaceId::Heartwood)),
+            AtmosPlace::Zone
+        );
+        assert_eq!(atmos_place(None, Some(PlaceId::Depths)), AtmosPlace::Zone);
+        assert_eq!(
+            atmos_place(None, Some(PlaceId::TheWell)),
+            AtmosPlace::TheWell
+        );
+        assert_eq!(atmos_place(None, Some(PlaceId::Taun)), AtmosPlace::Taun);
+        assert_eq!(
+            atmos_place(None, Some(PlaceId::BroodSpire)),
+            AtmosPlace::BroodSpire
+        );
+        assert_eq!(
+            atmos_place(None, Some(PlaceId::StalactiteCity)),
+            AtmosPlace::StalactiteCity
+        );
+        // Unknown realm ids still fall back to the Sanctuary.
+        assert_eq!(atmos_place(Some(9), None), AtmosPlace::Sanctuary);
+        assert!(hub_atmos_key(AtmosPlace::Sanctuary).is_none());
+        assert!(hub_atmos_key(AtmosPlace::Zone).is_none());
+
+        // No realm mirror, travel place TAUN: the app paints TAUN.
+        let mut app = app_with(Some(GraphicsPreset::Medium), None);
+        set_travel(&mut app, PlaceId::Taun);
+        app.update();
+        app.update();
+        assert_hub_applied(&mut app, AtmosPlace::Taun, "travel TAUN");
+        // No realm mirror, travel place Heartwood: nothing is written.
+        let mut hw = app_with(Some(GraphicsPreset::Medium), None);
+        set_travel(&mut hw, PlaceId::Heartwood);
+        let boot = look(&mut hw);
+        hw.update();
+        hw.update();
+        assert_eq!(look(&mut hw), boot, "travel Heartwood untouched");
+        assert_eq!(disc_vis(&mut hw), Visibility::Hidden);
+    }
+
+    #[test]
+    fn has1_hub_palettes_distinct_finite_and_bounded() {
+        let sanct: Vec<AtmosKey> = [0.0, 1.0, 2.0].iter().map(|m| atmos_key(*m)).collect();
+        let keys: Vec<(AtmosPlace, AtmosKey)> =
+            HAS1_HUBS.iter().map(|(_, p)| (*p, has1_key(*p))).collect();
+        for (place, k) in &keys {
+            for c in [
+                k.zenith,
+                k.mid,
+                k.horizon,
+                k.sun_disc,
+                k.sun_color,
+                k.ambient,
+                sky_color_at_for(*place, k, 1.0),
+                sky_color_at_for(*place, k, -1.0),
+            ] {
+                for v in c {
+                    assert!(v.is_finite() && (0.0..=1.0).contains(&v), "{place:?} {c:?}");
+                }
+            }
+            for v in [
+                k.sun_illuminance,
+                k.sun_elevation_deg,
+                k.ambient_brightness,
+                k.fog_start,
+                k.fog_end,
+            ] {
+                assert!(v.is_finite(), "{place:?} finite numbers");
+            }
+            assert!(
+                (SUN_ILLUMINANCE_MIN..=SUN_ILLUMINANCE_MAX).contains(&k.sun_illuminance),
+                "{place:?} sun illuminance"
+            );
+            assert!(
+                (AMBIENT_MIN..=AMBIENT_MAX).contains(&k.ambient_brightness),
+                "{place:?} ambient brightness"
+            );
+            for plan in [
+                atmos_plan(GraphicsPreset::Low),
+                atmos_plan(GraphicsPreset::Medium),
+            ] {
+                let (s, e) = fog_range_for(k, plan);
+                assert!(
+                    s >= FOG_START_MIN && e <= FOG_END_MAX && e >= s + 2.0,
+                    "{place:?} fog {s}..{e}"
+                );
+            }
+            assert!(k.sun_elevation_deg > 0.0 && k.sun_elevation_deg < 90.0);
+            assert_eq!(fog_color_for(k), k.horizon, "{place:?} fog == horizon");
+            // Gradient continuous in height.
+            let mut last = sky_color_at_for(*place, k, -1.0);
+            for j in 1..=200 {
+                let c = sky_color_at_for(*place, k, -1.0 + 2.0 * j as f32 / 200.0);
+                assert!(dist(c, last) < 0.07, "{place:?} sky step");
+                last = c;
+            }
+            // Distinct from every Sanctuary mood.
+            for s in &sanct {
+                assert!(
+                    dist(k.zenith, s.zenith) > 0.12,
+                    "{place:?} zenith vs Sanctuary"
+                );
+                assert!(
+                    dist(k.zenith, s.zenith) + dist(k.mid, s.mid) + dist(k.horizon, s.horizon)
+                        > 0.45,
+                    "{place:?} palette vs Sanctuary"
+                );
+            }
+        }
+        // Pairwise distinct hubs.
+        for i in 0..keys.len() {
+            for j in (i + 1)..keys.len() {
+                let (pa, a) = keys[i];
+                let (pb, b) = keys[j];
+                let d = dist(a.zenith, b.zenith) + dist(a.mid, b.mid) + dist(a.horizon, b.horizon);
+                assert!(d > 0.45, "{pa:?} vs {pb:?} palette distance {d}");
+                assert!(
+                    dist(a.horizon, b.horizon) > 0.15,
+                    "{pa:?} vs {pb:?} horizon"
+                );
+            }
+        }
+        // Design reads: Well indigo-sapphire zenith and gold horizon; TAUN dark
+        // space zenith and cyan-blue horizon; Brood crimson zenith and amber
+        // horizon; Stalactite slate vault and amber-copper horizon.
+        let well = has1_key(AtmosPlace::TheWell);
+        assert!(well.zenith[2] > well.zenith[0] + 0.25 && well.horizon[0] > well.horizon[2]);
+        let taun = has1_key(AtmosPlace::Taun);
+        assert!(lum(taun.zenith) < 0.06 && taun.horizon[2] > taun.horizon[0] + 0.5);
+        let tbs = has1_key(AtmosPlace::BroodSpire);
+        assert!(tbs.zenith[0] > tbs.zenith[2] && tbs.zenith[0] > tbs.zenith[1]);
+        assert!(tbs.horizon[0] > tbs.horizon[1] && tbs.horizon[1] > tbs.horizon[2]);
+        let stalc = has1_key(AtmosPlace::StalactiteCity);
+        assert!(stalc.horizon[0] > stalc.horizon[1] && stalc.horizon[1] > stalc.horizon[2]);
+        // Stalactite cavern fog closes in nearer than every other hub.
+        for other in [well, taun, tbs] {
+            assert!(stalc.fog_end < other.fog_end, "cavern fog closer");
+        }
+    }
+
+    #[test]
+    fn has1_sun_disc_visible_in_sanctuary_and_well_hidden_elsewhere() {
+        assert!(sun_disc_shown(AtmosPlace::Sanctuary));
+        assert!(sun_disc_shown(AtmosPlace::TheWell));
+        for p in [
+            AtmosPlace::Taun,
+            AtmosPlace::BroodSpire,
+            AtmosPlace::StalactiteCity,
+            AtmosPlace::Zone,
+        ] {
+            assert!(!sun_disc_shown(p), "{p:?} hides the disc");
+        }
+        let mut app = app_with(Some(GraphicsPreset::Medium), Some(0));
+        app.update();
+        assert_ne!(disc_vis(&mut app), Visibility::Hidden, "Sanctuary disc");
+        for (realm, place) in HAS1_HUBS {
+            set_realm(&mut app, realm);
+            app.update();
+            if sun_disc_shown(place) {
+                assert_ne!(disc_vis(&mut app), Visibility::Hidden, "{place:?} disc");
+            } else {
+                assert_eq!(disc_vis(&mut app), Visibility::Hidden, "{place:?} disc");
+            }
+        }
+        set_realm(&mut app, Some(0));
+        app.update();
+        assert_ne!(disc_vis(&mut app), Visibility::Hidden, "back in Sanctuary");
+        // Low preset: no disc anywhere, hubs included.
+        let mut low = app_with(Some(GraphicsPreset::Low), Some(5));
+        low.update();
+        assert_eq!(disc_vis(&mut low), Visibility::Hidden, "Low Well: no disc");
+    }
+
+    #[test]
+    fn has1_stalactite_city_is_c0_clean_no_green_dominant_tints() {
+        let k = has1_key(AtmosPlace::StalactiteCity);
+        let mut samples = vec![k.zenith, k.mid, k.horizon, k.ambient, k.sun_color];
+        for j in 0..=40 {
+            samples.push(sky_color_at_for(
+                AtmosPlace::StalactiteCity,
+                &k,
+                -1.0 + 2.0 * j as f32 / 40.0,
+            ));
+        }
+        for c in samples {
+            assert!(
+                !(c[1] > c[0] && c[1] > c[2]),
+                "Stalactite City green-dominant tint {c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn has1_app_transitions_across_sanctuary_hubs_and_heartwood() {
+        let mut app = app_with(Some(GraphicsPreset::Medium), Some(0));
+        // Give the dome a Visibility like the live backdrop.
+        {
+            let world = app.world_mut();
+            let mut q = world.query::<(Entity, &SkyBackdropPart)>();
+            let dome = q
+                .iter(world)
+                .find(|(_, p)| **p == SkyBackdropPart::Dome)
+                .unwrap()
+                .0;
+            world.entity_mut(dome).insert(Visibility::Inherited);
+        }
+        let boot = look(&mut app);
+        app.update();
+        app.update();
+        assert_sanctuary_applied(&mut app, "Sanctuary");
+        let sanctuary = look(&mut app);
+
+        let mut seen = Vec::new();
+        for (realm, place) in HAS1_HUBS {
+            set_realm(&mut app, realm);
+            app.update();
+            app.update();
+            let label = format!("{place:?}");
+            assert_hub_applied(&mut app, place, &label);
+            assert_eq!(
+                dome_vis(&mut app),
+                Some(Visibility::Inherited),
+                "{label}: hub sky dome shown"
+            );
+            let l = look(&mut app);
+            assert_ne!(l, sanctuary, "{label}: differs from Sanctuary");
+            for (other, prev) in &seen {
+                assert_ne!(&l, prev, "{label}: differs from {other}");
+            }
+            seen.push((label, l));
+        }
+
+        // Back to the Sanctuary: Sanctuary look and disc again.
+        set_realm(&mut app, Some(0));
+        app.update();
+        assert_sanctuary_applied(&mut app, "back in Sanctuary");
+        assert_eq!(look(&mut app), sanctuary, "Sanctuary look restored exactly");
+        assert_eq!(dome_vis(&mut app), Some(Visibility::Inherited));
+
+        // Heartwood: saved boot look restored, disc and hub dome hidden.
+        set_realm(&mut app, Some(2));
+        app.update();
+        assert_eq!(
+            disc_vis(&mut app),
+            Visibility::Hidden,
+            "Heartwood disc hidden"
+        );
+        assert_eq!(
+            look(&mut app),
+            boot,
+            "Heartwood: boot look restored exactly"
+        );
+        app.update();
+        assert_eq!(look(&mut app), boot, "Heartwood stays untouched");
+    }
+
+    #[test]
+    fn has1_app_leaving_hub_for_zone_restores_saved_look_and_hides_dome() {
+        for (realm, place) in HAS1_HUBS {
+            for zone in [Some(1), Some(2), Some(3), Some(4)] {
+                let mut app = app_with(Some(GraphicsPreset::High), realm);
+                {
+                    let world = app.world_mut();
+                    let mut q = world.query::<(Entity, &SkyBackdropPart)>();
+                    let dome = q
+                        .iter(world)
+                        .find(|(_, p)| **p == SkyBackdropPart::Dome)
+                        .unwrap()
+                        .0;
+                    world.entity_mut(dome).insert(Visibility::Hidden);
+                }
+                let boot = look(&mut app);
+                app.update();
+                app.update();
+                assert_hub_applied(&mut app, place, &format!("{place:?} boot"));
+                assert_eq!(dome_vis(&mut app), Some(Visibility::Inherited));
+                assert_ne!(look(&mut app), boot);
+                set_realm(&mut app, zone);
+                app.update();
+                assert_eq!(
+                    look(&mut app),
+                    boot,
+                    "{place:?} -> {zone:?}: boot look restored"
+                );
+                assert_eq!(disc_vis(&mut app), Visibility::Hidden);
+                assert_eq!(
+                    dome_vis(&mut app),
+                    Some(Visibility::Hidden),
+                    "{place:?} -> {zone:?}: hub dome hidden again"
+                );
+            }
         }
     }
 }
