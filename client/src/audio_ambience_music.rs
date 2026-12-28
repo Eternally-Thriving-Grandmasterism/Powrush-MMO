@@ -19,6 +19,16 @@
 //!   resonance.
 //! - Depths (`Some(3)` / `PlaceId::Depths`): cavernous low stone reverb drone and
 //!   sparse water-drip echoes.
+//! - The Well (`Some(5)` / `PlaceId::TheWell`): Ambrosian Prism Choir warm
+//!   prismatic choral pad, shimmering harmonic chords and gentle water-basin
+//!   resonance.
+//! - TAUN (`Some(6)` / `PlaceId::Taun`): Quellorian Auroral Unification Nexus
+//!   luminous orbital-glass arpeggio pulse and clean telemetry shimmer.
+//! - The Brood Spire (`Some(7)` / `PlaceId::BroodSpire`): Draek Dominion orbital
+//!   command deck deep brass-bass hull drone and taut psionic pulse.
+//! - Stalactite City (`Some(8)` / `PlaceId::StalactiteCity`): Cydruid machined
+//!   hollows cavernous metallic echo and steady conduit hum (C0: no birds,
+//!   wind-in-leaves or woodsy ambience).
 //!
 //! Mute honours `MasterMuteGain` and `LocalSettingsState.inner.mute`; the optional
 //! keyboard toggle uses `KeyCode::AudioVolumeMute` (zero collision with gameplay
@@ -92,20 +102,45 @@ pub enum AudioZone {
     Heartwood = 1,
     Threshold = 2,
     Depths = 3,
+    TheWell = 4,
+    Taun = 5,
+    BroodSpire = 6,
+    StalactiteCity = 7,
 }
 
-/// Ordered list of all four acoustic zones.
-pub const ALL_ZONES: [AudioZone; 4] = [
+/// Number of acoustic zones (sizes every per-zone mixer array).
+pub const ZONE_COUNT: usize = 8;
+
+/// Ordered list of all eight acoustic zones.
+pub const ALL_ZONES: [AudioZone; ZONE_COUNT] = [
     AudioZone::Sanctuary,
     AudioZone::Heartwood,
     AudioZone::Threshold,
     AudioZone::Depths,
+    AudioZone::TheWell,
+    AudioZone::Taun,
+    AudioZone::BroodSpire,
+    AudioZone::StalactiteCity,
 ];
 
 impl AudioZone {
     #[inline]
     pub const fn index(self) -> usize {
         self as usize
+    }
+
+    /// Clean canon display name of this zone.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Sanctuary => "Sanctuary",
+            Self::Heartwood => "Heartwood",
+            Self::Threshold => "Threshold",
+            Self::Depths => "Depths",
+            Self::TheWell => "The Well",
+            Self::Taun => "TAUN",
+            Self::BroodSpire => "The Brood Spire",
+            Self::StalactiteCity => "Stalactite City",
+        }
     }
 }
 
@@ -116,6 +151,8 @@ impl AudioZone {
 /// - `Some(1) | Some(4)` -> Threshold
 /// - `Some(2)` -> Heartwood
 /// - `Some(3)` -> Depths
+/// - `Some(5)` -> The Well, `Some(6)` -> TAUN, `Some(7)` -> The Brood Spire,
+///   `Some(8)` -> Stalactite City (the `dress_realm_for_place` hub realms).
 /// - `None` -> falls back to `HexTravelState` (`PlaceId`), defaulting to Sanctuary.
 /// - Any unknown `Some(_)` defaults to Sanctuary (matching `atmos_light_sky::in_sanctuary`).
 pub fn zone_from_world(realm: Option<u8>, place: Option<PlaceId>) -> AudioZone {
@@ -124,10 +161,18 @@ pub fn zone_from_world(realm: Option<u8>, place: Option<PlaceId>) -> AudioZone {
         Some(2) => AudioZone::Heartwood,
         Some(3) => AudioZone::Depths,
         Some(0) => AudioZone::Sanctuary,
+        Some(5) => AudioZone::TheWell,
+        Some(6) => AudioZone::Taun,
+        Some(7) => AudioZone::BroodSpire,
+        Some(8) => AudioZone::StalactiteCity,
         None => match place {
             Some(PlaceId::Heartwood) => AudioZone::Heartwood,
             Some(PlaceId::Depths) => AudioZone::Depths,
-            Some(PlaceId::Sanctuary | PlaceId::TheWell | PlaceId::Taun | PlaceId::BroodSpire | PlaceId::StalactiteCity) | None => AudioZone::Sanctuary,
+            Some(PlaceId::TheWell) => AudioZone::TheWell,
+            Some(PlaceId::Taun) => AudioZone::Taun,
+            Some(PlaceId::BroodSpire) => AudioZone::BroodSpire,
+            Some(PlaceId::StalactiteCity) => AudioZone::StalactiteCity,
+            Some(PlaceId::Sanctuary) | None => AudioZone::Sanctuary,
         },
         Some(_) => AudioZone::Sanctuary,
     }
@@ -194,6 +239,50 @@ pub const fn zone_profile(zone: AudioZone) -> ZoneAudioProfile {
             breathe_cycles: 1.0,
             noise_lp: 0.05,
             music_base: 0.72,
+            ambience_base: 0.90,
+        },
+        AudioZone::TheWell => ZoneAudioProfile {
+            zone,
+            // Warm prismatic F-major9 choral pad (Ambrosian Prism Choir)
+            music_partials: &[87.25, 174.5, 220.0, 261.5, 329.5, 392.0],
+            // Shimmering prism harmonic chord tones
+            motif_notes: &[698.5, 880.0, 1046.5],
+            breathe_cycles: 1.0,
+            noise_lp: 0.12,
+            music_base: 0.90,
+            ambience_base: 0.82,
+        },
+        AudioZone::Taun => ZoneAudioProfile {
+            zone,
+            // Luminous orbital-glass A-major pad (Auroral Unification Nexus)
+            music_partials: &[110.0, 220.0, 277.25, 330.0, 440.0],
+            // Clean telemetry harmonic shimmer
+            motif_notes: &[1318.5, 1760.0, 1568.0],
+            breathe_cycles: 2.0,
+            noise_lp: 0.30,
+            music_base: 0.86,
+            ambience_base: 0.78,
+        },
+        AudioZone::BroodSpire => ZoneAudioProfile {
+            zone,
+            // Deep resonant brass-bass hull drone (E1 / B1 / E2 / G2)
+            music_partials: &[41.25, 61.75, 82.5, 98.0, 123.5],
+            // Taut psionic pulse tones
+            motif_notes: &[311.25, 293.75, 233.0],
+            breathe_cycles: 2.0,
+            noise_lp: 0.06,
+            music_base: 0.84,
+            ambience_base: 0.92,
+        },
+        AudioZone::StalactiteCity => ZoneAudioProfile {
+            zone,
+            // Machined hollows conduit chord (C2 / G2 / C3 / D3)
+            music_partials: &[65.5, 98.0, 130.75, 146.75, 196.0],
+            // Cavernous metallic echo pings
+            motif_notes: &[932.25, 1244.5, 1108.75],
+            breathe_cycles: 1.0,
+            noise_lp: 0.20,
+            music_base: 0.80,
             ambience_base: 0.90,
         },
     }
@@ -390,9 +479,28 @@ pub fn synth_zone_music(zone: AudioZone) -> Vec<f32> {
                     AudioZone::Sanctuary => 0.22, // sunlit courtyard bell
                     AudioZone::Threshold => 0.14, // muted metallic resonance
                     AudioZone::Depths => 0.10,    // distant cavern shimmer
+                    AudioZone::TheWell => 0.26,   // shimmering prism harmonic
+                    AudioZone::Taun => 0.12,      // clean telemetry shimmer
+                    AudioZone::BroodSpire => 0.16, // taut psionic pulse
+                    AudioZone::StalactiteCity => 0.20, // metallic echo ping
                 };
                 sum += chime_gain * env * (TAU * note_hz * dt).sin();
             }
+        }
+
+        // TAUN: luminous orbital-glass arpeggio, 8 steps per loop (0.5 s each).
+        if zone == AudioZone::Taun {
+            const ARP: [f32; 8] = [
+                440.0, 554.25, 659.25, 880.0, 830.5, 659.25, 554.25, 493.75,
+            ];
+            let step_secs = LOOP_SECS / 8.0;
+            let step = ((t / step_secs) as usize).min(7);
+            let local = t - step as f32 * step_secs;
+            // sin(pi * x) is zero at both step edges, so steps never click.
+            let env = (std::f32::consts::PI * local / step_secs).sin();
+            let hz = loop_quantized_hz(ARP[step], LOOP_SECS);
+            sum += 0.34 * env * env * (TAU * hz * t).sin();
+            sum += 0.10 * env * env * (TAU * loop_quantized_hz(ARP[step] * 2.0, LOOP_SECS) * t).sin();
         }
 
         out.push(sum * lfo);
@@ -406,12 +514,20 @@ pub fn synth_zone_music(zone: AudioZone) -> Vec<f32> {
 pub fn synth_zone_ambience(zone: AudioZone) -> Vec<f32> {
     let profile = zone_profile(zone);
     let n = (LOOP_SECS * SAMPLE_RATE as f32) as usize;
+    let hub = matches!(
+        zone,
+        AudioZone::TheWell | AudioZone::Taun | AudioZone::BroodSpire | AudioZone::StalactiteCity
+    );
+    // Hub beds generate one extra fade span past the loop so the tail can be
+    // closed onto the natural continuation of the loop start.
+    let fade = SAMPLE_RATE as usize / 6;
+    let total = if hub { n + fade } else { n };
     let mut rng = XorShift32(0xA341_316C ^ ((zone.index() as u32 + 1).wrapping_mul(0x9E37_79B9)));
-    let mut out = Vec::with_capacity(n);
+    let mut out = Vec::with_capacity(total);
     let mut lp_a = 0.0f32;
     let mut lp_b = 0.0f32;
 
-    for i in 0..n {
+    for i in 0..total {
         let t = i as f32 / SAMPLE_RATE as f32;
         let white = rng.next_signed();
         lp_a += profile.noise_lp * (white - lp_a);
@@ -452,14 +568,83 @@ pub fn synth_zone_ambience(zone: AudioZone) -> Vec<f32> {
                 }
                 cavern + drip * 0.55
             }
+            AudioZone::TheWell => {
+                // Gentle prism water-basin resonance + soft warm air swell
+                let swell = 0.70 + 0.30 * (TAU * (1.0 / LOOP_SECS) * t).sin();
+                let basin = 0.20 * (TAU * loop_quantized_hz(174.5, LOOP_SECS) * t).sin()
+                    + 0.10 * (TAU * loop_quantized_hz(349.0, LOOP_SECS) * t).sin()
+                    + 0.05 * (TAU * loop_quantized_hz(523.25, LOOP_SECS) * t).sin();
+                let ripple = 0.06 * (TAU * loop_quantized_hz(261.5, LOOP_SECS) * t).sin()
+                    * (0.5 + 0.5 * (TAU * (3.0 / LOOP_SECS) * t).sin());
+                basin * swell + ripple
+            }
+            AudioZone::Taun => {
+                // Clean orbital telemetry shimmer: airy band + slow glass pulse
+                let glass = 0.70 + 0.30 * (TAU * (2.0 / LOOP_SECS) * t).sin();
+                let telemetry = 0.10 * (TAU * loop_quantized_hz(1320.0, LOOP_SECS) * t).sin()
+                    * (0.5 + 0.5 * (TAU * (4.0 / LOOP_SECS) * t).sin())
+                    + 0.06 * (TAU * loop_quantized_hz(1760.0, LOOP_SECS) * t).sin()
+                        * (0.5 + 0.5 * (TAU * (2.0 / LOOP_SECS) * t + 1.3).sin());
+                (lp_a - lp_b) * 0.55 * glass + telemetry
+            }
+            AudioZone::BroodSpire => {
+                // Deep hull drone + taut rhythmic psionic pulse
+                let hull = 0.40 * (TAU * loop_quantized_hz(41.25, LOOP_SECS) * t).sin()
+                    + 0.20 * (TAU * loop_quantized_hz(82.5, LOOP_SECS) * t).sin();
+                let beat = (TAU * (2.0 / LOOP_SECS) * t).sin();
+                let pulse = 0.55 + 0.45 * beat * beat;
+                hull * pulse + lp_b * 0.45
+            }
+            AudioZone::StalactiteCity => {
+                // Steady machined conduit hum + cavernous metallic echo pings
+                let conduit = 0.30 * (TAU * loop_quantized_hz(50.0, LOOP_SECS) * t).sin()
+                    + 0.15 * (TAU * loop_quantized_hz(100.0, LOOP_SECS) * t).sin()
+                    + 0.06 * (TAU * loop_quantized_hz(150.0, LOOP_SECS) * t).sin();
+                let cavern = lp_b * 0.40;
+                let mut echo = 0.0f32;
+                for &(onset, hz) in &[(0.40f32, 932.25f32), (1.70, 1244.5), (2.90, 1108.75)] {
+                    for (delay, scale) in [(0.0f32, 1.0f32), (0.18, 0.50), (0.36, 0.25)] {
+                        let dt = t - onset - delay;
+                        if (0.0..0.40).contains(&dt) {
+                            let env = (dt * 120.0).min(1.0) * (-dt * 11.0).exp();
+                            echo += scale * env * (TAU * hz * dt).sin();
+                        }
+                    }
+                }
+                conduit + cavern + echo * 0.30
+            }
         };
 
         out.push(sample);
     }
 
-    make_loop_seamless(&mut out, SAMPLE_RATE as usize / 6);
+    if hub {
+        close_loop_to_continuation(&mut out, n, fade);
+    } else {
+        make_loop_seamless(&mut out, fade);
+    }
     normalize_peak(&mut out, TARGET_PEAK);
     out
+}
+
+/// Close a hub ambience loop of `n` samples (generated with `fade` extra
+/// samples past the loop end) so the loop point has no click: the first
+/// `fade` samples blend from the continuation generated right after sample
+/// `n - 1` into the loop body, so sample `n - 1` is followed by the sample
+/// that naturally follows it, and by the end of the fade the head is the
+/// unmodified loop body. Truncates to `n`.
+fn close_loop_to_continuation(samples: &mut Vec<f32>, n: usize, fade: usize) {
+    if fade < 2 || samples.len() < n + fade {
+        samples.truncate(n);
+        return;
+    }
+    let continuation = samples[n..n + fade].to_vec();
+    for i in 0..fade {
+        let w = 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / fade as f32).cos();
+        let body = samples[i];
+        samples[i] = continuation[i] * (1.0 - w) + body * w;
+    }
+    samples.truncate(n);
 }
 
 /// Synthesize a seamless 4-second Sanctuary sun-shower rain-shimmer overlay.
@@ -527,6 +712,10 @@ pub fn synth_sfx(cue: AmbientSfxCue, zone: AudioZone) -> Vec<f32> {
                     AudioZone::Heartwood => (0.14, 110.0), // soft forest floor
                     AudioZone::Threshold => (0.42, 240.0), // metallic grate
                     AudioZone::Depths => (0.22, 130.0),    // damp cavern stone
+                    AudioZone::TheWell => (0.26, 175.0),   // polished prism plaza
+                    AudioZone::Taun => (0.46, 260.0),      // orbital glass deck
+                    AudioZone::BroodSpire => (0.18, 90.0), // heavy hull plate
+                    AudioZone::StalactiteCity => (0.40, 220.0), // machined metal floor
                 };
                 lp += lp_alpha * (white - lp);
                 let env = (-t * 36.0).exp();
@@ -684,13 +873,13 @@ pub fn weather_rain_target(zone: AudioZone, weather: WeatherState, intensity: f3
 pub struct ZoneSoundscapeState {
     pub active_zone: AudioZone,
     /// Per-zone crossfade weights in `[0.0, 1.0]`.
-    pub weights: [f32; 4],
+    pub weights: [f32; ZONE_COUNT],
     /// Smoothed Sanctuary rain-shimmer layer weight in `[0.0, 1.0]`.
     pub rain_weight: f32,
     /// Last computed final playback gains per zone music bed.
-    pub music_gains: [f32; 4],
+    pub music_gains: [f32; ZONE_COUNT],
     /// Last computed final playback gains per zone ambience bed.
-    pub ambience_gains: [f32; 4],
+    pub ambience_gains: [f32; ZONE_COUNT],
     /// Last computed final playback gain for Sanctuary rain-shimmer bed.
     pub rain_gain: f32,
     /// Last computed Sanctuary mood multiplier.
@@ -703,10 +892,14 @@ impl Default for ZoneSoundscapeState {
     fn default() -> Self {
         Self {
             active_zone: AudioZone::Sanctuary,
-            weights: [1.0, 0.0, 0.0, 0.0],
+            weights: {
+                let mut w = [0.0; ZONE_COUNT];
+                w[0] = 1.0;
+                w
+            },
             rain_weight: 0.0,
-            music_gains: [0.0; 4],
-            ambience_gains: [0.0; 4],
+            music_gains: [0.0; ZONE_COUNT],
+            ambience_gains: [0.0; ZONE_COUNT],
             rain_gain: 0.0,
             mood_multiplier: 1.0,
             comfort_scale: 1.0,
@@ -718,7 +911,7 @@ impl Default for ZoneSoundscapeState {
 ///
 /// Guarantees every weight remains finite and in `[0.0, 1.0]`, and total weight
 /// stays bounded `<= 1.0` (zero pops, zero NaN/Inf).
-pub fn step_crossfade(weights: &mut [f32; 4], target: AudioZone, dt: f32, fade_secs: f32) {
+pub fn step_crossfade(weights: &mut [f32; ZONE_COUNT], target: AudioZone, dt: f32, fade_secs: f32) {
     let safe_dt = if dt.is_finite() {
         dt.clamp(0.0, 0.25)
     } else {
@@ -876,10 +1069,10 @@ pub fn detect_sfx_edges(prev: &SfxWorldSnapshot, next: &SfxWorldSnapshot) -> Vec
 
 #[derive(Resource, Default)]
 struct AudioBank {
-    music: [Option<Handle<PcmAudioAsset>>; 4],
-    ambience: [Option<Handle<PcmAudioAsset>>; 4],
+    music: [Option<Handle<PcmAudioAsset>>; ZONE_COUNT],
+    ambience: [Option<Handle<PcmAudioAsset>>; ZONE_COUNT],
     rain_shimmer: Option<Handle<PcmAudioAsset>>,
-    sfx: [[Option<Handle<PcmAudioAsset>>; 4]; 6],
+    sfx: [[Option<Handle<PcmAudioAsset>>; ZONE_COUNT]; 6],
 }
 
 #[derive(Component)]
@@ -1058,7 +1251,7 @@ fn update_zone_soundscape(
     }
 
     // Spawn missing music/ambience loop entities for each zone, or update their sink volumes.
-    let mut music_present = [false; 4];
+    let mut music_present = [false; ZONE_COUNT];
     for (_, tag, sink) in &mut sinks.music {
         let i = tag.0.index();
         music_present[i] = true;
@@ -1079,7 +1272,7 @@ fn update_zone_soundscape(
         }
     }
 
-    let mut amb_present = [false; 4];
+    let mut amb_present = [false; ZONE_COUNT];
     for (_, tag, sink) in &mut sinks.ambience {
         let i = tag.0.index();
         amb_present[i] = true;
@@ -1365,7 +1558,8 @@ mod tests {
 
     #[test]
     fn aam1_smooth_crossfade_across_all_zone_transitions() {
-        let mut weights = [1.0, 0.0, 0.0, 0.0];
+        let mut weights = [0.0; ZONE_COUNT];
+        weights[0] = 1.0;
         let sequence = [
             AudioZone::Heartwood,
             AudioZone::Threshold,
@@ -1569,6 +1763,271 @@ mod tests {
             .triggered_log
             .iter()
             .any(|(cue, _)| *cue == AmbientSfxCue::UiToggle));
+    }
+
+    // ---------- HUB-AUDIO-ZONES-1 ----------
+
+    const HAZ1_HUBS: [(PlaceId, u8, AudioZone, &str); 4] = [
+        (PlaceId::TheWell, 5, AudioZone::TheWell, "The Well"),
+        (PlaceId::Taun, 6, AudioZone::Taun, "TAUN"),
+        (PlaceId::BroodSpire, 7, AudioZone::BroodSpire, "The Brood Spire"),
+        (
+            PlaceId::StalactiteCity,
+            8,
+            AudioZone::StalactiteCity,
+            "Stalactite City",
+        ),
+    ];
+
+    fn haz1_seam_jump(samples: &[f32]) -> f32 {
+        let n = samples.len();
+        let mut max_step = 0.0f32;
+        for i in 1..n {
+            max_step = max_step.max((samples[i] - samples[i - 1]).abs());
+        }
+        let seam = (samples[0] - samples[n - 1]).abs();
+        seam / max_step.max(1e-6)
+    }
+
+    #[test]
+    fn haz1_place_and_realm_map_all_seven_places_to_distinct_hub_zones() {
+        let table = [
+            (PlaceId::Sanctuary, Some(0u8), AudioZone::Sanctuary),
+            (PlaceId::Heartwood, Some(2), AudioZone::Heartwood),
+            (PlaceId::Depths, Some(3), AudioZone::Depths),
+            (PlaceId::TheWell, Some(5), AudioZone::TheWell),
+            (PlaceId::Taun, Some(6), AudioZone::Taun),
+            (PlaceId::BroodSpire, Some(7), AudioZone::BroodSpire),
+            (PlaceId::StalactiteCity, Some(8), AudioZone::StalactiteCity),
+        ];
+        assert_eq!(table.len(), shared::hex_travel::ALL_PLACES.len());
+        for (place, realm, zone) in table {
+            assert!(shared::hex_travel::ALL_PLACES.contains(&place));
+            // HexTravel fallback when the realm mirror is None.
+            assert_eq!(zone_from_world(None, Some(place)), zone, "{place:?}");
+            // Live path: sync_place_dress_from_travel writes the dress realm.
+            assert_eq!(
+                crate::climate_plane::dress_realm_for_place(place),
+                realm,
+                "{place:?} dress realm"
+            );
+            assert_eq!(zone_from_world(realm, Some(place)), zone, "{place:?} realm");
+        }
+        // The four capital hubs each own a distinct zone, never Sanctuary.
+        let hubs: Vec<AudioZone> = HAZ1_HUBS.iter().map(|h| h.2).collect();
+        for (i, a) in hubs.iter().enumerate() {
+            assert_ne!(*a, AudioZone::Sanctuary);
+            for b in hubs.iter().skip(i + 1) {
+                assert_ne!(a, b);
+            }
+        }
+        // Existing realm ids keep their zones; unknown ids stay Sanctuary.
+        assert_eq!(zone_from_world(Some(0), None), AudioZone::Sanctuary);
+        assert_eq!(zone_from_world(Some(1), None), AudioZone::Threshold);
+        assert_eq!(zone_from_world(Some(4), None), AudioZone::Threshold);
+        assert_eq!(zone_from_world(Some(2), None), AudioZone::Heartwood);
+        assert_eq!(zone_from_world(Some(3), None), AudioZone::Depths);
+        assert_eq!(zone_from_world(Some(9), None), AudioZone::Sanctuary);
+        assert_eq!(zone_from_world(None, None), AudioZone::Sanctuary);
+        // Indices are unique and inside the per-zone arrays.
+        assert_eq!(ALL_ZONES.len(), ZONE_COUNT);
+        for (i, z) in ALL_ZONES.iter().enumerate() {
+            assert_eq!(z.index(), i);
+        }
+        // Canon display names.
+        for (_, _, zone, name) in HAZ1_HUBS {
+            assert_eq!(zone.label(), name);
+        }
+        assert_eq!(AudioZone::Sanctuary.label(), "Sanctuary");
+        assert_eq!(AudioZone::Heartwood.label(), "Heartwood");
+        assert_eq!(AudioZone::Depths.label(), "Depths");
+    }
+
+    #[test]
+    fn haz1_hub_music_and_ambience_finite_bounded_distinct_and_seamless() {
+        let expected_len = (LOOP_SECS * SAMPLE_RATE as f32) as usize;
+        let mut beds = Vec::new();
+        for zone in ALL_ZONES {
+            let music = synth_zone_music(zone);
+            let amb = synth_zone_ambience(zone);
+            assert_eq!(music.len(), expected_len);
+            assert_eq!(amb.len(), expected_len);
+            beds.push((zone, music, amb));
+        }
+        for &(_, _, zone, _) in HAZ1_HUBS.iter() {
+            let (_, music, amb) = beds.iter().find(|b| b.0 == zone).unwrap();
+            let (m_peak, m_rms) = waveform_stats(music);
+            let (a_peak, a_rms) = waveform_stats(amb);
+            assert!(m_peak > 0.1 && m_peak <= MAX_PEAK, "{zone:?} music peak {m_peak}");
+            assert!(m_peak <= 1.0 && a_peak <= 1.0);
+            assert!(m_rms > 0.05, "{zone:?} music rms {m_rms}");
+            assert!(a_peak > 0.1 && a_peak <= MAX_PEAK, "{zone:?} amb peak {a_peak}");
+            assert!(a_rms > 0.02, "{zone:?} amb rms {a_rms}");
+            // Deterministic.
+            assert_eq!(synth_zone_music(zone), *music);
+            assert_eq!(synth_zone_ambience(zone), *amb);
+            // Loop seam is no larger than the biggest step inside the loop.
+            let m_seam = haz1_seam_jump(music);
+            let a_seam = haz1_seam_jump(amb);
+            assert!(m_seam <= 1.5, "{zone:?} music loop seam ratio {m_seam}");
+            assert!(a_seam <= 1.5, "{zone:?} ambience loop seam ratio {a_seam}");
+            // Pairwise distinct from Sanctuary and every other zone.
+            for (other, om, oa) in beds.iter() {
+                if *other == zone {
+                    continue;
+                }
+                let md = mean_abs_diff(music, om);
+                let ad = mean_abs_diff(amb, oa);
+                assert!(md > 0.05, "music {zone:?} vs {other:?} too similar: {md}");
+                assert!(ad > 0.05, "ambience {zone:?} vs {other:?} too similar: {ad}");
+            }
+            // Sanctuary rain overlay never plays in a capital hub.
+            assert_eq!(weather_rain_target(zone, WeatherState::SunShower, 1.0), 0.0);
+            // Footstep cues in hubs stay finite and bounded.
+            let step = synth_sfx(AmbientSfxCue::FootstepSoft, zone);
+            let (s_peak, _) = waveform_stats(&step);
+            assert!(s_peak > 0.1 && s_peak <= MAX_PEAK);
+        }
+    }
+
+    #[test]
+    fn haz1_hub_crossfade_converges_smoothly_for_every_hub() {
+        for &(_, _, zone, _) in HAZ1_HUBS.iter() {
+            let mut weights = [0.0; ZONE_COUNT];
+            weights[AudioZone::Sanctuary.index()] = 1.0;
+            for target in [zone, AudioZone::Sanctuary] {
+                let mut prev = weights;
+                for _ in 0..80 {
+                    step_crossfade(&mut weights, target, 0.05, CROSSFADE_SECS);
+                    let sum: f32 = weights.iter().sum();
+                    assert!(sum <= 1.0001, "crossfade sum overflow: {sum}");
+                    for (k, &w) in weights.iter().enumerate() {
+                        assert!(w.is_finite() && (0.0..=1.0).contains(&w));
+                        assert!((w - prev[k]).abs() <= 0.05, "abrupt jump on channel {k}");
+                    }
+                    prev = weights;
+                }
+                assert!(weights[target.index()] > 0.99, "did not converge to {target:?}");
+            }
+        }
+    }
+
+    fn haz1_hub_app(place: PlaceId, realm: u8, door: LaunchDoor) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .insert_resource(SoftPlayerRealm {
+                current: Some(realm),
+            })
+            .insert_resource(crate::hex_travel::HexTravelState { current: place })
+            .insert_resource(MasterMuteGain {
+                gain: 1.0,
+                muted: false,
+            })
+            .insert_resource(door)
+            .insert_resource(CombatState::default())
+            .insert_resource(HumanInventory::default())
+            .add_plugins(AudioAmbienceMusicPlugin);
+        crate::test_env::single_thread(&mut app);
+        app
+    }
+
+    #[test]
+    fn haz1_hub_mute_zero_volume_and_no_autoplay_gates_hold() {
+        let unmuted = MasterMuteGain {
+            gain: 1.0,
+            muted: false,
+        };
+        for &(place, realm, zone, _) in HAZ1_HUBS.iter() {
+            // Live in-yard hub: the hub zone is active and audible when unmuted.
+            let mut app = haz1_hub_app(place, realm, LaunchDoor::InYard);
+            for _ in 0..5 {
+                app.update();
+            }
+            {
+                let sc = app.world().resource::<ZoneSoundscapeState>();
+                assert_eq!(sc.active_zone, zone, "{place:?}");
+                assert!(sc.music_gains[zone.index()] > 0.0, "{place:?} music gain");
+                assert!(sc.ambience_gains[zone.index()] > 0.0, "{place:?} amb gain");
+                assert_eq!(sc.rain_gain, 0.0, "{place:?} no Sanctuary rain");
+                for &g in sc.music_gains.iter().chain(sc.ambience_gains.iter()) {
+                    assert!(g.is_finite() && (0.0..=1.0).contains(&g));
+                }
+            }
+
+            // Mute (external MasterMuteGain) zeroes every hub bus.
+            app.world_mut().resource_mut::<MasterMuteGain>().muted = true;
+            app.update();
+            {
+                let sc = app.world().resource::<ZoneSoundscapeState>();
+                assert!(sc.music_gains.iter().all(|&g| g == 0.0), "{place:?} muted music");
+                assert!(sc.ambience_gains.iter().all(|&g| g == 0.0), "{place:?} muted amb");
+            }
+            app.world_mut().resource_mut::<MasterMuteGain>().muted = false;
+
+            // Local mix mute zeroes every hub bus.
+            app.world_mut().resource_mut::<AudioMixSettings>().muted = true;
+            app.update();
+            {
+                let sc = app.world().resource::<ZoneSoundscapeState>();
+                assert!(sc.music_gains.iter().all(|&g| g == 0.0), "{place:?} mix muted");
+                assert!(sc.ambience_gains.iter().all(|&g| g == 0.0));
+            }
+            app.world_mut().resource_mut::<AudioMixSettings>().muted = false;
+
+            // Zero volume on the music and ambience buses.
+            {
+                let mut mix = app.world_mut().resource_mut::<AudioMixSettings>();
+                mix.music = 0.0;
+                mix.ambience = 0.0;
+            }
+            app.update();
+            {
+                let sc = app.world().resource::<ZoneSoundscapeState>();
+                assert!(sc.music_gains.iter().all(|&g| g == 0.0), "{place:?} zero music");
+                assert!(sc.ambience_gains.iter().all(|&g| g == 0.0), "{place:?} zero amb");
+            }
+            // Zero master volume.
+            {
+                let mut mix = app.world_mut().resource_mut::<AudioMixSettings>();
+                mix.music = 0.65;
+                mix.ambience = 0.75;
+                mix.master = 0.0;
+            }
+            app.update();
+            {
+                let sc = app.world().resource::<ZoneSoundscapeState>();
+                assert!(sc.music_gains.iter().all(|&g| g == 0.0), "{place:?} zero master");
+                assert!(sc.ambience_gains.iter().all(|&g| g == 0.0));
+            }
+            let mix = AudioMixSettings::default();
+            assert!(mix.effective_music_gain(Some(&unmuted), false) > 0.0);
+
+            // No autoplay on the title / boot door: no loop beds are spawned.
+            for door in [LaunchDoor::Title, LaunchDoor::NameHouse] {
+                let mut boot = haz1_hub_app(place, realm, door);
+                for _ in 0..5 {
+                    boot.update();
+                }
+                let music = boot
+                    .world_mut()
+                    .query::<&ZoneMusicBed>()
+                    .iter(boot.world())
+                    .count();
+                let amb = boot
+                    .world_mut()
+                    .query::<&ZoneAmbienceBed>()
+                    .iter(boot.world())
+                    .count();
+                let rain = boot
+                    .world_mut()
+                    .query::<&SanctuaryRainBed>()
+                    .iter(boot.world())
+                    .count();
+                assert_eq!((music, amb, rain), (0, 0, 0), "{place:?} {door:?} autoplay");
+            }
+        }
+        // Boot default door is the title, so nothing plays before the yard.
+        assert_eq!(LaunchDoor::default(), LaunchDoor::Title);
     }
 }
 
