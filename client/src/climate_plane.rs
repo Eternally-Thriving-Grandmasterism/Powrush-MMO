@@ -436,6 +436,13 @@ struct ClimateLook {
     roughness: f32,
 }
 
+/// The Well's climate ground colour (realm 5), shown outside the
+/// star-prism parapets.
+#[cfg(test)]
+pub(crate) fn well_ground_colour() -> Color {
+    look_for(Some(5)).ground
+}
+
 fn look_for(realm: Option<u8>) -> ClimateLook {
     match realm {
         // Verdant Heartwood — live / seal room (PLACE_DRESS_SPEC).
@@ -496,7 +503,10 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
         // Crisp azure-gold highland sky, sunlit dressed travertine stone, cyan Prism focal.
         Some(5) => ClimateLook {
             name: "The Well", // THE_WELL_SKY
-            ground: Color::srgb(0.66, 0.65, 0.62),
+            // HUB-ARCH-THE-WELL-1 r2: cool pearl-cerulean, not the old beige
+            // (0.66, 0.65, 0.62). The star-prism deck lowers this plane, so
+            // it shows outside the parapets and must pass the no-beige law.
+            ground: Color::srgb(0.62, 0.76, 0.88),
             ground_tex: None,
             sky: Color::srgb(0.46, 0.66, 0.84),
             fog: Color::srgb(0.76, 0.78, 0.82),
