@@ -30,6 +30,7 @@ use crate::racial_starters::RacialIntroState;
 use crate::starting_quests::{PeoplesId, StartingQuestState};
 use crate::title_screen::{HouseLabel, LaunchDoor};
 use crate::ui_above_world::LIVED_UI_Z_LEDGER;
+use crate::guild_substyle as gs;
 use crate::ui_kit;
 
 // --- Regal palette (matches codex_bestiary.rs and npc_dialogue_portrait.rs) ----------------------
@@ -155,6 +156,11 @@ impl GroupRank {
     /// Leaders and Deputies withdraw from the treasury.
     pub const fn can_withdraw(self) -> bool {
         matches!(self, Self::Leader | Self::Deputy)
+    }
+
+    /// Leaders, Deputies and Lieutenants change the group style (GUILD-SUBSTYLE-1).
+    pub const fn can_edit_style(self) -> bool {
+        matches!(self, Self::Leader | Self::Deputy | Self::Lieutenant)
     }
 
     /// Leaders change the charter style.
@@ -497,16 +503,18 @@ pub enum GroupTab {
     Roster,
     Diplomacy,
     Charter,
+    Style,
 }
 
 impl GroupTab {
-    pub const ALL: [Self; 3] = [Self::Roster, Self::Diplomacy, Self::Charter];
+    pub const ALL: [Self; 4] = [Self::Roster, Self::Diplomacy, Self::Charter, Self::Style];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Roster => "Roster",
             Self::Diplomacy => "Diplomacy",
             Self::Charter => "Charter & Treasury",
+            Self::Style => gs::STYLE_TAB_LABEL,
         }
     }
 
@@ -514,7 +522,8 @@ impl GroupTab {
         match self {
             Self::Roster => Self::Diplomacy,
             Self::Diplomacy => Self::Charter,
-            Self::Charter => Self::Roster,
+            Self::Charter => Self::Style,
+            Self::Style => Self::Roster,
         }
     }
 }
@@ -544,6 +553,9 @@ pub struct GroupSave {
     /// True once a live Ally or Enemy diplomatic update has been performed.
     #[serde(default)]
     pub diplomacy_surveyed: bool,
+    /// GUILD-SUBSTYLE-1 group style. Older files without it load the founding people's default.
+    #[serde(default)]
+    pub style: Option<gs::GroupStyleSave>,
 }
 
 #[derive(Resource, Debug, Clone, PartialEq)]
@@ -572,6 +584,12 @@ pub struct GroupState {
     pub diplomacy_surveyed: bool,
     /// Close click seen; applied by the key system on the next frame.
     pub close_request: bool,
+    /// Saved group style (cosmetic only).
+    pub style: gs::GroupStyle,
+    /// Style shown in the live preview; equals the saved style unless a Member is previewing.
+    pub style_draft: gs::GroupStyle,
+    /// People whose sub-styles the Style tab lists.
+    pub style_browse: PeoplesId,
 }
 
 impl Default for GroupState {
@@ -595,6 +613,9 @@ impl Default for GroupState {
             dirty: false,
             diplomacy_surveyed: false,
             close_request: false,
+            style: gs::GroupStyle::default_for(PeoplesId::Human),
+            style_draft: gs::GroupStyle::default_for(PeoplesId::Human),
+            style_browse: PeoplesId::Human,
         }
     }
 }
@@ -796,7 +817,7 @@ impl GroupState {
         let (len, sel) = match self.tab {
             GroupTab::Roster => (self.roster.len(), &mut self.roster_sel),
             GroupTab::Diplomacy => (PEER_SLOTS, &mut self.peer_sel),
-            GroupTab::Charter => return,
+            GroupTab::Charter | GroupTab::Style => return,
         };
         if len == 0 {
             return;
@@ -826,6 +847,9 @@ impl GroupState {
             }
         }
         self.diplomacy_surveyed = false;
+        self.style = gs::GroupStyle::default_for(p);
+        self.style_draft = self.style;
+        self.style_browse = p;
         self.founded = true;
         self.dirty = true;
     }
@@ -845,6 +869,7 @@ impl GroupState {
             log: self.log.clone(),
             peoples: Some(peoples_key(self.peoples).to_string()),
             diplomacy_surveyed: self.diplomacy_surveyed,
+            style: Some(self.style.to_save()),
         }
     }
 
@@ -889,6 +914,12 @@ impl GroupState {
             })
             .collect();
         self.diplomacy_surveyed = s.diplomacy_surveyed;
+        self.style = match &s.style {
+            Some(saved) => gs::GroupStyle::from_save(saved, self.peoples),
+            None => gs::GroupStyle::default_for(self.peoples),
+        };
+        self.style_draft = self.style;
+        self.style_browse = self.style.sub.def().peoples;
         self.roster_sel = self.roster_sel.min(self.roster.len() - 1);
         self.founded = true;
     }
@@ -896,11 +927,71 @@ impl GroupState {
     /// Header line: group name, charter and your rank.
     pub fn header_line(&self) -> String {
         format!(
-            "{}   ·   {}   ·   You: {}",
+            "{}   ·   {}   ·   {}   ·   You: {}",
             self.name,
             self.charter.label(),
+            self.style.sub.def().name,
             self.your_rank().label()
         )
+    }
+}
+
+impl GroupState {
+    /// The people whose sub-styles the Style tab lists, in display order.
+    pub const STYLE_PEOPLES: [PeoplesId; 5] = [
+        PeoplesId::Human,
+        PeoplesId::Ambrosian,
+        PeoplesId::Cydruid,
+        PeoplesId::Quellorian,
+        PeoplesId::Draek,
+    ];
+
+    /// Applies a preview change: saved too when the rank allows, preview only for Members.
+    fn apply_style_draft(&mut self) -> bool {
+        let rank = self.your_rank();
+        if !rank.can_edit_style() {
+            self.notice = format!(
+                "{} Preview only.",
+                gs::denied_notice(rank.label())
+            );
+            return false;
+        }
+        if self.style != self.style_draft {
+            self.style = self.style_draft;
+            self.dirty = true;
+        }
+        self.notice = gs::saved_notice(self.style, self.charter.label());
+        true
+    }
+
+    /// Browses another people's sub-styles. Browsing never changes the saved style.
+    pub fn browse_style_peoples(&mut self, p: PeoplesId) {
+        self.style_browse = p;
+    }
+
+    /// Picks sub-style slot i (0..3) of the browsed people, with that sub-style's default
+    /// emblem, division and accent.
+    pub fn pick_sub_style(&mut self, i: usize) -> bool {
+        let Some(sub) = gs::SubStyle::for_peoples(self.style_browse).get(i).copied() else {
+            return false;
+        };
+        self.style_draft = gs::GroupStyle::of(sub);
+        self.apply_style_draft()
+    }
+
+    pub fn pick_emblem(&mut self, e: gs::Emblem) -> bool {
+        self.style_draft.emblem = e;
+        self.apply_style_draft()
+    }
+
+    pub fn pick_division(&mut self, d: gs::Division) -> bool {
+        self.style_draft.division = d;
+        self.apply_style_draft()
+    }
+
+    pub fn pick_accent(&mut self, a: gs::AccentTrim) -> bool {
+        self.style_draft.accent = a;
+        self.apply_style_draft()
     }
 }
 
@@ -967,6 +1058,8 @@ pub fn all_copy(state: &GroupState) -> Vec<String> {
         }
     }
     out.extend(state.log.iter().map(|e| e.line.clone()));
+    out.extend(gs::all_copy());
+
     out
 }
 
@@ -1185,6 +1278,7 @@ fn spawn_group_ui(mut commands: Commands) {
         ))
         .with_children(|h| {
             h.spawn((
+                GroupBadgeText,
                 Text::new(BADGE_TEXT),
                 ui_kit::font(13.0),
                 TextColor(GOLD_SOFT),
@@ -1219,6 +1313,7 @@ fn spawn_group_ui(mut commands: Commands) {
                         row_gap: Val::Px(10.0),
                         ..default()
                     },
+                    GroupPanelFrame,
                     BackgroundColor(PANEL_BG),
                     BorderColor::all(GOLD),
                 ))
@@ -1236,6 +1331,7 @@ fn spawn_group_ui(mut commands: Commands) {
                             spawn_roster_page(body);
                             spawn_diplomacy_page(body);
                             spawn_charter_page(body);
+                            spawn_style_page(body);
                         });
                     p.spawn((
                         GroupNoticeText,
@@ -1262,10 +1358,11 @@ fn spawn_header(p: &mut ChildSpawnerCommands) {
         .with_children(|h| {
             h.spawn((Node {
                 column_gap: Val::Px(16.0),
-                align_items: AlignItems::Baseline,
+                align_items: AlignItems::Center,
                 ..default()
             },))
                 .with_children(|l| {
+                    gs::spawn_crest(l, gs::CrestSlot::Header, 40.0);
                     l.spawn((
                         Text::new(PANEL_TITLE),
                         ui_kit::font(28.0),
@@ -1303,7 +1400,7 @@ fn spawn_tabs(p: &mut ChildSpawnerCommands) {
                 t.spawn((
                     GroupTabBtn(tab),
                     bevy::ui_widgets::Button,
-                    button_node(190.0, 34.0),
+                    button_node(150.0, 34.0),
                     BackgroundColor(PURPLE_BTN),
                     BorderColor::all(PURPLE),
                 ))
@@ -1780,6 +1877,259 @@ fn spawn_charter_page(body: &mut ChildSpawnerCommands) {
     });
 }
 
+// --- Style tab (GUILD-SUBSTYLE-1) ----------------------------------------------------------------
+
+#[derive(Component)]
+pub struct StyleRaceBtn(pub PeoplesId);
+/// Sub-style slot 0..3 of the browsed people.
+#[derive(Component)]
+pub struct StyleSubBtn(pub usize);
+#[derive(Component)]
+pub struct StyleSubText(pub usize);
+#[derive(Component)]
+pub struct StyleEmblemBtn(pub gs::Emblem);
+#[derive(Component)]
+pub struct StyleDivisionBtn(pub gs::Division);
+#[derive(Component)]
+pub struct StyleAccentBtn(pub gs::AccentTrim);
+#[derive(Component)]
+pub struct StylePreviewName;
+#[derive(Component)]
+pub struct StylePreviewDetail;
+#[derive(Component)]
+pub struct StylePreviewMeaning;
+#[derive(Component)]
+pub struct StylePreviewKind;
+#[derive(Component)]
+pub struct StyleSavedText;
+#[derive(Component)]
+pub struct StyleRankText;
+/// Group kind label on the HUD Group badge.
+#[derive(Component)]
+pub struct GroupBadgeText;
+/// The Group panel frame, tinted by the saved accent trim.
+#[derive(Component)]
+pub struct GroupPanelFrame;
+
+fn style_label(text: &'static str) -> impl Bundle {
+    (
+        Text::new(text),
+        ui_kit::font(12.5),
+        TextColor(TEXT_DIM),
+        Node {
+            margin: UiRect::top(Val::Px(4.0)),
+            ..default()
+        },
+    )
+}
+
+fn style_button_row() -> Node {
+    Node {
+        column_gap: Val::Px(4.0),
+        row_gap: Val::Px(4.0),
+        flex_wrap: FlexWrap::Wrap,
+        ..default()
+    }
+}
+
+fn spawn_style_page(body: &mut ChildSpawnerCommands) {
+    body.spawn((
+        GroupPage(GroupTab::Style),
+        Node {
+            column_gap: Val::Px(12.0),
+            ..page_node()
+        },
+        Visibility::Hidden,
+    ))
+    .with_children(|page| {
+        // Left: controls.
+        page.spawn((
+            inset_pane(Val::Percent(64.0)),
+            BackgroundColor(INSET_BG),
+            BorderColor::all(PURPLE),
+        ))
+        .with_children(|c| {
+            c.spawn((
+                Text::new(gs::STYLE_INTRO),
+                ui_kit::font(12.5),
+                TextColor(TEXT_DIM),
+            ));
+            c.spawn(style_label(gs::BROWSE_LABEL));
+            c.spawn(style_button_row()).with_children(|r| {
+                for p in GroupState::STYLE_PEOPLES {
+                    r.spawn((
+                        StyleRaceBtn(p),
+                        bevy::ui_widgets::Button,
+                        button_node(94.0, 26.0),
+                        BackgroundColor(PURPLE_BTN),
+                        BorderColor::all(PURPLE),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(gs::peoples_label(p)),
+                            ui_kit::font(13.5),
+                            TextColor(TEXT_MAIN),
+                        ));
+                    });
+                }
+            });
+            c.spawn(style_label(gs::SUB_STYLE_LABEL));
+            c.spawn(style_button_row()).with_children(|r| {
+                for i in 0..3 {
+                    r.spawn((
+                        StyleSubBtn(i),
+                        bevy::ui_widgets::Button,
+                        button_node(166.0, 26.0),
+                        BackgroundColor(PURPLE_BTN),
+                        BorderColor::all(PURPLE),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            StyleSubText(i),
+                            Text::new(""),
+                            ui_kit::font(13.0),
+                            TextColor(TEXT_MAIN),
+                        ));
+                    });
+                }
+            });
+            c.spawn(style_label(gs::EMBLEM_LABEL));
+            c.spawn(style_button_row()).with_children(|r| {
+                for e in gs::Emblem::ALL {
+                    r.spawn((
+                        StyleEmblemBtn(e),
+                        bevy::ui_widgets::Button,
+                        button_node(60.0, 26.0),
+                        BackgroundColor(PURPLE_BTN),
+                        BorderColor::all(PURPLE),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((Text::new(e.label()), ui_kit::font(12.5), TextColor(TEXT_MAIN)));
+                    });
+                }
+            });
+            c.spawn(style_label(gs::DIVISION_LABEL));
+            c.spawn(style_button_row()).with_children(|r| {
+                for d in gs::Division::ALL {
+                    r.spawn((
+                        StyleDivisionBtn(d),
+                        bevy::ui_widgets::Button,
+                        button_node(94.0, 26.0),
+                        BackgroundColor(PURPLE_BTN),
+                        BorderColor::all(PURPLE),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((Text::new(d.label()), ui_kit::font(12.5), TextColor(TEXT_MAIN)));
+                    });
+                }
+            });
+            c.spawn(style_label(gs::ACCENT_LABEL));
+            c.spawn(style_button_row()).with_children(|r| {
+                for a in gs::AccentTrim::ALL {
+                    r.spawn((
+                        StyleAccentBtn(a),
+                        bevy::ui_widgets::Button,
+                        Node {
+                            column_gap: Val::Px(6.0),
+                            padding: UiRect::axes(Val::Px(7.0), Val::Px(3.0)),
+                            height: Val::Px(26.0),
+                            border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(PURPLE_BTN),
+                        BorderColor::all(PURPLE),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Node {
+                                width: Val::Px(14.0),
+                                height: Val::Px(14.0),
+                                border_radius: BorderRadius::all(Val::Px(3.0)),
+                                ..default()
+                            },
+                            BackgroundColor(a.tincture().color()),
+                        ));
+                        b.spawn((Text::new(a.label()), ui_kit::font(12.5), TextColor(TEXT_MAIN)));
+                    });
+                }
+            });
+            c.spawn((
+                StyleRankText,
+                Node {
+                    margin: UiRect::top(Val::Px(6.0)),
+                    ..default()
+                },
+                Text::new(gs::STYLE_RANK_LINE),
+                ui_kit::font(12.0),
+                TextColor(TEXT_DIM),
+            ));
+        });
+
+        // Right: live preview banner.
+        page.spawn((
+            Node {
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(6.0),
+                ..inset_pane(Val::Percent(36.0))
+            },
+            BackgroundColor(INSET_BG),
+            BorderColor::all(GOLD),
+        ))
+        .with_children(|v| {
+            v.spawn((
+                Text::new(gs::PREVIEW_LABEL),
+                ui_kit::font(13.0),
+                TextColor(TEXT_DIM),
+            ));
+            gs::spawn_crest(v, gs::CrestSlot::Preview, 176.0);
+            v.spawn((
+                StylePreviewKind,
+                Node {
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(2.0)),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(BTN_OFF),
+                BorderColor::all(GOLD),
+                Text::new(""),
+                ui_kit::font(13.0),
+                TextColor(GOLD_SOFT),
+            ));
+            v.spawn((
+                StylePreviewName,
+                Text::new(""),
+                ui_kit::font(19.0),
+                TextColor(GOLD_SOFT),
+            ));
+            v.spawn((
+                StylePreviewDetail,
+                Text::new(""),
+                ui_kit::font(12.5),
+                TextColor(TEXT_MAIN),
+            ));
+            v.spawn((
+                StylePreviewMeaning,
+                Text::new(""),
+                ui_kit::font(12.5),
+                TextColor(TEXT_DIM),
+            ));
+            v.spawn((
+                StyleSavedText,
+                Node {
+                    margin: UiRect::top(Val::Px(6.0)),
+                    ..default()
+                },
+                Text::new(""),
+                ui_kit::font(12.5),
+                TextColor(TEXT_MAIN),
+            ));
+        });
+    });
+}
+
 // --- Systems -------------------------------------------------------------------------------------
 
 /// Everything that can block or close the Group panel.
@@ -1949,6 +2299,11 @@ struct Clicks<'w, 's> {
     peers: Query<'w, 's, &'static PeerRow, Added<Pressed>>,
     stance: Query<'w, 's, &'static StanceBtn, Added<Pressed>>,
     charter: Query<'w, 's, &'static CharterBtn, Added<Pressed>>,
+    style_race: Query<'w, 's, &'static StyleRaceBtn, Added<Pressed>>,
+    style_sub: Query<'w, 's, &'static StyleSubBtn, Added<Pressed>>,
+    style_emblem: Query<'w, 's, &'static StyleEmblemBtn, Added<Pressed>>,
+    style_division: Query<'w, 's, &'static StyleDivisionBtn, Added<Pressed>>,
+    style_accent: Query<'w, 's, &'static StyleAccentBtn, Added<Pressed>>,
     deposit: Query<'w, 's, (), (Added<Pressed>, With<DepositBtn>)>,
     withdraw: Query<'w, 's, (), (Added<Pressed>, With<WithdrawBtn>)>,
 }
@@ -1983,6 +2338,21 @@ fn group_clicks(mut state: ResMut<GroupState>, c: Clicks) {
     }
     for s in &c.charter {
         state.set_charter(s.0);
+    }
+    for r in &c.style_race {
+        state.browse_style_peoples(r.0);
+    }
+    for b in &c.style_sub {
+        state.pick_sub_style(b.0);
+    }
+    for e in &c.style_emblem {
+        state.pick_emblem(e.0);
+    }
+    for d in &c.style_division {
+        state.pick_division(d.0);
+    }
+    for a in &c.style_accent {
+        state.pick_accent(a.0);
     }
     if !c.deposit.is_empty() {
         state.deposit();
@@ -2371,6 +2741,188 @@ fn sync_group_ui(state: Res<GroupState>, gates: Gates, mut views: SyncViews) {
     }
 }
 
+// --- Style tab sync (GUILD-SUBSTYLE-1) -----------------------------------------------------------
+
+type StyleBtnQ<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static StyleRaceBtn>,
+        Option<&'static StyleSubBtn>,
+        Option<&'static StyleEmblemBtn>,
+        Option<&'static StyleDivisionBtn>,
+        Option<&'static StyleAccentBtn>,
+        &'static mut BackgroundColor,
+        &'static mut BorderColor,
+    ),
+    (
+        Or<(
+            With<StyleRaceBtn>,
+            With<StyleSubBtn>,
+            With<StyleEmblemBtn>,
+            With<StyleDivisionBtn>,
+            With<StyleAccentBtn>,
+        )>,
+        Without<gs::CrestFrame>,
+        Without<gs::CrestField>,
+        Without<gs::CrestDivision>,
+        Without<gs::CrestEmblemPart>,
+    ),
+>;
+
+type StyleTextQ<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Text,
+        Option<&'static StyleSubText>,
+        Has<StylePreviewName>,
+        Has<StylePreviewDetail>,
+        Has<StylePreviewMeaning>,
+        Has<StylePreviewKind>,
+        Has<StyleSavedText>,
+        Has<GroupBadgeText>,
+    ),
+    Or<(
+        With<StyleSubText>,
+        With<StylePreviewName>,
+        With<StylePreviewDetail>,
+        With<StylePreviewMeaning>,
+        With<StylePreviewKind>,
+        With<StyleSavedText>,
+        With<GroupBadgeText>,
+    )>,
+>;
+
+type StyleFrameQ<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut BorderColor,
+        Has<GroupPanelFrame>,
+        Option<&'static StylePreviewKind>,
+    ),
+    (
+        Or<(With<GroupPanelFrame>, With<StylePreviewKind>)>,
+        Without<GroupBadge>,
+        Without<gs::CrestFrame>,
+        Without<gs::CrestEmblemPart>,
+        Without<StyleRaceBtn>,
+        Without<StyleSubBtn>,
+        Without<StyleEmblemBtn>,
+        Without<StyleDivisionBtn>,
+        Without<StyleAccentBtn>,
+    ),
+>;
+
+type StyleBadgeQ<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut BorderColor,
+    (
+        With<GroupBadge>,
+        Without<GroupPanelFrame>,
+        Without<StylePreviewKind>,
+        Without<gs::CrestFrame>,
+        Without<gs::CrestEmblemPart>,
+        Without<StyleRaceBtn>,
+        Without<StyleSubBtn>,
+        Without<StyleEmblemBtn>,
+        Without<StyleDivisionBtn>,
+        Without<StyleAccentBtn>,
+    ),
+>;
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct StyleViews<'w, 's> {
+    buttons: StyleBtnQ<'w, 's>,
+    texts: StyleTextQ<'w, 's>,
+    frames: StyleFrameQ<'w, 's>,
+    badge: StyleBadgeQ<'w, 's>,
+    crest: gs::CrestPaint<'w, 's>,
+}
+
+fn style_detail(style: gs::GroupStyle) -> String {
+    format!(
+        "{}  ·  {}  ·  {} trim",
+        style.emblem.label(),
+        style.division.label(),
+        style.accent.label()
+    )
+}
+
+fn sync_style_ui(state: Res<GroupState>, mut views: StyleViews) {
+    let saved = state.style;
+    let accent = saved.accent.tincture().color();
+    for (mut bc, panel, kind) in views.frames.iter_mut() {
+        if panel {
+            *bc = BorderColor::all(accent);
+        } else if kind.is_some() {
+            *bc = BorderColor::all(state.style_draft.accent.tincture().color());
+        }
+    }
+    for mut bc in views.badge.iter_mut() {
+        *bc = BorderColor::all(accent);
+    }
+    for (mut t, _, _, _, _, _, _, badge) in views.texts.iter_mut() {
+        if badge {
+            set_text(&mut t, &format!("{} {}", BADGE_TEXT, state.charter.label()));
+        }
+    }
+    views.crest.paint(gs::CrestSlot::Header, saved);
+    if !state.open || state.tab != GroupTab::Style {
+        return;
+    }
+    let draft = state.style_draft;
+    views.crest.paint(gs::CrestSlot::Preview, draft);
+    let subs = gs::SubStyle::for_peoples(state.style_browse);
+    for (race, sub, emblem, division, accent_btn, mut bg, mut bc) in views.buttons.iter_mut() {
+        let active = race.is_some_and(|r| r.0 == state.style_browse)
+            || sub.is_some_and(|b| subs.get(b.0) == Some(&draft.sub))
+            || emblem.is_some_and(|e| e.0 == draft.emblem)
+            || division.is_some_and(|d| d.0 == draft.division)
+            || accent_btn.is_some_and(|a| a.0 == draft.accent);
+        *bg = BackgroundColor(if active { PURPLE_DEEP } else { PURPLE_BTN });
+        let edge = if active {
+            GOLD
+        } else if let Some(a) = accent_btn {
+            a.0.tincture().color()
+        } else {
+            PURPLE
+        };
+        *bc = BorderColor::all(edge);
+    }
+    let d = draft.sub.def();
+    for (mut t, sub, name, detail, meaning, kind, saved_text, _) in views.texts.iter_mut() {
+        if let Some(i) = sub {
+            let label = subs.get(i.0).map(|s| s.def().name).unwrap_or("");
+            set_text(&mut t, label);
+        } else if name {
+            set_text(&mut t, d.name);
+        } else if detail {
+            set_text(&mut t, &style_detail(draft));
+        } else if meaning {
+            set_text(
+                &mut t,
+                &format!("{}  ·  {}", gs::peoples_label(d.peoples), d.meaning),
+            );
+        } else if kind {
+            set_text(&mut t, state.charter.label());
+        } else if saved_text {
+            let line = if saved == draft {
+                format!("Saved: {}  ·  {}", saved.sub.def().name, style_detail(saved))
+            } else {
+                format!(
+                    "Saved: {}  ·  {} (preview not saved)",
+                    saved.sub.def().name,
+                    style_detail(saved)
+                )
+            };
+            set_text(&mut t, &line);
+        }
+    }
+}
+
 pub struct GuildGroupPlugin;
 
 impl Plugin for GuildGroupPlugin {
@@ -2381,7 +2933,7 @@ impl Plugin for GuildGroupPlugin {
             .add_systems(PreUpdate, group_keys.after(bevy::input::InputSystems))
             .add_systems(
                 Update,
-                (group_load, group_clicks, sync_group_ui, group_persist).chain(),
+                (group_load, group_clicks, sync_group_ui, sync_style_ui, group_persist).chain(),
             )
             .add_systems(Last, group_save_on_exit);
     }
@@ -2616,6 +3168,9 @@ mod tests {
         assert_eq!(page_vis(&mut app, GroupTab::Roster), Visibility::Hidden);
         tap(&mut app, KeyCode::Tab);
         assert_eq!(st(&app).tab, GroupTab::Charter);
+        tap(&mut app, KeyCode::Tab);
+        assert_eq!(st(&app).tab, GroupTab::Style);
+        assert_eq!(page_vis(&mut app, GroupTab::Style), Visibility::Inherited);
         tap(&mut app, KeyCode::Tab);
         assert_eq!(st(&app).tab, GroupTab::Roster);
     }
@@ -3325,5 +3880,213 @@ mod tests {
         back.apply_save(&scs3_save_with_roster(roster));
         assert_eq!(back.roster.len(), ROSTER_SAVE_CAP);
         assert_eq!(back.roster.iter().filter(|m| m.you).count(), 1);
+    }
+
+    // --- GUILD-SUBSTYLE-1 ------------------------------------------------------------------------
+
+    fn open_style_tab(app: &mut App) {
+        open_panel(app);
+        for _ in 0..3 {
+            tap(app, KeyCode::Tab);
+        }
+        assert_eq!(st(app).tab, GroupTab::Style);
+    }
+
+    #[test]
+    fn guild_substyle_leader_picks_sub_style_emblem_division_and_accent() {
+        let mut app = harness();
+        open_style_tab(&mut app);
+        assert_eq!(st(&app).style, gs::GroupStyle::default_for(PeoplesId::Human));
+        press_button::<StyleRaceBtn>(&mut app, |b| b.0 == PeoplesId::Ambrosian);
+        assert_eq!(st(&app).style_browse, PeoplesId::Ambrosian);
+        assert_eq!(st(&app).style, gs::GroupStyle::default_for(PeoplesId::Human));
+        press_button::<StyleSubBtn>(&mut app, |b| b.0 == 0);
+        assert_eq!(st(&app).style.sub, gs::SubStyle::PrismChoir);
+        assert_eq!(st(&app).style, gs::GroupStyle::of(gs::SubStyle::PrismChoir));
+        assert!(st(&app).dirty || st(&app).notice.contains("style saved"));
+        press_button::<StyleEmblemBtn>(&mut app, |b| b.0 == gs::Emblem::Well);
+        assert_eq!(st(&app).style.emblem, gs::Emblem::Well);
+        press_button::<StyleDivisionBtn>(&mut app, |b| b.0 == gs::Division::Quarterly);
+        assert_eq!(st(&app).style.division, gs::Division::Quarterly);
+        press_button::<StyleAccentBtn>(&mut app, |b| b.0 == gs::AccentTrim::Blush);
+        assert_eq!(st(&app).style.accent, gs::AccentTrim::Blush);
+        assert_eq!(st(&app).style_draft, st(&app).style);
+        assert!(st(&app).header_line().contains("Prism Choir"));
+    }
+
+    #[test]
+    fn guild_substyle_member_previews_only_and_gets_rank_feedback() {
+        let mut s = founded();
+        for m in s.roster.iter_mut() {
+            if m.you {
+                m.rank = GroupRank::Member;
+            }
+        }
+        let saved = s.style;
+        s.browse_style_peoples(PeoplesId::Draek);
+        assert!(!s.pick_sub_style(0));
+        assert_eq!(s.style, saved);
+        assert_eq!(s.style_draft.sub, gs::SubStyle::BroodSpire);
+        assert!(s.notice.starts_with("Member: only the Leader, a Deputy or a Lieutenant"));
+        assert!(s.notice.contains("Preview only."));
+        for m in s.roster.iter_mut() {
+            if m.you {
+                m.rank = GroupRank::Lieutenant;
+            }
+        }
+        assert!(s.pick_sub_style(2));
+        assert_eq!(s.style.sub, gs::SubStyle::TheUnbound);
+    }
+
+    #[test]
+    fn guild_substyle_deputy_and_lieutenant_may_edit_member_may_not() {
+        assert!(GroupRank::Leader.can_edit_style());
+        assert!(GroupRank::Deputy.can_edit_style());
+        assert!(GroupRank::Lieutenant.can_edit_style());
+        assert!(!GroupRank::Member.can_edit_style());
+    }
+
+    #[test]
+    fn guild_substyle_old_save_without_style_loads_people_default() {
+        let mut s = founded();
+        let mut save = s.to_save();
+        save.style = None;
+        let json = serde_json::to_string(&save).unwrap();
+        let mut probe: serde_json::Value = serde_json::from_str(&json).unwrap();
+        probe.as_object_mut().unwrap().remove("style");
+        let json = serde_json::to_string(&probe).unwrap();
+        assert!(!json.contains("\"style\""));
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        old["peoples"] = serde_json::Value::String("cydruid".into());
+        old["name"] = serde_json::Value::String("Cydruids of Heartwood".into());
+        let parsed: GroupSave = serde_json::from_value(old).unwrap();
+        let mut loaded = GroupState::default();
+        loaded.apply_save(&parsed);
+        assert_eq!(loaded.style, gs::GroupStyle::default_for(PeoplesId::Cydruid));
+        assert_eq!(loaded.style_draft, loaded.style);
+    }
+
+    #[test]
+    fn guild_substyle_saved_style_round_trips_through_json() {
+        let mut s = founded();
+        s.browse_style_peoples(PeoplesId::Quellorian);
+        assert!(s.pick_sub_style(1));
+        assert!(s.pick_division(gs::Division::Chevron));
+        let json = serde_json::to_string(&s.to_save()).unwrap();
+        let parsed: GroupSave = serde_json::from_str(&json).unwrap();
+        let mut loaded = GroupState::default();
+        loaded.apply_save(&parsed);
+        assert_eq!(loaded.style.sub, gs::SubStyle::TaunRelay);
+        assert_eq!(loaded.style.division, gs::Division::Chevron);
+        assert_eq!(loaded.style, s.style);
+    }
+
+    #[test]
+    fn guild_substyle_preview_crest_follows_draft_and_header_follows_saved() {
+        let mut app = harness();
+        open_style_tab(&mut app);
+        press_button::<StyleRaceBtn>(&mut app, |b| b.0 == PeoplesId::Cydruid);
+        press_button::<StyleSubBtn>(&mut app, |b| b.0 == 0);
+        app.update();
+        let shown: Vec<gs::Emblem> = app
+            .world_mut()
+            .query::<(&gs::CrestEmblem, &Visibility)>()
+            .iter(app.world())
+            .filter(|(e, v)| e.0 == gs::CrestSlot::Preview && *v != Visibility::Hidden)
+            .map(|(e, _)| e.1)
+            .collect();
+        assert_eq!(shown, vec![gs::Emblem::Frame]);
+        let header: Vec<_> = app
+            .world_mut()
+            .query::<(&gs::CrestFrame, &BackgroundColor)>()
+            .iter(app.world())
+            .filter(|(f, _)| f.0 == gs::CrestSlot::Header)
+            .map(|(_, bg)| bg.0)
+            .collect();
+        assert_eq!(header, vec![st(&app).style.accent.tincture().color()]);
+        assert_eq!(page_vis(&mut app, GroupTab::Style), Visibility::Inherited);
+    }
+
+    #[test]
+    fn guild_substyle_emblem_parts_paint_charge_and_field_cutouts() {
+        let mut app = harness();
+        open_style_tab(&mut app);
+
+        fn preview_parts(
+            app: &mut App,
+            emblem: gs::Emblem,
+        ) -> Vec<(bool, bool, Color, Color)> {
+            let parents: Vec<(Entity, gs::Emblem, Visibility)> = app
+                .world_mut()
+                .query::<(Entity, &gs::CrestEmblem, &Visibility)>()
+                .iter(app.world())
+                .filter(|(_, e, _)| e.0 == gs::CrestSlot::Preview)
+                .map(|(id, e, v)| (id, e.1, *v))
+                .collect();
+            let shown: Vec<Entity> = parents
+                .iter()
+                .filter(|(_, e, v)| *e == emblem && *v != Visibility::Hidden)
+                .map(|(id, _, _)| *id)
+                .collect();
+            assert_eq!(shown.len(), 1, "one visible preview {emblem:?}");
+            let parent = shown[0];
+            app.world_mut()
+                .query::<(&gs::CrestEmblemPart, &BackgroundColor, &BorderColor, &ChildOf)>()
+                .iter(app.world())
+                .filter(|(p, _, _, child)| p.slot == gs::CrestSlot::Preview && child.parent() == parent)
+                .map(|(p, bg, bc, _)| (p.cut, p.outline, bg.0, bc.top))
+                .collect()
+        }
+
+        // Human: Sanctuary Marshal, Stavehold. The doorway cut-out is the navy field, not gold.
+        assert_eq!(st(&app).style.sub, gs::SubStyle::SanctuaryMarshal);
+        let gold = gs::GOLD.color();
+        let navy = gs::NAVY.color();
+        let stave = preview_parts(&mut app, gs::Emblem::Stavehold);
+        let door: Vec<_> = stave.iter().filter(|(cut, _, _, _)| *cut).collect();
+        assert_eq!(door.len(), 1, "Stavehold has one doorway cut-out");
+        assert!(!door[0].1, "doorway is a filled cut-out");
+        assert_eq!(door[0].2, navy, "Stavehold doorway cut-out uses the field");
+        assert_ne!(door[0].2, gold, "Stavehold doorway cut-out is not spawn gold");
+        assert!(stave.iter().any(|(cut, outline, bg, _)| !cut && !outline && *bg == gold));
+
+        // Ambrosian: Prism Choir. Inner rays are filled Pearl.
+        press_button::<StyleRaceBtn>(&mut app, |b| b.0 == PeoplesId::Ambrosian);
+        press_button::<StyleSubBtn>(&mut app, |b| b.0 == 0);
+        app.update();
+        assert_eq!(st(&app).style.sub, gs::SubStyle::PrismChoir);
+        let pearl = gs::PEARL.color();
+        let prism = preview_parts(&mut app, gs::Emblem::Prism);
+        assert!(!prism.is_empty());
+        for (cut, outline, bg, bc) in &prism {
+            assert!(!cut && !outline, "Prism parts are filled charge bars");
+            assert_eq!(*bg, pearl, "Prism rays are Pearl");
+            assert_eq!(*bc, Color::NONE);
+            assert_ne!(*bg, gold, "Prism rays are not spawn gold");
+        }
+
+        // Cydruid: Stalactite Foundry. Frame outline and core are Silver; bolt cut-outs are the field.
+        press_button::<StyleRaceBtn>(&mut app, |b| b.0 == PeoplesId::Cydruid);
+        press_button::<StyleSubBtn>(&mut app, |b| b.0 == 0);
+        app.update();
+        assert_eq!(st(&app).style.sub, gs::SubStyle::StalactiteFoundry);
+        let silver = gs::SILVER.color();
+        let gunmetal = gs::GUNMETAL.color();
+        let frame = preview_parts(&mut app, gs::Emblem::Frame);
+        let outlines: Vec<_> = frame.iter().filter(|(_, outline, _, _)| *outline).collect();
+        assert_eq!(outlines.len(), 1, "Frame chassis is one outline");
+        assert_eq!(outlines[0].3, silver, "Frame outline is Silver");
+        assert_eq!(outlines[0].2, Color::NONE, "Frame outline background stays clear");
+        let core: Vec<_> = frame.iter().filter(|(cut, outline, _, _)| !cut && !outline).collect();
+        assert_eq!(core.len(), 1, "Frame has one core plate");
+        assert_eq!(core[0].2, silver, "Frame core is Silver");
+        assert_eq!(core[0].3, Color::NONE);
+        let bolts: Vec<_> = frame.iter().filter(|(cut, _, _, _)| *cut).collect();
+        assert_eq!(bolts.len(), 4, "Frame has four bolt cut-outs");
+        for bolt in bolts {
+            assert!(!bolt.1);
+            assert_eq!(bolt.2, gunmetal, "bolt cut-outs use the field colour");
+            assert_ne!(bolt.2, gold, "bolt cut-outs are not spawn gold");
+        }
     }
 }
