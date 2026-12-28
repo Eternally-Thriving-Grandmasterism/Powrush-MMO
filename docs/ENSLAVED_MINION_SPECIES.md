@@ -26,16 +26,12 @@ Luminari Exiles (2.4) and the Voidweavers (2.5). The five progresses in
 
 [`PLAYABLE_RACES.md`](PLAYABLE_RACES.md) section 7 names the Vesh'kar, the
 Hollow Singers and the Rootbound as examples among dozens of enslaved
-species. Those three stay as secondary or regional examples. Nothing here
-retires or renames them:
-
-- **The Rootbound**: an Earth-side exonym and siege-caste title for the
-  Sylvaris. Both are strictly non-playable alien bio-weapons, with zero
-  bleed into the playable Cydruid cyborg frames.
-- **The Hollow Singers**: a colloquial exonym for broken choral or psychic
-  cohorts.
-- **The Vesh'kar**: a minor background enslaved species, with no separate
-  ECS slot.
+species. Those three are additional distinct canon examples, alongside the
+"many others" named there. All eight named enslaved peoples are distinct
+canon entries: the five in this file and the Vesh'kar, the Hollow Singers
+and the Rootbound. Nothing here remaps, merges, demotes, retires or renames
+any of them. The Rootbound and the Sylvaris are separate non-playable
+peoples, with zero bleed into the playable Cydruid cyborg frames.
 
 Canon guards:
 
@@ -53,9 +49,26 @@ Canon guards:
   Sylvaris. Keep zero tree-people bleed into the Cydruids, who are humans
   in cyborg frames. Keep the Veythari, the Luminari Exiles and the Hollow
   Singers strictly science-fiction and bio-neural, not woo-woo mysticism.
-  The palette words already written in sections 2.1 and 2.3 ("sickly
-  greens", "browns") are flagged against these guards and are not
-  rewritten by this card.
+
+**Flags for follow-up cleanup and art-gate care.** The following
+pre-existing canon lines are flagged. Each needs follow-up cleanup or
+art-gate care before any 3D or model work. This card does not rewrite them.
+Line numbers below refer to `main` at `f64ec2f5`, before this card's
+insertions.
+
+- **No tree-people and no brown.** The Rootbound are described as
+  "plant-like" (`docs/PLAYABLE_RACES.md` line 357). The Sylvaris are a
+  plant-based civilization (line 103), with "bark-like armor" (line 109)
+  and a palette of greens and browns (line 111). These are flagged against the
+  no-tree-people rule: Cydruids are humans in cyborg frames, with no bark,
+  vines, leaves or tree-people (`docs/design/STARTING_AREAS_GDD.md`
+  lines 40-41). The Sylvaris browns also fail no-brown (`!is_brown_beige_family`).
+- **Veythari palette.** The Veythari palette uses "sickly greens"
+  (line 34). Flagged for art-gate care before any 3D or model work.
+- **Anti-woo.** The Luminari Exiles have harmonic singing (line 149) and
+  latent attunement (line 164). The Hollow Singers are described as
+  "psychic" (`docs/PLAYABLE_RACES.md` line 356). These are flagged against
+  the anti-woo rule (`docs/design/STARTING_AREAS_GDD.md` lines 36-39).
 
 ## 2. The Enslaved Species
 

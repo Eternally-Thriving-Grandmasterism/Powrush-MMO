@@ -23,8 +23,8 @@ Sherif name-veto table at the end).
   People (`PLAYABLE_RACES.md`, D0 stamp and the HUB-CANON-DOCS-1 note).
 - In-realm camps and enclaves on existing `PlaceId`s only. No new
   `PlaceId` variant is added for an NPC faction hub.
-- `Market` stays HOLD (`OFFLINE_SKU.md` line 61). No hub adds
-  `PlaceId::Market`.
+- `Market` stays HOLD (`OFFLINE_SKU.md` line 61). No hub adds a Market
+  variant to `PlaceId`.
 - Online stays grey. No sockets, order books or online-only trade.
 - No auction house, no mall, no RMT, no transmog, no second currency and
   no stat cosmetics (`FACTION_HERALDRY.md` section 1;
@@ -54,9 +54,11 @@ Sherif name-veto table at the end).
 
 - Working council name, held for Sherif: **The Salvage Compact**.
   Outpost working name, held for Sherif: **Rustgate**.
-- Placement: outer fringe of `PlaceId::Threshold`, the neutral Earth
-  borderland. This keeps the Sanctuary yard clean and leaves `Market`
-  on HOLD.
+- Placement: outer fringe of the Threshold shelf, the neutral Earth
+  borderland, on `PlaceId::Heartwood`. The Threshold shelf rides the
+  Heartwood hex; `PlaceId` has no separate Threshold variant
+  (`STARTING_AREAS_GDD.md` lines 168-169). This keeps the Sanctuary yard
+  clean and leaves `Market` on HOLD.
 - Role: offline-honest, material-for-material barter, salvage exchange,
   and physical bench or workshop finish and wear-maintenance services
   (`FACTION_HERALDRY.md` lines 18-20: real work at a bench, wear and
@@ -69,9 +71,9 @@ Sherif name-veto table at the end).
 
 ## 4. Contested stronghold loot faction (WoW Ogre role)
 
-- Canon anchor: the **Korrath Broken-Blade Warband**
-  (`ENSLAVED_MINION_SPECIES.md` section 2.2, the Korrath). The species
-  is already canon.
+- Working proposal (awaiting Sherif's name approval or veto): the
+  **Korrath Broken-Blade Warband**. Only the Korrath species is canon
+  (`ENSLAVED_MINION_SPECIES.md` section 2.2).
 - Stronghold working name, held for Sherif: **Bladehold**.
 - Placement: outer north-east fringe of `PlaceId::Depths`, opposite the
   Unbound Camp at `[-16.0, 15.0]`, clear of spawn, the Peace node, the
@@ -133,7 +135,7 @@ Sherif name-veto table at the end).
 | The Salvage Compact | neutral barter and salvage outpost | council working name | yes, name-lock or veto |
 | Rustgate | outpost of The Salvage Compact | council working name | yes, name-lock or veto |
 | Korrath | stronghold species | canon (`ENSLAVED_MINION_SPECIES.md` section 2.2) | no, already canon |
-| Korrath Broken-Blade Warband | stronghold faction label | descriptive council label | yes, before on-screen use |
+| Korrath Broken-Blade Warband | stronghold faction label | council working name | yes, name-lock or veto |
 | Bladehold | Korrath stronghold | council working name | yes, name-lock or veto |
 | The Severed Signal | specialist and infiltrator guild | council working name | yes, name-lock or veto |
 | The Quiet Hand | alternate guild name | council working name | yes, name-lock or veto |

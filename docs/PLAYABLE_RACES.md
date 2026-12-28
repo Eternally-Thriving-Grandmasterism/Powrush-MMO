@@ -361,16 +361,13 @@ The Draek Dominion has conquered and enslaved **dozens of sentient species** ove
 [`ENSLAVED_MINION_SPECIES.md`](ENSLAVED_MINION_SPECIES.md) is the primary
 five-species mechanical roster: the Veythari, the Korrath, the Sylvaris, the
 Luminari Exiles and the Voidweavers, matching the five progresses in
-`shared/species_redemption.rs`. The three names above stay as secondary or
-regional examples among the dozens of enslaved species:
-
-- **The Rootbound**: an Earth-side exonym and siege-caste title for the
-  Sylvaris. The Rootbound and the Sylvaris are strictly non-playable alien
-  bio-weapons, with zero bleed into the playable Cydruid cyborg frames.
-- **The Hollow Singers**: a colloquial exonym for broken choral or psychic
-  cohorts.
-- **The Vesh'kar**: a minor background enslaved species, with no separate
-  ECS slot.
+`shared/species_redemption.rs`. The Vesh'kar, the Hollow Singers and the
+Rootbound above are three additional distinct canon examples among the
+dozens of enslaved species, alongside the many others. All eight named
+enslaved peoples are distinct canon entries. Nothing here remaps, merges,
+demotes, retires or renames any of them. The Rootbound and the Sylvaris are
+separate non-playable peoples, with zero bleed into the playable Cydruid
+cyborg frames.
 
 See [`design/UNPLAYABLE_FACTIONS.md`](design/UNPLAYABLE_FACTIONS.md) for the
 unplayable NPC faction hubs.
