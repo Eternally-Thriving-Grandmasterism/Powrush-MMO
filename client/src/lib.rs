@@ -23,6 +23,7 @@ pub mod taun_hub;
 pub mod brood_spire_hub;
 pub mod stalactite_city_hub;
 pub mod hub_liaisons;
+pub mod unbound_camp; // UNBOUND-CAMP-1: canon Unbound camp and Camp Keeper in Abyssal Depths
 pub mod hub_arrival_banner; // HUB-ARRIVAL-BANNER-1: zone entry banner for realms and capital hubs
 pub mod quest_the_well; // QUEST-THE-WELL-1: Prism Choir Stations with the Prism Choir Liaison in The Well
 pub mod quest_taun; // QUEST-TAUN-1: Nexus Relay Beacons with the Relay Captain in TAUN
@@ -475,6 +476,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(stalactite_city_hub::StalactiteCityHubPlugin);
         app.add_plugins(hub_arrival_banner::HubArrivalBannerPlugin);
         app.add_plugins(hub_liaisons::HubLiaisonsPlugin);
+        app.add_plugins(unbound_camp::UnboundCampPlugin);
         app.add_plugins(quest_the_well::QuestTheWellPlugin);
         app.add_plugins(quest_taun::QuestTaunPlugin);
         app.add_plugins(quest_tbs::QuestTbsPlugin);
