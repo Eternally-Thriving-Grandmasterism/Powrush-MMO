@@ -119,6 +119,7 @@ Peoples: `MechanicalRace { Human, Quellorian, Draek, Cydruid, Ambrosian }` ([sha
 | The Draek name | owner canon (Sherif) | `MechanicalRace::Draek` ([shared/persona.rs:334](../shared/persona.rs#L334)) |
 | TAUN and The Brood Spire (TBS) as orbital hub towns | [PROCGEN_DESIGN.md:49](PROCGEN_DESIGN.md#L49) | presentation only, no hull mesh ([climate_plane.rs:594-597](../client/src/climate_plane.rs#L594)); no PlaceId |
 | Earth seats: surviving cities, the Cydruid stalactite city in Earth's hollows, the Unbound camp on the fractured Earth fringe | [FACTION_LEADERS.md:17-21](design/FACTION_LEADERS.md#L17) | not in code |
+| Unplayable canon NPC faction hubs (the Unbound camp is live; later hubs are planned, names held for Sherif) | [UNPLAYABLE_FACTIONS.md](design/UNPLAYABLE_FACTIONS.md) | Unbound Camp live in `PlaceId::Depths` (Merge 160); no new PlaceId |
 | Heartwood rings: Lamp, Lip, Wards, Teeth, Threshold, Spiral | [PLACES_BIBLE.md:20-31](PLACES_BIBLE.md#L20) | Lamp, Lip, Wards, Threshold shelf and Depths landing are built. Teeth is the predator band ([combat_core.rs:1](../client/src/combat_core.rs#L1)). Spiral is lore only. |
 
 Draeks: a secret exists and is found through play.
