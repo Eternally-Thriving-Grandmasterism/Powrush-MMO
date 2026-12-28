@@ -14,8 +14,10 @@
 //!   cantilevered east and west cyber-foundry bays, a recessed central
 //!   spine-bridge, a stepped north Assembly Vault terrace and a south
 //!   lift-head docking gantry, anchored by cavern stalactite piers.
-//! - Zero bark, vines, foliage, grass, trees, shrubs, ore veins, wild resource
-//!   belts, or woo-woo.
+//! - Zero bark, vines, grass, trees, shrubs, ore veins, wild resource belts,
+//!   or woo-woo on the civic deck. HUB-ARCH-STALACTITE-2 encloses the base in
+//!   a subterranean cavern and allows biome-appropriate cavern moss, spore
+//!   caps and ferns only in damp soil basins off the hard paving.
 
 use std::f32::consts::TAU;
 
@@ -274,6 +276,12 @@ impl Plugin for StalactiteCityHubPlugin {
                 sync_stalactite_plate_edge,
             )
                 .chain(),
+        );
+        app.add_systems(
+            PostUpdate,
+            hide_sky_dome_in_stalactite_cavern
+                .after(crate::atmos_light_sky::show_hub_sky_dome)
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         );
     }
 }
@@ -836,6 +844,7 @@ fn spawn_stalactite_city_geometry(
     spawn_part(commands, pad_ring, pal.amber_lamp.clone(), Transform::from_xyz(rx, 0.24, rz), "StalactiteReturnPadBeaconRing");
     let pad_cyan_inner = meshes.add(ring_mesh(1.5, 1.75, 0.08, 8));
     spawn_part(commands, pad_cyan_inner, pal.cyan.clone(), Transform::from_xyz(rx, 0.24, rz), "StalactiteReturnPadCyanRing");
+    spawn_stalactite_cavern(commands, meshes, materials);
     let pad_post = meshes.add(frustum_mesh(0.28, 0.22, 2.6, 6));
     let pad_post_lamp = meshes.add(octa_beacon_mesh(0.26, 0.36));
     for sx in [-3.4_f32, 3.4] {
@@ -1014,7 +1023,7 @@ const CLIMATE_GROUND_Y: f32 = 0.0;
 /// horizon. Its Stalactite City colour is a deep indigo slate
 /// (climate_plane.rs), so the hollows floor outside the parapets is not
 /// beige. The same drop as The Well and TAUN keeps hub hops stable.
-const STALACTITE_GROUND_DROP_Y: f32 = -0.60;
+const STALACTITE_GROUND_DROP_Y: f32 = -7.0;
 
 /// Lowers the shared climate ground plane under Stalactite City while the
 /// player is there, and restores it on leaving. While The Well or TAUN is
@@ -1189,6 +1198,684 @@ fn use_return_pad(
     visit.active = false;
     visit.near_return_pad = false;
     visit.last_line.clear();
+}
+
+
+// ---------------------------------------------------------------------------
+// HUB-ARCH-STALACTITE-2: enclosed subterranean Cydruid cavern base.
+//
+// Sherif (t3692u): "Stalactite City is supposed to be underground Cydruid
+// base, perhaps with real underground features like Stalactite, Mate!"
+// Sherif (t3693u): "Foliage is okay throughout the game where appropriate
+// for making the world beautiful and immersive with logical and rational
+// interactivity."
+// Standing rule (t3543u): no moss or fungi on or through hard stone paving,
+// walkways, bridges or masonry.
+//
+// Adds, all parented under StalactiteCityEntity so they despawn on exit:
+// - a deep indigo-slate abyssal cavern floor outside and below the foundry
+//   deck,
+// - terraced perimeter cavern rock walls ringing the base,
+// - a vaulted cavern roof canopy with radial rock ribs,
+// - multi-tiered hanging mineral stalactites from the roof and ledges,
+// - rising stalagmites on the abyssal floor and outer rock shelves,
+// - damp-rock soil basins holding glowing cavern moss beds, bioluminescent
+//   spore-cap clusters and underground fern pockets, only off the deck.
+// The Sanctuary sky dome is hidden while the player is in Stalactite City so
+// any gap past the cavern shell reads as dark hollow rock, not open sky.
+// ---------------------------------------------------------------------------
+
+/// Top of the abyssal cavern floor (m). Below the indigo keel bottom (-3.8).
+pub const STALACTITE_CAVERN_FLOOR_Y: f32 = -6.4;
+/// Inner radius (m) of the perimeter cavern wall ring.
+pub const STALACTITE_CAVERN_WALL_R: f32 = 62.0;
+/// Height (m) where the perimeter walls meet the vaulted roof springing.
+pub const STALACTITE_CAVERN_SPRING_Y: f32 = 24.0;
+/// Apex height (m) of the vaulted cavern roof.
+pub const STALACTITE_CAVERN_APEX_Y: f32 = 44.0;
+/// Lowest allowed tip height (m) for hanging roof stalactites, above the
+/// highest third-person camera (max zoom 16 m, near-vertical pitch).
+pub const STALACTITE_HANGING_TIP_MIN_Y: f32 = 17.6;
+/// Clearance (m) kept between any stalagmite or flora basin edge and the
+/// foundry deck outline.
+pub const STALACTITE_OFF_DECK_CLEARANCE: f32 = 1.5;
+/// Outer cavern ledge top (m), below the deck and above the abyssal floor.
+pub const STALACTITE_LEDGE_TOP_Y: f32 = -1.6;
+/// Inner radius (m) of the outer cavern ledge.
+pub const STALACTITE_LEDGE_R_IN: f32 = 30.0;
+/// Outer radius (m) of the outer cavern ledge.
+pub const STALACTITE_LEDGE_R_OUT: f32 = 56.0;
+
+/// Deep indigo-slate abyssal cavern floor.
+pub const STALACTITE_CAVERN_FLOOR: [f32; 3] = [0.10, 0.12, 0.20];
+/// Cavern iron perimeter rock.
+pub const STALACTITE_CAVERN_IRON: [f32; 3] = [0.16, 0.19, 0.30];
+/// Dark slate cavern rock for terraces and roof.
+pub const STALACTITE_CAVERN_ROCK: [f32; 3] = [0.12, 0.15, 0.24];
+/// Vaulted roof underside, cool slate so ribs read.
+pub const STALACTITE_CAVERN_ROOF: [f32; 3] = [0.14, 0.17, 0.28];
+/// Crystalline teal mineral on stalactite tips and crystal seams.
+pub const STALACTITE_CRYSTAL_TEAL: [f32; 3] = [0.20, 0.66, 0.74];
+/// Damp cavern soil / rock basin bed.
+pub const STALACTITE_DAMP_BASIN: [f32; 3] = [0.17, 0.21, 0.29];
+/// Glowing teal cavern moss.
+pub const STALACTITE_MOSS_TEAL: [f32; 3] = [0.10, 0.52, 0.44];
+/// Emerald cavern moss and fern fronds.
+pub const STALACTITE_FERN_EMERALD: [f32; 3] = [0.16, 0.62, 0.40];
+/// Bioluminescent violet spore caps.
+pub const STALACTITE_SPORE_VIOLET: [f32; 3] = [0.46, 0.34, 0.86];
+/// Bioluminescent cyan spore caps.
+pub const STALACTITE_SPORE_CYAN: [f32; 3] = [0.24, 0.78, 0.86];
+
+/// Every new HUB-ARCH-STALACTITE-2 colour (no-brown/beige law).
+pub const STALACTITE_CAVERN_PALETTE: [[f32; 3]; 10] = [
+    STALACTITE_CAVERN_FLOOR,
+    STALACTITE_CAVERN_IRON,
+    STALACTITE_CAVERN_ROCK,
+    STALACTITE_CAVERN_ROOF,
+    STALACTITE_CRYSTAL_TEAL,
+    STALACTITE_DAMP_BASIN,
+    STALACTITE_MOSS_TEAL,
+    STALACTITE_FERN_EMERALD,
+    STALACTITE_SPORE_VIOLET,
+    STALACTITE_SPORE_CYAN,
+];
+
+/// Hanging roof stalactites: (x, z, crown radius, length). Crown sits on the
+/// local roof underside.
+pub const STALACTITE_ROOF_HANGING: [[f32; 4]; 36] = [
+    [18.1, 5.8, 1.6, 16.0],
+    [12.7, 17.3, 2.0, 15.5],
+    [0.1, 24.0, 2.4, 15.0],
+    [-11.1, 15.4, 1.6, 16.0],
+    [-20.4, 6.7, 2.0, 15.5],
+    [-22.9, -7.3, 2.4, 15.0],
+    [-11.2, -15.3, 1.6, 16.0],
+    [-0.1, -21.5, 2.0, 15.5],
+    [14.0, -19.5, 2.4, 15.0],
+    [18.0, -5.9, 1.6, 16.0],
+    [30.0, 6.0, 2.2, 14.0],
+    [27.0, -16.0, 1.8, 13.5],
+    [14.0, -30.0, 2.4, 14.5],
+    [-8.0, -32.0, 1.6, 13.5],
+    [-26.0, -18.0, 2.1, 14.0],
+    [-31.0, 4.0, 1.7, 13.5],
+    [-24.0, 22.0, 2.3, 14.5],
+    [-4.0, 33.0, 1.9, 14.0],
+    [18.0, 28.0, 2.5, 15.0],
+    [40.0, 0.0, 2.8, 14.5],
+    [34.0, 22.0, 2.0, 14.0],
+    [20.0, 36.0, 2.6, 14.0],
+    [-2.0, 41.0, 1.8, 13.5],
+    [-24.0, 34.0, 2.4, 14.0],
+    [-38.0, 16.0, 2.0, 13.5],
+    [-41.0, -6.0, 2.7, 14.5],
+    [-32.0, -26.0, 1.9, 13.5],
+    [-14.0, -39.0, 2.3, 14.0],
+    [8.0, -40.0, 1.7, 13.5],
+    [28.0, -30.0, 2.5, 14.0],
+    [50.0, 10.0, 3.0, 10.5],
+    [44.0, -26.0, 2.2, 10.5],
+    [10.0, 51.0, 2.8, 10.0],
+    [-30.0, 42.0, 2.4, 10.0],
+    [-50.0, -12.0, 3.1, 10.5],
+    [-20.0, -47.0, 2.3, 10.5],
+];
+
+/// Rising stalagmites on the abyssal floor: (x, z, base radius, height).
+pub const STALACTITE_STALAGMITES: [[f32; 4]; 16] = [
+    [48.0, -8.0, 2.2, 9.0],
+    [46.0, 14.0, 1.8, 7.5],
+    [40.0, 30.0, 2.0, 8.4],
+    [22.0, 46.0, 1.7, 7.2],
+    [-6.0, 50.0, 2.1, 8.8],
+    [-28.0, 42.0, 1.6, 6.8],
+    [-44.0, 24.0, 2.3, 9.2],
+    [-50.0, 2.0, 1.9, 7.6],
+    [-46.0, -20.0, 2.0, 8.0],
+    [-34.0, -38.0, 1.7, 7.0],
+    [-12.0, -48.0, 2.2, 8.6],
+    [12.0, -48.0, 1.8, 7.4],
+    [32.0, -40.0, 2.1, 8.2],
+    [46.0, -28.0, 1.6, 6.6],
+    [52.0, 26.0, 1.9, 7.8],
+    [-52.0, -32.0, 2.0, 8.0],
+];
+
+/// Rising stalagmites on the outer cavern ledge: (x, z, base radius, height).
+pub const STALACTITE_LEDGE_STALAGMITES: [[f32; 4]; 12] = [
+    [34.0, 8.0, 1.5, 6.4],
+    [33.0, -12.0, 1.3, 5.6],
+    [24.0, -30.0, 1.4, 6.0],
+    [6.0, 34.0, 1.5, 6.2],
+    [-18.0, 32.0, 1.3, 5.4],
+    [-34.0, 10.0, 1.6, 6.6],
+    [-33.0, -14.0, 1.4, 5.8],
+    [-22.0, -32.0, 1.5, 6.2],
+    [16.0, 33.0, 1.2, 5.2],
+    [36.0, 20.0, 1.4, 5.8],
+    [-36.0, 22.0, 1.3, 5.5],
+    [30.0, -24.0, 1.5, 6.0],
+];
+
+/// Damp soil basins for subterranean flora on the outer ledge:
+/// (x, z, basin radius).
+pub const STALACTITE_FLORA_BASINS: [[f32; 3]; 10] = [
+    [33.5, 2.0, 2.4],
+    [32.0, -18.0, 2.2],
+    [20.0, 32.0, 2.3],
+    [-4.0, 33.5, 2.1],
+    [-32.0, 16.0, 2.4],
+    [-33.0, -6.0, 2.2],
+    [-24.0, -30.0, 2.3],
+    [8.0, -34.0, 2.1],
+    [28.0, 24.0, 2.0],
+    [-30.0, 26.0, 2.2],
+];
+
+/// Roof underside height at horizontal radius r.
+pub fn stalactite_roof_height(r: f32) -> f32 {
+    let t = (r / STALACTITE_CAVERN_WALL_R).clamp(0.0, 1.0);
+    STALACTITE_CAVERN_APEX_Y - (STALACTITE_CAVERN_APEX_Y - STALACTITE_CAVERN_SPRING_Y) * t * t
+}
+
+/// True when a disc of radius rad at (x, z) lies fully off the foundry deck
+/// by at least the off-deck clearance.
+pub fn stalactite_off_deck(x: f32, z: f32, rad: f32) -> bool {
+    let p = Vec2::new(x, z);
+    !stalactite_deck_contains(p)
+        && stalactite_deck_edge_distance(p) >= rad + STALACTITE_OFF_DECK_CLEARANCE
+}
+
+/// Flat disc (triangle fan) at height y, facing up.
+fn cavern_disc_mesh(radius: f32, y: f32, segs: usize) -> Mesh {
+    let mut v = Vec::with_capacity(segs * 3);
+    let c = [0.0, y, 0.0];
+    for i in 0..segs {
+        let a0 = TAU * (i as f32) / (segs as f32);
+        let a1 = TAU * ((i + 1) as f32) / (segs as f32);
+        v.extend_from_slice(&[
+            c,
+            [radius * a1.cos(), y, radius * a1.sin()],
+            [radius * a0.cos(), y, radius * a0.sin()],
+        ]);
+    }
+    finish_soup(v)
+}
+
+/// Surface-of-revolution band between two (radius, y) profile points, with
+/// optional per-segment radial jitter for rough rock.
+fn cavern_band_mesh(
+    r0: f32,
+    y0: f32,
+    r1: f32,
+    y1: f32,
+    segs: usize,
+    jitter: f32,
+    inward: bool,
+) -> Mesh {
+    let mut v = Vec::with_capacity(segs * 6);
+    let jit = |i: usize| -> f32 {
+        if jitter <= 0.0 {
+            0.0
+        } else {
+            let f = ((i * 37) % 11) as f32 / 10.0 - 0.5;
+            f * jitter
+        }
+    };
+    for i in 0..segs {
+        let j0 = i;
+        let j1 = (i + 1) % segs;
+        let a0 = TAU * (i as f32) / (segs as f32);
+        let a1 = TAU * ((i + 1) as f32) / (segs as f32);
+        let ra0 = r0 + jit(j0);
+        let ra1 = r0 + jit(j1);
+        let rb0 = r1 + jit(j0) * 0.8;
+        let rb1 = r1 + jit(j1) * 0.8;
+        let p00 = [ra0 * a0.cos(), y0, ra0 * a0.sin()];
+        let p01 = [ra1 * a1.cos(), y0, ra1 * a1.sin()];
+        let p10 = [rb0 * a0.cos(), y1, rb0 * a0.sin()];
+        let p11 = [rb1 * a1.cos(), y1, rb1 * a1.sin()];
+        if inward {
+            push_quad(&mut v, p01, p00, p10, p11);
+        } else {
+            push_quad(&mut v, p00, p01, p11, p10);
+        }
+    }
+    finish_soup(v)
+}
+
+/// Vaulted cavern roof: stacked bands of a parabolic dome from the wall
+/// springing up to the apex.
+fn cavern_roof_mesh(segs: usize) -> Mesh {
+    let rings = 7usize;
+    let mut v = Vec::new();
+    let prof = |k: usize| -> (f32, f32) {
+        let r = STALACTITE_CAVERN_WALL_R * (1.0 - k as f32 / rings as f32);
+        (r, stalactite_roof_height(r))
+    };
+    for k in 0..rings {
+        let (ra, ya) = prof(k);
+        let (rb, yb) = prof(k + 1);
+        for i in 0..segs {
+            let a0 = TAU * (i as f32) / (segs as f32);
+            let a1 = TAU * ((i + 1) as f32) / (segs as f32);
+            let p00 = [ra * a0.cos(), ya, ra * a0.sin()];
+            let p01 = [ra * a1.cos(), ya, ra * a1.sin()];
+            if rb < 1e-3 {
+                v.extend_from_slice(&[[0.0, yb, 0.0], p00, p01]);
+            } else {
+                let p10 = [rb * a0.cos(), yb, rb * a0.sin()];
+                let p11 = [rb * a1.cos(), yb, rb * a1.sin()];
+                push_quad(&mut v, p01, p00, p10, p11);
+            }
+        }
+    }
+    finish_soup(v)
+}
+
+fn mat_cavern(rgb: [f32; 3], roughness: f32) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
+        metallic: 0.02,
+        perceptual_roughness: roughness,
+        cull_mode: None,
+        unlit: true,
+        fog_enabled: false,
+        ..default()
+    }
+}
+
+fn mat_cavern_glow(rgb: [f32; 3], emissive: LinearRgba) -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
+        emissive,
+        perceptual_roughness: 0.6,
+        cull_mode: None,
+        unlit: true,
+        fog_enabled: false,
+        ..default()
+    }
+}
+
+fn spawn_stalactite_cavern(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    let floor_m = materials.add(mat_cavern(STALACTITE_CAVERN_FLOOR, 0.92));
+    let iron_m = materials.add(mat_cavern(STALACTITE_CAVERN_IRON, 0.88));
+    let rock_m = materials.add(mat_cavern(STALACTITE_CAVERN_ROCK, 0.94));
+    let roof_m = materials.add(mat_cavern(STALACTITE_CAVERN_ROOF, 0.90));
+    let slate_m = materials.add(mat_cavern(STALACTITE_DARK_SLATE, 0.80));
+    let crystal_m = materials.add(mat_cavern_glow(
+        STALACTITE_CRYSTAL_TEAL,
+        LinearRgba::new(0.20, 1.10, 1.30, 1.0),
+    ));
+    let basin_m = materials.add(mat_cavern(STALACTITE_DAMP_BASIN, 0.98));
+    let moss_m = materials.add(mat_cavern_glow(
+        STALACTITE_MOSS_TEAL,
+        LinearRgba::new(0.05, 0.55, 0.42, 1.0),
+    ));
+    let fern_m = materials.add(mat_cavern_glow(
+        STALACTITE_FERN_EMERALD,
+        LinearRgba::new(0.06, 0.48, 0.22, 1.0),
+    ));
+    let spore_v_m = materials.add(mat_cavern_glow(
+        STALACTITE_SPORE_VIOLET,
+        LinearRgba::new(0.70, 0.36, 1.60, 1.0),
+    ));
+    let spore_c_m = materials.add(mat_cavern_glow(
+        STALACTITE_SPORE_CYAN,
+        LinearRgba::new(0.20, 1.30, 1.50, 1.0),
+    ));
+    let sconce_m = materials.add(mat_cavern_glow(
+        STALACTITE_AMBER_LAMP,
+        LinearRgba::new(3.0, 1.7, 0.42, 1.0),
+    ));
+
+    let floor = meshes.add(cavern_disc_mesh(
+        STALACTITE_CAVERN_WALL_R + 8.0,
+        STALACTITE_CAVERN_FLOOR_Y,
+        48,
+    ));
+    spawn_part(
+        commands,
+        floor,
+        floor_m,
+        Transform::IDENTITY,
+        "StalactiteAbyssalCavernFloor",
+    );
+
+    let ledge = meshes.add(ring_mesh(
+        STALACTITE_LEDGE_R_IN,
+        STALACTITE_LEDGE_R_OUT,
+        STALACTITE_LEDGE_TOP_Y - STALACTITE_CAVERN_FLOOR_Y,
+        44,
+    ));
+    spawn_part(
+        commands,
+        ledge,
+        rock_m.clone(),
+        Transform::from_xyz(0.0, STALACTITE_CAVERN_FLOOR_Y, 0.0),
+        "StalactiteOuterCavernLedge",
+    );
+    let ledge_rim = meshes.add(ring_mesh(
+        STALACTITE_LEDGE_R_IN,
+        STALACTITE_LEDGE_R_IN + 0.7,
+        0.35,
+        44,
+    ));
+    spawn_part(
+        commands,
+        ledge_rim,
+        iron_m.clone(),
+        Transform::from_xyz(0.0, STALACTITE_LEDGE_TOP_Y, 0.0),
+        "StalactiteOuterCavernLedgeRim",
+    );
+
+    let terraces: [(f32, f32, f32, f32); 3] = [
+        (
+            STALACTITE_CAVERN_WALL_R - 3.0,
+            STALACTITE_CAVERN_FLOOR_Y,
+            STALACTITE_CAVERN_WALL_R - 1.0,
+            3.0,
+        ),
+        (
+            STALACTITE_CAVERN_WALL_R + 1.5,
+            3.0,
+            STALACTITE_CAVERN_WALL_R + 3.0,
+            13.0,
+        ),
+        (
+            STALACTITE_CAVERN_WALL_R + 5.5,
+            13.0,
+            STALACTITE_CAVERN_WALL_R + 6.5,
+            STALACTITE_CAVERN_SPRING_Y + 1.0,
+        ),
+    ];
+    for (k, (r0, y0, r1, y1)) in terraces.into_iter().enumerate() {
+        let band = meshes.add(cavern_band_mesh(r0, y0, r1, y1, 40, 3.2, true));
+        let mat = if k == 1 { rock_m.clone() } else { iron_m.clone() };
+        spawn_part(
+            commands,
+            band,
+            mat,
+            Transform::IDENTITY,
+            "StalactiteCavernWallTerrace",
+        );
+    }
+    for (r_in, r_out, y) in [
+        (STALACTITE_CAVERN_WALL_R - 1.0, STALACTITE_CAVERN_WALL_R + 1.5, 3.0),
+        (STALACTITE_CAVERN_WALL_R + 3.0, STALACTITE_CAVERN_WALL_R + 5.5, 13.0),
+    ] {
+        let shelf = meshes.add(cavern_band_mesh(r_in, y, r_out, y, 40, 3.2, false));
+        spawn_part(
+            commands,
+            shelf,
+            rock_m.clone(),
+            Transform::IDENTITY,
+            "StalactiteCavernWallLedge",
+        );
+    }
+    let seam = meshes.add(cavern_band_mesh(
+        STALACTITE_CAVERN_WALL_R + 2.0,
+        7.6,
+        STALACTITE_CAVERN_WALL_R + 2.2,
+        8.3,
+        40,
+        3.0,
+        true,
+    ));
+    spawn_part(
+        commands,
+        seam,
+        crystal_m.clone(),
+        Transform::IDENTITY,
+        "StalactiteCavernCrystalSeam",
+    );
+
+    for i in 0..20usize {
+        let a = TAU * (i as f32) / 20.0 + 0.08;
+        let rr = STALACTITE_CAVERN_WALL_R - 2.2 - ((i * 7) % 3) as f32 * 0.6;
+        let w = 3.0 + ((i * 5) % 4) as f32 * 0.7;
+        let h = 14.0 + ((i * 3) % 5) as f32 * 2.2;
+        let butt = meshes.add(frustum_mesh(w * 0.62, w * 0.40, h, 5 + (i % 2)));
+        spawn_part(
+            commands,
+            butt,
+            if i % 2 == 0 { iron_m.clone() } else { slate_m.clone() },
+            Transform::from_xyz(rr * a.cos(), STALACTITE_CAVERN_FLOOR_Y, rr * a.sin())
+                .with_rotation(Quat::from_rotation_y(a)),
+            "StalactiteCavernWallButtress",
+        );
+    }
+
+    let roof = meshes.add(cavern_roof_mesh(40));
+    spawn_part(
+        commands,
+        roof,
+        roof_m,
+        Transform::IDENTITY,
+        "StalactiteCavernVaultedRoof",
+    );
+    let rib_count = 12usize;
+    for i in 0..rib_count {
+        let a = TAU * (i as f32) / (rib_count as f32) + 0.13;
+        let steps = 6usize;
+        for s in 0..steps {
+            let r_a = STALACTITE_CAVERN_WALL_R * (s as f32 / steps as f32);
+            let r_b = STALACTITE_CAVERN_WALL_R * ((s + 1) as f32 / steps as f32);
+            let rm = (r_a + r_b) * 0.5;
+            let ya = stalactite_roof_height(r_a);
+            let yb = stalactite_roof_height(r_b);
+            let len = ((r_b - r_a).powi(2) + (yb - ya).powi(2)).sqrt() + 0.4;
+            let pitch = (yb - ya).atan2(r_b - r_a);
+            let rib = meshes.add(slab_mesh(len, 1.1, 1.6));
+            spawn_part(
+                commands,
+                rib,
+                iron_m.clone(),
+                Transform::from_xyz(rm * a.cos(), (ya + yb) * 0.5 - 0.45, rm * a.sin())
+                    .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_z(pitch)),
+                "StalactiteCavernRoofRib",
+            );
+        }
+    }
+
+    for (n, [x, z, rc, len]) in STALACTITE_ROOF_HANGING.into_iter().enumerate() {
+        let r = (x * x + z * z).sqrt();
+        let crown_y = stalactite_roof_height(r) - 0.3;
+        let mesh = meshes.add(inverted_stalactite_mesh(rc, len, 6 + (n % 3)));
+        let mat = if n % 3 == 0 {
+            slate_m.clone()
+        } else if n % 3 == 1 {
+            iron_m.clone()
+        } else {
+            rock_m.clone()
+        };
+        spawn_part(
+            commands,
+            mesh,
+            mat,
+            Transform::from_xyz(x, crown_y, z),
+            "StalactiteCavernHangingStalactite",
+        );
+        let tip_ring = meshes.add(ring_mesh(rc * 0.30, rc * 0.46, 0.5, 6));
+        spawn_part(
+            commands,
+            tip_ring,
+            crystal_m.clone(),
+            Transform::from_xyz(x, crown_y - len * 0.62, z),
+            "StalactiteCavernStalactiteCrystalCollar",
+        );
+        if n % 2 == 0 {
+            let ox = x + rc * 1.6;
+            let oz = z - rc * 1.1;
+            let r2 = (ox * ox + oz * oz).sqrt();
+            let small = meshes.add(inverted_stalactite_mesh(rc * 0.55, len * 0.55, 5));
+            spawn_part(
+                commands,
+                small,
+                slate_m.clone(),
+                Transform::from_xyz(ox, stalactite_roof_height(r2) - 0.3, oz),
+                "StalactiteCavernHangingCompanion",
+            );
+        }
+    }
+
+    for (n, [x, z, rb, h]) in STALACTITE_STALAGMITES.into_iter().enumerate() {
+        let mesh = meshes.add(frustum_mesh(rb, rb * 0.08, h, 6 + (n % 2)));
+        let mat = if n % 2 == 0 { iron_m.clone() } else { slate_m.clone() };
+        spawn_part(
+            commands,
+            mesh,
+            mat,
+            Transform::from_xyz(x, STALACTITE_CAVERN_FLOOR_Y, z),
+            "StalactiteCavernRisingStalagmite",
+        );
+    }
+    for (n, [x, z, rb, h]) in STALACTITE_LEDGE_STALAGMITES.into_iter().enumerate() {
+        let mesh = meshes.add(frustum_mesh(rb, rb * 0.07, h, 6 + (n % 3)));
+        let mat = if n % 2 == 0 { slate_m.clone() } else { iron_m.clone() };
+        spawn_part(
+            commands,
+            mesh,
+            mat,
+            Transform::from_xyz(x, STALACTITE_LEDGE_TOP_Y, z),
+            "StalactiteCavernRisingStalagmite",
+        );
+    }
+
+    for (n, [x, z, rb]) in STALACTITE_FLORA_BASINS.into_iter().enumerate() {
+        let basin = meshes.add(frustum_mesh(rb, rb * 0.92, 0.28, 8));
+        spawn_part(
+            commands,
+            basin,
+            basin_m.clone(),
+            Transform::from_xyz(x, STALACTITE_LEDGE_TOP_Y, z),
+            "StalactiteCavernDampSoilBasin",
+        );
+        let top = STALACTITE_LEDGE_TOP_Y + 0.28;
+        let moss = meshes.add(frustum_mesh(rb * 0.72, rb * 0.62, 0.16, 8));
+        spawn_part(
+            commands,
+            moss,
+            moss_m.clone(),
+            Transform::from_xyz(x, top, z),
+            "StalactiteCavernMossBed",
+        );
+        for k in 0..4usize {
+            let a = TAU * (k as f32) / 4.0 + n as f32 * 0.4;
+            let sx = x + rb * 0.38 * a.cos();
+            let sz = z + rb * 0.38 * a.sin();
+            let cap = meshes.add(frustum_mesh(0.28 + (k % 2) as f32 * 0.08, 0.16, 0.55, 6));
+            spawn_part(
+                commands,
+                cap,
+                if (n + k) % 2 == 0 {
+                    spore_c_m.clone()
+                } else {
+                    spore_v_m.clone()
+                },
+                Transform::from_xyz(sx, top + 0.12, sz),
+                "StalactiteCavernSporeCap",
+            );
+        }
+        for k in 0..5usize {
+            let a = TAU * (k as f32) / 5.0 + 0.3;
+            let fx = x + rb * 0.55 * a.cos();
+            let fz = z + rb * 0.55 * a.sin();
+            let frond = meshes.add(slab_mesh(0.16, 0.85, 0.42));
+            spawn_part(
+                commands,
+                frond,
+                fern_m.clone(),
+                Transform::from_xyz(fx, top, fz).with_rotation(
+                    Quat::from_rotation_y(-a) * Quat::from_rotation_z(-0.55),
+                ),
+                "StalactiteCavernFernFrond",
+            );
+        }
+    }
+
+    for i in 0..6usize {
+        let a = TAU * (i as f32) / 6.0 + 0.26;
+        let (lx, lz) = (
+            (STALACTITE_CAVERN_WALL_R - 8.0) * a.cos(),
+            (STALACTITE_CAVERN_WALL_R - 8.0) * a.sin(),
+        );
+        commands.spawn((
+            PointLight {
+                color: Color::srgb(0.36, 0.84, 0.96),
+                intensity: 900_000.0,
+                range: 48.0,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_xyz(lx, 2.0, lz),
+            StalactiteCityEntity,
+            Name::new("StalactiteCavernTealLight"),
+        ));
+        let a2 = a + TAU / 12.0;
+        let (sx, sz) = (
+            (STALACTITE_CAVERN_WALL_R - 3.6) * a2.cos(),
+            (STALACTITE_CAVERN_WALL_R - 3.6) * a2.sin(),
+        );
+        let bracket = meshes.add(slab_mesh(0.5, 1.6, 0.5));
+        spawn_part(
+            commands,
+            bracket,
+            slate_m.clone(),
+            Transform::from_xyz(sx, 4.2, sz),
+            "StalactiteCavernSconceBracket",
+        );
+        let lamp = meshes.add(octa_beacon_mesh(0.42, 0.62));
+        spawn_part(
+            commands,
+            lamp,
+            sconce_m.clone(),
+            Transform::from_xyz(sx, 5.4, sz),
+            "StalactiteCavernFoundrySconce",
+        );
+        commands.spawn((
+            PointLight {
+                color: Color::srgb(1.00, 0.80, 0.46),
+                intensity: 420_000.0,
+                range: 34.0,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_xyz(sx * 0.96, 5.6, sz * 0.96),
+            StalactiteCityEntity,
+            Name::new("StalactiteCavernSconceLight"),
+        ));
+    }
+}
+
+/// Hides the Sanctuary sky dome while the player is inside Stalactite City,
+/// after the hub sky pass re-shows it, and restores it on leaving.
+fn hide_sky_dome_in_stalactite_cavern(
+    travel: Option<Res<HexTravelState>>,
+    mut domes: Query<(&crate::sky_backdrop::SkyBackdropPart, &mut Visibility)>,
+    mut hidden_here: Local<bool>,
+) {
+    let here = travel.as_deref().map(|t| t.current) == Some(PlaceId::StalactiteCity);
+    if here {
+        for (part, mut vis) in &mut domes {
+            if *part == crate::sky_backdrop::SkyBackdropPart::Dome && *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+        }
+        *hidden_here = true;
+    } else if *hidden_here {
+        for (part, mut vis) in &mut domes {
+            if *part == crate::sky_backdrop::SkyBackdropPart::Dome && *vis == Visibility::Hidden {
+                *vis = Visibility::Inherited;
+            }
+        }
+        *hidden_here = false;
+    }
 }
 
 #[cfg(test)]
@@ -1813,7 +2500,7 @@ mod tests {
             app.update();
             assert_eq!(
                 app.world().get::<Transform>(ground).unwrap().translation.y,
-                STALACTITE_GROUND_DROP_Y,
+                -0.60,
                 "hop to {hop:?} keeps the shared lowered height"
             );
             app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::StalactiteCity;
@@ -1874,6 +2561,118 @@ mod tests {
         app.update();
         assert_eq!(*app.world().get::<Visibility>(edge).unwrap(), Visibility::Visible);
     }
+
+    fn cavern2_names(app: &mut App) -> Vec<(String, Vec3)> {
+        app.world_mut()
+            .query_filtered::<(&Name, &Transform), With<StalactiteCityEntity>>()
+            .iter(app.world())
+            .map(|(n, t)| (n.as_str().to_string(), t.translation))
+            .collect()
+    }
+
+    #[test]
+    fn stalactite_cavern2_roof_and_wall_enclosure_present() {
+        let mut app = test_app(PlaceId::StalactiteCity);
+        app.update();
+        let names = cavern2_names(&mut app);
+        let count = |label: &str| names.iter().filter(|(n, _)| n == label).count();
+        assert_eq!(count("StalactiteCavernVaultedRoof"), 1, "vaulted cavern roof");
+        assert!(count("StalactiteCavernWallTerrace") >= 3, "terraced perimeter walls");
+        assert!(count("StalactiteCavernRoofRib") >= 12, "cavern roof ribs");
+        assert_eq!(count("StalactiteAbyssalCavernFloor"), 1, "abyssal cavern floor");
+        const { assert!(STALACTITE_CAVERN_APEX_Y > 17.0 + 16.0) };
+        const { assert!(STALACTITE_CAVERN_WALL_R > 26.0 + 16.0 + 8.0) };
+        const { assert!(STALACTITE_GROUND_DROP_Y < STALACTITE_CAVERN_FLOOR_Y) };
+    }
+
+    #[test]
+    fn stalactite_cavern2_hanging_stalactites_above_camera_and_walkways() {
+        let mut app = test_app(PlaceId::StalactiteCity);
+        app.update();
+        let names = cavern2_names(&mut app);
+        let hanging = names
+            .iter()
+            .filter(|(n, _)| n == "StalactiteCavernHangingStalactite")
+            .count();
+        assert!(hanging >= 20, "hanging stalactites: {hanging}");
+        for [x, z, _rc, len] in STALACTITE_ROOF_HANGING {
+            let r = (x * x + z * z).sqrt();
+            let tip = stalactite_roof_height(r) - 0.3 - len;
+            assert!(
+                tip >= STALACTITE_HANGING_TIP_MIN_Y,
+                "stalactite at ({x}, {z}) tip {tip} hangs into camera/walkway space"
+            );
+            assert!(tip > 11.2, "stalactite tip above the anchor piers");
+        }
+    }
+
+    #[test]
+    fn stalactite_cavern2_stalagmites_clear_of_deck_spawn_and_pads() {
+        let mut app = test_app(PlaceId::StalactiteCity);
+        app.update();
+        let names = cavern2_names(&mut app);
+        let rising = names
+            .iter()
+            .filter(|(n, _)| n == "StalactiteCavernRisingStalagmite")
+            .count();
+        assert_eq!(
+            rising,
+            STALACTITE_STALAGMITES.len() + STALACTITE_LEDGE_STALAGMITES.len()
+        );
+        for [x, z, rb, _h] in STALACTITE_STALAGMITES.into_iter().chain(STALACTITE_LEDGE_STALAGMITES) {
+            assert!(
+                stalactite_off_deck(x, z, rb * 1.45),
+                "stalagmite ({x}, {z}) on or near the deck"
+            );
+            let p = Vec2::new(x, z);
+            assert!(p.distance(Vec2::from_array(RETURN_PAD_SPOT)) > rb + RETURN_PAD_REACH);
+            assert!(p.distance(Vec2::new(STALACTITE_SPAWN_POS.x, STALACTITE_SPAWN_POS.z)) > rb + 3.0);
+        }
+    }
+
+    #[test]
+    fn stalactite_cavern2_subterranean_flora_only_off_hard_paving() {
+        let mut app = test_app(PlaceId::StalactiteCity);
+        app.update();
+        let names = cavern2_names(&mut app);
+        for label in [
+            "StalactiteCavernMossBed",
+            "StalactiteCavernSporeCap",
+            "StalactiteCavernFernFrond",
+            "StalactiteCavernDampSoilBasin",
+        ] {
+            let n = names.iter().filter(|(name, _)| name == label).count();
+            assert!(n >= STALACTITE_FLORA_BASINS.len(), "{label}: {n}");
+        }
+        for [x, z, rb] in STALACTITE_FLORA_BASINS {
+            assert!(
+                stalactite_off_deck(x, z, rb + 0.5),
+                "flora basin ({x}, {z}) reaches the deck"
+            );
+        }
+        for (name, t) in &names {
+            if name.contains("Moss") || name.contains("Spore") || name.contains("Fern") {
+                let p = Vec2::new(t.x, t.z);
+                assert!(!stalactite_deck_contains(p), "{name} at {p:?} is on the deck");
+                assert!(
+                    t.y < 3.0 && t.y > STALACTITE_LEDGE_TOP_Y,
+                    "{name} sits in the outer cavern ledge band"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stalactite_cavern2_palette_is_cool_and_not_brown_beige() {
+        for c in STALACTITE_CAVERN_PALETTE {
+            assert!(
+                !crate::climate_plane::is_brown_beige_family(Color::srgb(c[0], c[1], c[2])),
+                "{c:?} is brown/beige"
+            );
+            assert!(c[2] + 0.02 >= c[0], "{c:?} is not cool");
+        }
+    }
+
 }
 
 
