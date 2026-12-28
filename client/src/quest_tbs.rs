@@ -1040,7 +1040,7 @@ mod tests {
     fn qtbs1_nodes_clear_of_solids_pad_dais_and_standards() {
         for (i, [x, z]) in NODE_SPOTS.iter().enumerate() {
             assert!(point_clear_of_solids(*x, *z, 0.7), "relay node {i} hits a solid");
-            assert!((*x * *x + *z * *z).sqrt() < crate::brood_spire_hub::PERIMETER_RIM_RADIUS - 1.0, "relay node {i} stays on the orbital deck");
+            assert!(crate::brood_spire_hub::tbs_deck_walkable(*x, *z, 1.0), "relay node {i} stays on the angular dreadnought deck");
             assert!(ground_dist(crate::brood_spire_hub::RETURN_PAD_SPOT, *x, *z) > crate::brood_spire_hub::RETURN_PAD_USE_RADIUS + NODE_REACH);
             assert!(ground_dist(crate::brood_spire_hub::COMMAND_DAIS_SPOT, *x, *z) > LIAISON_TALK_REACH + NODE_REACH);
             for b in [-3.8_f32, 3.8] {

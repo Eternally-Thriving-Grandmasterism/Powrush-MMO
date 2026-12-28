@@ -58,8 +58,93 @@ pub const APEX_SPIRE_SPOT: [f32; 2] = [0.0, -17.5];
 pub const BIO_FORGE_SPOTS: [[f32; 2]; 2] = [[-13.0, 3.6], [-13.0, -4.6]];
 /// East Psionic Relay Array center (x, z).
 pub const RELAY_ARRAY_SPOT: [f32; 2] = [13.8, -1.0];
-/// Orbital deck perimeter rim radius (m).
-pub const PERIMETER_RIM_RADIUS: f32 = 21.0;
+/// HUB-ARCH-TBS-1: angular Draek dreadnought command deck outline (x, z), in order.
+/// Chevron prow north (-Z), twin swept flank bastion wings, aft hull-trench notches
+/// between each wing and the stern, and a chevron stern south (+Z). Not a circle.
+pub const TBS_DECK_OUTLINE: [[f32; 2]; 34] = [
+    [0.0, -28.0],
+    [3.6, -23.0],
+    [5.2, -18.0],
+    [5.6, -13.0],
+    [12.0, -15.5],
+    [19.0, -14.0],
+    [24.5, -9.5],
+    [26.0, -4.0],
+    [24.0, 1.5],
+    [22.0, 5.5],
+    [17.5, 8.2],
+    [13.0, 7.6],
+    [9.8, 4.6],
+    [8.4, 7.2],
+    [7.6, 10.0],
+    [7.0, 13.0],
+    [4.4, 15.8],
+    [0.0, 17.8],
+    [-4.4, 15.8],
+    [-7.0, 13.0],
+    [-7.6, 10.0],
+    [-8.4, 7.2],
+    [-9.6, 4.8],
+    [-12.6, 8.0],
+    [-16.6, 8.8],
+    [-21.0, 6.4],
+    [-22.4, 3.0],
+    [-24.0, -2.5],
+    [-22.6, -8.0],
+    [-17.5, -12.4],
+    [-11.5, -14.6],
+    [-5.6, -13.0],
+    [-5.2, -18.0],
+    [-3.6, -23.0],
+];
+/// HUB-ARCH-TBS-1 r2: twin Apex relay obelisk centers (x, z), moved inward from
+/// (+/-5.8, -16.0) so each full solid footprint sits on the angular prow deck.
+pub const APEX_RELAY_OBELISK_SPOTS: [[f32; 2]; 2] = [[-3.8, -13.6], [3.8, -13.6]];
+/// Angular beacon pylon centers (x, z) at the causeway corners; all on the deck.
+pub const TBS_BEACON_PYLON_SPOTS: [[f32; 2]; 4] =
+    [[-5.4, 11.8], [5.4, 11.8], [-6.0, -11.0], [6.0, -11.0]];
+/// Half-width (m) of the central axial war-causeway deck strip.
+pub const TBS_CAUSEWAY_HALF_WIDTH: f32 = 4.6;
+
+/// Distance from (x, z) to the segment a-b on the ground plane.
+fn deck_seg_dist(x: f32, z: f32, a: [f32; 2], b: [f32; 2]) -> f32 {
+    let p = Vec2::new(x, z);
+    let a = Vec2::new(a[0], a[1]);
+    let b = Vec2::new(b[0], b[1]);
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+/// Distance (m) from (x, z) to the nearest edge of the TBS deck outline.
+pub fn tbs_deck_edge_distance(x: f32, z: f32) -> f32 {
+    let n = TBS_DECK_OUTLINE.len();
+    (0..n)
+        .map(|i| deck_seg_dist(x, z, TBS_DECK_OUTLINE[i], TBS_DECK_OUTLINE[(i + 1) % n]))
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// True when (x, z) lies on the angular TBS dreadnought deck (outline inclusive).
+pub fn tbs_deck_contains(x: f32, z: f32) -> bool {
+    let mut inside = false;
+    let n = TBS_DECK_OUTLINE.len();
+    for i in 0..n {
+        let [x1, z1] = TBS_DECK_OUTLINE[i];
+        let [x2, z2] = TBS_DECK_OUTLINE[(i + 1) % n];
+        if (z1 > z) != (z2 > z) {
+            let xi = x1 + (z - z1) * (x2 - x1) / (z2 - z1);
+            if x < xi {
+                inside = !inside;
+            }
+        }
+    }
+    inside || tbs_deck_edge_distance(x, z) < 1e-3
+}
+
+/// True when (x, z) is on the TBS deck and at least `margin` m inside its edge.
+pub fn tbs_deck_walkable(x: f32, z: f32, margin: f32) -> bool {
+    tbs_deck_contains(x, z) && tbs_deck_edge_distance(x, z) >= margin
+}
 
 // --- Draek Biomechanical Canon Palette (sRGB) ---
 /// Dark obsidian-chitin orbital hull deck plating.
@@ -86,8 +171,8 @@ pub const TBS_SOLIDS: [([f32; 2], f32); 13] = [
     ([0.0, 0.0], 2.55),
     // Apex Command Spire (Throne of the Hivelord) and twin relay obelisks.
     ([0.0, -17.5], 3.3),
-    ([-5.8, -16.0], 1.3),
-    ([5.8, -16.0], 1.3),
+    ([-3.8, -13.6], 1.3),
+    ([3.8, -13.6], 1.3),
     // West Gestation & Bio-Forge Deck bays (two armored pads).
     ([-13.0, 3.6], 2.85),
     ([-13.0, -4.6], 2.85),
@@ -216,6 +301,148 @@ fn slab_mesh(sx: f32, sy: f32, sz: f32) -> Mesh {
     push_quad(&mut v, [hx, -hy, hz], [hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz]);
     push_quad(&mut v, [-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz]);
     finish_soup(v)
+}
+
+/// Signed area (x-z plane) of a polygon; positive for counter-clockwise order.
+fn poly_signed_area(poly: &[[f32; 2]]) -> f32 {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let [x0, z0] = poly[i];
+            let [x1, z1] = poly[(i + 1) % n];
+            x0 * z1 - x1 * z0
+        })
+        .sum::<f32>()
+        * 0.5
+}
+
+fn cross2(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+    let (d1, d2, d3) = (cross2(a, b, p), cross2(b, c, p), cross2(c, a, p));
+    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(neg && pos)
+}
+
+/// Ear-clipping triangulation of a simple polygon, returned counter-clockwise.
+fn triangulate(poly: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
+    let mut idx: Vec<usize> = (0..poly.len()).collect();
+    if poly_signed_area(poly) < 0.0 {
+        idx.reverse();
+    }
+    let mut out = Vec::new();
+    let mut guard = 0;
+    while idx.len() > 3 && guard < 10_000 {
+        guard += 1;
+        let n = idx.len();
+        let mut clipped = false;
+        for i in 0..n {
+            let (ia, ib, ic) = (idx[(i + n - 1) % n], idx[i], idx[(i + 1) % n]);
+            let (a, b, c) = (poly[ia], poly[ib], poly[ic]);
+            if cross2(a, b, c) <= 1e-6 {
+                continue;
+            }
+            let blocked = idx.iter().any(|&k| {
+                k != ia && k != ib && k != ic && in_triangle(poly[k], a, b, c)
+            });
+            if blocked {
+                continue;
+            }
+            out.push([a, b, c]);
+            idx.remove(i);
+            clipped = true;
+            break;
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if idx.len() == 3 {
+        out.push([poly[idx[0]], poly[idx[1]], poly[idx[2]]]);
+    }
+    out
+}
+
+/// Push a counter-clockwise (from above) triangle with an upward normal.
+fn push_top_tri(v: &mut Vec<[f32; 3]>, t: [[f32; 2]; 3], y: f32) {
+    v.extend_from_slice(&[[t[0][0], y, t[0][1]], [t[2][0], y, t[2][1]], [t[1][0], y, t[1][1]]]);
+}
+
+/// Push a counter-clockwise (from above) triangle with a downward normal.
+fn push_bottom_tri(v: &mut Vec<[f32; 3]>, t: [[f32; 2]; 3], y: f32) {
+    v.extend_from_slice(&[[t[0][0], y, t[0][1]], [t[1][0], y, t[1][1]], [t[2][0], y, t[2][1]]]);
+}
+
+/// Faceted polygonal deck plate: outline extruded from y_bot to y_top, with top,
+/// bottom and outward side walls. Used for the angular TBS dreadnought deck.
+fn polygon_plate_mesh(poly: &[[f32; 2]], y_bot: f32, y_top: f32) -> Mesh {
+    let tris = triangulate(poly);
+    let mut v = Vec::with_capacity(tris.len() * 6 + poly.len() * 6);
+    for t in &tris {
+        push_top_tri(&mut v, *t, y_top);
+        push_bottom_tri(&mut v, *t, y_bot);
+    }
+    let ccw = poly_signed_area(poly) > 0.0;
+    let n = poly.len();
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[(i + 1) % n];
+        let (p, q) = if ccw { (b, a) } else { (a, b) };
+        push_quad(
+            &mut v,
+            [p[0], y_bot, p[1]],
+            [q[0], y_bot, q[1]],
+            [q[0], y_top, q[1]],
+            [p[0], y_top, p[1]],
+        );
+    }
+    finish_soup(v)
+}
+
+/// Scale a polygon about (cx, cz).
+fn scale_poly(poly: &[[f32; 2]], cx: f32, cz: f32, k: f32) -> Vec<[f32; 2]> {
+    poly.iter()
+        .map(|&[x, z]| [cx + (x - cx) * k, cz + (z - cz) * k])
+        .collect()
+}
+
+/// Flat band between an outer polygon and the same polygon scaled by `k` about
+/// (cx, cz), lying at height y. Used for etched gold edge circuitry.
+fn polygon_band_mesh(poly: &[[f32; 2]], cx: f32, cz: f32, k: f32, y: f32) -> Mesh {
+    let inner = scale_poly(poly, cx, cz, k);
+    let n = poly.len();
+    let mut v = Vec::with_capacity(n * 12);
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (o0, o1, i0, i1) = (poly[i], poly[j], inner[i], inner[j]);
+        // Upward-facing quad.
+        v.extend_from_slice(&[
+            [o0[0], y, o0[1]],
+            [o1[0], y, o1[1]],
+            [i1[0], y, i1[1]],
+            [o0[0], y, o0[1]],
+            [i1[0], y, i1[1]],
+            [i0[0], y, i0[1]],
+        ]);
+    }
+    finish_soup(v)
+}
+
+/// Flat ground chevron pointing toward -Z (north), centred at origin.
+fn chevron_mesh(width: f32, depth: f32, thick: f32) -> Mesh {
+    let hw = width * 0.5;
+    let outline = [
+        [0.0, -depth],
+        [hw, 0.0],
+        [hw - thick, 0.0],
+        [0.0, -depth + thick * 1.4],
+        [-hw + thick, 0.0],
+        [-hw, 0.0],
+    ];
+    polygon_plate_mesh(&outline, 0.0, 0.03)
 }
 
 /// Tapered polygonal prism/frustum centered vertically at y in [0, h].
@@ -475,76 +702,184 @@ fn spawn_brood_spire_geometry(
         banner: materials.add(mat_solid(TBS_BANNER_DARK, 0.25, 0.52)),
     };
 
-    // 1. Orbital mothership deck: dark obsidian-chitin hull over an armored skirt.
-    let hull = meshes.add(frustum_mesh(33.2, 34.4, 2.0, 16));
-    spawn_part(commands, hull, pal.chitin.clone(), Transform::from_xyz(0.0, -2.3, -1.0), "TbsHullSkirt");
-    let deck = meshes.add(frustum_mesh(34.4, 34.4, 0.30, 16));
-    spawn_part(commands, deck, pal.obsidian.clone(), Transform::from_xyz(0.0, -0.30, -1.0), "TbsMainDeck");
+    // 1. HUB-ARCH-TBS-1: angular Draek dreadnought command deck (no circular plate).
+    // Lower armoured hull skirt, slightly wider than the deck, gives the warship depth.
+    let outline = &TBS_DECK_OUTLINE;
+    let skirt_poly = scale_poly(outline, 0.0, -4.0, 1.045);
+    let skirt = meshes.add(polygon_plate_mesh(&skirt_poly, -2.6, -0.34));
+    spawn_part(commands, skirt, pal.chitin.clone(), Transform::IDENTITY, "TbsHullSkirt");
+    let keel_poly = scale_poly(outline, 0.0, -4.0, 0.86);
+    let keel = meshes.add(polygon_plate_mesh(&keel_poly, -4.4, -2.55));
+    spawn_part(commands, keel, pal.obsidian.clone(), Transform::IDENTITY, "TbsHullKeel");
+    let deck = meshes.add(polygon_plate_mesh(outline, -0.34, 0.0));
+    spawn_part(commands, deck, pal.obsidian.clone(), Transform::IDENTITY, "TbsMainDeck");
 
-    // Stepped perimeter parapet, etched gold circuitry ring, and red-purple plasma seam.
-    let rim_wall = meshes.add(ring_mesh(PERIMETER_RIM_RADIUS, PERIMETER_RIM_RADIUS + 0.95, 0.62, 16));
-    let rim_gold = meshes.add(ring_mesh(PERIMETER_RIM_RADIUS - 0.12, PERIMETER_RIM_RADIUS + 0.12, 0.68, 16));
-    let rim_seam = meshes.add(ring_mesh(PERIMETER_RIM_RADIUS + 0.38, PERIMETER_RIM_RADIUS + 0.58, 0.66, 16));
-    spawn_part(commands, rim_wall, pal.chitin.clone(), Transform::from_xyz(0.0, 0.0, -1.0), "TbsPerimeterRim");
-    spawn_part(commands, rim_gold, pal.corrupt_gold.clone(), Transform::from_xyz(0.0, 0.0, -1.0), "TbsPerimeterGoldCircuit");
-    spawn_part(commands, rim_seam, pal.crimson_glow.clone(), Transform::from_xyz(0.0, 0.0, -1.0), "TbsPerimeterPlasmaSeam");
+    // Etched golden circuitry band and crimson plasma seam tracing the angular deck edge.
+    let edge_gold = meshes.add(polygon_band_mesh(outline, 0.0, -4.0, 0.975, 0.012));
+    let edge_seam = meshes.add(polygon_band_mesh(&scale_poly(outline, 0.0, -4.0, 0.955), 0.0, -4.0, 0.985, 0.018));
+    spawn_part(commands, edge_gold, pal.corrupt_gold.clone(), Transform::IDENTITY, "TbsEdgeGoldCircuit");
+    spawn_part(commands, edge_seam, pal.crimson_glow.clone(), Transform::IDENTITY, "TbsEdgePlasmaSeam");
 
-    // 12 outer defensive spines jutting upward and outward around the rim (BROOD_SPIRE.md 5.5).
-    let outer_spine = meshes.add(jagged_spine_mesh(1.35, 1.55, 8.8, 2.6));
+    // Low beveled gunmetal blast-shield parapet segments along every deck edge.
+    let n_edge = outline.len();
+    for i in 0..n_edge {
+        let [ax, az] = outline[i];
+        let [bx, bz] = outline[(i + 1) % n_edge];
+        let (dx, dz) = (bx - ax, bz - az);
+        let len = (dx * dx + dz * dz).sqrt();
+        if len < 1.6 {
+            continue;
+        }
+        let yaw = (-dz).atan2(dx);
+        let (mx, mz) = ((ax + bx) * 0.5, (az + bz) * 0.5);
+        // Inward normal (toward deck centre line) to seat the parapet on the deck.
+        let (mut nx, mut nz) = (-dz / len, dx / len);
+        if !tbs_deck_contains(mx + nx * 0.5, mz + nz * 0.5) {
+            nx = -nx;
+            nz = -nz;
+        }
+        let seg = meshes.add(slab_mesh(len - 0.9, 0.58, 0.62));
+        spawn_part(
+            commands,
+            seg,
+            pal.iron.clone(),
+            Transform::from_xyz(mx + nx * 0.42, 0.29, mz + nz * 0.42).with_rotation(Quat::from_rotation_y(yaw)),
+            "TbsEdgeBlastShield",
+        );
+        let cap = meshes.add(slab_mesh(len - 0.9, 0.08, 0.70));
+        spawn_part(
+            commands,
+            cap,
+            pal.chitin.clone(),
+            Transform::from_xyz(mx + nx * 0.42, 0.60, mz + nz * 0.42).with_rotation(Quat::from_rotation_y(yaw)),
+            "TbsEdgeBlastShieldCap",
+        );
+    }
+
+    // Recessed dark engine / hull trench plates in the aft notches between each wing
+    // and the stern, one step below the deck, so the wings read as bridged bastions.
+    let trench_e = [[9.9, 4.9], [13.0, 7.9], [17.6, 8.6], [15.4, 11.4], [10.4, 10.6], [8.2, 8.2]];
+    let trench_w = [[-9.7, 5.1], [-12.6, 8.3], [-16.7, 9.2], [-15.0, 11.8], [-10.2, 10.8], [-8.2, 8.4]];
+    for (trench, name) in [(trench_e, "TbsEastHullTrench"), (trench_w, "TbsWestHullTrench")] {
+        let plate = meshes.add(polygon_plate_mesh(&trench, -1.5, -1.1));
+        spawn_part(commands, plate, pal.obsidian.clone(), Transform::IDENTITY, name);
+    }
+    let trench_vent = meshes.add(slab_mesh(0.5, 0.06, 2.6));
+    for (vx, vz, vyaw) in [(13.2, 9.4, 0.35), (-13.4, 9.8, -0.35)] {
+        spawn_part(
+            commands,
+            trench_vent.clone(),
+            pal.crimson_glow.clone(),
+            Transform::from_xyz(vx, -1.08, vz).with_rotation(Quat::from_rotation_y(vyaw)),
+            "TbsHullTrenchVent",
+        );
+    }
+
+    // Outer defensive spines (BROOD_SPIRE.md 5.5) planted along the wing and prow edges,
+    // leaning outward, replacing the old circular ring of spines.
+    let outer_spine = meshes.add(jagged_spine_mesh(1.25, 1.45, 8.4, 2.4));
     let spine_tip = meshes.add(diamond_crystal_mesh(0.28, 0.65));
-    for i in 0..12 {
-        let a = TAU * (i as f32) / 12.0;
-        let r = PERIMETER_RIM_RADIUS + 0.75;
-        let sx = r * a.cos();
-        let sz = -1.0 + r * a.sin();
-        let yaw = a.atan2(1.0); // unused; compute outward yaw directly
-        let _ = yaw;
-        let outward_rot = Quat::from_rotation_y(-a + std::f32::consts::FRAC_PI_2);
+    let spine_spots: [([f32; 2], f32); 12] = [
+        ([2.4, -24.4], 0.55),
+        ([-2.4, -24.4], -0.55),
+        ([15.2, -15.6], 0.35),
+        ([-14.8, -14.4], -0.35),
+        ([24.6, -10.4], 1.15),
+        ([-23.0, -9.0], -1.15),
+        ([26.4, -3.6], 1.57),
+        ([-24.6, -2.2], -1.57),
+        ([23.6, 3.4], 2.1),
+        ([-22.6, 4.4], -2.1),
+        ([18.4, 8.6], 2.8),
+        ([-17.6, 9.4], -2.8),
+    ];
+    for ([sx, sz], yaw) in spine_spots {
         spawn_part(
             commands,
             outer_spine.clone(),
             pal.chitin.clone(),
-            Transform::from_xyz(sx, 0.0, sz).with_rotation(outward_rot),
+            Transform::from_xyz(sx, -0.3, sz).with_rotation(Quat::from_rotation_y(yaw)),
             "TbsOuterDefensiveSpine",
         );
-        let tip_r = r + 2.55;
+        let (tx, tz) = (sx + 2.35 * yaw.sin(), sz + 2.35 * yaw.cos());
         spawn_part(
             commands,
             spine_tip.clone(),
             pal.crimson_glow.clone(),
-            Transform::from_xyz(tip_r * a.cos(), 8.95, -1.0 + tip_r * a.sin()),
+            Transform::from_xyz(tx, 8.25, tz),
             "TbsOuterSpineEmitter",
         );
     }
 
-    // Radial etched golden circuitry veins & aggressive crimson-purple plasma conduits across deck.
-    let radial_gold = meshes.add(slab_mesh(0.32, 0.03, 38.0));
-    let radial_vein = meshes.add(slab_mesh(0.14, 0.04, 37.4));
-    for i in 0..4 {
-        let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
-        spawn_part(
-            commands,
-            radial_gold.clone(),
-            pal.corrupt_gold.clone(),
-            Transform::from_xyz(0.0, 0.015, -1.0).with_rotation(Quat::from_rotation_y(angle)),
-            "TbsDeckGoldCircuit",
-        );
-        spawn_part(
-            commands,
-            radial_vein.clone(),
-            pal.crimson_glow.clone(),
-            Transform::from_xyz(0.0, 0.025, -1.0).with_rotation(Quat::from_rotation_y(angle)),
-            "TbsDeckPlasmaVein",
-        );
+    // Central axial war-causeway: faceted gunmetal spine from the south arrival dock
+    // through the War-Core to the northern prow command deck, with beveled edges.
+    let causeway = [
+        [0.0, -21.6],
+        [3.4, -18.6],
+        [TBS_CAUSEWAY_HALF_WIDTH, -14.0],
+        [TBS_CAUSEWAY_HALF_WIDTH, 10.6],
+        [3.2, 13.6],
+        [0.0, 15.4],
+        [-3.2, 13.6],
+        [-TBS_CAUSEWAY_HALF_WIDTH, 10.6],
+        [-TBS_CAUSEWAY_HALF_WIDTH, -14.0],
+        [-3.4, -18.6],
+    ];
+    let causeway_mesh = meshes.add(polygon_plate_mesh(&causeway, 0.0, 0.035));
+    spawn_part(commands, causeway_mesh, pal.iron.clone(), Transform::IDENTITY, "TbsAxialWarCauseway");
+    // Recessed crimson-amber energy conduits flanking the causeway, with gold trim.
+    let conduit = meshes.add(slab_mesh(0.22, 0.03, 28.0));
+    let conduit_gold = meshes.add(slab_mesh(0.10, 0.035, 28.0));
+    for sx in [-1.0_f32, 1.0] {
+        spawn_part(commands, conduit.clone(), pal.crimson_glow.clone(), Transform::from_xyz(sx * (TBS_CAUSEWAY_HALF_WIDTH - 0.45), 0.035, -1.6), "TbsCausewayConduit");
+        spawn_part(commands, conduit_gold.clone(), pal.corrupt_gold.clone(), Transform::from_xyz(sx * (TBS_CAUSEWAY_HALF_WIDTH - 0.95), 0.036, -1.6), "TbsCausewayGoldTrim");
+    }
+    // Centre keel line of etched gold running the length of the causeway (broken around the core).
+    let keel_line = meshes.add(slab_mesh(0.16, 0.02, 5.2));
+    for kz in [12.4, -15.6, -20.0] {
+        spawn_part(commands, keel_line.clone(), pal.corrupt_gold.clone(), Transform::from_xyz(0.0, 0.04, kz), "TbsCausewayKeelLine");
     }
 
-    // Concentric industrial iron walkways & golden circuit rings around the core.
-    let mid_circuit = meshes.add(ring_mesh(11.4, 11.75, 0.05, 16));
-    let inner_walk = meshes.add(ring_mesh(3.9, 5.2, 0.04, 16));
-    let inner_vein = meshes.add(ring_mesh(4.35, 4.75, 0.06, 16));
-    spawn_part(commands, mid_circuit, pal.corrupt_gold.clone(), Transform::from_xyz(0.0, 0.0, 0.0), "TbsMidGoldRing");
-    spawn_part(commands, inner_walk, pal.iron.clone(), Transform::from_xyz(0.0, 0.0, 0.0), "TbsInnerWalkway");
-    spawn_part(commands, inner_vein, pal.crimson_glow.clone(), Transform::from_xyz(0.0, 0.0, 0.0), "TbsInnerPlasmaConduit");
+    // Swept flank bastion wing deck plates (gunmetal facets) on east and west wings.
+    let wing_e = [[10.4, -12.6], [18.4, -12.2], [23.2, -8.0], [24.2, -3.6], [22.4, 1.2], [17.2, 4.6], [11.2, 2.6]];
+    let wing_w = [[-10.0, -12.0], [-17.0, -10.8], [-21.2, -7.0], [-22.4, -2.4], [-21.0, 2.4], [-16.6, 5.2], [-11.0, 3.4]];
+    for wing in [wing_e.as_slice(), wing_w.as_slice()] {
+        let plate = meshes.add(polygon_plate_mesh(wing, 0.0, 0.03));
+        spawn_part(commands, plate, pal.chitin.clone(), Transform::IDENTITY, "TbsBastionWingPlate");
+    }
+    // Armoured deck bridge strips linking each wing plate to the causeway.
+    let bridge = meshes.add(slab_mesh(5.6, 0.04, 2.2));
+    for (bx, byaw) in [(7.6, 0.0), (-7.6, 0.0)] {
+        spawn_part(commands, bridge.clone(), pal.iron.clone(), Transform::from_xyz(bx, 0.0, -3.0).with_rotation(Quat::from_rotation_y(byaw)), "TbsWingDeckBridge");
+    }
+
+    // Cantilevered obsidian chevron ribs leaning inward over the causeway edges.
+    let rib = meshes.add(rib_buttress_mesh(0.5, 0.8, 5.4, 1.7));
+    for (rx, rz, side) in [
+        (-6.3, 4.6, -1.0_f32),
+        (6.3, 4.6, 1.0),
+        (-6.3, -4.8, -1.0),
+        (6.3, -4.8, 1.0),
+        (-6.3, -13.2, -1.0),
+        (6.3, -13.2, 1.0),
+    ] {
+        // rib leans toward +Z locally; rotate so it leans inward toward the causeway axis.
+        let yaw = if side < 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
+        spawn_part(
+            commands,
+            rib.clone(),
+            pal.chitin.clone(),
+            Transform::from_xyz(rx, 0.0, rz).with_rotation(Quat::from_rotation_y(yaw)),
+            "TbsCausewayChevronRib",
+        );
+    }
+    // Angular beacon pylons at the causeway corners.
+    let beacon = meshes.add(jagged_spine_mesh(0.5, 0.56, 3.6, 0.1));
+    let beacon_gem = meshes.add(diamond_crystal_mesh(0.2, 0.42));
+    for [bx, bz] in TBS_BEACON_PYLON_SPOTS {
+        spawn_part(commands, beacon.clone(), pal.iron.clone(), Transform::from_xyz(bx, 0.0, bz), "TbsBeaconPylon");
+        spawn_part(commands, beacon_gem.clone(), pal.crimson_glow.clone(), Transform::from_xyz(bx, 3.85, bz), "TbsBeaconPylonCrystal");
+    }
 
     // 2. Central Consumption & Psionic Relay Core (0, 0) - vertical jagged centerpiece.
     let [cx, cz] = CORE_CENTER;
@@ -581,15 +916,24 @@ fn spawn_brood_spire_geometry(
         );
     }
 
-    // 3. South Arrival / Return Teleport Pad (E returns to Sanctuary).
+    // 3. South Angular Chevron Arrival Dock (E returns to Sanctuary).
+    // Sharp diamond Draek drop-dock deck with beveled gold-bronze docking rails.
     let [px, pz] = RETURN_PAD_SPOT;
-    let pad_base = meshes.add(frustum_mesh(2.60, 2.38, 0.16, 8));
-    let pad_gold = meshes.add(ring_mesh(1.88, 2.26, 0.10, 8));
-    let pad_glow = meshes.add(ring_mesh(1.42, 1.76, 0.12, 8));
-    let pad_ent = spawn_part(commands, pad_base, pal.iron.clone(), Transform::from_xyz(px, 0.0, pz), "TbsReturnPadBase");
+    let dock = [[0.0, -3.3], [3.0, 0.0], [0.0, 3.3], [-3.0, 0.0]];
+    let dock_mesh = meshes.add(polygon_plate_mesh(&dock, 0.0, 0.14));
+    let pad_ent = spawn_part(commands, dock_mesh, pal.iron.clone(), Transform::from_xyz(px, 0.035, pz), "TbsChevronDropDock");
     commands.entity(pad_ent).insert(BroodSpireReturnPad);
-    spawn_part(commands, pad_gold, pal.corrupt_gold.clone(), Transform::from_xyz(px, 0.15, pz), "TbsReturnPadGoldRing");
-    spawn_part(commands, pad_glow, pal.crimson_glow.clone(), Transform::from_xyz(px, 0.16, pz), "TbsReturnPadPlasmaRing");
+    let dock_rail = meshes.add(polygon_band_mesh(&dock, 0.0, 0.0, 0.84, 0.0));
+    spawn_part(commands, dock_rail, pal.gold_trim.clone(), Transform::from_xyz(px, 0.185, pz), "TbsDropDockGoldRails");
+    let dock_inner = [[0.0, -2.2], [2.0, 0.0], [0.0, 2.2], [-2.0, 0.0]];
+    let dock_inner_mesh = meshes.add(polygon_plate_mesh(&dock_inner, 0.0, 0.02));
+    spawn_part(commands, dock_inner_mesh, pal.obsidian.clone(), Transform::from_xyz(px, 0.175, pz), "TbsDropDockInnerPlate");
+    // Crimson guide chevrons on the dock and up the causeway, pointing north (-Z)
+    // toward the Dominion Commander and the Command Spire.
+    let guide = meshes.add(chevron_mesh(2.2, 1.0, 0.34));
+    for (gz, gy) in [(pz + 1.2, 0.2), (pz - 4.4, 0.04), (pz - 6.2, 0.04)] {
+        spawn_part(commands, guide.clone(), pal.crimson_glow.clone(), Transform::from_xyz(px, gy, gz), "TbsGuideChevron");
+    }
 
     // Twin boarding pylons flanking the Return Teleport Pad (outside use radius).
     let pad_pylon = meshes.add(jagged_spine_mesh(0.42, 0.48, 3.0, 0.15));
@@ -599,13 +943,14 @@ fn spawn_brood_spire_geometry(
         spawn_part(commands, pad_gem.clone(), pal.crownstone_glow.clone(), Transform::from_xyz(px + sx, 3.25, pz + 0.12), "TbsPadPylonCrystal");
     }
 
-    // 4. Dominion Command Dais (north of core, ready for future QUEST-TBS-1).
+    // 4. Dominion Command Dais (north of core): stepped angular command plate.
     let [lx, lz] = COMMAND_DAIS_SPOT;
-    let dais = meshes.add(frustum_mesh(2.25, 1.98, 0.24, 8));
-    let dais_trim = meshes.add(ring_mesh(1.75, 2.00, 0.08, 8));
-    let dais_ent = spawn_part(commands, dais, pal.obsidian.clone(), Transform::from_xyz(lx, 0.0, lz), "DominionCommandDais");
+    let dais_poly = [[0.0, -2.5], [2.3, -0.8], [1.7, 1.9], [-1.7, 1.9], [-2.3, -0.8]];
+    let dais = meshes.add(polygon_plate_mesh(&dais_poly, 0.0, 0.24));
+    let dais_trim = meshes.add(polygon_band_mesh(&dais_poly, 0.0, 0.0, 0.86, 0.0));
+    let dais_ent = spawn_part(commands, dais, pal.obsidian.clone(), Transform::from_xyz(lx, 0.035, lz), "DominionCommandDais");
     commands.entity(dais_ent).insert(DominionCommandDais);
-    spawn_part(commands, dais_trim, pal.gold_trim.clone(), Transform::from_xyz(lx, 0.22, lz), "DominionDaisGoldTrim");
+    spawn_part(commands, dais_trim, pal.gold_trim.clone(), Transform::from_xyz(lx, 0.285, lz), "DominionDaisGoldTrim");
 
     // 5. North Apex Command Spire - Throne of the Hivelord (BROOD_SPIRE.md 5.1).
     let [hx, hz] = APEX_SPIRE_SPOT;
@@ -630,8 +975,11 @@ fn spawn_brood_spire_geometry(
     let obelisk_gem = meshes.add(diamond_crystal_mesh(0.46, 0.95));
     for dx in [-5.8, 5.8] {
         spawn_part(commands, wing.clone(), pal.chitin.clone(), Transform::from_xyz(hx + dx * 0.56, 0.0, hz + 0.8), "ApexSpireButtress");
-        spawn_part(commands, obelisk.clone(), pal.obsidian.clone(), Transform::from_xyz(hx + dx, 0.0, hz + 1.5), "ApexRelayObelisk");
-        spawn_part(commands, obelisk_gem.clone(), pal.crimson_glow.clone(), Transform::from_xyz(hx + dx, 8.55, hz + 1.5), "ApexRelayCrystal");
+    }
+    // r2: obelisks sit on the angular prow deck (shared with TBS_SOLIDS).
+    for [ox, oz] in APEX_RELAY_OBELISK_SPOTS {
+        spawn_part(commands, obelisk.clone(), pal.obsidian.clone(), Transform::from_xyz(ox, 0.0, oz), "ApexRelayObelisk");
+        spawn_part(commands, obelisk_gem.clone(), pal.crimson_glow.clone(), Transform::from_xyz(ox, 8.55, oz), "ApexRelayCrystal");
     }
 
     // 6. West Gestation & Bio-Forge Decks (BROOD_SPIRE.md 5.2).
@@ -904,8 +1252,8 @@ mod tests {
         assert!(!point_clear_of_solids(CORE_CENTER[0], CORE_CENTER[1], 0.4));
         for (c, r) in brood_spire_solids() {
             assert!(
-                c.distance(Vec2::new(0.0, -1.0)) + r < 23.4,
-                "{c:?} solid past the deck edge"
+                tbs_deck_contains(c.x, c.y) && tbs_deck_edge_distance(c.x, c.y) >= r,
+                "{c:?} r={r} solid footprint past the angular deck edge"
             );
         }
     }
@@ -1230,3 +1578,138 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod tbs_arch_tests {
+    use super::*;
+
+    #[test]
+    fn tbs_arch_deck_footprint_is_angular_not_circular() {
+        // Outline vertices are not at one radius from any centre.
+        let radii: Vec<f32> = TBS_DECK_OUTLINE
+            .iter()
+            .map(|&[x, z]| (x * x + (z + 4.0) * (z + 4.0)).sqrt())
+            .collect();
+        let min = radii.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = radii.iter().copied().fold(0.0, f32::max);
+        assert!(max - min > 8.0, "outline radii vary {min}..{max}");
+        // Chevron prow reaches far north; swept wings reach far east and west.
+        assert!(tbs_deck_contains(0.0, -26.0), "prow tip");
+        assert!(tbs_deck_contains(24.0, -4.0), "east wing tip");
+        assert!(tbs_deck_contains(-22.0, -3.0), "west wing tip");
+        // The old circular rim corners are void now, and the aft hull trenches are cut out.
+        for (x, z) in [(17.0, 17.0), (-17.0, 17.0), (17.0, -19.0), (-17.0, -19.0), (0.0, 19.5)] {
+            assert!(!tbs_deck_contains(x, z), "({x}, {z}) should be off the angular deck");
+        }
+        assert!(!tbs_deck_contains(13.5, 9.6), "east aft hull trench");
+        assert!(!tbs_deck_contains(-13.5, 9.8), "west aft hull trench");
+        // Axial shape: longer north-south than the stern is wide.
+        assert!(TBS_CAUSEWAY_HALF_WIDTH < 6.0);
+    }
+
+    #[test]
+    fn tbs_arch_spawn_liaison_and_relay_nodes_are_walkable() {
+        assert!(tbs_deck_walkable(TBS_SPAWN_POS.x, TBS_SPAWN_POS.z, 1.0));
+        assert!(tbs_deck_walkable(RETURN_PAD_SPOT[0], RETURN_PAD_SPOT[1], 1.0));
+        assert!(tbs_deck_walkable(COMMAND_DAIS_SPOT[0], COMMAND_DAIS_SPOT[1], 1.0));
+        for (i, [x, z]) in crate::quest_tbs::NODE_SPOTS.iter().enumerate() {
+            assert!(tbs_deck_walkable(*x, *z, 1.0), "relay node {i} off deck");
+            assert!(point_clear_of_solids(*x, *z, 0.7), "relay node {i} in a solid");
+        }
+        for [x, z] in BIO_FORGE_SPOTS {
+            assert!(tbs_deck_contains(x, z));
+        }
+        assert!(tbs_deck_contains(RELAY_ARRAY_SPOT[0], RELAY_ARRAY_SPOT[1]));
+        assert!(tbs_deck_contains(APEX_SPIRE_SPOT[0], APEX_SPIRE_SPOT[1]));
+        // Straight walk from spawn north to the Dominion Commander stays on deck.
+        for step in 0..=40 {
+            let z = 8.2 - step as f32 * 0.445;
+            assert!(tbs_deck_walkable(0.0, z, 0.5), "causeway off deck at z={z}");
+        }
+    }
+
+    #[test]
+    fn tbs_arch_minimap_renders_angular_warship_silhouette() {
+        use crate::map_minimap::charted_floor_color;
+        let void = charted_floor_color(PlaceId::BroodSpire, 17.0, 17.0);
+        assert_eq!(void, charted_floor_color(PlaceId::BroodSpire, 60.0, 60.0));
+        assert_eq!(charted_floor_color(PlaceId::BroodSpire, -17.0, -19.0), void);
+        for (x, z) in [(0.0, -26.0), (24.0, -4.0), (-22.0, -3.0), (0.0, 16.5)] {
+            assert_ne!(charted_floor_color(PlaceId::BroodSpire, x, z), void, "({x}, {z}) on deck");
+        }
+        // Not rotationally symmetric: a circle maps (x, z) to (z, x); the warship does not.
+        let mut differ = 0;
+        for i in -30..=30 {
+            for j in -30..=30 {
+                let (x, z) = (i as f32, j as f32);
+                if charted_floor_color(PlaceId::BroodSpire, x, z) != charted_floor_color(PlaceId::BroodSpire, z, x) {
+                    differ += 1;
+                }
+            }
+        }
+        assert!(differ > 40, "minimap footprint should not be circular, differ={differ}");
+    }
+
+    #[test]
+    fn tbs_arch_palette_has_no_brown_beige_and_source_is_ascii() {
+        for c in [
+            TBS_OBSIDIAN,
+            TBS_CHITIN,
+            TBS_IRON,
+            TBS_CORRUPT_GOLD,
+            TBS_GOLD_TRIM,
+            TBS_PSIONIC_CRIMSON,
+            TBS_CROWNSTONE_PURPLE,
+            TBS_BANNER_DARK,
+        ] {
+            assert!(!crate::climate_plane::is_brown_beige_family(Color::srgb(c[0], c[1], c[2])), "{c:?}");
+        }
+        let src = include_str!("brood_spire_hub.rs");
+        assert!(src.is_ascii());
+        let allow = concat!("#[", "allow(");
+        assert!(!src.contains(allow));
+        let tris = triangulate(&TBS_DECK_OUTLINE);
+        assert_eq!(tris.len(), TBS_DECK_OUTLINE.len() - 2, "deck triangulates fully");
+    }
+}
+
+#[cfg(test)]
+mod tbs_arch_r2_tests {
+    use super::*;
+
+    #[test]
+    fn tbs_arch_r2_every_solid_footprint_inside_angular_deck() {
+        for (c, r) in brood_spire_solids() {
+            assert!(tbs_deck_contains(c.x, c.y), "{c:?} center off deck");
+            assert!(
+                tbs_deck_edge_distance(c.x, c.y) >= r,
+                "{c:?} r={r} footprint overhangs the angular deck"
+            );
+        }
+        for spot in APEX_RELAY_OBELISK_SPOTS {
+            assert!(TBS_SOLIDS.iter().any(|&(c, r)| c == spot && r >= 1.3));
+            // Visual base is 1.4 m wide; its corners stay on the deck too.
+            assert!(tbs_deck_edge_distance(spot[0], spot[1]) >= 1.4 * 0.5 * 2.0_f32.sqrt());
+        }
+    }
+
+    #[test]
+    fn tbs_arch_r2_every_beacon_pylon_sits_on_deck() {
+        for [bx, bz] in TBS_BEACON_PYLON_SPOTS {
+            assert!(tbs_deck_contains(bx, bz), "beacon ({bx}, {bz}) off deck");
+            assert!(tbs_deck_walkable(bx, bz, 0.5), "beacon ({bx}, {bz}) too close to deck edge");
+            assert!(point_clear_of_solids(bx, bz, 0.6), "beacon ({bx}, {bz}) in a solid");
+        }
+        assert!(point_clear_of_solids(COMMAND_DAIS_SPOT[0], COMMAND_DAIS_SPOT[1], 0.65));
+        for [x, z] in crate::quest_tbs::NODE_SPOTS {
+            assert!(point_clear_of_solids(x, z, 0.7));
+        }
+        let solids: Vec<_> = brood_spire_solids().collect();
+        for (i, (a, ra)) in solids.iter().enumerate() {
+            for (b, rb) in solids.iter().skip(i + 1) {
+                let gap = a.distance(*b) - ra - rb;
+                assert!(gap > -0.05, "solids {a:?} and {b:?} overlap by {}", -gap);
+            }
+        }
+    }
+}

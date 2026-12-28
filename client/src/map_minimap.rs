@@ -329,16 +329,20 @@ fn taun_floor(p: Vec2) -> Color {
     }
 }
 
-/// TBS, The Brood Spire: obsidian and chitin orbital command deck, brass circuitry rings,
-/// crimson-amber psionic conduits, crownstone relay east and bio-forge decks west.
+/// TBS, The Brood Spire (HUB-ARCH-TBS-1): angular Draek dreadnought command deck.
+/// Chevron prow north, axial gunmetal war-causeway with crimson conduits, twin swept
+/// flank bastion wings, aft hull-trench notches and a chevron stern. Not a circle.
 fn brood_spire_floor(p: Vec2) -> Color {
     use crate::brood_spire_hub as b;
-    let r = p.length();
-    let rim = b::PERIMETER_RIM_RADIUS;
-    if r > rim + 0.8 {
+    if !b::tbs_deck_contains(p.x, p.y) {
+        // Aft hull trenches between the wings and the stern read as dark recessed hull.
+        if in_tbs_trench(p) {
+            return hub_rgb(hub_mix(HUB_VOID_TBS, b::TBS_OBSIDIAN, 0.55));
+        }
         return hub_rgb(HUB_VOID_TBS);
     }
-    if r > rim - 0.7 {
+    let edge = b::tbs_deck_edge_distance(p.x, p.y);
+    if edge < 0.9 {
         return hub_rgb(b::TBS_CORRUPT_GOLD);
     }
     if in_solids(p, &b::TBS_SOLIDS[1..4], 0.0) {
@@ -353,40 +357,59 @@ fn brood_spire_floor(p: Vec2) -> Color {
     if in_solids(p, &b::TBS_SOLIDS[7..], 0.0) {
         return hub_rgb(b::TBS_CORRUPT_GOLD);
     }
-    if r <= 2.55 {
+    let core = Vec2::new(b::CORE_CENTER[0], b::CORE_CENTER[1]);
+    let rc = p.distance(core);
+    if rc <= 2.55 {
         return hub_rgb(b::TBS_PSIONIC_CRIMSON);
     }
-    if r <= 3.3 {
+    if rc <= 3.3 {
         return hub_rgb(b::TBS_GOLD_TRIM);
     }
-    if (9.6..=10.3).contains(&r) {
-        return hub_rgb(b::TBS_PSIONIC_CRIMSON);
-    }
-    if (15.4..=16.0).contains(&r) {
-        return hub_rgb(b::TBS_CORRUPT_GOLD);
-    }
-    if near_spot(p, b::RETURN_PAD_SPOT, 3.0) {
+    // Chevron arrival dock (diamond) at the south Return Teleport Pad.
+    let [rx, rz] = b::RETURN_PAD_SPOT;
+    let dock = (p.x - rx).abs() / 3.0 + (p.y - rz).abs() / 3.3;
+    if dock <= 0.72 {
         return hub_rgb(b::TBS_IRON);
     }
-    if on_spoke(
-        p,
-        &[
-            b::RETURN_PAD_SPOT,
-            b::APEX_SPIRE_SPOT,
-            [-rim, 0.0],
-            [rim, 0.0],
-            [-rim * 0.7, -rim * 0.7],
-            [rim * 0.7, -rim * 0.7],
-        ],
-        0.8,
-    ) {
-        return hub_rgb([0.92, 0.50, 0.20]);
+    if dock <= 1.0 {
+        return hub_rgb(b::TBS_GOLD_TRIM);
     }
-    if r <= 9.6 {
-        hub_rgb(b::TBS_CHITIN)
-    } else {
-        hub_rgb(hub_mix(b::TBS_OBSIDIAN, b::TBS_CHITIN, 0.5))
+    // Axial war-causeway spine with crimson conduit edges.
+    let ax = (p.x - b::CORE_CENTER[0]).abs();
+    let on_causeway_z = (-21.6..=15.4).contains(&p.y);
+    if on_causeway_z && ax <= b::TBS_CAUSEWAY_HALF_WIDTH {
+        if ax >= b::TBS_CAUSEWAY_HALF_WIDTH - 0.7 {
+            return hub_rgb(b::TBS_PSIONIC_CRIMSON);
+        }
+        return hub_rgb(b::TBS_IRON);
     }
+    if edge < 2.0 {
+        return hub_rgb(b::TBS_CHITIN);
+    }
+    hub_rgb(hub_mix(b::TBS_OBSIDIAN, b::TBS_CHITIN, 0.5))
+}
+
+/// Aft hull-trench notches between each bastion wing and the stern (outside the deck).
+fn in_tbs_trench(p: Vec2) -> bool {
+    const EAST: [[f32; 2]; 6] = [[9.9, 4.9], [13.0, 7.9], [17.6, 8.6], [15.4, 11.4], [10.4, 10.6], [8.2, 8.2]];
+    const WEST: [[f32; 2]; 6] = [[-9.7, 5.1], [-12.6, 8.3], [-16.7, 9.2], [-15.0, 11.8], [-10.2, 10.8], [-8.2, 8.4]];
+    poly_contains(p, &EAST) || poly_contains(p, &WEST)
+}
+
+fn poly_contains(p: Vec2, poly: &[[f32; 2]]) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    for i in 0..n {
+        let [x1, z1] = poly[i];
+        let [x2, z2] = poly[(i + 1) % n];
+        if (z1 > p.y) != (z2 > p.y) {
+            let xi = x1 + (p.y - z1) * (x2 - x1) / (z2 - z1);
+            if p.x < xi {
+                inside = !inside;
+            }
+        }
+    }
+    inside
 }
 
 const STALACTITE_OBSIDIAN: [f32; 3] = [0.14, 0.15, 0.21];
