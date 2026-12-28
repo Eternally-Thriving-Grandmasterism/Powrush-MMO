@@ -436,6 +436,21 @@ struct ClimateLook {
     roughness: f32,
 }
 
+/// TAUN's climate ground colour (realm 6), shown outside the trident
+/// parapets.
+#[cfg(test)]
+pub(crate) fn taun_ground_colour() -> Color {
+    look_for(Some(6)).ground
+}
+/// TAUN's climate stone and plate-edge fence colours (realm 6).
+#[cfg(test)]
+pub(crate) fn taun_stone_colour() -> Color {
+    look_for(Some(6)).stone
+}
+#[cfg(test)]
+pub(crate) fn taun_fence_colour() -> Color {
+    look_for(Some(6)).fence
+}
 /// The Well's climate ground colour (realm 5), shown outside the
 /// star-prism parapets.
 #[cfg(test)]
@@ -523,14 +538,21 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
         // Deep orbital twilight sky, pale-gold deck plating, violet seam light.
         Some(6) => ClimateLook {
             name: "TAUN", // TAUN_SKY
-            ground: Color::srgb(0.80, 0.77, 0.70),
+            // HUB-ARCH-TAUN-1: deep orbital indigo, not the old beige
+            // (0.80, 0.77, 0.70). The trident deck lowers this plane, so it
+            // shows outside the parapets and must pass the no-beige law.
+            ground: Color::srgb(0.18, 0.19, 0.34),
             ground_tex: None,
             sky: Color::srgb(0.10, 0.09, 0.24),
             fog: Color::srgb(0.30, 0.26, 0.48),
             ambient: Color::srgb(0.62, 0.62, 0.86),
             node: Color::srgb(0.62, 0.42, 0.98),
-            stone: Color::srgb(0.88, 0.84, 0.74),
-            fence: Color::srgb(0.86, 0.74, 0.46),
+            // HUB-ARCH-TAUN-1: the +/-28 m plate-edge yard fence wears the
+            // fence colour, and it stood outside the east wing as a champagne
+            // rail. Cool orbital indigo and pearl-slate replace the old
+            // pale-gold ivory (0.88, 0.84, 0.74) and champagne (0.86, 0.74, 0.46).
+            stone: Color::srgb(0.76, 0.78, 0.88),
+            fence: Color::srgb(0.24, 0.25, 0.44),
             fog_start: 48.0,
             fog_end: 150.0,
             ambient_bright: 300.0,

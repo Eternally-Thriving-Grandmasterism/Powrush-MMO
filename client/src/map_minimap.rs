@@ -197,10 +197,6 @@ fn seg_dist(p: Vec2, a: [f32; 2], b: [f32; 2]) -> f32 {
     p.distance(a + ab * t)
 }
 
-fn on_spoke(p: Vec2, ends: &[[f32; 2]], w: f32) -> bool {
-    ends.iter().any(|&e| seg_dist(p, [0.0, 0.0], e) <= w)
-}
-
 fn in_solids(p: Vec2, solids: &[([f32; 2], f32)], grow: f32) -> bool {
     solids
         .iter()
@@ -297,16 +293,23 @@ fn the_well_floor(p: Vec2) -> Color {
     }
 }
 
-/// TAUN: cobalt and silver-blue orbital ring deck, pale-gold radial concourses, violet
-/// resonance seams, aurora-blue core, hangar bays west and the resonance chamber east.
+/// TAUN (HUB-ARCH-TAUN-1): Quellorian auroral orbital trident unification deck.
+/// Wide north astrolabe prow, twin swept lateral unification wings, recessed
+/// docking-bay notches, slender south arrival docking finger, pale-gold facet
+/// edges, blue-white unification conduits and observation pylons. Not a circle.
 fn taun_floor(p: Vec2) -> Color {
     use crate::taun_hub as t;
-    let r = p.length();
-    let rim = t::OBSERVATION_RIM_RADIUS;
-    if r > rim + 0.8 {
+    if !t::taun_deck_contains(p) {
         return hub_rgb(HUB_VOID_TAUN);
     }
-    if r > rim - 0.7 {
+    let edge = t::taun_deck_edge_distance(p);
+    if edge < 0.55 {
+        return hub_rgb(t::TAUN_AURORA_BLUE);
+    }
+    if edge < 1.25 {
+        return hub_rgb(t::TAUN_PALE_GOLD);
+    }
+    if t::TAUN_OBS_PYLON_SPOTS.iter().any(|&s| near_spot(p, s, 1.1)) {
         return hub_rgb(t::TAUN_AURORA_BLUE);
     }
     if in_solids(p, &t::TAUN_SOLIDS[3..6], 0.0) {
@@ -318,38 +321,45 @@ fn taun_floor(p: Vec2) -> Color {
     if in_solids(p, &t::TAUN_SOLIDS[8..], 0.0) {
         return hub_rgb(t::TAUN_VIOLET_SEAM);
     }
+    let r = p.length();
     if r <= 2.4 {
         return hub_rgb(t::TAUN_AURORA_BLUE);
     }
     if r <= 3.4 {
         return hub_rgb(t::TAUN_VIOLET_SEAM);
     }
-    if (7.6..=8.3).contains(&r) || (14.6..=15.3).contains(&r) {
-        return hub_rgb(t::TAUN_VIOLET_SEAM);
-    }
     if near_spot(p, t::RETURN_PAD_SPOT, 3.0) {
         return hub_rgb(hub_mix(t::TAUN_TITANIUM, t::TAUN_AURORA_BLUE, 0.45));
     }
-    if on_spoke(
-        p,
-        &[
-            t::RETURN_PAD_SPOT,
-            t::COMMAND_SPIRE_SPOT,
-            [-rim, 0.0],
-            [rim, 0.0],
-            [-rim * 0.7, rim * 0.7],
-            [rim * 0.7, rim * 0.7],
-            [-rim * 0.7, -rim * 0.7],
-            [rim * 0.7, -rim * 0.7],
-        ],
-        1.0,
-    ) {
-        return hub_rgb(t::TAUN_PALE_GOLD);
+    if near_spot(p, t::LIAISON_DAIS_SPOT, 2.2) {
+        return hub_rgb(t::TAUN_TITANIUM);
     }
-    if r <= 7.6 {
-        hub_rgb([0.30, 0.42, 0.66])
+    // Auroral unification conduits from the core to the prow, wings and finger.
+    for e in t::TAUN_CONDUIT_ENDS {
+        let d = seg_dist(p, t::CORE_CENTER, e);
+        let along = p.dot(Vec2::new(e[0], e[1]).normalize_or_zero());
+        if along >= t::TAUN_CONDUIT_INNER && d <= 1.25 {
+            if d <= 0.26 {
+                return hub_rgb(t::TAUN_AURORA_BLUE);
+            }
+            if d >= 0.9 {
+                return hub_rgb(t::TAUN_VIOLET_SEAM);
+            }
+            return hub_rgb(t::TAUN_TITANIUM);
+        }
+    }
+    // Auroral conduit channels flanking the south arrival avenue.
+    if (0.0..=12.0).contains(&p.y) && ((p.x - 7.2).abs() <= 1.1 || (p.x + 7.2).abs() <= 1.1) {
+        return hub_rgb(t::TAUN_AURORA_BLUE);
+    }
+    // North astrolabe terrace reads as titanium under the Command Spire.
+    if p.y <= -12.6 && p.x.abs() <= 9.6 {
+        return hub_rgb(hub_mix(t::TAUN_TITANIUM, t::TAUN_DECK_IVORY, 0.35));
+    }
+    if r <= 8.0 {
+        hub_rgb(hub_mix(t::TAUN_DECK_IVORY, t::TAUN_TITANIUM, 0.35))
     } else {
-        hub_rgb([0.22, 0.32, 0.54])
+        hub_rgb(t::TAUN_DECK_IVORY)
     }
 }
 
