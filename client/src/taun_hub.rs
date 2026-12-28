@@ -1145,6 +1145,7 @@ fn sync_taun_ground_plane(
         let want = if here {
             TAUN_GROUND_DROP_Y
         } else if current != Some(PlaceId::TheWell)
+            && current != Some(PlaceId::StalactiteCity)
             && (tf.translation.y - TAUN_GROUND_DROP_Y).abs() < 1e-4
         {
             CLIMATE_GROUND_Y
@@ -1167,13 +1168,17 @@ fn sync_taun_plate_edge(
     travel: Option<Res<HexTravelState>>,
     mut edges: Query<(&Name, &mut Visibility)>,
 ) {
-    let here = travel.as_deref().is_some_and(|t| t.current == PlaceId::Taun);
+    let current = travel.as_deref().map(|t| t.current);
+    let here = current == Some(PlaceId::Taun);
     for (name, mut vis) in &mut edges {
         if name.as_str() != "PlateEdge" {
             continue;
         }
         let want = if here {
             Visibility::Hidden
+        } else if current == Some(PlaceId::StalactiteCity) {
+            // HUB-ARCH-STALACTITE-1: Stalactite City hides the fence too.
+            continue;
         } else {
             Visibility::Visible
         };

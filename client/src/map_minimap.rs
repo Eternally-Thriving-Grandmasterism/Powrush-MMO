@@ -449,22 +449,26 @@ fn poly_contains(p: Vec2, poly: &[[f32; 2]]) -> bool {
 const STALACTITE_OBSIDIAN: [f32; 3] = [0.14, 0.15, 0.21];
 const STALACTITE_SLATE: [f32; 3] = [0.21, 0.23, 0.30];
 const STALACTITE_IRON: [f32; 3] = [0.32, 0.35, 0.42];
-const STALACTITE_BRONZE: [f32; 3] = [0.74, 0.54, 0.28];
+const STALACTITE_STEEL: [f32; 3] = [0.56, 0.60, 0.70];
 const STALACTITE_TEAL: [f32; 3] = [0.18, 0.62, 0.68];
 const STALACTITE_AMBER: [f32; 3] = [0.92, 0.60, 0.22];
 
-/// Stalactite City: machined iron-slate cavern platform, bronze octagonal rim and plaza
-/// rings, teal-cyan radial conduits, eight stalactite anchor piers, the frame-forge west
-/// and the cartography relay east. No bark, vines or foliage.
+/// Stalactite City (HUB-ARCH-STALACTITE-1): Cydruid stepped cruciform / H-bridge
+/// industrial hollows foundry deck. Wide cantilevered east and west cyber-foundry
+/// bays, a recessed central spine-bridge with amber conduits and bolted steel
+/// expansion seams, a stepped north Assembly Vault terrace, a south lift-head
+/// docking gantry, steel and cyan facet edges, and eight anchor piers. Not a circle.
 fn stalactite_floor(p: Vec2) -> Color {
     use crate::stalactite_city_hub as s;
-    let r = p.length();
-    let rim = s::DECK_RADIUS;
-    if r > rim + 0.8 {
+    if !s::stalactite_deck_contains(p) {
         return hub_rgb(HUB_VOID_STALACTITE);
     }
-    if r > rim - 0.9 {
-        return hub_rgb(STALACTITE_BRONZE);
+    let edge = s::stalactite_deck_edge_distance(p);
+    if edge < 0.55 {
+        return hub_rgb(STALACTITE_STEEL);
+    }
+    if edge < 1.15 {
+        return hub_rgb(STALACTITE_TEAL);
     }
     if in_solids(p, &s::STALACTITE_SOLIDS[1..9], 0.2) {
         return hub_rgb(STALACTITE_IRON);
@@ -478,33 +482,62 @@ fn stalactite_floor(p: Vec2) -> Color {
     if in_solids(p, &s::STALACTITE_SOLIDS[12..], 0.0) {
         return hub_rgb(STALACTITE_TEAL);
     }
+    // South lift-head docking gantry posts and head beam.
+    if s::STALACTITE_GANTRY_POST_SPOTS.iter().any(|&g| near_spot(p, g, 0.8)) {
+        return hub_rgb(STALACTITE_IRON);
+    }
+    if (21.4..=22.2).contains(&p.y) && p.x.abs() <= 5.8 {
+        return hub_rgb(STALACTITE_STEEL);
+    }
+    let r = p.length();
     if r <= 2.9 {
         return hub_rgb(STALACTITE_IRON);
     }
     if r <= 3.6 {
         return hub_rgb(STALACTITE_TEAL);
     }
-    if (6.2..=7.4).contains(&r) {
-        return hub_rgb(STALACTITE_BRONZE);
+    // South return pad: gunmetal base with a cyan inner ring, matching the
+    // 3D pad. The old iron/amber mix read tan (brown/beige family).
+    if near_spot(p, s::RETURN_PAD_SPOT, 3.1) {
+        let d = (p - Vec2::new(s::RETURN_PAD_SPOT[0], s::RETURN_PAD_SPOT[1])).length();
+        if (1.5..=1.75).contains(&d) {
+            return hub_rgb(STALACTITE_TEAL);
+        }
+        return hub_rgb(STALACTITE_IRON);
     }
-    if (10.4..=11.2).contains(&r) {
-        return hub_rgb(STALACTITE_TEAL);
+    if near_spot(p, s::STEWARD_DAIS_SPOT, 2.6) {
+        return hub_rgb(STALACTITE_SLATE);
     }
-    if near_spot(p, s::RETURN_PAD_SPOT, 3.2) {
-        return hub_rgb(hub_mix(STALACTITE_IRON, STALACTITE_BRONZE, 0.45));
+    // Recessed central spine-bridge: amber diagnostic conduits and bolted seams.
+    if p.x.abs() <= 1.5 && (-19.5..=18.0).contains(&p.y) {
+        if (0.95..=1.35).contains(&p.x.abs()) {
+            return hub_rgb(STALACTITE_AMBER);
+        }
+        return hub_rgb(STALACTITE_SLATE);
     }
-    // Eight radial conduits out to the anchor piers.
-    let conduit = (0..8).any(|k| {
-        let a = k as f32 * std::f32::consts::FRAC_PI_4;
-        seg_dist(p, [0.0, 0.0], [20.8 * a.cos(), 20.8 * a.sin()]) <= 0.7
-    });
-    if conduit && r > 3.6 {
-        return hub_rgb(STALACTITE_TEAL);
+    for z in [-13.0_f32, -4.5, 4.5, 12.0] {
+        if (p.y - z).abs() <= 0.25 && p.x.abs() <= 3.2 {
+            return hub_rgb(STALACTITE_STEEL);
+        }
     }
-    if r <= 10.4 {
-        hub_rgb(STALACTITE_SLATE)
-    } else {
+    // East-west foundry bridge channels into the cantilevered bays.
+    if p.y.abs() <= 1.4 && p.x.abs() <= 21.0 && r > 3.6 {
+        if (0.9..=1.2).contains(&p.y.abs()) {
+            return hub_rgb(STALACTITE_TEAL);
+        }
+        return hub_rgb(STALACTITE_SLATE);
+    }
+    // Stepped north Assembly Vault terrace and south lift-head step lines.
+    if (p.y + 17.1).abs() <= 0.3 && p.x.abs() <= 10.0 {
+        return hub_rgb(STALACTITE_IRON);
+    }
+    if (p.y - 16.7).abs() <= 0.3 && p.x.abs() <= 9.0 {
+        return hub_rgb(STALACTITE_IRON);
+    }
+    if p.x.abs() >= 11.0 {
         hub_rgb(hub_mix(STALACTITE_OBSIDIAN, STALACTITE_SLATE, 0.6))
+    } else {
+        hub_rgb(STALACTITE_SLATE)
     }
 }
 

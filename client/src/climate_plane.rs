@@ -451,6 +451,20 @@ pub(crate) fn taun_stone_colour() -> Color {
 pub(crate) fn taun_fence_colour() -> Color {
     look_for(Some(6)).fence
 }
+/// Stalactite City's climate ground, stone and plate-edge fence colours
+/// (realm 8), shown outside the foundry deck parapets.
+#[cfg(test)]
+pub(crate) fn stalactite_ground_colour() -> Color {
+    look_for(Some(8)).ground
+}
+#[cfg(test)]
+pub(crate) fn stalactite_stone_colour() -> Color {
+    look_for(Some(8)).stone
+}
+#[cfg(test)]
+pub(crate) fn stalactite_fence_colour() -> Color {
+    look_for(Some(8)).fence
+}
 /// The Well's climate ground colour (realm 5), shown outside the
 /// star-prism parapets.
 #[cfg(test)]
@@ -586,7 +600,9 @@ fn look_for(realm: Option<u8>) -> ClimateLook {
             ambient: Color::srgb(0.56, 0.54, 0.78),
             node: Color::srgb(0.96, 0.66, 0.24),
             stone: Color::srgb(0.24, 0.26, 0.32),
-            fence: Color::srgb(0.76, 0.56, 0.30),
+            // HUB-ARCH-STALACTITE-1: cool machined slate-indigo instead of the
+            // old warm brown/bronze (0.76, 0.56, 0.30).
+            fence: Color::srgb(0.22, 0.24, 0.34),
             fog_start: 44.0,
             fog_end: 138.0,
             ambient_bright: 280.0,
