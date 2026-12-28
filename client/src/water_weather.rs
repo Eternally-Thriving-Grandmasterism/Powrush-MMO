@@ -1,11 +1,24 @@
 //! WATER-WEATHER-1 (Phase A Card 4) — Animated stylized water polish & living
 //! Sanctuary weather / ambient particles.
 //!
-//! Strictly Sanctuary-only (`in_sanctuary(realm)` == `None | Some(0)`):
+//! Sanctuary weather is Sanctuary-only (`atmos_place(realm, place)` ==
+//! `AtmosPlace::Sanctuary`, i.e. `None | Some(0)`):
 //! - Heartwood (`Some(2)`) keeps its `docs/ART_BIBLE.md:79` indigo-violet dusk
 //!   and its sapphire `HeartwoodWater` pond untouched.
 //! - Threshold (`Some(1) | Some(4)`) keeps its grey pipe-air untouched.
 //! - Depths (`Some(3)`) keeps its wet-stone night untouched.
+//!
+//! HUB-AMBIENT-FX-1: `in_sanctuary(realm)` only excluded realms 1 to 4, so the
+//! four racial capital hubs (The Well 5, TAUN 6, The Brood Spire 7, Stalactite
+//! City 8) leaked Sanctuary rain, cobblestone splashes, breeze petals and the
+//! Sanctuary water polish. Those now follow `atmos_place` and stay strictly
+//! Sanctuary-only. Each capital hub instead reuses the `WeatherMote` pool (no
+//! new mesh entities) for its own ambient air motes on Medium and up:
+//! - The Well: prism-cyan and alabaster crystalline resonance motes, rising.
+//! - TAUN: electric-cyan and aurora-violet orbital telemetry motes, drifting.
+//! - The Brood Spire: amber-crimson forge embers and psionic sparks, rising.
+//! - Stalactite City: amber-copper conduit sparks and steel-slate mineral
+//!   motes (C0: no green-dominant tints, no petals, no rain).
 //! - Never writes `DistanceFog`, `GlobalAmbientLight`, `DirectionalLight`, or
 //!   `ClearColor`, so it never fights `atmos_light_sky.rs`, `climate_plane.rs`,
 //!   `shard_climate.rs`, or `world_answer.rs`.
@@ -43,9 +56,11 @@ use bevy::prelude::*;
 use shared::local_settings::GraphicsPreset;
 
 use crate::atmos_light_sky::{
-    atmos_key, in_sanctuary, mood_position, sun_azimuth_rad, AtmosKey, REDUCED_MOTION_MOOD,
+    atmos_key, atmos_place, mood_position, sun_azimuth_rad, AtmosKey, AtmosPlace,
+    REDUCED_MOTION_MOOD,
 };
 use crate::heartwood_lip::HeartwoodWater;
+use crate::hex_travel::HexTravelState;
 use crate::human_presence::SoftPresence;
 use crate::living_day::LivingDay;
 use crate::living_practice_loop::SoftPlayerRealm;
@@ -323,7 +338,48 @@ struct Ww1Materials {
     petal_gold: Handle<StandardMaterial>,
     rain: Handle<StandardMaterial>,
     splash: Handle<StandardMaterial>,
+    /// HUB-AMBIENT-FX-1: two mote tints per capital hub, in hub order
+    /// (The Well, TAUN, The Brood Spire, Stalactite City).
+    hub_motes: [[Handle<StandardMaterial>; 2]; 4],
 }
+
+/// HUB-AMBIENT-FX-1: capital hub ambient mote tints (sRGB), slot parity picks
+/// the first or second tint.
+/// r2: deep prism cyan-cerulean and cool prism violet-sapphire. The r1 pair
+/// (pale prism-cyan and alabaster) washed out on The Well's bright sunlit
+/// alabaster and teal stone, and alabaster tripped the brown-beige family.
+pub const WELL_MOTE_RGB: [[f32; 3]; 2] = [[0.00, 0.50, 0.98], [0.50, 0.16, 0.98]];
+pub const TAUN_MOTE_RGB: [[f32; 3]; 2] = [[0.10, 0.86, 1.00], [0.62, 0.40, 1.00]];
+pub const BROOD_MOTE_RGB: [[f32; 3]; 2] = [[1.00, 0.56, 0.16], [0.96, 0.20, 0.26]];
+pub const STALACTITE_MOTE_RGB: [[f32; 3]; 2] = [[0.96, 0.60, 0.28], [0.58, 0.64, 0.74]];
+const HUB_MOTE_ALPHA: f32 = 0.86;
+const HUB_MOTE_SCALE: f32 = 2.2;
+
+/// Capital hub index for mote tints and motion, or `None` outside the hubs.
+pub const fn hub_mote_index(place: AtmosPlace) -> Option<usize> {
+    match place {
+        AtmosPlace::TheWell => Some(0),
+        AtmosPlace::Taun => Some(1),
+        AtmosPlace::BroodSpire => Some(2),
+        AtmosPlace::StalactiteCity => Some(3),
+        AtmosPlace::Sanctuary | AtmosPlace::Zone => None,
+    }
+}
+
+/// The two ambient mote tints of a capital hub, or `None` outside the hubs.
+pub const fn hub_mote_palette(place: AtmosPlace) -> Option<[[f32; 3]; 2]> {
+    match hub_mote_index(place) {
+        Some(0) => Some(WELL_MOTE_RGB),
+        Some(1) => Some(TAUN_MOTE_RGB),
+        Some(2) => Some(BROOD_MOTE_RGB),
+        Some(3) => Some(STALACTITE_MOTE_RGB),
+        _ => None,
+    }
+}
+
+/// Which mote tint set the shared pool currently wears.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+struct MoteTint(Option<usize>);
 
 #[derive(Resource, Default)]
 struct Ww1Spawned(bool);
@@ -504,6 +560,13 @@ fn ensure_ww1_pool(
         petal_gold: materials.add(unlit_blend([1.00, 0.88, 0.62], 0.88)),
         rain: materials.add(weather_mist_blend([0.62, 0.84, 0.98], RAIN_ALPHA)),
         splash: materials.add(weather_mist_blend([0.56, 0.80, 0.98], SPLASH_ALPHA)),
+        hub_motes: [
+            WELL_MOTE_RGB,
+            TAUN_MOTE_RGB,
+            BROOD_MOTE_RGB,
+            STALACTITE_MOTE_RGB,
+        ]
+        .map(|pair| pair.map(|rgb| materials.add(unlit_blend(rgb, HUB_MOTE_ALPHA)))),
     };
 
     let shore_in = meshes.add(ring_strip_mesh(
@@ -684,10 +747,12 @@ struct Ww1Inputs<'w> {
     settings: Option<Res<'w, LocalSettingsState>>,
     feel: Option<Res<'w, LocalFeedbackFeel>>,
     presence: Option<Res<'w, SoftPresence>>,
+    travel: Option<Res<'w, HexTravelState>>,
     ww1_mats: Option<Res<'w, Ww1Materials>>,
     materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
     control: ResMut<'w, WeatherControl>,
     restore: ResMut<'w, WaterMaterialRestore>,
+    mote_tint: ResMut<'w, MoteTint>,
 }
 
 type WaterRow = (&'static MeshMaterial3d<StandardMaterial>, &'static Name);
@@ -706,6 +771,7 @@ type MoteRow = (
     &'static WeatherMote,
     &'static mut Transform,
     &'static mut Visibility,
+    &'static mut MeshMaterial3d<StandardMaterial>,
 );
 type MoteFilter = (
     Without<WaterOverlayKind>,
@@ -749,19 +815,43 @@ type SplashFilter = (
 
 #[derive(SystemParam)]
 struct Ww1Queries<'w, 's> {
-    sanctuary_water: Query<'w, 's, WaterRow, Without<HeartwoodWater>>,
+    sanctuary_water: Query<'w, 's, WaterRow, (Without<HeartwoodWater>, Without<WeatherMote>)>,
     overlays: Query<'w, 's, OverlayRow, OverlayFilter>,
     motes: Query<'w, 's, MoteRow, MoteFilter>,
     petals: Query<'w, 's, PetalRow, PetalFilter>,
     rain: Query<'w, 's, RainRow, RainFilter>,
     splashes: Query<'w, 's, SplashRow, SplashFilter>,
+    /// World camera, used to keep The Well motes inside the view in front of
+    /// the player (r2).
+    cameras: Query<
+        'w,
+        's,
+        &'static GlobalTransform,
+        (
+            With<Camera3d>,
+            Without<crate::ui_above_world::LivedUiCamera>,
+        ),
+    >,
 }
 
 fn update_water_weather(mut inp: Ww1Inputs, mut q: Ww1Queries) {
     let cur_realm = inp.realm.as_ref().and_then(|r| r.current);
-    let active = in_sanctuary(cur_realm);
+    let cur_place = inp.travel.as_ref().map(|t| t.current);
+    let place = atmos_place(cur_realm, cur_place);
+    let active = place == AtmosPlace::Sanctuary;
+
+    if let Some(hub) = hub_mote_index(place) {
+        update_hub_ambient(&mut inp, &mut q, hub);
+        return;
+    }
 
     if !active {
+        if inp.mote_tint.0.is_some() {
+            restore_sanctuary_mote_tint(&mut inp, &mut q.motes);
+            for (_, _, mut vis, _) in q.motes.iter_mut() {
+                *vis = Visibility::Hidden;
+            }
+        }
         if inp.control.active_in_sanctuary {
             if let Some(mats) = inp.materials.as_deref_mut() {
                 restore_sanctuary_water_materials(mats, &mut inp.restore);
@@ -769,7 +859,7 @@ fn update_water_weather(mut inp: Ww1Inputs, mut q: Ww1Queries) {
             for (_, _, mut vis) in q.overlays.iter_mut() {
                 *vis = Visibility::Hidden;
             }
-            for (_, _, mut vis) in q.motes.iter_mut() {
+            for (_, _, mut vis, _) in q.motes.iter_mut() {
                 *vis = Visibility::Hidden;
             }
             for (_, _, mut vis) in q.petals.iter_mut() {
@@ -787,6 +877,9 @@ fn update_water_weather(mut inp: Ww1Inputs, mut q: Ww1Queries) {
     }
 
     inp.control.active_in_sanctuary = true;
+    if inp.mote_tint.0.is_some() {
+        restore_sanctuary_mote_tint(&mut inp, &mut q.motes);
+    }
 
     let preset = inp
         .settings
@@ -1004,7 +1097,7 @@ fn update_water_weather(mut inp: Ww1Inputs, mut q: Ww1Queries) {
     let show_petals = !reduced_motion && state == WeatherState::PetalDrift && intensity > 0.05;
     let show_rain = !reduced_motion && state == WeatherState::SunShower && intensity > 0.05;
 
-    for (mote, mut tf, mut vis) in q.motes.iter_mut() {
+    for (mote, mut tf, mut vis, _) in q.motes.iter_mut() {
         if !show_motes || mote.slot >= plan.mote_count {
             *vis = Visibility::Hidden;
             continue;
@@ -1081,12 +1174,162 @@ fn update_water_weather(mut inp: Ww1Inputs, mut q: Ww1Queries) {
     }
 }
 
+/// Puts the shared mote pool back on the Sanctuary champagne mote material.
+fn restore_sanctuary_mote_tint(inp: &mut Ww1Inputs, motes: &mut Query<MoteRow, MoteFilter>) {
+    if let Some(hm) = inp.ww1_mats.as_ref() {
+        for (_, _, _, mut mat) in motes.iter_mut() {
+            if mat.0 != hm.mote {
+                mat.0 = hm.mote.clone();
+            }
+        }
+    }
+    inp.mote_tint.0 = None;
+}
+
+/// HUB-AMBIENT-FX-1: a capital hub never shows Sanctuary rain, splashes,
+/// petals or water polish. It shows its own ambient motes on the shared
+/// `WeatherMote` pool (Medium and up, never under reduced motion).
+fn update_hub_ambient(inp: &mut Ww1Inputs, q: &mut Ww1Queries, hub: usize) {
+    if inp.control.active_in_sanctuary {
+        if let Some(mats) = inp.materials.as_deref_mut() {
+            restore_sanctuary_water_materials(mats, &mut inp.restore);
+        }
+        inp.control.active_in_sanctuary = false;
+    }
+    for (_, _, mut vis) in q.overlays.iter_mut() {
+        *vis = Visibility::Hidden;
+    }
+    for (_, _, mut vis) in q.petals.iter_mut() {
+        *vis = Visibility::Hidden;
+    }
+    for (_, _, mut vis) in q.rain.iter_mut() {
+        *vis = Visibility::Hidden;
+    }
+    for (_, _, mut vis) in q.splashes.iter_mut() {
+        *vis = Visibility::Hidden;
+    }
+
+    let preset = inp
+        .settings
+        .as_ref()
+        .map(|s| s.inner.graphics_preset)
+        .unwrap_or(GraphicsPreset::Medium);
+    let plan = water_weather_plan(preset);
+    let reduced_motion = inp
+        .feel
+        .as_ref()
+        .map(|f| f.camera_punch_scale <= 0.0)
+        .unwrap_or(false);
+    let dt = inp.time.delta_secs().clamp(0.0, 0.25);
+    if !reduced_motion {
+        inp.control.wave_time += dt;
+    }
+    let wave_t = if reduced_motion {
+        0.0
+    } else {
+        inp.control.wave_time
+    };
+    // Low and Mobile keep hub air still (Mobile already has mote_count 0).
+    let hub_budget = match preset {
+        GraphicsPreset::Medium | GraphicsPreset::High | GraphicsPreset::Ultra => plan.mote_count,
+        GraphicsPreset::Low | GraphicsPreset::Mobile => 0,
+    };
+    let show = !reduced_motion && hub_budget > 0;
+
+    if show {
+        if let Some(hm) = inp.ww1_mats.as_ref() {
+            if inp.mote_tint.0 != Some(hub) {
+                for (mote, _, _, mut mat) in q.motes.iter_mut() {
+                    let want = hm.hub_motes[hub][mote.slot % 2].clone();
+                    if mat.0 != want {
+                        mat.0 = want;
+                    }
+                }
+                inp.mote_tint.0 = Some(hub);
+            }
+        }
+    }
+
+    let anchor = inp
+        .presence
+        .as_ref()
+        .map(|p| p.position)
+        .unwrap_or(Vec3::new(0.0, PLAY_FLOOR_Y, 0.0));
+    // Ground-plane view direction from the camera toward the player. The Well
+    // spawn faces north (-Z) with the camera south of it, so -Z is the
+    // fallback when no world camera exists (headless tests).
+    let view_fwd = q
+        .cameras
+        .iter()
+        .next()
+        .map(|cam| {
+            let d = anchor - cam.translation();
+            Vec3::new(d.x, 0.0, d.z)
+        })
+        .filter(|d| d.length_squared() > 0.01)
+        .map(|d| d.normalize())
+        .unwrap_or(Vec3::NEG_Z);
+    let view_right = Vec3::new(-view_fwd.z, 0.0, view_fwd.x);
+
+    for (mote, mut tf, mut vis, _) in q.motes.iter_mut() {
+        if !show || mote.slot >= hub_budget {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        *vis = Visibility::Inherited;
+        let angle = mote.seed * TAU + wave_t * (0.05 + 0.02 * (mote.slot % 4) as f32);
+        let radius = 2.4 + fract_pos(mote.seed * 3.17) * 14.0;
+        let lane = fract_pos(mote.seed * 5.41);
+        // The Well and The Brood Spire rise; TAUN drifts level; Stalactite
+        // City sparks climb a short conduit column.
+        let (base, span, rise) = match hub {
+            0 => (0.6, 5.4, 0.22),
+            1 => (1.6, 2.6, 0.0),
+            2 => (0.4, 6.0, 0.34),
+            _ => (0.5, 4.2, 0.28),
+        };
+        let height = if rise > 0.0 {
+            base + fract_pos(lane + wave_t * rise * (0.6 + 0.4 * lane)) * span
+        } else {
+            base + lane * span + 0.35 * (wave_t * 0.6 + mote.seed * 4.0).sin()
+        };
+        let drift = if hub == 1 {
+            1.2 * (wave_t * 0.35 + mote.seed * 2.0).sin()
+        } else {
+            0.3 * (wave_t * 1.3 + mote.seed * 3.0).sin()
+        };
+        if hub == 0 {
+            // r2: The Well motes sit in the camera's view in front of the
+            // player (the full ring left all but one mote out of frame or
+            // behind the flanking spawn pylons), rising gently and swaying.
+            let ahead = 1.2 + fract_pos(mote.seed * 3.17) * 7.6;
+            let side = (fract_pos(mote.seed * 7.91) - 0.5) * 9.0
+                + 0.35 * (wave_t * 0.7 + mote.seed * 3.0).sin();
+            let xz = anchor + view_fwd * ahead + view_right * side;
+            tf.translation = Vec3::new(xz.x, PLAY_FLOOR_Y + height, xz.z);
+        } else {
+            tf.translation = Vec3::new(
+                anchor.x + angle.cos() * radius + drift,
+                PLAY_FLOOR_Y + height,
+                anchor.z + angle.sin() * radius,
+            );
+        }
+        tf.rotation = Quat::from_rotation_y(wave_t * 0.6 + mote.seed);
+        let flicker = if hub == 2 || hub == 3 { 2.6 } else { 1.4 };
+        let pulse = 0.75 + 0.30 * (wave_t * flicker + mote.seed * 6.0).sin();
+        // Hub motes read a little larger than the Sanctuary air motes so the
+        // hub tint is legible at play camera distance.
+        tf.scale = Vec3::splat(pulse.max(0.25) * HUB_MOTE_SCALE);
+    }
+}
+
 pub struct WaterWeatherPlugin;
 
 impl Plugin for WaterWeatherPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WeatherControl>()
             .init_resource::<WaterMaterialRestore>()
+            .init_resource::<MoteTint>()
             .init_resource::<Ww1Spawned>()
             .add_systems(Startup, ensure_ww1_pool)
             .add_systems(Update, (ensure_ww1_pool, update_water_weather).chain());
@@ -1410,5 +1653,386 @@ mod tests {
         let rain_mat = weather_mist_blend([0.62, 0.84, 0.98], RAIN_ALPHA);
         assert!(splash_mat.base_color.alpha() <= 0.25);
         assert!(rain_mat.base_color.alpha() <= 0.20);
+    }
+
+    // ----- HUB-AMBIENT-FX-1 -----
+    const HFX1_HUBS: [(Option<u8>, AtmosPlace); 4] = [
+        (Some(5), AtmosPlace::TheWell),
+        (Some(6), AtmosPlace::Taun),
+        (Some(7), AtmosPlace::BroodSpire),
+        (Some(8), AtmosPlace::StalactiteCity),
+    ];
+
+    fn hfx1_count_visible<C: Component>(app: &mut App) -> usize {
+        let mut q = app.world_mut().query::<(&C, &Visibility)>();
+        q.iter(app.world())
+            .filter(|(_, v)| **v != Visibility::Hidden)
+            .count()
+    }
+
+    fn hfx1_visible_mote_colours(app: &mut App) -> Vec<[f32; 3]> {
+        let handles: Vec<Handle<StandardMaterial>> = {
+            let mut q =
+                app.world_mut()
+                    .query::<(&WeatherMote, &Visibility, &MeshMaterial3d<StandardMaterial>)>();
+            q.iter(app.world())
+                .filter(|(_, v, _)| **v != Visibility::Hidden)
+                .map(|(_, _, m)| m.0.clone())
+                .collect()
+        };
+        let mats = app.world().resource::<Assets<StandardMaterial>>();
+        handles
+            .iter()
+            .map(|h| {
+                let c = mats.get(h).expect("mote material").base_color.to_srgba();
+                [c.red, c.green, c.blue]
+            })
+            .collect()
+    }
+
+    fn hfx1_set_realm(app: &mut App, realm: Option<u8>) {
+        app.world_mut().resource_mut::<SoftPlayerRealm>().current = realm;
+    }
+
+    fn hfx1_assert_no_sanctuary_weather(app: &mut App, label: &str) {
+        assert!(
+            !app.world().resource::<WeatherControl>().active_in_sanctuary,
+            "{label}: active_in_sanctuary must be false"
+        );
+        assert_eq!(hfx1_count_visible::<WeatherRain>(app), 0, "{label}: rain");
+        assert_eq!(
+            hfx1_count_visible::<WeatherPetal>(app),
+            0,
+            "{label}: petals"
+        );
+        assert_eq!(
+            hfx1_count_visible::<WeatherSplash>(app),
+            0,
+            "{label}: splashes"
+        );
+        assert_eq!(
+            hfx1_count_visible::<WaterOverlayKind>(app),
+            0,
+            "{label}: Sanctuary water overlays"
+        );
+    }
+
+    fn hfx1_near(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4)
+    }
+
+    #[test]
+    fn hfx1_capital_hubs_never_show_sanctuary_rain_petals_or_splashes() {
+        for (realm, place) in HFX1_HUBS {
+            for state in [
+                WeatherState::ClearBreeze,
+                WeatherState::PetalDrift,
+                WeatherState::SunShower,
+            ] {
+                let mut app = ww1_test_app(realm, GraphicsPreset::Ultra);
+                app.world_mut()
+                    .resource_mut::<WeatherControl>()
+                    .override_state = Some(state);
+                for _ in 0..3 {
+                    app.update();
+                }
+                let label = format!("{place:?} {state:?}");
+                hfx1_assert_no_sanctuary_weather(&mut app, &label);
+            }
+        }
+    }
+
+    #[test]
+    fn hfx1_hub_motes_visible_on_medium_plus_with_distinct_palettes() {
+        let sanctuary = [1.00, 0.93, 0.68];
+        let mut seen: Vec<[[f32; 3]; 2]> = Vec::new();
+        for preset in [
+            GraphicsPreset::Medium,
+            GraphicsPreset::High,
+            GraphicsPreset::Ultra,
+        ] {
+            let plan = water_weather_plan(preset);
+            for (realm, place) in HFX1_HUBS {
+                let mut app = ww1_test_app(realm, preset);
+                app.world_mut()
+                    .resource_mut::<WeatherControl>()
+                    .override_state = Some(WeatherState::SunShower);
+                app.update();
+                app.update();
+                let colours = hfx1_visible_mote_colours(&mut app);
+                assert_eq!(
+                    colours.len(),
+                    plan.mote_count,
+                    "{place:?} {preset:?}: hub motes up to mote_count"
+                );
+                let pal = hub_mote_palette(place).expect("hub palette");
+                for c in &colours {
+                    assert!(
+                        c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)),
+                        "{place:?}: mote colour out of bounds {c:?}"
+                    );
+                    assert!(
+                        hfx1_near(*c, pal[0]) || hfx1_near(*c, pal[1]),
+                        "{place:?}: unexpected mote colour {c:?}"
+                    );
+                    assert!(!hfx1_near(*c, sanctuary), "{place:?}: Sanctuary mote tint");
+                }
+                assert!(
+                    colours.iter().any(|c| hfx1_near(*c, pal[0]))
+                        && colours.iter().any(|c| hfx1_near(*c, pal[1])),
+                    "{place:?}: both hub tints should appear"
+                );
+                if preset == GraphicsPreset::Medium {
+                    seen.push(pal);
+                }
+            }
+        }
+        for i in 0..seen.len() {
+            for j in (i + 1)..seen.len() {
+                assert!(
+                    !(hfx1_near(seen[i][0], seen[j][0]) && hfx1_near(seen[i][1], seen[j][1])),
+                    "hub palettes {i} and {j} must differ"
+                );
+            }
+        }
+        for preset in [GraphicsPreset::Low, GraphicsPreset::Mobile] {
+            for (realm, place) in HFX1_HUBS {
+                let mut app = ww1_test_app(realm, preset);
+                app.update();
+                app.update();
+                assert_eq!(
+                    hfx1_count_visible::<WeatherMote>(&mut app),
+                    0,
+                    "{place:?} {preset:?}: Low/Mobile hide hub motes"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hfx1_stalactite_city_motes_are_c0_clean() {
+        let pal = hub_mote_palette(AtmosPlace::StalactiteCity).expect("palette");
+        for c in pal {
+            assert!(
+                !(c[1] > c[0] && c[1] > c[2]),
+                "Stalactite City mote tint must not be green-dominant: {c:?}"
+            );
+        }
+        let mut app = ww1_test_app(Some(8), GraphicsPreset::Ultra);
+        for state in [WeatherState::PetalDrift, WeatherState::SunShower] {
+            app.world_mut()
+                .resource_mut::<WeatherControl>()
+                .override_state = Some(state);
+            app.update();
+            app.update();
+            hfx1_assert_no_sanctuary_weather(&mut app, "Stalactite City");
+            for c in hfx1_visible_mote_colours(&mut app) {
+                assert!(
+                    !(c[1] > c[0] && c[1] > c[2]),
+                    "live Stalactite mote green-dominant: {c:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hfx1_hub_motes_hide_under_reduced_motion() {
+        for (realm, place) in HFX1_HUBS {
+            let mut app = ww1_test_app(realm, GraphicsPreset::High);
+            app.world_mut()
+                .resource_mut::<LocalFeedbackFeel>()
+                .camera_punch_scale = 0.0;
+            app.update();
+            app.update();
+            assert_eq!(
+                hfx1_count_visible::<WeatherMote>(&mut app),
+                0,
+                "{place:?}: reduced motion hides hub motes"
+            );
+            hfx1_assert_no_sanctuary_weather(&mut app, "reduced motion hub");
+        }
+    }
+
+    #[test]
+    fn hfx1_transitions_across_sanctuary_hubs_and_heartwood_leave_no_stale_fx() {
+        let mut app = ww1_test_app(Some(0), GraphicsPreset::Ultra);
+        let sanctuary = [1.00, 0.93, 0.68];
+        let plan = water_weather_plan(GraphicsPreset::Ultra);
+
+        let assert_sanctuary_motes = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<WeatherControl>()
+                .override_state = Some(WeatherState::ClearBreeze);
+            app.update();
+            let colours = hfx1_visible_mote_colours(app);
+            assert_eq!(colours.len(), plan.mote_count, "Sanctuary motes restored");
+            assert!(
+                colours.iter().all(|c| hfx1_near(*c, sanctuary)),
+                "Sanctuary motes must wear the champagne tint again: {colours:?}"
+            );
+            assert!(app.world().resource::<WeatherControl>().active_in_sanctuary);
+        };
+
+        app.update();
+        app.update();
+        assert_sanctuary_motes(&mut app);
+
+        for (realm, place) in HFX1_HUBS {
+            hfx1_set_realm(&mut app, realm);
+            app.world_mut()
+                .resource_mut::<WeatherControl>()
+                .override_state = Some(WeatherState::SunShower);
+            app.update();
+            app.update();
+            hfx1_assert_no_sanctuary_weather(&mut app, &format!("{place:?}"));
+            let pal = hub_mote_palette(place).expect("palette");
+            let colours = hfx1_visible_mote_colours(&mut app);
+            assert_eq!(colours.len(), plan.mote_count, "{place:?} motes");
+            assert!(
+                colours
+                    .iter()
+                    .all(|c| hfx1_near(*c, pal[0]) || hfx1_near(*c, pal[1])),
+                "{place:?}: stale mote tint {colours:?}"
+            );
+        }
+
+        hfx1_set_realm(&mut app, Some(0));
+        app.update();
+        assert_sanctuary_motes(&mut app);
+        for state in [WeatherState::PetalDrift, WeatherState::SunShower] {
+            app.world_mut()
+                .resource_mut::<WeatherControl>()
+                .override_state = Some(state);
+            app.update();
+            if state == WeatherState::PetalDrift {
+                assert_eq!(
+                    hfx1_count_visible::<WeatherPetal>(&mut app),
+                    plan.petal_count,
+                    "Sanctuary petals restored"
+                );
+            } else {
+                assert_eq!(
+                    hfx1_count_visible::<WeatherRain>(&mut app),
+                    plan.rain_count,
+                    "Sanctuary rain restored"
+                );
+                assert_eq!(
+                    hfx1_count_visible::<WeatherSplash>(&mut app),
+                    plan.splash_count,
+                    "Sanctuary splashes restored"
+                );
+            }
+            assert_eq!(
+                hfx1_count_visible::<WaterOverlayKind>(&mut app),
+                6,
+                "Sanctuary water overlays restored"
+            );
+        }
+
+        // Hub straight into Heartwood hides everything, hub motes included.
+        hfx1_set_realm(&mut app, Some(7));
+        app.update();
+        assert!(hfx1_count_visible::<WeatherMote>(&mut app) > 0);
+        hfx1_set_realm(&mut app, Some(2));
+        app.update();
+        hfx1_assert_no_sanctuary_weather(&mut app, "Heartwood");
+        assert_eq!(
+            hfx1_count_visible::<WeatherMote>(&mut app),
+            0,
+            "Heartwood motes"
+        );
+
+        // And Sanctuary after Heartwood is still the Sanctuary look.
+        hfx1_set_realm(&mut app, Some(0));
+        app.update();
+        assert_sanctuary_motes(&mut app);
+    }
+
+    #[test]
+    fn hfx1_place_fallback_routes_hubs_when_realm_mirror_is_missing() {
+        use shared::hex_travel::PlaceId;
+        let mut app = ww1_test_app(None, GraphicsPreset::Medium);
+        app.insert_resource(HexTravelState {
+            current: PlaceId::StalactiteCity,
+        });
+        app.world_mut()
+            .resource_mut::<WeatherControl>()
+            .override_state = Some(WeatherState::SunShower);
+        app.update();
+        app.update();
+        hfx1_assert_no_sanctuary_weather(&mut app, "place Stalactite City");
+        assert!(hfx1_count_visible::<WeatherMote>(&mut app) > 0);
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+        app.update();
+        hfx1_assert_no_sanctuary_weather(&mut app, "place Heartwood");
+        assert_eq!(hfx1_count_visible::<WeatherMote>(&mut app), 0);
+
+        app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Sanctuary;
+        app.update();
+        assert!(app.world().resource::<WeatherControl>().active_in_sanctuary);
+        assert_eq!(
+            hfx1_count_visible::<WeatherRain>(&mut app),
+            water_weather_plan(GraphicsPreset::Medium).rain_count
+        );
+    }
+
+    // ----- HUB-AMBIENT-FX-1 r2 -----
+    fn hfx1_visible_mote_positions(app: &mut App) -> Vec<Vec3> {
+        let mut q = app
+            .world_mut()
+            .query::<(&WeatherMote, &Visibility, &Transform)>();
+        q.iter(app.world())
+            .filter(|(_, v, _)| **v != Visibility::Hidden)
+            .map(|(_, _, t)| t.translation)
+            .collect()
+    }
+
+    #[test]
+    fn hfx1_r2_no_hub_mote_colour_trips_brown_beige_family() {
+        for (_, place) in HFX1_HUBS {
+            let pal = hub_mote_palette(place).expect("hub palette");
+            for c in pal {
+                assert!(
+                    !crate::climate_plane::is_brown_beige_family(Color::srgb(c[0], c[1], c[2])),
+                    "{place:?}: mote tint {c:?} trips is_brown_beige_family"
+                );
+            }
+        }
+        // The r1 Well alabaster is exactly the colour the check must catch.
+        assert!(crate::climate_plane::is_brown_beige_family(Color::srgb(
+            0.97, 0.95, 0.90
+        )));
+        let well = hub_mote_palette(AtmosPlace::TheWell).expect("well palette");
+        for c in well {
+            assert!(c[2] > c[0] + 0.40, "Well mote tint must stay cool: {c:?}");
+        }
+    }
+
+    #[test]
+    fn hfx1_r2_well_motes_sit_in_front_of_the_player_in_view() {
+        let mut app = ww1_test_app(Some(5), GraphicsPreset::High);
+        let anchor = app.world().resource::<SoftPresence>().position;
+        app.update();
+        app.update();
+        let pts = hfx1_visible_mote_positions(&mut app);
+        assert_eq!(
+            pts.len(),
+            water_weather_plan(GraphicsPreset::High).mote_count
+        );
+        for p in pts {
+            // No camera in the headless app: the view fallback is north (-Z),
+            // matching The Well spawn facing.
+            let ahead = anchor.z - p.z;
+            assert!(
+                (1.0..=9.0).contains(&ahead),
+                "Well mote must sit in front of the player, ahead={ahead}"
+            );
+            assert!(
+                (p.x - anchor.x).abs() <= 5.0,
+                "Well mote must stay near the view centre line, dx={}",
+                p.x - anchor.x
+            );
+        }
     }
 }
