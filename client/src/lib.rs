@@ -127,6 +127,7 @@ pub mod map_minimap;
 pub mod resource_belts; // RESOURCE-BELTS-1: strategic resource belts overlay on the World Map
 pub mod codex_bestiary; // CODEX-BESTIARY-1: regal Codex & Bestiary panel (X)
 pub mod aim_assist; // AIM-ASSIST-1: smart aim assist and Titan Quest-style cast feel
+pub mod guild_substyle; // GUILD-SUBSTYLE-1: racial sub-faction group styles
 pub mod guild_group; // GUILD-GROUP-UNIFIED-1: unified group system and real-time diplomacy
 pub mod guild_command_deck; // GUILD-COMMAND-DECK-1: earned Command Deck progression, rank-aware welcome & regional logistics
 pub mod endgame_loop; // ENDGAME-LOOP-1: Weekly Guild War strongholds & Instanced Expeditions
