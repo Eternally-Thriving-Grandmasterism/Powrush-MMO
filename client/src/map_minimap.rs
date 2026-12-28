@@ -207,22 +207,27 @@ fn in_solids(p: Vec2, solids: &[([f32; 2], f32)], grow: f32) -> bool {
         .any(|&(c, r)| p.distance(Vec2::new(c[0], c[1])) <= r + grow)
 }
 
-const WELL_RIM: f32 = 22.0;
 const HUB_VOID_WELL: [f32; 3] = [0.05, 0.11, 0.14];
 const HUB_VOID_TAUN: [f32; 3] = [0.05, 0.06, 0.16];
 const HUB_VOID_TBS: [f32; 3] = [0.05, 0.02, 0.04];
 const HUB_VOID_STALACTITE: [f32; 3] = [0.06, 0.05, 0.12];
 
-/// The Well: warm ivory and pewter concentric Prism Choir plazas, gold trim rings, teal
-/// canal ring, cyan well basin, with the choir hall, market and energy district footprints.
+/// The Well (HUB-ARCH-THE-WELL-1): faceted six-pointed Ambrosian crystal star-prism
+/// sanctum. Six crystal points alternate with gallery alcove notches, gold and cyan
+/// facet edges, six radiant prism walkways on the crystal axes, hexagonal prism
+/// frames around the cyan Prism Basin, the hexagonal arrival plinth and the Prism
+/// Choir dais, with the choir hall, market and energy district footprints.
 fn the_well_floor(p: Vec2) -> Color {
     use crate::the_well_hub as w;
-    let r = p.length();
-    if r > WELL_RIM + 0.8 {
+    if !w::well_deck_contains(p) {
         return hub_rgb(HUB_VOID_WELL);
     }
-    if r > WELL_RIM - 0.6 {
+    let edge = w::well_deck_edge_distance(p);
+    if edge < 0.7 {
         return hub_rgb(w::WELL_GOLD_TRIM);
+    }
+    if edge < 1.2 {
+        return hub_rgb(w::WELL_CYAN_PRISM);
     }
     if in_solids(p, &w::THE_WELL_SOLIDS[3..6], 0.0) {
         return hub_rgb(w::WELL_TEAL_DOME);
@@ -233,40 +238,59 @@ fn the_well_floor(p: Vec2) -> Color {
     if in_solids(p, &w::THE_WELL_SOLIDS[8..], 0.0) {
         return hub_rgb(hub_mix(w::WELL_TEAL_DOME, w::WELL_CYAN_PRISM, 0.35));
     }
-    if r <= 2.55 {
+    // Vertex crystal spires and gallery tuning pylons.
+    if w::WELL_VERTEX_SPIRE_SPOTS.iter().any(|&s| near_spot(p, s, 1.1)) {
         return hub_rgb(w::WELL_CYAN_PRISM);
     }
-    if r <= 3.35 {
+    if w::WELL_TUNING_PYLON_SPOTS.iter().any(|&s| near_spot(p, s, 0.8)) {
+        return hub_rgb(w::WELL_PRISM_VIOLET);
+    }
+    let rc = p.distance(Vec2::new(w::WELL_CENTER[0], w::WELL_CENTER[1]));
+    if rc <= 2.55 {
+        return hub_rgb(w::WELL_CYAN_PRISM);
+    }
+    if rc <= 3.35 {
         return hub_rgb(w::WELL_GOLD_TRIM);
     }
-    if (3.75..=3.98).contains(&r) || (5.2..=5.55).contains(&r) {
+    // Faceted hexagonal prism frames around the basin.
+    if (3.75..=3.98).contains(&rc) || (5.2..=5.55).contains(&rc) {
         return hub_rgb(w::WELL_GOLD_TRIM);
     }
-    if (11.4..=12.8).contains(&r) {
-        return hub_rgb(w::WELL_WATER_CANAL);
-    }
-    if (17.6..=18.4).contains(&r) {
-        return hub_rgb(w::WELL_PEWTER_RIB);
-    }
-    if near_spot(p, w::RETURN_PAD_SPOT, 3.2) {
+    // Hexagonal prism arrival plinth at the south Return Teleport Pad.
+    let [rx, rz] = w::RETURN_PAD_SPOT;
+    let rp = p.distance(Vec2::new(rx, rz));
+    if rp <= 2.45 {
         return hub_rgb(hub_mix(w::WELL_TEAL_DOME, w::WELL_STONE_LIGHT, 0.35));
+    }
+    if rp <= 3.25 {
+        return hub_rgb(w::WELL_TEAL_DOME);
     }
     if near_spot(p, w::LIAISON_PLINTH_SPOT, 2.2) {
         return hub_rgb(w::WELL_PEWTER_RIB);
     }
-    if on_spoke(
-        p,
-        &[
-            w::RETURN_PAD_SPOT,
-            w::CHOIR_HALL_SPOT,
-            [-13.0, -0.5],
-            w::ENERGY_HALL_SPOT,
-        ],
-        1.1,
-    ) {
-        return hub_rgb(w::WELL_PEWTER_RIB);
+    // Six radiant prism walkways from the basin to the crystal points.
+    for e in w::WELL_WALKWAY_ENDS {
+        let d = seg_dist(p, w::WELL_CENTER, e);
+        let along = p.dot(Vec2::new(e[0], e[1]).normalize_or_zero());
+        if along >= w::WELL_WALKWAY_INNER && d <= 1.35 {
+            if d <= 0.24 {
+                return hub_rgb(w::WELL_CYAN_PRISM);
+            }
+            if d >= 0.98 {
+                return hub_rgb(w::WELL_PRISM_VIOLET);
+            }
+            return hub_rgb(w::WELL_PEWTER_RIB);
+        }
     }
-    if r <= 11.4 {
+    // Recessed turquoise water canals flanking the south avenue.
+    if (-2.5..=13.5).contains(&p.y) && ((p.x - 7.2).abs() <= 1.3 || (p.x + 7.2).abs() <= 1.3) {
+        return hub_rgb(w::WELL_WATER_CANAL);
+    }
+    // Terraced gallery alcoves along the deck edge read as pearl-blush crystal.
+    if edge < 3.0 {
+        return hub_rgb(w::WELL_PEARL_BLUSH);
+    }
+    if rc <= 11.4 {
         hub_rgb(w::WELL_STONE_LIGHT)
     } else {
         hub_rgb(w::WELL_STONE_MID)
