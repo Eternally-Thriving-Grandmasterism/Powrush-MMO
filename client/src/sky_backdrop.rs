@@ -756,7 +756,7 @@ fn sync_terrace_mesh(
     }
 }
 
-fn show_backdrop_for_realm(
+pub(crate) fn show_backdrop_for_realm(
     realm: Option<Res<SoftPlayerRealm>>,
     settings: Option<Res<LocalSettingsState>>,
     mut parts: Query<(&SkyBackdropPart, &mut Visibility)>,
