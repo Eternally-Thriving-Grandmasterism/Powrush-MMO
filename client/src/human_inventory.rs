@@ -683,7 +683,7 @@ TextColor(TITLE_TEXT_PRIMARY),
 pub const INVENTORY_READY_LINE: &str =
     "Inventory is ready — mine Ore, skin Hide, or gather Scrap";
 
-fn toggle_satchel(
+pub(crate) fn toggle_satchel(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut inv: ResMut<HumanInventory>,
     harvest: Res<FirstHarvestEpiphany>,

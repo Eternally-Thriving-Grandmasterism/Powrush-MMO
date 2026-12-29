@@ -85,10 +85,12 @@ pub const STEEL_LIGHT: [f32; 3] = [0.74, 0.77, 0.84];
 pub const OXIDE_TEAL: [f32; 3] = [0.10, 0.50, 0.56];
 pub const TEAL_DEEP: [f32; 3] = [0.06, 0.30, 0.36];
 pub const ORANGE_RED: [f32; 3] = [0.95, 0.32, 0.08];
+/// Salvage Broker cloth: steel-blue, so it stays blue under the warm Heartwood dusk light.
+pub const BROKER_CLOTH: [f32; 3] = [0.18, 0.32, 0.72];
 pub const AMBER: [f32; 3] = [1.0, 0.62, 0.12];
 pub const FACE: [f32; 3] = [0.32, 0.30, 0.38];
 
-pub const PALETTE: [[f32; 3]; 8] = [IRON, STEEL, STEEL_LIGHT, OXIDE_TEAL, TEAL_DEEP, ORANGE_RED, AMBER, FACE];
+pub const PALETTE: [[f32; 3]; 9] = [IRON, STEEL, STEEL_LIGHT, OXIDE_TEAL, TEAL_DEEP, BROKER_CLOTH, ORANGE_RED, AMBER, FACE];
 
 fn ground_dist(a: [f32; 2], x: f32, z: f32) -> f32 {
     ((a[0] - x).powi(2) + (a[1] - z).powi(2)).sqrt()
@@ -204,10 +206,26 @@ pub struct SalvageCompactPlugin;
 
 impl Plugin for SalvageCompactPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SalvageBrokerState>().add_systems(
-            Update,
-            (sync_rustgate, salvage_broker_interact, salvage_broker_barter, salvage_broker_ui).chain(),
-        );
+        app.init_resource::<SalvageBrokerState>()
+            .add_systems(
+                Update,
+                (sync_rustgate, salvage_broker_interact)
+                    .chain()
+                    .after(crate::input::InputMapSet)
+                    .before(crate::combat_core::combat_fire),
+            )
+            .add_systems(
+                Update,
+                (salvage_broker_barter, salvage_broker_ui)
+                    .chain()
+                    .after(salvage_broker_interact)
+                    .after(crate::human_inventory::toggle_satchel)
+                    .after(crate::rbe_allocate_choice::toggle_allocate_panel)
+                    .after(crate::human_soft_panels::toggle_soft_panels)
+                    .after(crate::coop_voice::handle_voice)
+                    .after(crate::abundance_journey_echo::toggle_echo_panel)
+                    .after(crate::ui_modal_esc::modal_escape),
+            );
     }
 }
 
@@ -322,6 +340,9 @@ fn dress_yard(cmd: &mut Commands, root: Entity, meshes: &mut Assets<Mesh>, mats:
     let scale_post = meshes.add(Cuboid::new(0.08, 0.9, 0.08));
     let scale_beam = meshes.add(Cuboid::new(1.2, 0.06, 0.06));
     let pan = meshes.add(Cuboid::new(0.36, 0.04, 0.36));
+    let pan_drop = 0.87_f32 - 0.57;
+    let pan_cord_len = (pan_drop * pan_drop + 0.16 * 0.16).sqrt();
+    let pan_cord = meshes.add(Cuboid::new(0.02, pan_cord_len, 0.02));
     let weight = meshes.add(Cuboid::new(0.18, 0.18, 0.18));
     let pole = meshes.add(Cuboid::new(0.12, 4.2, 0.12));
     let banner = meshes.add(crate::prop_shapes::banner_cloth_mesh(1.3, 2.6, 0.8));
@@ -374,9 +395,21 @@ fn dress_yard(cmd: &mut Commands, root: Entity, meshes: &mut Assets<Mesh>, mats:
         part(p, "RustgateScaleBeam", scale_beam, amber.clone(), Transform::from_xyz(0.4, d + 0.98 + 0.9, 1.9));
         for x in [-0.15_f32, 0.95] {
             part(p, "RustgateScalePan", pan.clone(), light.clone(), Transform::from_xyz(x, d + 0.98 + 0.55, 1.9));
+            // Two cords hang each pan from the underside of the beam to the pan's front and back edges.
+            for side in [-1.0_f32, 1.0] {
+                let angle = (-side * 0.16).atan2(pan_drop);
+                part(
+                    p,
+                    "RustgateScaleCord",
+                    pan_cord.clone(),
+                    iron.clone(),
+                    Transform::from_xyz(x, d + 0.98 + (0.87 + 0.57) * 0.5, 1.9 + side * 0.08)
+                        .with_rotation(Quat::from_rotation_x(angle)),
+                );
+            }
         }
         part(p, "RustgateScaleWeight", weight, orange, Transform::from_xyz(-0.15, d + 0.98 + 0.66, 1.9));
-        part(p, "RustgateBenchScrap", plate_c, teal.clone(), Transform::from_xyz(1.25, d + 0.98 + 0.06, 1.9));
+        part(p, "RustgateBenchScrap", plate_c, teal.clone(), Transform::from_xyz(1.25, d + 0.98 + 0.13, 1.9));
         // Two banner poles at the front corners: oxide-teal cloth with an orange-red band.
         for x in [-4.2_f32, 4.2] {
             part(p, "RustgateBannerPole", pole.clone(), steel.clone(), Transform::from_xyz(x, d + 2.1, 2.8));
@@ -386,10 +419,10 @@ fn dress_yard(cmd: &mut Commands, root: Entity, meshes: &mut Assets<Mesh>, mats:
     });
 }
 
-/// Salvage Broker in the Compact look: steel plate, oxide-teal apron and coat, orange-red trim.
+/// Salvage Broker in the Compact look: steel plate, steel-blue apron and coat, orange-red trim.
 fn dress_broker(cmd: &mut Commands, root: Entity, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
     let armour = matte(mats, STEEL, 0.75, 0.38);
-    let cloth = matte(mats, TEAL_DEEP, 0.08, 0.78);
+    let cloth = matte(mats, BROKER_CLOTH, 0.08, 0.78);
     let trim = glow(mats, ORANGE_RED, 0.8);
     let face = matte(mats, FACE, 0.10, 0.55);
     let iron = matte(mats, IRON, 0.60, 0.45);
@@ -517,10 +550,72 @@ pub(crate) struct BarterStores<'w> {
     keys: Option<Res<'w, ButtonInput<KeyCode>>>,
 }
 
-/// Deal buttons, or keys 1 and 2, run a barter deal while the card is open.
+#[derive(SystemParam)]
+pub(crate) struct BarterOverlays<'w> {
+    modals: crate::ui_modal_esc::ModalPanels<'w>,
+    allocate: Option<Res<'w, crate::rbe_allocate_choice::RbeAllocateChoice>>,
+    voice: Option<Res<'w, crate::coop_voice::VoiceYard>>,
+    ledger: Option<Res<'w, crate::ledger_bind::LedgerYard>>,
+    soft: Option<Res<'w, crate::human_soft_panels::HumanSoftPanels>>,
+    journey: Option<Res<'w, crate::abundance_journey_echo::AbundanceJourneyEcho>>,
+    door: Option<Res<'w, crate::title_screen::LaunchDoor>>,
+    licences: Option<Res<'w, crate::licences_screen::LicencesScreen>>,
+    places: Option<Res<'w, crate::hex_travel::PlacesPlate>>,
+    edit: Option<Res<'w, crate::hud_edit_mode::HudEditMode>>,
+    care: Option<Res<'w, crate::mercy_harvest_nodes::CareCycleOffer>>,
+    salvage: Option<Res<'w, crate::salvage::SalvageConfirmState>>,
+    extra: BarterOtherOverlays<'w>,
+}
+
+#[derive(SystemParam)]
+pub(crate) struct BarterOtherOverlays<'w> {
+    droid: Option<Res<'w, crate::worker_droid::WorkerDroidState>>,
+    lattice: Option<Res<'w, crate::foundation_lattice::FoundationLattice>>,
+    war: Option<Res<'w, crate::war_week::WarYard>>,
+    liaison: Option<Res<'w, crate::hub_liaisons::HubLiaisonState>>,
+    keeper: Option<Res<'w, crate::unbound_camp::CampKeeperState>>,
+    persona: Option<Res<'w, crate::title_screen::PersonaCreatorState>>,
+}
+
+impl BarterOverlays<'_> {
+    /// True while another overlay panel sits over the Salvage Broker card.
+    fn any_open(&self) -> bool {
+        use crate::ui_modal_esc::{Modal, MODALS};
+        let digit_panel = !crate::combat_core::skill_gate_allows(
+            self.allocate.as_deref().is_some_and(|a| a.panel_open),
+            self.voice.as_deref().is_some_and(|v| v.sash_open),
+            self.ledger.as_deref().is_some_and(|l| l.sash_open),
+            self.modals.is_open(Modal::Inventory),
+            self.soft.as_deref().is_some_and(|p| p.realm_open),
+        );
+        let BarterOtherOverlays { droid, lattice, war, liaison, keeper, persona } = &self.extra;
+        digit_panel
+            || MODALS.iter().any(|m| self.modals.is_open(*m))
+            || crate::title_screen::keys_captured(
+                self.door.as_deref(),
+                None,
+                self.licences.as_deref(),
+                self.places.as_deref(),
+            )
+            || self.soft.as_deref().is_some_and(|p| p.mercy_open)
+            || self.journey.as_deref().is_some_and(|j| j.panel_open)
+            || self.edit.as_deref().is_some_and(|e| e.active)
+            || self.care.as_deref().is_some_and(|c| c.active)
+            || self.salvage.as_deref().is_some_and(|s| s.is_open())
+            || droid.as_deref().is_some_and(|d| d.panel_open)
+            || lattice.as_deref().is_some_and(|l| l.panel_open)
+            || war.as_deref().is_some_and(|w| w.sash_open)
+            || liaison.as_deref().is_some_and(|l| l.open.is_some())
+            || keeper.as_deref().is_some_and(|k| k.open)
+            || persona.as_deref().is_some_and(|p| p.open)
+    }
+}
+
+/// Deal buttons, or keys 1 and 2, run a barter deal while the card is the active top panel.
 pub(crate) fn salvage_broker_barter(
     mut state: ResMut<SalvageBrokerState>,
     mut stores: BarterStores,
+    overlays: BarterOverlays,
     deal_clicks: Query<(&BrokerDealBtn, Has<Pressed>)>,
     mut was_pressed: Local<Vec<u8>>,
 ) {
@@ -535,7 +630,7 @@ pub(crate) fn salvage_broker_barter(
         }
     }
     *was_pressed = now_pressed;
-    if !state.open {
+    if !state.open || overlays.any_open() {
         return;
     }
     if let Some(k) = stores.keys.as_deref() {
@@ -955,6 +1050,61 @@ mod tests {
         }
         assert!(checked >= 30, "only {checked} meshes checked");
         assert!(deck_bottom.is_some_and(|b| b.abs() < 1e-3), "deck rests on the ground: {deck_bottom:?}");
+        // Scale pans hang from cords joined to the beam; the weight and the bench scrap rest flush.
+        {
+            let meshes = world.resource::<Assets<Mesh>>();
+            let parts: Vec<(String, Transform, Vec3, Vec3)> = descendants(world, root_e)
+                .into_iter()
+                .filter_map(|e| {
+                    let name = world.get::<Name>(e)?.as_str().to_string();
+                    let tf = *world.get::<Transform>(e)?;
+                    let mesh = meshes.get(&world.get::<Mesh3d>(e)?.0)?;
+                    let Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return None };
+                    let mut lo = Vec3::splat(f32::INFINITY);
+                    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+                    for q in v {
+                        lo = lo.min(Vec3::from_array(*q));
+                        hi = hi.max(Vec3::from_array(*q));
+                    }
+                    Some((name, tf, lo, hi))
+                })
+                .collect();
+            let one = |n: &str| parts.iter().find(|q| q.0 == n).unwrap_or_else(|| panic!("{n} missing"));
+            let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+            let top = one("RustgateBenchTop");
+            let bench_top = top.1.translation.y + top.3.y;
+            let scrap = one("RustgateBenchScrap");
+            assert!(near(scrap.1.translation.y + scrap.2.y, bench_top), "bench scrap sits flush on the bench");
+            let post = one("RustgateScalePost");
+            assert!(near(post.1.translation.y + post.2.y, bench_top), "scale post sits flush on the bench");
+            let beam = one("RustgateScaleBeam");
+            let beam_bottom = beam.1.translation.y + beam.2.y;
+            assert!(near(post.1.translation.y + post.3.y, beam.1.translation.y), "scale post meets the beam");
+            let pans: Vec<_> = parts.iter().filter(|q| q.0 == "RustgateScalePan").collect();
+            let cords: Vec<_> = parts.iter().filter(|q| q.0 == "RustgateScaleCord").collect();
+            assert_eq!(pans.len(), 2);
+            assert_eq!(cords.len(), 4);
+            for pan in &pans {
+                let pan_top = pan.1.translation.y + pan.3.y;
+                let mut joined = 0;
+                for cord in cords.iter().filter(|c| near(c.1.translation.x, pan.1.translation.x)) {
+                    let upper = cord.1.transform_point(Vec3::new(0.0, cord.3.y, 0.0));
+                    let lower = cord.1.transform_point(Vec3::new(0.0, cord.2.y, 0.0));
+                    assert!(near(upper.y, beam_bottom), "cord top meets the beam underside: {upper:?}");
+                    assert!((upper.x - beam.1.translation.x).abs() <= beam.3.x && (upper.z - beam.1.translation.z).abs() <= beam.3.z, "cord meets the beam end: {upper:?}");
+                    assert!(near(lower.y, pan_top), "cord bottom meets the pan: {lower:?}");
+                    assert!((lower.x - pan.1.translation.x).abs() <= pan.3.x && (lower.z - pan.1.translation.z).abs() <= pan.3.z, "cord lands on the pan: {lower:?}");
+                    joined += 1;
+                }
+                assert_eq!(joined, 2, "each pan hangs from two cords");
+            }
+            let weight = one("RustgateScaleWeight");
+            assert!(
+                pans.iter().any(|pan| near(pan.1.translation.x, weight.1.translation.x)
+                    && near(weight.1.translation.y + weight.2.y, pan.1.translation.y + pan.3.y)),
+                "weight rests flush on a scale pan"
+            );
+        }
         // Lowest stack plate of each stack rests on the deck.
         let broker = world.query_filtered::<(Entity, &Transform), With<SalvageBrokerNpc>>().single(world).map(|(e, t)| (e, *t)).unwrap();
         assert!((broker.1.translation.y - DECK_TOP_Y).abs() < 1e-4, "broker stands on the deck");
@@ -1005,6 +1155,21 @@ mod tests {
             }
         }
         assert!(checked >= 60, "only {checked} colours walked");
+        let broker_root = world.query_filtered::<Entity, With<SalvageBrokerNpc>>().single(world).unwrap();
+        let mut cloth_parts = 0;
+        for e in descendants(world, broker_root) {
+            let name = world.get::<Name>(e).map(|n| n.as_str()).unwrap_or("");
+            if name == "RustgateBrokerCoat" || name == "RustgateBrokerApron" {
+                let mat = world.get::<MeshMaterial3d<StandardMaterial>>(e).unwrap();
+                let c = world.resource::<Assets<StandardMaterial>>().get(&mat.0).unwrap().base_color;
+                assert_eq!(c, Color::srgb(BROKER_CLOTH[0], BROKER_CLOTH[1], BROKER_CLOTH[2]), "{name}");
+                let s = c.to_srgba();
+                assert!(s.blue > s.green + 0.25 && s.blue > s.red + 0.25, "{name} is steel-blue: {s:?}");
+                assert!(!crate::climate_plane::is_brown_beige_family(c));
+                cloth_parts += 1;
+            }
+        }
+        assert_eq!(cloth_parts, 2, "broker coat and apron checked");
         for c in [[0.45, 0.86, 0.90], [1.0, 0.56, 0.30], [0.05, 0.22, 0.26], [1.0, 0.72, 0.30], [0.86, 0.88, 0.94]] {
             assert!(!crate::climate_plane::is_brown_beige_family(Color::srgb(c[0], c[1], c[2])), "ui {c:?}");
         }
@@ -1074,6 +1239,70 @@ mod tests {
         m.scrap = 3;
         assert_eq!(barter_temper_service(&mut m, None, Some(&gear), Some(&mut plus)), BarterOutcome::NotEnoughScrap);
         assert_eq!(plus.temper_of("Unbound Salvage Blade"), 2);
+    }
+
+    #[test]
+    fn sc1_barter_keys_do_nothing_while_an_overlay_covers_the_card() {
+        let mut app = test_app(PlaceId::Heartwood);
+        app.insert_resource(mats(30, 0))
+            .insert_resource(CraftedGear { items: vec!["Unbound Salvage Blade".to_string()], equipped: Some("Unbound Salvage Blade".to_string()) })
+            .init_resource::<crate::human_inventory::HumanInventory>()
+            .init_resource::<crate::rbe_allocate_choice::RbeAllocateChoice>()
+            .init_resource::<crate::human_soft_panels::HumanSoftPanels>()
+            .init_resource::<crate::codex_bestiary::CodexState>()
+            .init_resource::<crate::hex_travel::PlacesPlate>()
+            .init_resource::<crate::mercy_harvest_nodes::CareCycleOffer>();
+        app.update();
+        stand(&mut app, BROKER_SPOT[0] + 1.0, BROKER_SPOT[1]);
+        app.update();
+        press_e(&mut app);
+        assert!(app.world().resource::<SalvageBrokerState>().open);
+
+        fn tap(app: &mut App, key: KeyCode) {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(key);
+            app.update();
+        }
+        fn overlay(app: &mut App, panel: usize, on: bool) {
+            let w = app.world_mut();
+            match panel {
+                0 => w.resource_mut::<crate::human_inventory::HumanInventory>().open = on,
+                1 => w.resource_mut::<crate::rbe_allocate_choice::RbeAllocateChoice>().panel_open = on,
+                2 => w.resource_mut::<crate::human_soft_panels::HumanSoftPanels>().realm_open = on,
+                3 => w.resource_mut::<crate::human_soft_panels::HumanSoftPanels>().mercy_open = on,
+                4 => w.resource_mut::<crate::codex_bestiary::CodexState>().open = on,
+                5 => w.resource_mut::<crate::hex_travel::PlacesPlate>().open = on,
+                _ => w.resource_mut::<crate::mercy_harvest_nodes::CareCycleOffer>().active = on,
+            }
+        }
+        for panel in 0..7 {
+            overlay(&mut app, panel, true);
+            for key in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Numpad1, KeyCode::Numpad2] {
+                tap(&mut app, key);
+            }
+            assert!(app.world().resource::<SalvageBrokerState>().open, "overlay {panel}: broker card remains underneath");
+            assert_eq!(*app.world().resource::<Materials>(), mats(30, 0), "overlay {panel}: no Scrap spent");
+            assert_eq!(app.world().resource::<LootPlusState>().temper_of("Unbound Salvage Blade"), 0);
+            assert!(app.world().resource::<SalvageBrokerState>().result.is_empty());
+            overlay(&mut app, panel, false);
+        }
+        // Overlay opened on the same frame as the digit press also blocks the deal.
+        overlay(&mut app, 0, true);
+        tap(&mut app, KeyCode::Digit1);
+        assert_eq!(app.world().resource::<Materials>().scrap, 30);
+        overlay(&mut app, 0, false);
+
+        tap(&mut app, KeyCode::Digit1);
+        assert_eq!(*app.world().resource::<Materials>(), mats(27, 1), "broker card on top again: 1 trades");
+        tap(&mut app, KeyCode::Digit2);
+        assert_eq!(*app.world().resource::<Materials>(), mats(23, 1), "broker card on top again: 2 tempers");
+
+        press_e(&mut app);
+        assert!(!app.world().resource::<SalvageBrokerState>().open);
+        tap(&mut app, KeyCode::Digit1);
+        tap(&mut app, KeyCode::Digit2);
+        assert_eq!(*app.world().resource::<Materials>(), mats(23, 1), "closed card: no barter");
     }
 
     #[test]
