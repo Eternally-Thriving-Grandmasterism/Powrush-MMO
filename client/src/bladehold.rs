@@ -26,7 +26,7 @@ use shared::hex_travel::PlaceId;
 use crate::combat_core::{
     combat_fire, flash_strength, ground_shot_connects, hit_pulse_scale, hurt_edge, hurt_pulse,
     play_defeat, play_hit, play_hurt, play_tell, set_pulse, strike_gates, tell_arm, CombatState,
-    FLASH_COLOR, HIT, LUNGE_TELL_COLOR, LUNGE_TELL_DOTS, LUNGE_TELL_DOT_HEIGHT,
+    HIT, LUNGE_TELL_COLOR, LUNGE_TELL_DOTS, LUNGE_TELL_DOT_HEIGHT,
     LUNGE_TELL_DOT_RADIUS, LUNGE_TELL_LIFT, REACH,
 };
 use crate::difficulty::{cue_line, enemy_hit, hides_cues, AreaDifficulty, DifficultyTier};
@@ -109,14 +109,19 @@ pub const DUEL_WIN_CAP_PULSE: &str = "Honour duel won - honour proven";
 pub const DUEL_WIN_INV_FULL_PULSE: &str =
     "Inventory full - free a gear slot for Korrath Oathbreaker Blade";
 
-/// Bladehold palette: iron greys, dark slate, steel, deep crimson, ember crimson, cool bone-white.
+/// Bladehold palette: cool iron greys, dark slate, pale steel, deep crimson and cool ivory.
+/// The neutral colours carry a blue bias so they stay cool under the warm Depths light.
 /// Every colour passes !climate_plane::is_brown_beige_family and ART_BIBLE rig rules.
-pub const IRON_DARK: [f32; 3] = [0.22, 0.24, 0.28];
-pub const SLATE_DEEP: [f32; 3] = [0.13, 0.15, 0.19];
-pub const STEEL_BRIGHT: [f32; 3] = [0.58, 0.62, 0.68];
-pub const CRIMSON_DEEP: [f32; 3] = [0.62, 0.10, 0.14];
-pub const EMBER_RED: [f32; 3] = [0.88, 0.20, 0.14];
-pub const BONE_WHITE: [f32; 3] = [0.86, 0.87, 0.89];
+pub const IRON_DARK: [f32; 3] = [0.18, 0.23, 0.34];
+pub const SLATE_DEEP: [f32; 3] = [0.11, 0.15, 0.25];
+pub const STEEL_BRIGHT: [f32; 3] = [0.34, 0.47, 0.70];
+pub const CRIMSON_DEEP: [f32; 3] = [0.58, 0.05, 0.12];
+pub const EMBER_RED: [f32; 3] = [0.78, 0.08, 0.16];
+pub const BONE_WHITE: [f32; 3] = [0.48, 0.62, 0.86];
+/// Bright steel used for the lower pair of Korrath arms so all four arms separate visually.
+const ARM_LIGHT: [f32; 3] = [0.30, 0.42, 0.64];
+/// Cool hit flash for the Korrath Champion.
+const CHAMPION_FLASH: [f32; 3] = [0.62, 0.74, 0.95];
 pub const PALETTE: [[f32; 3]; 6] = [
     IRON_DARK,
     SLATE_DEEP,
@@ -326,6 +331,12 @@ fn col(rgb: [f32; 3]) -> Color {
     Color::srgb(rgb[0], rgb[1], rgb[2])
 }
 
+/// A small cool fill in the material's own colour keeps Bladehold's neutral surfaces from
+/// picking up the warm Depths light. Bladehold-local; global lighting is unchanged.
+fn cool(rgb: [f32; 3], k: f32) -> LinearRgba {
+    LinearRgba::from(col(rgb)) * k
+}
+
 fn part(
     p: &mut ChildSpawnerCommands,
     name: &'static str,
@@ -412,14 +423,14 @@ fn spawn_keep(
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
 ) {
-    let iron = mats.add(StandardMaterial { base_color: col(IRON_DARK), perceptual_roughness: 0.72, metallic: 0.45, ..default() });
-    let slate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), perceptual_roughness: 0.85, ..default() });
-    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), perceptual_roughness: 0.45, metallic: 0.70, ..default() });
+    let iron = mats.add(StandardMaterial { base_color: col(IRON_DARK), emissive: cool(IRON_DARK, 0.20), perceptual_roughness: 0.72, metallic: 0.15, reflectance: 0.15, ..default() });
+    let slate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), emissive: cool(SLATE_DEEP, 0.20), perceptual_roughness: 0.85, reflectance: 0.15, ..default() });
+    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), emissive: cool(STEEL_BRIGHT, 0.20), perceptual_roughness: 0.60, metallic: 0.15, reflectance: 0.15, ..default() });
     let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), perceptual_roughness: 0.70, ..default() });
-    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), perceptual_roughness: 0.65, ..default() });
+    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), emissive: cool(BONE_WHITE, 0.20), perceptual_roughness: 0.65, reflectance: 0.15, ..default() });
     let ember = mats.add(StandardMaterial {
         base_color: col(EMBER_RED),
-        emissive: LinearRgba::new(2.2, 0.28, 0.16, 1.0),
+        emissive: LinearRgba::new(1.2, 0.06, 0.12, 1.0),
         perceptual_roughness: 0.6,
         ..default()
     });
@@ -561,12 +572,24 @@ fn spawn_keep(
             Name::new("BladeholdForgeLight"),
             PointLight {
                 color: Color::srgb(0.92, 0.14, 0.24),
-                intensity: 10_000.0,
-                range: 9.0,
+                intensity: 2_500.0,
+                range: 3.5,
                 shadow_maps_enabled: false,
                 ..default()
             },
             Transform::from_xyz(fx, d + 1.10, fz),
+        ));
+        // Bladehold-local cool fill offsets the warm Depths light over this keep only.
+        p.spawn((
+            Name::new("BladeholdCoolFillLight"),
+            PointLight {
+                color: Color::srgb(0.55, 0.70, 1.0),
+                intensity: 60_000.0,
+                range: 14.0,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_xyz(0.0, d + 4.0, 0.5),
         ));
     });
 }
@@ -581,22 +604,23 @@ fn spawn_korrath_figure(
     yaw: f32,
     is_champion: bool,
 ) {
-    let armour = mats.add(StandardMaterial { base_color: col(IRON_DARK), perceptual_roughness: 0.55, metallic: 0.60, ..default() });
-    let plate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), perceptual_roughness: 0.72, ..default() });
+    let armour = mats.add(StandardMaterial { base_color: col(IRON_DARK), emissive: cool(IRON_DARK, 0.30), perceptual_roughness: 0.60, metallic: 0.15, reflectance: 0.15, ..default() });
+    let plate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), emissive: cool(SLATE_DEEP, 0.30), perceptual_roughness: 0.72, reflectance: 0.15, ..default() });
     let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), perceptual_roughness: 0.60, ..default() });
-    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), perceptual_roughness: 0.58, ..default() });
-    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), perceptual_roughness: 0.35, metallic: 0.80, ..default() });
+    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), emissive: cool(BONE_WHITE, 0.20), perceptual_roughness: 0.58, reflectance: 0.15, ..default() });
+    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), emissive: cool(STEEL_BRIGHT, 0.20), perceptual_roughness: 0.50, metallic: 0.15, reflectance: 0.15, ..default() });
+    let arm_light = mats.add(StandardMaterial { base_color: col(ARM_LIGHT), emissive: cool(ARM_LIGHT, 0.30), perceptual_roughness: 0.60, reflectance: 0.15, ..default() });
 
     let scale = if is_champion { 1.12 } else { 1.04 };
     let boot = meshes.add(Cuboid::new(0.20, 0.34, 0.28));
     let leg = meshes.add(Cuboid::new(0.20, 0.52, 0.22));
     let torso = meshes.add(Cuboid::new(0.68, 0.78, 0.42));
     let pauldron = meshes.add(Cuboid::new(0.28, 0.24, 0.36));
-    let arm_upper = meshes.add(Cuboid::new(0.16, 0.58, 0.16));
-    let arm_lower = meshes.add(Cuboid::new(0.14, 0.48, 0.14));
+    let arm_upper = meshes.add(Cuboid::new(0.20, 0.72, 0.20));
+    let arm_lower = meshes.add(Cuboid::new(0.18, 0.62, 0.18));
     let head = meshes.add(Cuboid::new(0.32, 0.34, 0.32));
     let crest = meshes.add(Cuboid::new(0.10, 0.26, 0.42));
-    let weapon = meshes.add(Cuboid::new(0.10, 1.35, 0.18));
+    let weapon = meshes.add(Cuboid::new(0.10, if is_champion { 0.70 } else { 1.35 }, 0.16));
 
     let root = if is_champion {
         cmd.spawn((
@@ -620,14 +644,19 @@ fn spawn_korrath_figure(
         .id()
     };
 
+    // The Champion wears a gunmetal helm; the Duel Warden keeps a cool ivory face.
+    let champion_helm = armour.clone();
     cmd.entity(root).with_children(|p| {
         for side in [-1.0_f32, 1.0] {
             part(p, "BladeholdKorrathBoot", boot.clone(), plate.clone(), Transform::from_xyz(side * 0.19, 0.17, 0.0));
             part(p, "BladeholdKorrathLeg", leg.clone(), armour.clone(), Transform::from_xyz(side * 0.19, 0.60, 0.0));
             part(p, "BladeholdKorrathPauldron", pauldron.clone(), crimson.clone(), Transform::from_xyz(side * 0.46, 1.44, 0.0));
-            // Four-armed Korrath canon silhouette: upper arms + lower arms.
-            part(p, "BladeholdKorrathUpperArm", arm_upper.clone(), armour.clone(), Transform::from_xyz(side * 0.48, 1.12, 0.04));
-            part(p, "BladeholdKorrathLowerArm", arm_lower.clone(), plate.clone(), Transform::from_xyz(side * 0.42, 0.86, 0.18).with_rotation(Quat::from_rotation_x(-0.35)));
+            // Four-armed Korrath canon silhouette (ENSLAVED_MINION_SPECIES.md section 2.2).
+            // Upper pair reaches up and out; lower pair reaches out and down, with a clear gap.
+            part(p, "BladeholdKorrathUpperArm", arm_upper.clone(), arm_light.clone(),
+                Transform::from_xyz(side * 0.60, 1.65, 0.02).with_rotation(Quat::from_rotation_z(-side * 0.85)));
+            part(p, "BladeholdKorrathLowerArm", arm_lower.clone(), steel.clone(),
+                Transform::from_xyz(side * 0.60, 1.00, 0.08).with_rotation(Quat::from_rotation_z(side * 0.95)));
         }
         if is_champion {
             p.spawn((
@@ -637,18 +666,22 @@ fn spawn_korrath_figure(
                 MeshMaterial3d(armour.clone()),
                 Transform::from_xyz(0.0, 1.24, 0.0),
             ));
-            // Twin broken-blade cleavers for the Korrath Champion.
+            // Twin broken-blade cleavers held by the Champion's upper arms, clear of the lower pair.
             for side in [-1.0_f32, 1.0] {
-                part(p, "BladeholdChampionBlade", weapon.clone(), steel.clone(), Transform::from_xyz(side * 0.54, 1.18, 0.36).with_rotation(Quat::from_rotation_x(0.45)));
+                part(p, "BladeholdChampionBlade", weapon.clone(), bone.clone(), Transform::from_xyz(side * 0.98, 2.10, 0.02).with_rotation(Quat::from_rotation_z(-side * 0.30)));
             }
-            part(p, "BladeholdChampionCrest", crest, crimson, Transform::from_xyz(0.0, 1.94, 0.0));
+            part(p, "BladeholdChampionCrest", crest, crimson.clone(), Transform::from_xyz(0.0, 1.94, 0.0));
+            // Deep-red waist sash and chest band contrast with the gunmetal body armour.
+            part(p, "BladeholdChampionChestBand", pauldron.clone(), crimson.clone(), Transform::from_xyz(0.0, 1.40, 0.22).with_scale(Vec3::new(2.2, 0.55, 0.15)));
+            part(p, "BladeholdChampionSash", pauldron.clone(), crimson, Transform::from_xyz(0.0, 0.94, 0.0).with_scale(Vec3::new(2.5, 0.50, 1.25)));
         } else {
             part(p, "BladeholdWardenTorso", torso, armour, Transform::from_xyz(0.0, 1.24, 0.0));
             // Duel Warden's grounded broken-blade standard seated flush on the deck.
             part(p, "BladeholdWardenStandard", weapon, steel, Transform::from_xyz(0.56, 0.675, 0.18));
             part(p, "BladeholdWardenCrest", crest, bone.clone(), Transform::from_xyz(0.0, 1.94, 0.0));
         }
-        part(p, "BladeholdKorrathHead", head, bone, Transform::from_xyz(0.0, 1.78, 0.0));
+        let helm = if is_champion { champion_helm } else { bone };
+        part(p, "BladeholdKorrathHead", head, helm, Transform::from_xyz(0.0, 1.78, 0.0));
     });
 }
 
@@ -1021,10 +1054,16 @@ fn bladehold_champion_flash(
     if state.hit_flash > 0.0 {
         state.hit_flash = (state.hit_flash - time.delta_secs() * 5.0).max(0.0);
     }
-    let f = flash_strength(state.hit_flash);
-    let s = hit_pulse_scale(state.hit_flash);
+    // flash_strength reads elapsed seconds since the hit (0 = full flash). hit_flash here is
+    // the remaining fraction, so zero remaining means no flash and the armour keeps its colour.
+    let f = if state.hit_flash > 0.0 {
+        flash_strength((1.0 - state.hit_flash.min(1.0)) * crate::combat_core::FLASH_SECS)
+    } else {
+        0.0
+    };
+    let s = hit_pulse_scale(f);
     let base = col(IRON_DARK).to_srgba();
-    let flash = FLASH_COLOR.to_srgba();
+    let flash = col(CHAMPION_FLASH).to_srgba();
     let blended = Color::srgb(
         base.red + (flash.red - base.red) * f,
         base.green + (flash.green - base.green) * f,
@@ -1436,6 +1475,87 @@ mod tests {
             }
         }
         assert!(checked >= 50, "only {checked} material colours checked");
+    }
+
+    #[test]
+    fn bh1_cool_materials_keep_margin_under_warm_light_and_champion_has_four_arms() {
+        let mut app = test_app(PlaceId::Depths);
+        app.update();
+        app.update();
+        let w = app.world_mut();
+        let champ = w.query_filtered::<Entity, With<KorrathChampionNpc>>().single(w).unwrap();
+        let roots: Vec<Entity> = w
+            .query_filtered::<Entity, Or<(With<BladeholdKeepRoot>, With<DuelWardenNpc>, With<KorrathChampionNpc>)>>()
+            .iter(w)
+            .collect();
+        let same = |a: Color, c: [f32; 3]| {
+            let a = a.to_srgba();
+            (a.red - c[0]).abs() < 1e-3 && (a.green - c[1]).abs() < 1e-3 && (a.blue - c[2]).abs() < 1e-3
+        };
+        let mut pale = 0;
+        let mut cool_count = 0;
+        for r in roots {
+            for e in descendants(w, r) {
+                let name = w.get::<Name>(e).map_or("", |n| n.as_str());
+                if let Some(light) = w.get::<PointLight>(e) {
+                    if name == "BladeholdForgeLight" {
+                        assert!(light.intensity <= 2_500.0 && light.range <= 3.5, "forge light too strong");
+                    } else {
+                        let lc = light.color.to_srgba();
+                        assert_eq!(name, "BladeholdCoolFillLight");
+                        assert!(lc.blue >= lc.red + 0.10, "fill light must be cool");
+                    }
+                }
+                let Some(mh) = w.get::<MeshMaterial3d<StandardMaterial>>(e) else { continue };
+                let m = w.resource::<Assets<StandardMaterial>>().get(&mh.0).unwrap();
+                let base = m.base_color.to_srgba();
+                assert!(!crate::climate_plane::is_brown_beige_family(m.base_color), "{name}: brown/beige");
+                let red_accent = same(m.base_color, CRIMSON_DEEP) || same(m.base_color, EMBER_RED);
+                if !red_accent {
+                    assert!(base.blue >= base.red + 0.10, "{name}: needs a cool margin {base:?}");
+                    assert!(base.blue >= base.green, "{name}: blue bias {base:?}");
+                    // Simulate warm Depths light: warm the linear colour and still stay out of brown/beige.
+                    let lin = LinearRgba::from(m.base_color);
+                    let warmed = Color::LinearRgba(LinearRgba::new(lin.red * 1.35, lin.green * 1.10, lin.blue, 1.0));
+                    assert!(!crate::climate_plane::is_brown_beige_family(warmed), "{name}: warm light makes it beige {:?}", warmed);
+                    let em = Color::LinearRgba(m.emissive);
+                    assert!(!crate::climate_plane::is_brown_beige_family(em), "{name}: emissive brown/beige");
+                    cool_count += 1;
+                }
+                if matches!(name, "BladeholdPalisadeBlade" | "BladeholdFlankBlade" | "BladeholdOathPillar") {
+                    assert!(same(m.base_color, STEEL_BRIGHT) || same(m.base_color, BONE_WHITE), "{name}");
+                    pale += 1;
+                }
+                if name == "BladeholdChampionTorso" || name == "BladeholdChampionLeg" {
+                    assert!(same(m.base_color, IRON_DARK), "{name}: Champion armour must stay gunmetal at rest");
+                }
+            }
+        }
+        assert_eq!(pale, 15, "11 palisade blades and 4 oath-pillars");
+        assert!(cool_count >= 50, "only {cool_count} cool materials");
+
+        let torso = descendants(w, champ)
+            .into_iter()
+            .find(|&e| w.get::<Name>(e).is_some_and(|n| n.as_str() == "BladeholdChampionTorso"))
+            .unwrap();
+        let tm = w.resource::<Assets<StandardMaterial>>().get(&w.get::<MeshMaterial3d<StandardMaterial>>(torso).unwrap().0).unwrap();
+        assert!(same(tm.base_color, IRON_DARK));
+
+        let arms: Vec<(&str, Transform)> = descendants(w, champ)
+            .into_iter()
+            .filter_map(|e| {
+                let n = w.get::<Name>(e)?.as_str();
+                matches!(n, "BladeholdKorrathUpperArm" | "BladeholdKorrathLowerArm")
+                    .then(|| (n, *w.get::<Transform>(e).unwrap()))
+            })
+            .collect();
+        assert_eq!(arms.len(), 4, "Korrath are four-armed");
+        for side in [-1.0_f32, 1.0] {
+            let upper = arms.iter().find(|(n, t)| *n == "BladeholdKorrathUpperArm" && t.translation.x * side > 0.0).unwrap().1;
+            let lower = arms.iter().find(|(n, t)| *n == "BladeholdKorrathLowerArm" && t.translation.x * side > 0.0).unwrap().1;
+            assert!(upper.translation.y - lower.translation.y >= 0.6, "upper and lower arms are separated");
+            assert!(upper.translation.x.abs() > 0.5 && lower.translation.x.abs() > 0.5, "arms stand clear of the torso");
+        }
     }
 
     #[test]
