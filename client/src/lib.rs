@@ -64,6 +64,7 @@ pub mod mercy_harvest_nodes;
 pub mod climate_visible;
 pub mod shard_climate;
 pub mod net_mode;
+pub mod sim_tick; // SIM-TICK-1: shared fixed tick and seeded RNG resources
 pub mod climate_script;
 pub mod human_inventory;
 pub mod item_link;
@@ -502,6 +503,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(climate_visible::ClimateVisiblePlugin);
         app.add_plugins(shard_climate::ShardClimatePlugin);
         app.add_plugins(net_mode::NetModePlugin);
+        app.add_plugins(sim_tick::SimTickPlugin); // SIM-TICK-1
         app.add_plugins(climate_script::ClimateScriptPlugin);
         app.add_plugins(climate_plane::ClimatePlanePlugin);
         app.add_plugins(ultra_env::UltraEnvPlugin);
