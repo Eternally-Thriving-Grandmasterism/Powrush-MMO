@@ -80,6 +80,7 @@ pub enum ItemKind {
     Ore,
     Bandage,
     LaneCrate,
+    HonorFragment,
 }
 
 /// One inspectable Inventory row.
@@ -97,6 +98,7 @@ pub struct InventorySources<'a> {
     pub plus: Option<&'a LootPlusState>,
     pub materials: Option<&'a Materials>,
     pub crate_stock: u32,
+    pub honor_fragments: u32,
 }
 
 fn temper_of(plus: Option<&LootPlusState>, name: &str) -> u8 {
@@ -152,6 +154,12 @@ pub fn inventory_items(src: &InventorySources) -> Vec<InvItem> {
         out.push(InvItem {
             kind: ItemKind::LaneCrate,
             count: src.crate_stock,
+        });
+    }
+    if src.honor_fragments > 0 {
+        out.push(InvItem {
+            kind: ItemKind::HonorFragment,
+            count: src.honor_fragments,
         });
     }
     out.truncate(MAX_ROWS);
@@ -258,6 +266,7 @@ pub fn row_label(item: &InvItem, src: &InventorySources) -> String {
         ItemKind::Ore => format!("{} {}", crate::ore_vein::ORE, item.count),
         ItemKind::Bandage => format!("{BANDAGE} {}", item.count),
         ItemKind::LaneCrate => format!("LaneCrate {}", item.count),
+        ItemKind::HonorFragment => format!("{} {}", crate::bladehold::HONOR_FRAGMENT_NAME, item.count),
     };
     let is_equipped = match &item.kind {
         ItemKind::NamedFind(n) => equipped == Some(*n),
@@ -594,6 +603,13 @@ fn material_inspection(item: &InvItem) -> Inspection {
             "Salvage can yield Bandages",
             "B uses a Bandage",
         ),
+        ItemKind::HonorFragment => (
+            crate::bladehold::HONOR_FRAGMENT_NAME,
+            "Keepsake",
+            "Material - Keepsake",
+            "Won in an honour duel with the Korrath Champion",
+            "Kept in Materials",
+        ),
         _ => (
             "LaneCrate",
             "Hauled supply",
@@ -722,10 +738,10 @@ struct GearHeaderRow;
 #[derive(Component)]
 struct GearTemperLine;
 
-fn is_material(kind: &ItemKind) -> bool {
+pub(crate) fn is_material(kind: &ItemKind) -> bool {
     matches!(
         kind,
-        ItemKind::Hide | ItemKind::Scrap | ItemKind::Ore | ItemKind::Bandage | ItemKind::LaneCrate
+        ItemKind::Hide | ItemKind::Scrap | ItemKind::Ore | ItemKind::Bandage | ItemKind::LaneCrate | ItemKind::HonorFragment
     )
 }
 #[derive(Component)]
@@ -780,6 +796,7 @@ struct SourceRead<'w> {
     plus: Option<Res<'w, LootPlusState>>,
     materials: Option<Res<'w, Materials>>,
     yard: Option<Res<'w, crate::fabricator::FabricatorYard>>,
+    bladehold: Option<Res<'w, crate::bladehold::BladeholdState>>,
 }
 
 impl SourceRead<'_> {
@@ -790,6 +807,7 @@ impl SourceRead<'_> {
             plus: self.plus.as_deref(),
             materials: self.materials.as_deref(),
             crate_stock: self.yard.as_ref().map_or(0, |y| y.fab.crate_stock),
+            honor_fragments: self.bladehold.as_ref().map_or(0, |b| b.honor_fragments),
         }
     }
 }
@@ -1069,6 +1087,7 @@ fn sync_item_rows(
                         | ItemKind::Ore
                         | ItemKind::Bandage
                         | ItemKind::LaneCrate
+                        | ItemKind::HonorFragment
                 );
                 commands
                     .spawn((

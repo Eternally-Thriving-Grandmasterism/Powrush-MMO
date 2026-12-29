@@ -125,6 +125,7 @@ struct SessionBlob {
     /// BLADEHOLD-1. Korrath Honor Fragments and unique blade claim; None (older save) loads 0 / false.
     #[serde(default)] korrath_honor_fragments: Option<u32>,
     #[serde(default)] bladehold_blade_claimed: Option<bool>,
+    #[serde(default)] bladehold_pending_reward: Option<bool>,
     /// TIPS-OPT-IN-1. Gameplay tips preference; None (an older save) loads tips off.
     #[serde(default)] gameplay_tips_enabled: Option<bool>,
     /// TIPS-OPT-IN-1. Whether the first-launch Gameplay Tips card was answered.
@@ -188,6 +189,7 @@ impl Default for SessionBlob {
             unbound_quest_caches: None,
             korrath_honor_fragments: None,
             bladehold_blade_claimed: None,
+            bladehold_pending_reward: None,
             gameplay_tips_enabled: None,
             gameplay_tips_prompt_seen: None,
         }
@@ -488,6 +490,7 @@ fn load_local_session(
     }
     if let Some(mut bh) = bladehold {
         bh.restore(blob.korrath_honor_fragments, blob.bladehold_blade_claimed);
+            bh.pending_reward = blob.bladehold_pending_reward.unwrap_or(false) && !bh.blade_claimed;
     }
     info!(
         target: "powrush::session",
@@ -610,6 +613,7 @@ fn save_local_session(
         unbound_quest_caches: quests.as_ref().and_then(|q| q.unbound_to_save().2),
         korrath_honor_fragments: bladehold.as_ref().and_then(|b| b.to_save().0),
         bladehold_blade_claimed: bladehold.as_ref().and_then(|b| b.to_save().1),
+        bladehold_pending_reward: bladehold.as_ref().map(|b| b.pending_reward),
         skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
         mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
         smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),

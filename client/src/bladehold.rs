@@ -26,7 +26,7 @@ use shared::hex_travel::PlaceId;
 use crate::combat_core::{
     combat_fire, flash_strength, ground_shot_connects, hit_pulse_scale, hurt_edge, hurt_pulse,
     play_defeat, play_hit, play_hurt, play_tell, set_pulse, strike_gates, tell_arm, CombatState,
-    HIT, LUNGE_TELL_COLOR, LUNGE_TELL_DOTS, LUNGE_TELL_DOT_HEIGHT,
+    HIT, LUNGE_TELL_DOTS, LUNGE_TELL_DOT_HEIGHT,
     LUNGE_TELL_DOT_RADIUS, LUNGE_TELL_LIFT, REACH,
 };
 use crate::difficulty::{cue_line, enemy_hit, hides_cues, AreaDifficulty, DifficultyTier};
@@ -73,6 +73,8 @@ pub const DUEL_ABANDON_DIST: f32 = 12.0;
 pub const CHAMPION_HEALTH: u32 = 80;
 /// Base cleave damage per telegraphed strike (scaled by AreaDifficulty, mitigated by Plate/Wall).
 pub const CHAMPION_HIT: u32 = 18;
+/// Maximum damage of one Champion cleave: a tenth of the player's 200 health.
+pub const CHAMPION_HIT_CAP: u32 = 20;
 /// Cleave cycle: 2.0 s quiet, 0.5 s red ground telegraph, then cleave.
 pub const CLEAVE_SECS: f32 = 2.5;
 pub const CLEAVE_TELL_SECS: f32 = 0.5;
@@ -85,7 +87,7 @@ pub const WARDEN_ROLE: &str = "Duel Warden";
 pub const CHAMPION_NAME: &str = "Korrath Champion";
 /// Unique Temper/Forge/Salvage-eligible drop granted on first honour duel victory.
 pub const REWARD_ITEM: &str = "Korrath Oathbreaker Blade";
-/// Repeatable honour-duel token material (UNPLAYABLE_FACTIONS.md section 4).
+/// Repeatable honour-duel keepsake (UNPLAYABLE_FACTIONS.md section 4); not a token or currency.
 pub const HONOR_FRAGMENT_NAME: &str = "Korrath Honor Fragment";
 
 /// Player-visible copy (ASCII only, no literal \n in HUD Now cards).
@@ -101,6 +103,8 @@ pub const DUEL_YIELD_BTN: &str = "[1] Yield Honour Duel";
 pub const DUEL_STARTED_PULSE: &str =
     "Honour duel begun - face the Korrath Champion in the ring";
 pub const DUEL_YIELDED_PULSE: &str = "Honour duel yielded";
+pub const DUEL_LOST_PULSE: &str =
+    "Honour duel lost - the Korrath Champion spares you. Rest and try again.";
 pub const DUEL_TELL_TEXT: &str = "Look out, the Korrath Champion raises a heavy cleave";
 pub const DUEL_WIN_UNIQUE_PULSE: &str =
     "Honour duel won - Korrath Oathbreaker Blade and Korrath Honor Fragment";
@@ -141,7 +145,7 @@ pub fn talk_prompt() -> String {
 pub enum DuelReward {
     /// First victory: granted both the unique Korrath Oathbreaker Blade and a Korrath Honor Fragment.
     UniqueAndFragment,
-    /// First victory blocked by full gear inventory: blade not claimed yet, fragment awarded if room.
+    /// First victory held because gear inventory is full: no reward granted until a slot is free.
     InventoryFull,
     /// Repeat victory (unique blade already claimed): granted a Korrath Honor Fragment.
     FragmentOnly,
@@ -206,9 +210,30 @@ pub struct BladeholdState {
     pub status_line: String,
     hold_e_until_release: bool,
     opened_frame: bool,
+    /// The Warden card owned combat digits at some point this frame.
+    digits_held_frame: bool,
+    overlay_blocked: bool,
+    /// A first victory waiting for a free gear slot; persisted across sessions.
+    pub pending_reward: bool,
 }
 
 impl BladeholdState {
+    /// Combat digits stay blocked for the whole frame in which the Warden card handled input.
+    pub fn blocks_combat_digits(&self) -> bool {
+        self.open || self.digits_held_frame
+    }
+
+    pub(crate) fn digits_held_this_frame(&self) -> bool {
+        self.digits_held_frame
+    }
+
+    fn reset_duel(&mut self) {
+        self.duel_active = false;
+        self.champion_taken = 0;
+        self.cleave_timer = 0.0;
+        self.hit_flash = 0.0;
+    }
+
     pub fn champion_alive(&self) -> bool {
         self.duel_active && self.champion_taken < CHAMPION_HEALTH
     }
@@ -223,9 +248,13 @@ impl BladeholdState {
     pub fn restore(&mut self, fragments: Option<u32>, blade_claimed: Option<bool>) {
         self.honor_fragments = fragments.unwrap_or(0).min(MATERIAL_CAP);
         self.blade_claimed = blade_claimed.unwrap_or(false);
+        self.pending_reward = false;
     }
 
     pub fn status_summary(&self) -> String {
+        if self.pending_reward {
+            return DUEL_WIN_INV_FULL_PULSE.to_string();
+        }
         if !self.status_line.is_empty() {
             return self.status_line.clone();
         }
@@ -250,6 +279,12 @@ pub fn bladehold_in_reach(place: PlaceId, state: &BladeholdState, x: f32, z: f32
         && Vec2::new(x, z).distance(Vec2::from_array(CHAMPION_SPOT)) <= DUEL_REACH
 }
 
+/// True while the Champion is telegraphing a cleave and the player stands in duel reach.
+pub fn cleave_telling(place: PlaceId, state: &BladeholdState, x: f32, z: f32) -> bool {
+    bladehold_in_reach(place, state, x, z)
+        && state.cleave_timer >= CLEAVE_SECS - CLEAVE_TELL_SECS
+}
+
 /// Resolve honour duel victory: grants Korrath Oathbreaker Blade once (with Inventory full
 /// protection and no double-claim) and increments Korrath Honor Fragments up to MATERIAL_CAP.
 pub fn resolve_duel_victory(
@@ -261,13 +296,26 @@ pub fn resolve_duel_victory(
     state.duel_active = false;
     state.champion_taken = 0;
     state.cleave_timer = 0.0;
-    state.wins = state.wins.saturating_add(1);
 
     let already_owned = state.blade_claimed
         || crafted.as_deref().is_some_and(|g| g.count(REWARD_ITEM) > 0);
     if already_owned {
         state.blade_claimed = true;
     }
+
+    if !already_owned {
+        let has_room = crafted
+            .as_deref()
+            .is_some_and(|gear| !gear_inventory_full(finds, Some(gear), plus));
+        if !has_room {
+            // Keep the whole victory pending: no win counted and no fragment granted twice later.
+            state.pending_reward = true;
+            state.status_line = DUEL_WIN_INV_FULL_PULSE.to_string();
+            return DuelReward::InventoryFull;
+        }
+    }
+    state.pending_reward = false;
+    state.wins = state.wins.saturating_add(1);
 
     let mut fragment_added = false;
     if state.honor_fragments < MATERIAL_CAP {
@@ -315,13 +363,19 @@ impl Plugin for BladeholdPlugin {
                 Update,
                 (
                     sync_bladehold_keep,
+                    bladehold_read_overlays,
                     bladehold_warden_interact,
                     bladehold_card_action,
                     bladehold_warden_ui,
                 )
                     .chain()
-                    .after(crate::input::InputMapSet),
+                    .after(crate::input::InputMapSet)
+                    .after(crate::human_inventory::toggle_satchel)
+                    .after(crate::rbe_allocate_choice::toggle_allocate_panel)
+                    .after(crate::human_soft_panels::toggle_soft_panels)
+                    .before(combat_fire),
             )
+            .add_systems(Update, bladehold_pending_reward.after(bladehold_duel_tick))
             .add_systems(Update, bladehold_duel_tick.after(combat_fire))
             .add_systems(Update, bladehold_champion_flash.after(bladehold_duel_tick));
     }
@@ -347,6 +401,28 @@ fn part(
     p.spawn((Name::new(name), Mesh3d(mesh), MeshMaterial3d(mat), tf));
 }
 
+/// Deliver a held first victory, blade and fragment together, once a gear slot is free.
+fn bladehold_pending_reward(
+    time: Res<Time>,
+    mut state: ResMut<BladeholdState>,
+    mut crafted: Option<ResMut<CraftedGear>>,
+    finds: Option<Res<FoundFinds>>,
+    plus: Option<Res<LootPlusState>>,
+    mut epi: Option<ResMut<FirstHarvestEpiphany>>,
+) {
+    if !state.pending_reward || state.duel_active {
+        return;
+    }
+    let Some(gear) = crafted.as_deref_mut() else { return };
+    if gear.count(REWARD_ITEM) == 0 && gear_inventory_full(finds.as_deref(), Some(gear), plus.as_deref()) {
+        return;
+    }
+    let reward = resolve_duel_victory(&mut state, Some(gear), finds.as_deref(), plus.as_deref());
+    if let Some(epi) = epi.as_mut() {
+        set_pulse(epi, reward.pulse_line().to_string(), time.elapsed_secs_f64() + CUE_SECS);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_bladehold_keep(
     mut cmd: Commands,
@@ -359,6 +435,7 @@ fn sync_bladehold_keep(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
+    state.digits_held_frame = state.open;
     let here = travel.as_deref().is_some_and(|t| t.current == PlaceId::Depths);
     if !here {
         for e in keeps.iter().chain(wardens.iter()).chain(champions.iter()).chain(tells.iter()) {
@@ -399,9 +476,9 @@ fn sync_bladehold_keep(
         );
     }
     if tells.is_empty() {
-        let dot_mesh = meshes.add(Cylinder::new(LUNGE_TELL_DOT_RADIUS, LUNGE_TELL_DOT_HEIGHT));
+        let dot_mesh = meshes.add(Cylinder::new(LUNGE_TELL_DOT_RADIUS * 1.6, LUNGE_TELL_DOT_HEIGHT));
         let dot_mat = mats.add(StandardMaterial {
-            base_color: LUNGE_TELL_COLOR,
+            base_color: Color::srgb(0.95, 0.12, 0.32),
             unlit: true,
             ..default()
         });
@@ -423,11 +500,11 @@ fn spawn_keep(
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
 ) {
-    let iron = mats.add(StandardMaterial { base_color: col(IRON_DARK), emissive: cool(IRON_DARK, 0.20), perceptual_roughness: 0.72, metallic: 0.15, reflectance: 0.15, ..default() });
-    let slate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), emissive: cool(SLATE_DEEP, 0.20), perceptual_roughness: 0.85, reflectance: 0.15, ..default() });
-    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), emissive: cool(STEEL_BRIGHT, 0.20), perceptual_roughness: 0.60, metallic: 0.15, reflectance: 0.15, ..default() });
-    let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), perceptual_roughness: 0.70, ..default() });
-    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), emissive: cool(BONE_WHITE, 0.20), perceptual_roughness: 0.65, reflectance: 0.15, ..default() });
+    let iron = mats.add(StandardMaterial { base_color: col(IRON_DARK), emissive: cool(IRON_DARK, 0.55), perceptual_roughness: 0.72, metallic: 0.15, reflectance: 0.15, ..default() });
+    let slate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), emissive: cool(SLATE_DEEP, 0.55), perceptual_roughness: 0.85, reflectance: 0.15, ..default() });
+    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), emissive: cool(STEEL_BRIGHT, 0.55), perceptual_roughness: 0.60, metallic: 0.15, reflectance: 0.15, ..default() });
+    let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), emissive: cool(CRIMSON_DEEP, 0.45), perceptual_roughness: 0.70, ..default() });
+    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), emissive: cool(BONE_WHITE, 0.55), perceptual_roughness: 0.65, reflectance: 0.15, ..default() });
     let ember = mats.add(StandardMaterial {
         base_color: col(EMBER_RED),
         emissive: LinearRgba::new(1.2, 0.06, 0.12, 1.0),
@@ -584,7 +661,7 @@ fn spawn_keep(
             Name::new("BladeholdCoolFillLight"),
             PointLight {
                 color: Color::srgb(0.55, 0.70, 1.0),
-                intensity: 60_000.0,
+                intensity: 180_000.0,
                 range: 14.0,
                 shadow_maps_enabled: false,
                 ..default()
@@ -604,12 +681,12 @@ fn spawn_korrath_figure(
     yaw: f32,
     is_champion: bool,
 ) {
-    let armour = mats.add(StandardMaterial { base_color: col(IRON_DARK), emissive: cool(IRON_DARK, 0.30), perceptual_roughness: 0.60, metallic: 0.15, reflectance: 0.15, ..default() });
-    let plate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), emissive: cool(SLATE_DEEP, 0.30), perceptual_roughness: 0.72, reflectance: 0.15, ..default() });
-    let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), perceptual_roughness: 0.60, ..default() });
-    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), emissive: cool(BONE_WHITE, 0.20), perceptual_roughness: 0.58, reflectance: 0.15, ..default() });
-    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), emissive: cool(STEEL_BRIGHT, 0.20), perceptual_roughness: 0.50, metallic: 0.15, reflectance: 0.15, ..default() });
-    let arm_light = mats.add(StandardMaterial { base_color: col(ARM_LIGHT), emissive: cool(ARM_LIGHT, 0.30), perceptual_roughness: 0.60, reflectance: 0.15, ..default() });
+    let armour = mats.add(StandardMaterial { base_color: col(IRON_DARK), emissive: cool(IRON_DARK, 0.70), perceptual_roughness: 0.60, metallic: 0.15, reflectance: 0.15, ..default() });
+    let plate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), emissive: cool(SLATE_DEEP, 0.65), perceptual_roughness: 0.72, reflectance: 0.15, ..default() });
+    let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), emissive: cool(CRIMSON_DEEP, 0.45), perceptual_roughness: 0.60, ..default() });
+    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), emissive: cool(BONE_WHITE, 0.55), perceptual_roughness: 0.58, reflectance: 0.15, ..default() });
+    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), emissive: cool(STEEL_BRIGHT, 0.55), perceptual_roughness: 0.50, metallic: 0.15, reflectance: 0.15, ..default() });
+    let arm_light = mats.add(StandardMaterial { base_color: col(ARM_LIGHT), emissive: cool(ARM_LIGHT, 0.55), perceptual_roughness: 0.60, reflectance: 0.15, ..default() });
 
     let scale = if is_champion { 1.12 } else { 1.04 };
     let boot = meshes.add(Cuboid::new(0.20, 0.34, 0.28));
@@ -758,6 +835,7 @@ fn bladehold_warden_interact(
     close_clicks: Query<Has<Pressed>, With<WardenCloseBtn>>,
     mut was_close_pressed: Local<bool>,
 ) {
+    let blocked = state.overlay_blocked;
     let close_now = close_clicks.iter().any(|p| p);
     let close_clicked = close_now && !*was_close_pressed;
     *was_close_pressed = close_now;
@@ -797,9 +875,17 @@ fn bladehold_warden_interact(
             }
         }
     } else if pressed && state.near && !map_open && !state.hold_e_until_release {
-        state.open = true;
-        state.opened_frame = true;
-        state.hold_e_until_release = true;
+        if blocked {
+            // Releasing an overlay must not turn the same held E into a new interaction.
+            state.hold_e_until_release = true;
+        } else {
+            state.open = true;
+            state.opened_frame = true;
+            state.hold_e_until_release = true;
+        }
+    }
+    if state.open {
+        state.digits_held_frame = true;
     }
     if state.opened_frame && state.open && !pressed {
         state.opened_frame = false;
@@ -815,10 +901,17 @@ fn bladehold_warden_interact(
 }
 
 /// Key 1 or the card button begins (or yields) an honour duel while the card is the active top panel.
+fn bladehold_read_overlays(overlays: BladeholdOverlays, mut state: ResMut<BladeholdState>) {
+    let blocked = overlays.any_open();
+    if state.overlay_blocked != blocked {
+        state.overlay_blocked = blocked;
+    }
+}
+
 fn bladehold_card_action(
     time: Res<Time>,
     mut state: ResMut<BladeholdState>,
-    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut keys: Option<ResMut<ButtonInput<KeyCode>>>,
     overlays: BladeholdOverlays,
     mut epi: Option<ResMut<FirstHarvestEpiphany>>,
     action_clicks: Query<Has<Pressed>, With<WardenActionBtn>>,
@@ -828,12 +921,17 @@ fn bladehold_card_action(
     let mut trigger = now_pressed && !*was_pressed;
     *was_pressed = now_pressed;
 
+    if state.open {
+        state.digits_held_frame = true;
+    }
     if !state.open || overlays.any_open() {
         return;
     }
-    if let Some(k) = keys.as_deref() {
+    if let Some(k) = keys.as_deref_mut() {
         if k.just_pressed(KeyCode::Digit1) || k.just_pressed(KeyCode::Numpad1) {
             trigger = true;
+            k.clear_just_pressed(KeyCode::Digit1);
+            k.clear_just_pressed(KeyCode::Numpad1);
         }
     }
     if !trigger {
@@ -849,6 +947,10 @@ fn bladehold_card_action(
         if let Some(epi) = epi.as_mut() {
             set_pulse(epi, DUEL_YIELDED_PULSE.to_string(), now + CUE_SECS);
         }
+    } else if state.pending_reward {
+        if let Some(epi) = epi.as_mut() {
+            set_pulse(epi, DUEL_WIN_INV_FULL_PULSE.to_string(), now + CUE_SECS);
+        }
     } else {
         state.duel_active = true;
         state.champion_taken = 0;
@@ -859,6 +961,19 @@ fn bladehold_card_action(
             set_pulse(epi, DUEL_STARTED_PULSE.to_string(), now + CUE_SECS);
         }
     }
+}
+
+/// An honour duel is not to the death: the Champion spares the player, who recovers at Bladehold.
+/// A loss gives no reward and keeps everything already earned.
+fn lose_duel(state: &mut BladeholdState, combat: &mut CombatState) {
+    state.reset_duel();
+    state.open = false;
+    state.status_line = DUEL_LOST_PULSE.to_string();
+    combat.player_taken = 0;
+    combat.plate_secs = 0.0;
+    combat.plate_armed = false;
+    combat.wall_secs = 0.0;
+    combat.wall_armed = false;
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -904,6 +1019,20 @@ fn bladehold_duel_tick(
         *was_telling = false;
         for mut v in &mut dots {
             _ = v.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
+
+    // Another foe may have defeated the player since the previous duel tick.
+    if combat.player_taken >= crate::combat_core::HEALTH {
+        lose_duel(&mut state, &mut combat);
+        *last_strikes = combat.strikes;
+        *was_telling = false;
+        for mut v in &mut dots {
+            _ = v.set_if_neq(Visibility::Hidden);
+        }
+        if let Some(epi) = epi.as_mut() {
+            set_pulse(epi, DUEL_LOST_PULSE.to_string(), time.elapsed_secs_f64() + CUE_SECS);
         }
         return;
     }
@@ -1004,10 +1133,22 @@ fn bladehold_duel_tick(
             let grounded = presence.as_deref().is_none_or(|p| p.grounded);
             let blocked = crate::combat_core::wall_blocks(&combat, at);
             if ground_shot_connects(grounded) && !blocked {
-                let raw = enemy_hit(tier, CHAMPION_HIT);
-                let hit = if combat.plate_secs > 0.0 { raw / 2 } else { raw };
+                let raw = enemy_hit(tier, CHAMPION_HIT).min(CHAMPION_HIT_CAP);
+                let hit = if combat.plate_secs > 0.0 { crate::combat_core::plate_hit(raw) } else { raw };
                 let before = combat.player_taken;
-                combat.player_taken = combat.player_taken.saturating_add(hit);
+                combat.player_taken = combat.player_taken.saturating_add(hit).min(crate::combat_core::HEALTH);
+                if combat.player_taken >= crate::combat_core::HEALTH {
+                    lose_duel(&mut state, &mut combat);
+                    *last_strikes = combat.strikes;
+                    *was_telling = false;
+                    for mut v in &mut dots {
+                        _ = v.set_if_neq(Visibility::Hidden);
+                    }
+                    if let Some(epi) = epi.as_mut() {
+                        set_pulse(epi, DUEL_LOST_PULSE.to_string(), now + CUE_SECS);
+                    }
+                    return;
+                }
                 if hurt_edge(before, combat.player_taken) {
                     combat.hurt = combat.hurt.wrapping_add(1);
                     play_hurt(&mut cmd, assets.as_deref(), mute.as_deref());
@@ -1293,7 +1434,6 @@ mod tests {
     use crate::combat_core::CombatState;
     use crate::find_label::WorldMark;
     use crate::forge::CraftedGear;
-    use crate::hunt_skin::MATERIAL_CAP;
     use crate::human_inventory::HumanInventory;
     use crate::loot_drops::FoundFinds;
     use crate::loot_plus::LootPlusState;
@@ -1573,7 +1713,7 @@ mod tests {
         let finds = FoundFinds::default();
         let plus = LootPlusState::default();
 
-        // Inventory full blocks unique blade without marking it claimed, while awarding fragment.
+        // Inventory full holds the whole victory: no blade, win or fragment is recorded yet.
         for i in 0..crate::quest_unbound::GEAR_ICON_SLOTS {
             gear.add(&format!("Filler Blade {i}"));
         }
@@ -1582,7 +1722,9 @@ mod tests {
         assert_eq!(r_full, DuelReward::InventoryFull);
         assert!(!state.blade_claimed, "unique blade not lost on Inventory full");
         assert_eq!(gear.count(REWARD_ITEM), 0);
-        assert_eq!(state.honor_fragments, 1);
+        assert!(state.pending_reward);
+        assert_eq!(state.wins, 0);
+        assert_eq!(state.honor_fragments, 0);
 
         // Free space -> first real win grants unique Korrath Oathbreaker Blade + fragment.
         gear.items.clear();
@@ -1591,20 +1733,20 @@ mod tests {
         assert_eq!(r_first, DuelReward::UniqueAndFragment);
         assert!(state.blade_claimed);
         assert_eq!(gear.count(REWARD_ITEM), 1);
-        assert_eq!(state.honor_fragments, 2);
+        assert_eq!(state.honor_fragments, 1);
 
         // Second win never double-claims the unique blade, still awards fragment.
         state.duel_active = true;
         let r_repeat = resolve_duel_victory(&mut state, Some(&mut gear), Some(&finds), Some(&plus));
         assert_eq!(r_repeat, DuelReward::FragmentOnly);
         assert_eq!(gear.count(REWARD_ITEM), 1, "no double-claim of unique blade");
-        assert_eq!(state.honor_fragments, 3);
+        assert_eq!(state.honor_fragments, 2);
 
         // Save/restore round-trip preserves fragments and blade_claimed cleanly.
         let (f_save, b_save) = state.to_save();
         let mut restored = BladeholdState::default();
         restored.restore(f_save, b_save);
-        assert_eq!(restored.honor_fragments, 3);
+        assert_eq!(restored.honor_fragments, 2);
         assert!(restored.blade_claimed);
     }
 
@@ -1714,6 +1856,7 @@ mod tests {
             DUEL_YIELD_BTN,
             DUEL_STARTED_PULSE,
             DUEL_YIELDED_PULSE,
+            DUEL_LOST_PULSE,
             DUEL_TELL_TEXT,
             DUEL_WIN_UNIQUE_PULSE,
             DUEL_WIN_REPEAT_PULSE,
@@ -1726,5 +1869,296 @@ mod tests {
         }
         assert!(WARDEN_REDEMPTION_LINE.contains("Crownstone"));
         assert!(WARDEN_IDLE_LINE.contains("single combat"));
+    }
+
+    fn real_combat_app(combat_first: bool) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Assets::<Mesh>::default())
+            .insert_resource(Assets::<StandardMaterial>::default())
+            .insert_resource(HexTravelState { current: PlaceId::Depths, ..default() })
+            .insert_resource(SoftPresence::default())
+            .insert_resource(PlayerInput::default())
+            .insert_resource(ButtonInput::<KeyCode>::default())
+            .insert_resource(CombatState::default())
+            .insert_resource(CraftedGear::default())
+            .insert_resource(FoundFinds::default())
+            .insert_resource(LootPlusState::default())
+            .insert_resource(FirstHarvestEpiphany::default())
+            .insert_resource(LaunchDoor::InYard)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ))
+            .init_resource::<crate::skill_xp::SkillXp>()
+            .init_resource::<crate::combat_core::StrikeBuffer>()
+            .init_resource::<HumanInventory>()
+            .init_resource::<crate::rbe_allocate_choice::RbeAllocateChoice>()
+            .init_resource::<crate::human_soft_panels::HumanSoftPanels>();
+        if combat_first {
+            app.add_systems(Update, combat_fire).add_plugins(BladeholdPlugin);
+        } else {
+            app.add_plugins(BladeholdPlugin).add_systems(Update, combat_fire);
+        }
+        app.world_mut()
+            .spawn((Window { focused: true, ..default() }, bevy::window::PrimaryWindow));
+        {
+            let mut p = app.world_mut().resource_mut::<SoftPresence>();
+            p.position = Vec3::new(22.35, 0.9, -20.05);
+            p.grounded = true;
+        }
+        app.update();
+        app.update();
+        app
+    }
+
+    fn tap(app: &mut App, key: KeyCode) {
+        let slot = match key {
+            KeyCode::Digit1 | KeyCode::Numpad1 => Some(0),
+            KeyCode::Digit2 => Some(1),
+            KeyCode::Digit3 => Some(2),
+            _ => None,
+        };
+        app.world_mut().resource_mut::<PlayerInput>().ability_slot = slot;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+        app.update();
+        {
+            let mut k = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            k.release(key);
+            k.clear_just_pressed(key);
+        }
+        app.world_mut().resource_mut::<PlayerInput>().ability_slot = None;
+    }
+
+    fn set_overlay(app: &mut App, overlay: usize, open: bool) {
+        match overlay {
+            0 => app.world_mut().resource_mut::<HumanInventory>().open = open,
+            1 => app.world_mut().resource_mut::<crate::rbe_allocate_choice::RbeAllocateChoice>().panel_open = open,
+            _ => app.world_mut().resource_mut::<crate::human_soft_panels::HumanSoftPanels>().realm_open = open,
+        }
+    }
+
+    #[test]
+    fn bh1_real_combat_blocks_card_frame_and_fires_without_card() {
+        for combat_first in [false, true] {
+            // Positive control: with no card open, the same input really fires combat.
+            let mut control = real_combat_app(combat_first);
+            tap(&mut control, KeyCode::Digit1);
+            assert_eq!(control.world().resource::<CombatState>().strikes, 1, "positive control");
+
+            let mut app = real_combat_app(combat_first);
+            tap(&mut app, KeyCode::KeyE);
+            assert!(app.world().resource::<BladeholdState>().open);
+            app.update();
+
+            // Start the duel: the card closes, but this frame's key 1 must not strike.
+            {
+                app.world_mut()
+                    .resource_mut::<crate::combat_core::StrikeBuffer>()
+                    .until = Some(100.0);
+            }
+            tap(&mut app, KeyCode::Digit1);
+            assert!(app.world().resource::<BladeholdState>().duel_active);
+            assert!(!app.world().resource::<BladeholdState>().open);
+            assert_eq!(app.world().resource::<CombatState>().strikes, 0, "starting key 1 leaked");
+            assert_eq!(app.world().resource::<BladeholdState>().champion_taken, 0);
+            assert!(app.world().resource::<CombatState>().digits_blocked);
+            assert_eq!(
+                *app.world().resource::<crate::combat_core::StrikeBuffer>(),
+                crate::combat_core::StrikeBuffer::default()
+            );
+
+            app.update();
+            assert_eq!(app.world().resource::<CombatState>().strikes, 0);
+
+            // A fresh key 1 during the active duel lands a real strike.
+            tap(&mut app, KeyCode::Digit1);
+            assert_eq!(app.world().resource::<CombatState>().strikes, 1);
+            assert_eq!(app.world().resource::<BladeholdState>().champion_taken, HIT);
+
+            // Yielding with the card also consumes that frame's key.
+            app.update();
+            tap(&mut app, KeyCode::KeyE);
+            assert!(app.world().resource::<BladeholdState>().open);
+            app.update();
+            tap(&mut app, KeyCode::Numpad1);
+            assert!(!app.world().resource::<BladeholdState>().duel_active);
+            assert!(!app.world().resource::<BladeholdState>().open);
+            assert_eq!(app.world().resource::<CombatState>().strikes, 1, "yielding key leaked");
+            app.update();
+            tap(&mut app, KeyCode::Digit1);
+            assert_eq!(app.world().resource::<CombatState>().strikes, 2, "combat restored");
+        }
+    }
+
+    #[test]
+    fn bh1_inventory_allocate_and_travel_block_e_and_card_combat() {
+        for overlay in 0..3 {
+            let mut app = real_combat_app(false);
+            app.world_mut().resource_mut::<BladeholdState>().duel_active = true;
+            set_overlay(&mut app, overlay, true);
+            tap(&mut app, KeyCode::KeyE);
+            assert!(!app.world().resource::<BladeholdState>().open, "E opened under overlay {overlay}");
+            app.update();
+
+            tap(&mut app, KeyCode::Digit1);
+            assert_eq!(app.world().resource::<CombatState>().strikes, 0, "overlay {overlay} leaked strike");
+            assert_eq!(app.world().resource::<BladeholdState>().champion_taken, 0);
+
+            // An overlay opened on top of an existing card also blocks the card and combat.
+            app.world_mut().resource_mut::<BladeholdState>().open = true;
+            app.update();
+            tap(&mut app, KeyCode::Digit1);
+            assert!(app.world().resource::<BladeholdState>().duel_active, "overlay {overlay} yielded");
+            assert!(app.world().resource::<BladeholdState>().open);
+            assert_eq!(app.world().resource::<CombatState>().strikes, 0);
+
+            app.world_mut().resource_mut::<BladeholdState>().open = false;
+            set_overlay(&mut app, overlay, false);
+            app.update();
+            tap(&mut app, KeyCode::Digit1);
+            assert_eq!(app.world().resource::<CombatState>().strikes, 1, "positive control after overlay {overlay}");
+            assert_eq!(app.world().resource::<BladeholdState>().champion_taken, HIT);
+
+            app.update();
+            tap(&mut app, KeyCode::KeyE);
+            assert!(app.world().resource::<BladeholdState>().open, "E works after overlay {overlay}");
+        }
+    }
+
+    #[test]
+    fn bh1_plate_and_wall_arm_during_champion_cleave_and_reduce_damage() {
+        let mut taken = Vec::new();
+        for defense in [None, Some(KeyCode::Digit2), Some(KeyCode::Digit3)] {
+            let mut app = real_combat_app(false);
+            app.world_mut().resource_mut::<BladeholdState>().duel_active = true;
+            app.update();
+
+            // Outside the telegraph neither defense arms.
+            tap(&mut app, KeyCode::Digit2);
+            tap(&mut app, KeyCode::Digit3);
+            assert_eq!(app.world().resource::<CombatState>().plate_secs, 0.0);
+            assert_eq!(app.world().resource::<CombatState>().wall_secs, 0.0);
+
+            app.world_mut().resource_mut::<BladeholdState>().cleave_timer = CLEAVE_SECS - 0.4;
+            app.update();
+            assert!(app.world().resource::<BladeholdState>().cleave_timer >= CLEAVE_SECS - CLEAVE_TELL_SECS);
+            if let Some(key) = defense {
+                tap(&mut app, key);
+                let c = app.world().resource::<CombatState>();
+                if key == KeyCode::Digit2 {
+                    assert!(c.plate_secs > 0.0, "Plate armed");
+                } else {
+                    assert!(c.wall_secs > 0.0, "Wall raised");
+                }
+            }
+            for _ in 0..5 {
+                app.update();
+                if app.world().resource::<CombatState>().player_taken > 0
+                    || app.world().resource::<BladeholdState>().cleave_timer < 1.0
+                {
+                    break;
+                }
+            }
+            taken.push(app.world().resource::<CombatState>().player_taken);
+            assert!(app.world().resource::<BladeholdState>().cleave_timer < 1.0);
+        }
+        assert_eq!(taken[0], CHAMPION_HIT, "unblocked cleave");
+        assert_eq!(taken[1], crate::combat_core::plate_hit(CHAMPION_HIT), "Plate reduces cleave");
+        assert_eq!(taken[2], 0, "Wall blocks cleave");
+    }
+
+    #[test]
+    fn bh1_lost_duel_resets_cleanly_and_caps_champion_damage() {
+        let mut app = real_combat_app(false);
+        {
+            let mut st = app.world_mut().resource_mut::<BladeholdState>();
+            st.duel_active = true;
+            st.champion_taken = 24;
+            st.cleave_timer = CLEAVE_SECS - 0.05;
+            st.honor_fragments = 2;
+        }
+        app.world_mut().resource_mut::<CombatState>().player_taken = crate::combat_core::HEALTH;
+        // Damage left by another foe is resolved immediately as a loss.
+        app.update();
+        let st = app.world().resource::<BladeholdState>();
+        assert!(!st.duel_active);
+        assert_eq!((st.champion_taken, st.cleave_timer, st.hit_flash), (0, 0.0, 0.0));
+
+        {
+            let mut st = app.world_mut().resource_mut::<BladeholdState>();
+            st.duel_active = true;
+            st.champion_taken = 32;
+            st.cleave_timer = CLEAVE_SECS - 0.05;
+        }
+        app.world_mut().resource_mut::<CombatState>().player_taken = crate::combat_core::HEALTH - 5;
+        app.update();
+        let st = app.world().resource::<BladeholdState>();
+        assert!(!st.duel_active, "lethal cleave ends the duel");
+        assert!(!st.open);
+        assert_eq!((st.champion_taken, st.cleave_timer, st.hit_flash), (0, 0.0, 0.0));
+        assert_eq!(st.status_line, DUEL_LOST_PULSE);
+        assert_eq!((st.wins, st.honor_fragments, st.blade_claimed), (0, 2, false));
+        let c = app.world().resource::<CombatState>();
+        assert_eq!(c.player_taken, 0);
+        assert_eq!((c.plate_secs, c.wall_secs), (0.0, 0.0));
+
+        let w = app.world_mut();
+        assert!(w.query_filtered::<&Visibility, With<BladeholdTell>>()
+            .iter(w)
+            .all(|v| *v == Visibility::Hidden));
+        // Every tier stays within the same per-hit cap.
+        app.world_mut().resource_mut::<BladeholdState>().duel_active = true;
+        app.world_mut().resource_mut::<BladeholdState>().cleave_timer = CLEAVE_SECS - 0.05;
+        app.update();
+        let damage = app.world().resource::<CombatState>().player_taken;
+        assert!(damage > 0 && damage <= CHAMPION_HIT_CAP);
+    }
+
+    #[test]
+    fn bh1_full_inventory_keeps_first_win_claimable_without_losing_fragment() {
+        let mut app = real_combat_app(false);
+        for i in 0..crate::quest_unbound::GEAR_ICON_SLOTS {
+            app.world_mut().resource_mut::<CraftedGear>().add(&format!("Filler Blade {i}"));
+        }
+        {
+            let mut st = app.world_mut().resource_mut::<BladeholdState>();
+            st.duel_active = true;
+            st.champion_taken = CHAMPION_HEALTH - HIT;
+        }
+        app.update();
+        tap(&mut app, KeyCode::Digit1);
+        let st = app.world().resource::<BladeholdState>();
+        assert!(!st.duel_active);
+        assert!(st.pending_reward);
+        assert!(!st.blade_claimed);
+        assert_eq!((st.wins, st.honor_fragments), (0, 0));
+        assert_eq!(st.status_summary(), DUEL_WIN_INV_FULL_PULSE);
+
+        app.update();
+        assert!(app.world().resource::<BladeholdState>().pending_reward);
+
+        app.world_mut().resource_mut::<CraftedGear>().items.clear();
+        app.update();
+        app.update();
+        let st = app.world().resource::<BladeholdState>();
+        assert!(!st.pending_reward);
+        assert!(st.blade_claimed);
+        assert_eq!((st.wins, st.honor_fragments), (1, 1));
+        assert_eq!(app.world().resource::<CraftedGear>().count(REWARD_ITEM), 1);
+    }
+
+    #[test]
+    fn bh1_honor_fragment_is_a_visible_materials_row() {
+        use crate::ui_tooltip_compare::{inventory_items, is_material, visible_row_label, InventorySources, ItemKind};
+        let mut crafted = CraftedGear::default();
+        crafted.add(REWARD_ITEM);
+        let empty = InventorySources { crafted: Some(&crafted), ..default() };
+        assert!(inventory_items(&empty).iter().all(|i| i.kind != ItemKind::HonorFragment));
+
+        let src = InventorySources { crafted: Some(&crafted), honor_fragments: 2, ..default() };
+        let items = inventory_items(&src);
+        let index = items.iter().position(|i| i.kind == ItemKind::HonorFragment).unwrap();
+        assert!(is_material(&items[index].kind));
+        assert_eq!(visible_row_label(index, &items, &src), "Korrath Honor Fragment 2");
     }
 }
