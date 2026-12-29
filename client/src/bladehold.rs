@@ -118,14 +118,14 @@ pub const DUEL_WIN_INV_FULL_PULSE: &str =
 /// Tarnished gold is aged metallic gold (red > green > blue, wide red-blue gap), never tan or brown.
 /// Every colour passes !climate_plane::is_brown_beige_family and ART_BIBLE rig rules.
 /// Darker, slightly greener aged brass for recessed trim and lower accents.
-pub const GOLD_DEEP: [f32; 3] = [0.650, 0.520, 0.195];
+pub const GOLD_DEEP: [f32; 3] = [0.680, 0.545, 0.220];
 pub const PURPLE_DEEP: [f32; 3] = [0.235, 0.157, 0.314];
-pub const GOLD_TARNISHED: [f32; 3] = [0.700, 0.565, 0.245];
+pub const GOLD_TARNISHED: [f32; 3] = [0.725, 0.590, 0.270];
 pub const CRIMSON_DEEP: [f32; 3] = [0.58, 0.05, 0.12];
 pub const EMBER_RED: [f32; 3] = [0.78, 0.08, 0.16];
-pub const GOLD_PALE: [f32; 3] = [0.710, 0.580, 0.255];
+pub const GOLD_PALE: [f32; 3] = [0.730, 0.600, 0.275];
 /// Brighter tarnished gold for the lower pair of Korrath arms so all four arms separate visually.
-const ARM_LIGHT: [f32; 3] = [0.680, 0.545, 0.225];
+const ARM_LIGHT: [f32; 3] = [0.705, 0.570, 0.250];
 /// Bright gold hit flash for the Korrath Champion.
 const CHAMPION_FLASH: [f32; 3] = [0.80, 0.64, 0.30];
 /// Sickly purple trim for the Korrath figures, clearly purple rather than grey.
@@ -414,7 +414,7 @@ fn bladehold_emission_check_color(m: &StandardMaterial) -> Color {
     let gold = [GOLD_DEEP, GOLD_TARNISHED, GOLD_PALE, ARM_LIGHT]
         .iter()
         .any(|c| m.base_color == col(*c));
-    if gold && m.metallic >= 0.85 && e.red <= base.red * 1.65
+    if gold && m.metallic >= 0.85 && e.red <= base.red * 1.20
         && (e.red / base.red - e.green / base.green).abs() < 1e-3
         && (e.red / base.red - e.blue / base.blue).abs() < 1e-3
     {
@@ -450,7 +450,7 @@ fn bladehold_wear_images() -> Image {
             let band = (-((diagonal - 0.38) / 0.13).powi(2)).exp();
             let secondary = (-((diagonal - 0.78) / 0.08).powi(2)).exp();
             let wear = ((x * 17 + y * 31 + (x * y) % 13) % 23) as f32 / 22.0;
-            let lift = ((0.46 + 0.36 * band + 0.18 * secondary) * (0.62 + 0.38 * bevel)
+            let lift = ((0.70 + 0.20 * band + 0.10 * secondary) * (0.78 + 0.22 * bevel)
                 * (0.94 + 0.06 * wear)).clamp(0.0, 1.0);
             // Reflected bands are slightly paler, like light on aged brass.
             shine.extend_from_slice(&[
@@ -609,13 +609,13 @@ fn spawn_keep(
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
 ) {
-    let iron = mats.add(StandardMaterial { base_color: col(GOLD_DEEP), emissive: cool(GOLD_DEEP, 1.20), perceptual_roughness: 0.52, metallic: 0.90, reflectance: 0.60, ..default() });
+    let iron = mats.add(StandardMaterial { base_color: col(GOLD_DEEP), emissive: cool(GOLD_DEEP, 0.90), perceptual_roughness: 0.52, metallic: 0.90, reflectance: 0.60, ..default() });
     let shadow = mats.add(StandardMaterial { base_color: col(PURPLE_SHADOW), emissive: cool(PURPLE_SHADOW, 0.65), perceptual_roughness: 0.86, metallic: 0.05, reflectance: 0.25, ..default() });
     let mat = mats.add(StandardMaterial { base_color: col(PURPLE_MAT), emissive: cool(PURPLE_MAT, 0.65), perceptual_roughness: 0.86, metallic: 0.05, reflectance: 0.25, ..default() });
     let slate = mats.add(StandardMaterial { base_color: col(PURPLE_DEEP), emissive: cool(PURPLE_DEEP, 0.65), perceptual_roughness: 0.86, metallic: 0.05, reflectance: 0.25, ..default() });
-    let steel = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.60), perceptual_roughness: 0.44, metallic: 0.90, reflectance: 0.60, ..default() });
+    let steel = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.15), perceptual_roughness: 0.44, metallic: 0.90, reflectance: 0.60, ..default() });
     let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), emissive: cool(CRIMSON_DEEP, 0.45), perceptual_roughness: 0.70, ..default() });
-    let bone = mats.add(StandardMaterial { base_color: col(GOLD_PALE), emissive: cool(GOLD_PALE, 1.60), perceptual_roughness: 0.42, metallic: 0.90, reflectance: 0.60, ..default() });
+    let bone = mats.add(StandardMaterial { base_color: col(GOLD_PALE), emissive: cool(GOLD_PALE, 1.15), perceptual_roughness: 0.42, metallic: 0.90, reflectance: 0.60, ..default() });
     let ember = mats.add(StandardMaterial {
         base_color: col(EMBER_RED),
         emissive: LinearRgba::new(1.2, 0.06, 0.12, 1.0),
@@ -805,13 +805,13 @@ fn spawn_korrath_figure(
     yaw: f32,
     is_champion: bool,
 ) {
-    let armour = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.60), perceptual_roughness: 0.48, metallic: 0.90, reflectance: 0.60, ..default() });
+    let armour = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.15), perceptual_roughness: 0.48, metallic: 0.90, reflectance: 0.60, ..default() });
     let plate = mats.add(StandardMaterial { base_color: col(PURPLE_SHADOW), emissive: cool(PURPLE_SHADOW, 0.65), perceptual_roughness: 0.86, metallic: 0.05, reflectance: 0.25, ..default() });
     let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), emissive: cool(CRIMSON_DEEP, 0.45), perceptual_roughness: 0.60, ..default() });
-    let bone = mats.add(StandardMaterial { base_color: col(GOLD_PALE), emissive: cool(GOLD_PALE, 1.60), perceptual_roughness: 0.42, metallic: 0.90, reflectance: 0.60, ..default() });
-    let steel = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.60), perceptual_roughness: 0.44, metallic: 0.90, reflectance: 0.60, ..default() });
+    let bone = mats.add(StandardMaterial { base_color: col(GOLD_PALE), emissive: cool(GOLD_PALE, 1.15), perceptual_roughness: 0.42, metallic: 0.90, reflectance: 0.60, ..default() });
+    let steel = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.15), perceptual_roughness: 0.44, metallic: 0.90, reflectance: 0.60, ..default() });
     let accent = mats.add(StandardMaterial { base_color: col(PURPLE_TRIM), emissive: cool(PURPLE_TRIM, 0.10), perceptual_roughness: 0.72, metallic: 0.05, reflectance: 0.30, ..default() });
-    let arm_light = mats.add(StandardMaterial { base_color: col(ARM_LIGHT), emissive: cool(ARM_LIGHT, 1.60), perceptual_roughness: 0.40, metallic: 0.90, reflectance: 0.60, ..default() });
+    let arm_light = mats.add(StandardMaterial { base_color: col(ARM_LIGHT), emissive: cool(ARM_LIGHT, 1.15), perceptual_roughness: 0.40, metallic: 0.90, reflectance: 0.60, ..default() });
 
     let scale = if is_champion { 1.12 } else { 1.04 };
     let boot = meshes.add(Cuboid::new(0.20, 0.34, 0.28));
@@ -1791,8 +1791,8 @@ mod tests {
                         assert!(base.red - base.blue >= 0.45, "{name}: gold must not drift tan {base:?}");
                         assert!((0.85..=1.0).contains(&m.metallic), "{name}: tarnished gold must be metallic");
                         assert!((0.40..=0.55).contains(&m.perceptual_roughness), "{name}: gold roughness");
-                        assert!(base.red <= 0.72, "{name}: gold base must stay below full brightness");
-                        assert!(m.emissive.red <= LinearRgba::from(m.base_color).red * 1.65 + 1e-5, "{name}: gold must not glow flat yellow");
+                        assert!(base.red <= 0.74, "{name}: gold base must stay below full brightness");
+                        assert!(m.emissive.red <= LinearRgba::from(m.base_color).red * 1.20 + 1e-5, "{name}: gold must not glow flat yellow");
                     } else {
                         assert!(base.blue > base.red && base.blue > base.green, "{name}: purple order {base:?}");
                         assert!(base.blue - base.green >= 0.12 && base.red - base.green >= 0.06, "{name}: purple must stay purple, not grey {base:?}");
@@ -2054,10 +2054,10 @@ mod tests {
 
     #[test]
     fn kp1_palette_constants_are_canon_tarnished_gold_and_purple() {
-        assert_eq!(GOLD_DEEP, [0.650, 0.520, 0.195]);
+        assert_eq!(GOLD_DEEP, [0.680, 0.545, 0.220]);
         assert_eq!(PURPLE_DEEP, [0.235, 0.157, 0.314]);
-        assert_eq!(GOLD_TARNISHED, [0.700, 0.565, 0.245]);
-        assert_eq!(GOLD_PALE, [0.710, 0.580, 0.255]);
+        assert_eq!(GOLD_TARNISHED, [0.725, 0.590, 0.270]);
+        assert_eq!(GOLD_PALE, [0.730, 0.600, 0.275]);
         assert_eq!(PURPLE_TRIM, [0.39, 0.255, 0.49]);
         assert_eq!(PURPLE_SHADOW, [0.216, 0.137, 0.286]);
         assert_eq!(PURPLE_MAT, [0.267, 0.176, 0.353]);
