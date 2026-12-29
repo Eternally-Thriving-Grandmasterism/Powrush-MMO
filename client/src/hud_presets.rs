@@ -1317,6 +1317,7 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || pulse_line == crate::bladehold::DUEL_STARTED_PULSE // PULSE-HOME-1: Bladehold duel start
         || pulse_line == crate::bladehold::DUEL_TELL_TEXT // PULSE-HOME-1: Bladehold cleave warning
         || pulse_line_is_unbound_progress(pulse_line) // PULSE-HOME-1: Unbound Salvage cache progress
+        || pulse_line == crate::cell_rack::RACK_FLAVOUR // CELL-RACK-1: the rack flavour line shows on the Minimal HUD too
 }
 
 /// PULSE-HOME-1: only the progress lines sent when an Unbound Salvage cache is recovered.
