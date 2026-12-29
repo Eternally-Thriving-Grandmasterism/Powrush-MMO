@@ -92,29 +92,76 @@ impl CraftedGear {
         if self.items.iter().any(|i| i == name) { Some(name) } else { None }
     }
 
+    fn to_economy_state(&self) -> shared::economy_intent::EconomyState {
+        use shared::economy_intent::{EconomyState, GearEntry, ItemId};
+        let mut state = EconomyState::default();
+        for n in self.distinct_names() {
+            let id = ItemId::from_gear_name(n);
+            state.crafted_gear.insert(
+                id.clone(),
+                GearEntry {
+                    id,
+                    name: n.to_string(),
+                    count: self.count(n) as u32,
+                },
+            );
+        }
+        if let Some(eq) = self.equipped.as_deref() {
+            state.equipped_gear = Some(ItemId::from_gear_name(eq));
+        }
+        state
+    }
+
     pub fn equip(&mut self, name: &str) -> bool {
-        if self.items.iter().any(|i| i == name) {
-            self.equipped = Some(name.to_string());
-            true
-        } else {
-            false
+        use shared::economy_intent::{apply_intent, EconomyIntent, InventoryOp, ItemId};
+        let state = self.to_economy_state();
+        let intent = EconomyIntent::InventoryMove(InventoryOp::EquipGear {
+            item_id: ItemId::from_gear_name(name),
+        });
+        match apply_intent(&state, &intent) {
+            Ok(_) => {
+                self.equipped = Some(name.to_string());
+                true
+            }
+            Err(_) => false,
         }
     }
 
     pub fn clear_equipped(&mut self) {
-        self.equipped = None;
+        use shared::economy_intent::{apply_intent, EconomyIntent, InventoryOp};
+        let state = self.to_economy_state();
+        if let Ok(applied) = apply_intent(
+            &state,
+            &EconomyIntent::InventoryMove(InventoryOp::UnequipGear),
+        ) {
+            if applied.state.equipped_gear.is_none() {
+                self.equipped = None;
+            }
+        }
     }
 
-    /// Removes one copy of `name`. Clears `equipped` if no copies of it remain.
+    /// Removes one copy of `name` via shared::economy_intent. Clears `equipped` if no copies of it remain.
     pub fn remove_one(&mut self, name: &str) -> bool {
-        let Some(pos) = self.items.iter().position(|i| i == name) else {
-            return false;
-        };
-        self.items.remove(pos);
-        if self.equipped.as_deref() == Some(name) && !self.items.iter().any(|i| i == name) {
-            self.equipped = None;
+        use shared::economy_intent::{apply_intent, EconomyIntent, InventoryOp, ItemId};
+        let state = self.to_economy_state();
+        let item_id = ItemId::from_gear_name(name);
+        let intent = EconomyIntent::InventoryMove(InventoryOp::RemoveCraftedGear {
+            item_id: item_id.clone(),
+        });
+        match apply_intent(&state, &intent) {
+            Ok(applied) => {
+                if let Some(pos) = self.items.iter().position(|i| i == name) {
+                    self.items.remove(pos);
+                }
+                if applied.state.equipped_gear.is_none()
+                    && self.equipped.as_deref() == Some(name)
+                {
+                    self.equipped = None;
+                }
+                true
+            }
+            Err(_) => false,
         }
-        true
     }
 
     /// Reconstruct from persisted fields, dropping an unknown/unowned equipped name.
@@ -546,6 +593,73 @@ mod tests {
             .expect("forge anvil")
             .pulse;
         assert!((after_tick - (start_pulse - 0.05)).abs() < 1e-5);
+    }
+
+    fn base_crafted_equip(g: &mut CraftedGear, name: &str) -> bool {
+        if g.items.iter().any(|i| i == name) {
+            g.equipped = Some(name.to_string());
+            true
+        } else {
+            false
+        }
+    }
+
+    fn base_crafted_clear_equipped(g: &mut CraftedGear) {
+        g.equipped = None;
+    }
+
+    fn base_crafted_remove_one(g: &mut CraftedGear, name: &str) -> bool {
+        let Some(pos) = g.items.iter().position(|i| i == name) else {
+            return false;
+        };
+        g.items.remove(pos);
+        if g.equipped.as_deref() == Some(name) && !g.items.iter().any(|i| i == name) {
+            g.equipped = None;
+        }
+        true
+    }
+
+    #[test]
+    fn intent_seam_2_golden_crafted_gear_moves_match_base() {
+        let mut old = CraftedGear::default();
+        let mut new = old.clone();
+
+        // Refusal: equip unowned returns false and leaves state byte-identical.
+        assert_eq!(new.equip(FORGED_BLADE), base_crafted_equip(&mut old, FORGED_BLADE));
+        assert!(!new.equip(FORGED_BLADE));
+        assert_eq!(new, old);
+        assert_eq!(new.equipped_name(), None);
+
+        // Refusal: remove_one missing returns false and leaves state byte-identical.
+        assert_eq!(new.remove_one(FORGED_BLADE), base_crafted_remove_one(&mut old, FORGED_BLADE));
+        assert_eq!(new, old);
+        assert!(new.items.is_empty());
+
+        // Equip owned, clear, re-equip, remove 1 of 2 (keeps equipped), remove last (clears equipped).
+        old.add(FORGED_BLADE);
+        old.add(FORGED_BLADE);
+        new.add(FORGED_BLADE);
+        new.add(FORGED_BLADE);
+
+        assert!(new.equip(FORGED_BLADE) && base_crafted_equip(&mut old, FORGED_BLADE));
+        assert_eq!(new, old);
+        assert_eq!(new.equipped_name(), Some(FORGED_BLADE));
+
+        new.clear_equipped();
+        base_crafted_clear_equipped(&mut old);
+        assert_eq!(new, old);
+        assert_eq!(new.equipped_name(), None);
+
+        assert!(new.equip(FORGED_BLADE) && base_crafted_equip(&mut old, FORGED_BLADE));
+        assert!(new.remove_one(FORGED_BLADE) && base_crafted_remove_one(&mut old, FORGED_BLADE));
+        assert_eq!(new, old);
+        assert_eq!(new.count(FORGED_BLADE), 1);
+        assert_eq!(new.equipped_name(), Some(FORGED_BLADE));
+
+        assert!(new.remove_one(FORGED_BLADE) && base_crafted_remove_one(&mut old, FORGED_BLADE));
+        assert_eq!(new, old);
+        assert_eq!(new.count(FORGED_BLADE), 0);
+        assert_eq!(new.equipped_name(), None);
     }
 }
 

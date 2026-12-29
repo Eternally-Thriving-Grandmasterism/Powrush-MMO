@@ -135,17 +135,49 @@ pub fn valid_inventory_actions(
 }
 
 /// FORGE-1: unified Equip cycle across owned named finds and crafted gear, then empty.
+/// Routed through shared::economy_intent::apply_intent (InventoryOp::EquipGear / UnequipGear).
 pub fn cycle_all_equipped(finds: Option<&mut FoundFinds>, crafted: Option<&mut crate::forge::CraftedGear>) -> bool {
+    use shared::economy_intent::{
+        apply_intent, EconomyIntent, EconomyState, GearEntry, InventoryOp, ItemId,
+    };
+
     enum Pick { Find(&'static str), Crafted(String) }
     let mut pool: Vec<Pick> = Vec::new();
+    let mut state = EconomyState::default();
     if let Some(f) = finds.as_deref() {
         for n in NAMED_FINDS.iter().map(|n| n.name).filter(|n| f.names.contains(n)) {
             pool.push(Pick::Find(n));
+            let id = ItemId::from_gear_name(n);
+            state.named_finds.insert(
+                id.clone(),
+                GearEntry {
+                    id,
+                    name: n.to_string(),
+                    count: 1,
+                },
+            );
+        }
+        if let Some(eq) = f.equipped_find().map(|n| n.name) {
+            state.equipped_gear = Some(ItemId::from_gear_name(eq));
         }
     }
     if let Some(c) = crafted.as_deref() {
         for n in c.distinct_names() {
             pool.push(Pick::Crafted(n.to_string()));
+            let id = ItemId::from_gear_name(n);
+            state.crafted_gear.insert(
+                id.clone(),
+                GearEntry {
+                    id,
+                    name: n.to_string(),
+                    count: c.count(n) as u32,
+                },
+            );
+        }
+        if state.equipped_gear.is_none() {
+            if let Some(eq) = c.equipped_name() {
+                state.equipped_gear = Some(ItemId::from_gear_name(eq));
+            }
         }
     }
     if pool.is_empty() { return false; }
@@ -161,18 +193,30 @@ pub fn cycle_all_equipped(finds: Option<&mut FoundFinds>, crafted: Option<&mut c
         Some(i) if i + 1 < pool.len() => Some(i + 1),
         Some(_) => None,
     };
-    match next.map(|i| &pool[i]) {
-        Some(Pick::Find(name)) => {
+    let op = match next.map(|i| &pool[i]) {
+        Some(Pick::Find(name)) => InventoryOp::EquipGear {
+            item_id: ItemId::from_gear_name(name),
+        },
+        Some(Pick::Crafted(name)) => InventoryOp::EquipGear {
+            item_id: ItemId::from_gear_name(name),
+        },
+        None => InventoryOp::UnequipGear,
+    };
+    let Ok(applied) = apply_intent(&state, &EconomyIntent::InventoryMove(op)) else {
+        return false;
+    };
+    match (next.map(|i| &pool[i]), applied.state.equipped_gear) {
+        (Some(Pick::Find(name)), Some(_)) => {
             if let Some(c) = crafted { c.clear_equipped(); }
             if let Some(f) = finds { if f.equip_named(name) { save_finds(f); } }
         }
-        Some(Pick::Crafted(name)) => {
+        (Some(Pick::Crafted(name)), Some(_)) => {
             if let Some(f) = finds {
                 if f.equipped.is_some() { f.clear_equipped(); save_finds(f); }
             }
             if let Some(c) = crafted { c.equip(name); }
         }
-        None => {
+        _ => {
             if let Some(f) = finds {
                 if f.equipped.is_some() { f.clear_equipped(); save_finds(f); }
             }
@@ -3045,5 +3089,91 @@ mod tests {
             INVENTORY_READY_LINE,
             "Inventory is ready — mine Ore, skin Hide, or gather Scrap"
         );
+    }
+
+    fn base_cycle_all_equipped(
+        finds: Option<&mut FoundFinds>,
+        crafted: Option<&mut crate::forge::CraftedGear>,
+    ) -> bool {
+        enum Pick { Find(&'static str), Crafted(String) }
+        let mut pool: Vec<Pick> = Vec::new();
+        if let Some(f) = finds.as_deref() {
+            for n in NAMED_FINDS.iter().map(|n| n.name).filter(|n| f.names.contains(n)) {
+                pool.push(Pick::Find(n));
+            }
+        }
+        if let Some(c) = crafted.as_deref() {
+            for n in c.distinct_names() {
+                pool.push(Pick::Crafted(n.to_string()));
+            }
+        }
+        if pool.is_empty() { return false; }
+        let cur = if let Some(eq) = finds.as_deref().and_then(|f| f.equipped_find()).map(|f| f.name) {
+            pool.iter().position(|p| matches!(p, Pick::Find(n) if *n == eq))
+        } else if let Some(eq) = crafted.as_deref().and_then(|c| c.equipped_name()) {
+            pool.iter().position(|p| matches!(p, Pick::Crafted(n) if n == eq))
+        } else {
+            None
+        };
+        let next = match cur {
+            None => Some(0),
+            Some(i) if i + 1 < pool.len() => Some(i + 1),
+            Some(_) => None,
+        };
+        match next.map(|i| &pool[i]) {
+            Some(Pick::Find(name)) => {
+                if let Some(c) = crafted { c.clear_equipped(); }
+                if let Some(f) = finds { let _ = f.equip_named(name); }
+            }
+            Some(Pick::Crafted(name)) => {
+                if let Some(f) = finds {
+                    if f.equipped.is_some() { f.clear_equipped(); }
+                }
+                if let Some(c) = crafted { let _ = c.equip(name); }
+            }
+            None => {
+                if let Some(f) = finds {
+                    if f.equipped.is_some() { f.clear_equipped(); }
+                }
+                if let Some(c) = crafted { c.clear_equipped(); }
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn intent_seam_2_golden_cycle_all_equipped_matches_base() {
+        // 1. Empty pool refusal: returns false and leaves state byte-identical.
+        let mut f_empty_old = FoundFinds::default();
+        let mut c_empty_old = crate::forge::CraftedGear::default();
+        let (mut f_empty_new, mut c_empty_new) = (f_empty_old.clone(), c_empty_old.clone());
+        assert!(!base_cycle_all_equipped(Some(&mut f_empty_old), Some(&mut c_empty_old)));
+        assert!(!cycle_all_equipped(Some(&mut f_empty_new), Some(&mut c_empty_new)));
+        assert_eq!((&f_empty_new, &c_empty_new), (&f_empty_old, &c_empty_old));
+        assert_eq!((f_empty_new.equipped, c_empty_new.equipped_name()), (None, None));
+
+        // 2. Full cycle: Find0 -> Find1 -> Crafted -> None -> Find0.
+        let n0 = NAMED_FINDS[0].name;
+        let n1 = NAMED_FINDS[1].name;
+        let mut f_old = FoundFinds { names: vec![n0, n1], ..Default::default() };
+        let mut c_old = crate::forge::CraftedGear::default();
+        c_old.add(crate::forge::FORGED_BLADE);
+        let (mut f_new, mut c_new) = (f_old.clone(), c_old.clone());
+
+        let expected: [(Option<&'static str>, Option<&str>); 5] = [
+            (Some(n0), None),
+            (Some(n1), None),
+            (None, Some(crate::forge::FORGED_BLADE)),
+            (None, None),
+            (Some(n0), None),
+        ];
+        for (want_find, want_crafted) in expected {
+            let r_old = base_cycle_all_equipped(Some(&mut f_old), Some(&mut c_old));
+            let r_new = cycle_all_equipped(Some(&mut f_new), Some(&mut c_new));
+            assert!(r_old && r_new);
+            assert_eq!((&f_new, &c_new), (&f_old, &c_old));
+            assert_eq!(f_new.equipped, want_find);
+            assert_eq!(c_new.equipped_name(), want_crafted);
+        }
     }
 }

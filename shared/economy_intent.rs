@@ -309,6 +309,7 @@ pub enum InventoryOp {
     AddCraftedGear { item_id: ItemId, display_name: String },
     RemoveCraftedGear { item_id: ItemId },
     EquipGear { item_id: ItemId },
+    UnequipGear,
 }
 
 /// Typed player economy intents applied by shared rules.
@@ -734,6 +735,9 @@ fn apply_inventory_move(
             }
             next.equipped_gear = Some(item_id.clone());
         }
+        InventoryOp::UnequipGear => {
+            next.equipped_gear = None;
+        }
     }
     Ok(IntentApplied {
         state: next,
@@ -878,7 +882,7 @@ mod tests {
 
     #[test]
     fn no_arbitrage_across_all_migrated_deals_and_blade_salvage_pairs() {
-        let blades = [UNBOUND_REWARD_ITEM_NAME, OATHBREAKER_ITEM_NAME];
+        let blades = ["Forged Blade", UNBOUND_REWARD_ITEM_NAME, OATHBREAKER_ITEM_NAME];
 
         for blade in blades {
             for temper in 0..=TEMPER_MAX {
@@ -899,6 +903,17 @@ mod tests {
                     EconomyIntent::SalvageItem {
                         item_id: id.clone(),
                     },
+                    EconomyIntent::InventoryMove(InventoryOp::EquipGear {
+                        item_id: id.clone(),
+                    }),
+                    EconomyIntent::InventoryMove(InventoryOp::UnequipGear),
+                    EconomyIntent::InventoryMove(InventoryOp::RemoveCraftedGear {
+                        item_id: id.clone(),
+                    }),
+                    EconomyIntent::InventoryMove(InventoryOp::ConsumeMaterial {
+                        material: MaterialId::Bandage,
+                        amount: 1,
+                    }),
                 ];
 
                 // Every single deal and every 2-step deal pair must never exceed starting value.
@@ -971,6 +986,52 @@ mod tests {
             apply_intent(&salvaged.state, &claim),
             Err(IntentReject::RewardAlreadyClaimed(RewardId::unbound_salvage()))
         );
+
+        // Named find and +1/+2 drop salvage & equip/unequip pairs never create value.
+        for temper in 0..=TEMPER_MAX {
+            let find_name = "Neighbour's Mend Spindle";
+            let find_id = ItemId::from_gear_name(find_name);
+            let mut st = EconomyState::default();
+            st.materials.scrap = 20;
+            st.materials.bandages = 2;
+            st.plus1_drops = 2;
+            st.plus2_drops = 2;
+            st.named_finds.insert(
+                find_id.clone(),
+                GearEntry {
+                    id: find_id.clone(),
+                    name: find_name.to_string(),
+                    count: 1,
+                },
+            );
+            if temper > 0 {
+                st.gear_temper.insert(find_id.clone(), temper);
+            }
+            let start_val = scrap_equivalent_value(&st);
+            let intents = [
+                EconomyIntent::SalvageItem { item_id: find_id.clone() },
+                EconomyIntent::SalvageItem { item_id: ItemId::plus_drop(1) },
+                EconomyIntent::SalvageItem { item_id: ItemId::plus_drop(2) },
+                EconomyIntent::InventoryMove(InventoryOp::EquipGear { item_id: find_id.clone() }),
+                EconomyIntent::InventoryMove(InventoryOp::UnequipGear),
+                EconomyIntent::InventoryMove(InventoryOp::ConsumeMaterial {
+                    material: MaterialId::Bandage,
+                    amount: 1,
+                }),
+                EconomyIntent::BarterDeal { deal_id: DealId::rustgate_scrap_for_ore() },
+                EconomyIntent::BarterDeal { deal_id: DealId::rustgate_scrap_for_power_cell() },
+            ];
+            for i1 in &intents {
+                if let Ok(a1) = apply_intent(&st, i1) {
+                    assert!(scrap_equivalent_value(&a1.state) <= start_val);
+                    for i2 in &intents {
+                        if let Ok(a2) = apply_intent(&a1.state, i2) {
+                            assert!(scrap_equivalent_value(&a2.state) <= start_val);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1121,5 +1182,43 @@ mod tests {
             );
         }
         assert_eq!((st.materials.cells, st.materials.scrap), (3, 4));
+    }
+
+    #[test]
+    fn intent_seam_2_unequip_and_salvage_refusals_are_atomic() {
+        let (st, id) = state_with_blade("Forged Blade", 5, 3);
+        let unequipped = apply_intent(&st, &EconomyIntent::InventoryMove(InventoryOp::UnequipGear))
+            .expect("unequip succeeds");
+        assert_eq!(unequipped.state.equipped_gear, None);
+        assert_eq!(
+            unequipped.effect,
+            IntentEffect::InventoryMoved(InventoryOp::UnequipGear)
+        );
+        let again = apply_intent(
+            &unequipped.state,
+            &EconomyIntent::InventoryMove(InventoryOp::UnequipGear),
+        )
+        .expect("unequip is idempotent");
+        assert_eq!(again.state, unequipped.state);
+
+        // Equip unowned refuses without mutating state.
+        let missing = ItemId::from_gear_name("Missing Blade");
+        assert_eq!(
+            apply_intent(
+                &st,
+                &EconomyIntent::InventoryMove(InventoryOp::EquipGear { item_id: missing.clone() })
+            ),
+            Err(IntentReject::ItemNotFound(missing.clone()))
+        );
+
+        // Salvage at scrap cap refuses without removing gear.
+        let mut full = st.clone();
+        full.materials.scrap = MATERIAL_CAP;
+        assert_eq!(
+            apply_intent(&full, &EconomyIntent::SalvageItem { item_id: id.clone() }),
+            Err(IntentReject::InventoryFull)
+        );
+        assert!(full.owns_crafted(&id));
+        assert_eq!(full.materials.scrap, MATERIAL_CAP);
     }
 }
