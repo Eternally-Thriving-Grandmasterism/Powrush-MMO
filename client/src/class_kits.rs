@@ -114,8 +114,8 @@ pub fn key_ready(action: KeyAction, combat: &CombatState, kit: &KitState, now: f
         KeyAction::Strike => true,
         KeyAction::Plate => combat.plate_secs <= 0.0,
         KeyAction::Wall => combat.wall_secs <= 0.0,
-        KeyAction::Lance => kit.lance_fire_at.is_none() && now >= kit.lance_ready_at,
-        KeyAction::Step => now >= kit.step_ready_at,
+        KeyAction::Lance => kit.lance_fire_at.is_none() && shared::sim_step::cooldown_ready(now, kit.lance_ready_at),
+        KeyAction::Step => shared::sim_step::cooldown_ready(now, kit.step_ready_at),
         KeyAction::Empty => false,
     }
 }
@@ -510,5 +510,46 @@ mod tests {
         assert_eq!(key_text(KeyAction::Plate, 0.0), key_line(KeyAction::Plate));
         assert_eq!(key_text(KeyAction::Wall, 0.5), key_line(KeyAction::Wall));
         assert_eq!(key_line(KeyAction::Wall), "Wall, 4 m, 4 s, blocks shots.");
+    }
+
+    #[test]
+    fn sim_shared_1_golden_key_ready_cooldown_matches_base() {
+        fn base_key_ready(action: KeyAction, combat: &CombatState, kit: &KitState, now: f64) -> bool {
+            match action {
+                KeyAction::Strike => true,
+                KeyAction::Plate => combat.plate_secs <= 0.0,
+                KeyAction::Wall => combat.wall_secs <= 0.0,
+                KeyAction::Lance => kit.lance_fire_at.is_none() && now >= kit.lance_ready_at,
+                KeyAction::Step => now >= kit.step_ready_at,
+                KeyAction::Empty => false,
+            }
+        }
+        let mut combat = CombatState::default();
+        let mut kit = KitState {
+            class: ClassChoice::Vaultlance,
+            lance_ready_at: 3.4,
+            step_ready_at: 4.0,
+            ..Default::default()
+        };
+        for &(now, expected_lance, expected_step, rem_lance, rem_step) in &[
+            (1.0, false, false, 2.4, 3.0),
+            (3.39, false, false, 0.01, 0.61),
+            (3.4, true, false, 0.0, 0.6),
+            (4.0, true, true, 0.0, 0.0),
+        ] {
+            assert_eq!(key_ready(KeyAction::Lance, &combat, &kit, now), base_key_ready(KeyAction::Lance, &combat, &kit, now));
+            assert_eq!(key_ready(KeyAction::Step, &combat, &kit, now), base_key_ready(KeyAction::Step, &combat, &kit, now));
+            assert_eq!(key_ready(KeyAction::Lance, &combat, &kit, now), expected_lance);
+            assert_eq!(key_ready(KeyAction::Step, &combat, &kit, now), expected_step);
+            assert!((shared::sim_step::cooldown_remaining(now, kit.lance_ready_at) - rem_lance).abs() < 1e-9);
+            assert!((shared::sim_step::cooldown_remaining(now, kit.step_ready_at) - rem_step).abs() < 1e-9);
+        }
+        kit.lance_fire_at = Some(1.4);
+        assert_eq!(key_ready(KeyAction::Lance, &combat, &kit, 5.0), base_key_ready(KeyAction::Lance, &combat, &kit, 5.0));
+        assert!(!key_ready(KeyAction::Lance, &combat, &kit, 5.0));
+        combat.plate_secs = 1.5;
+        combat.wall_secs = 2.0;
+        assert!(!key_ready(KeyAction::Plate, &combat, &kit, 5.0));
+        assert!(!key_ready(KeyAction::Wall, &combat, &kit, 5.0));
     }
 }
