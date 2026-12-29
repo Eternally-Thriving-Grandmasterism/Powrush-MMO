@@ -202,6 +202,7 @@ fn place_forge(
 #[derive(bevy::ecs::system::SystemParam)]
 struct ForgeCtx<'w> {
     time: Res<'w, Time>,
+    sim_clock: Option<Res<'w, crate::sim_tick::SimClockRes>>,
     presence: Option<Res<'w, SoftPresence>>,
     input: Option<Res<'w, PlayerInput>>,
     nearby: Option<Res<'w, NearbyMercyNode>>,
@@ -226,7 +227,10 @@ fn tend_forge(
     mut rows: ForgeRow,
     mut hearths: HearthQ,
 ) {
-    let dt = ctx.time.delta_secs();
+    let dt = ctx
+        .sim_clock
+        .as_deref()
+        .map_or_else(|| ctx.time.delta_secs(), crate::sim_tick::SimClockRes::last_step_secs);
     let now = ctx.time.elapsed_secs_f64();
     let here = ctx.presence.as_ref().map(|p| p.position.xz());
     let owned = ctx.nearby.is_some_and(|n| n.in_range)
@@ -498,6 +502,50 @@ mod tests {
 
         let bad = CraftedGear::from_save(Some(vec![FORGED_BLADE.into()]), Some("Ghost Sword".into()));
         assert_eq!(bad.equipped_name(), None, "unowned equipped name dropped on load");
+    }
+
+    /// SIM-TICK-1 proof: when SimTickPlugin is active, Forge hearth pulse decays on fixed sim ticks.
+    #[test]
+    fn st1_forge_hearth_pulse_uses_sim_clock_fixed_ticks() {
+        let mut app = forge_app(PlaceId::Sanctuary);
+        app.add_plugins(crate::sim_tick::SimTickPlugin);
+        {
+            let mut m = app.world_mut().resource_mut::<Materials>();
+            m.ore = 2;
+            m.hide = 1;
+        }
+        stand_at_forge(&mut app, 1.0);
+        press_e(&mut app);
+        let start_pulse = app
+            .world_mut()
+            .query::<&ForgeAnvil>()
+            .iter(app.world())
+            .next()
+            .expect("forge anvil")
+            .pulse;
+        assert!((start_pulse - FORGE_PULSE_SECS).abs() < 1e-6);
+
+        // Sub-tick frame (20ms < 50ms) emits 0 sim ticks -> pulse stays unchanged.
+        tick(&mut app, 0.020);
+        let after_sub = app
+            .world_mut()
+            .query::<&ForgeAnvil>()
+            .iter(app.world())
+            .next()
+            .expect("forge anvil")
+            .pulse;
+        assert!((after_sub - start_pulse).abs() < 1e-6);
+
+        // Completing the 50ms tick (30ms more) emits 1 sim tick -> pulse drops by exactly 0.05s.
+        tick(&mut app, 0.030);
+        let after_tick = app
+            .world_mut()
+            .query::<&ForgeAnvil>()
+            .iter(app.world())
+            .next()
+            .expect("forge anvil")
+            .pulse;
+        assert!((after_tick - (start_pulse - 0.05)).abs() < 1e-5);
     }
 }
 
