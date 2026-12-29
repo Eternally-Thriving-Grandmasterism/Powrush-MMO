@@ -84,6 +84,10 @@ struct SessionBlob {
     #[serde(default)] gear_temper: Option<std::collections::BTreeMap<String, u8>>,
     /// SALVAGE-1. Salvaged Bandage supplies; `None` (an older save) loads as 0.
     #[serde(default)] bandages: Option<u32>,
+    /// POWER-CELL-1. Power Cells held in Inventory; `None` (an older save) loads as 0.
+    #[serde(default)] cells: Option<u32>,
+    /// POWER-CELL-1. Heartwood Threshold Sentry kill counter; defaults to 0 on older saves.
+    #[serde(default)] threshold_sentry_kills: u32,
     /// SANCTUARY-GUIDE-SYNC-1. Sanctuary questline progress and Mining Droid ownership; `None` loads fresh.
     #[serde(default)] sanctuary_quest_index: Option<usize>,
     #[serde(default)] sanctuary_quest_phase: Option<u8>,
@@ -167,6 +171,7 @@ impl Default for SessionBlob {
             ore: None, mining_xp: None,
             smithing_xp: None, crafted_gear: None, equipped_crafted: None,
             plus1_drops: None, plus2_drops: None, gear_temper: None, bandages: None,
+            cells: None, threshold_sentry_kills: 0,
             sanctuary_quest_index: None, sanctuary_quest_phase: None, sanctuary_quest_progress: None,
             sanctuary_quest_completed: None, sanctuary_quest_mined: None, sanctuary_quest_forged: None,
             worker_droid_owned: None,
@@ -268,7 +273,7 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 61] = [
+const LENIENT_KEYS: [&str; 63] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
     "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
@@ -286,6 +291,7 @@ const LENIENT_KEYS: [&str; 61] = [
     "tbs_quest_phase", "tbs_quest_progress", "tbs_quest_nodes",
     "stalactite_quest_phase", "stalactite_quest_progress", "stalactite_quest_stations",
     "unbound_quest_phase", "unbound_quest_progress", "unbound_quest_caches",
+    "cells", "threshold_sentry_kills",
     "gameplay_tips_enabled", "gameplay_tips_prompt_seen",
 ];
 
@@ -429,6 +435,7 @@ impl Plugin for LocalSessionPersistPlugin {
 
 type GearMatsMut<'w> = (
     Option<ResMut<'w, crate::hunt_skin::Materials>>,
+    Option<ResMut<'w, crate::hunt_skin::ThresholdSentryKills>>,
     Option<ResMut<'w, crate::forge::CraftedGear>>,
     Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
     Option<ResMut<'w, crate::starting_quests::StartingQuestState>>,
@@ -437,6 +444,7 @@ type GearMatsMut<'w> = (
 );
 type GearMatsRef<'w> = (
     Option<Res<'w, crate::hunt_skin::Materials>>,
+    Option<Res<'w, crate::hunt_skin::ThresholdSentryKills>>,
     Option<Res<'w, crate::forge::CraftedGear>>,
     Option<Res<'w, crate::loot_plus::LootPlusState>>,
     Option<Res<'w, crate::starting_quests::StartingQuestState>>,
@@ -486,7 +494,7 @@ fn load_local_session(
     diff: Option<ResMut<AreaDifficulty>>,
     ledger: Option<ResMut<RunLedger>>,
     kit: Option<ResMut<crate::class_kits::KitState>>,
-    (mut materials, mut crafted, loot_plus, quests, worker_droid, bladehold): GearMatsMut,
+    (mut materials, mut sentry_kills, mut crafted, loot_plus, quests, worker_droid, bladehold): GearMatsMut,
     (sim_clock, sim_rng): SimTickMut,
 ) {
     if persist.loaded {
@@ -537,7 +545,8 @@ fn load_local_session(
     if let Some(mut diff) = diff { *diff = AreaDifficulty::from_save(blob.difficulty, blob.area_difficulty, blob.area_clears); }
     if let (Some(mut l), Some(best)) = (ledger, blob.run_best) { l.best = best; }
     if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
-    if let Some(m) = materials.as_mut() { **m = crate::hunt_skin::loaded_materials_full(blob.hide, blob.scrap, blob.ore, blob.bandages); }
+    if let Some(m) = materials.as_mut() { **m = crate::hunt_skin::loaded_materials_with_cells(blob.hide, blob.scrap, blob.ore, blob.bandages, blob.cells); }
+    if let Some(k) = sentry_kills.as_mut() { k.count = blob.threshold_sentry_kills; }
     if let Some(g) = crafted.as_mut() { **g = crate::forge::CraftedGear::from_save(blob.crafted_gear, blob.equipped_crafted); }
     if let Some(mut p) = loot_plus { *p = crate::loot_plus::LootPlusState::from_save(blob.plus1_drops, blob.plus2_drops, blob.gear_temper); }
     let mut skills = skills;
@@ -638,7 +647,7 @@ fn mark_dirty(
     mut persist: ResMut<LocalSessionPersist>,
     ledger: Option<Res<RunLedger>>,
     tips_settings: Option<Res<crate::local_settings::LocalSettingsState>>,
-    (materials, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
+    (materials, sentry_kills, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
 ) {
     if pool.is_changed()
         || realm.is_changed()
@@ -647,6 +656,7 @@ fn mark_dirty(
         || bond.is_changed()
         || ledger.as_ref().is_some_and(|l| l.is_changed())
         || materials.as_ref().is_some_and(|m| m.is_changed())
+        || sentry_kills.as_ref().is_some_and(|k| k.is_changed())
         || crafted.as_ref().is_some_and(|c| c.is_changed())
         || loot_plus.as_ref().is_some_and(|p| p.is_changed())
         || quests.as_ref().is_some_and(|q| q.is_changed())
@@ -672,7 +682,7 @@ fn save_local_session(
     diff: Option<Res<AreaDifficulty>>,
     ledger: Option<Res<RunLedger>>,
     kit: Option<Res<crate::class_kits::KitState>>,
-    (materials, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
+    (materials, sentry_kills, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
     (sim_clock, sim_rng): SimTickRef,
 ) {
     if !persist.dirty || persist.refused_newer_version {
@@ -703,6 +713,8 @@ fn save_local_session(
         scrap: materials.as_ref().map(|m| m.scrap),
         ore: materials.as_ref().map(|m| m.ore),
         bandages: materials.as_ref().map(|m| m.bandages),
+        cells: materials.as_ref().map(|m| m.cells),
+        threshold_sentry_kills: sentry_kills.as_ref().map_or(0, |k| k.count),
         sanctuary_quest_index: qsaved.as_ref().and_then(|q| q.quest_index),
         sanctuary_quest_phase: qsaved.as_ref().and_then(|q| q.phase),
         sanctuary_quest_progress: qsaved.as_ref().and_then(|q| q.progress),
@@ -905,13 +917,13 @@ mod tests {
         save_blob_at(&temp.path, &b);
         let a = load_blob_at(&temp.path).unwrap();
         assert_eq!((a.ore, a.mining_xp, a.hide, a.scrap), (Some(5), Some(60), Some(7), Some(2)));
-        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(a.hide, a.scrap, a.ore), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 5, bandages: 0 });
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(a.hide, a.scrap, a.ore), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 5, bandages: 0, cells: 0 });
         let six = crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp);
         assert_eq!(crate::skill_xp::with_mining(six, a.mining_xp)[crate::skill_xp::MINING], 60);
         let mut json = serde_json::to_value(&a).unwrap();
         for k in ["ore", "mining_xp"] { json.as_object_mut().unwrap().remove(k); }
         let hs: SessionBlob = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(hs.hide, hs.scrap, hs.ore), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 0, bandages: 0 }, "HUNT-SKIN-1 save: Ore 0, Hide and Scrap kept");
+        assert_eq!(crate::hunt_skin::loaded_materials_with_ore(hs.hide, hs.scrap, hs.ore), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 0, bandages: 0, cells: 0 }, "HUNT-SKIN-1 save: Ore 0, Hide and Scrap kept");
         let six = crate::skill_xp::with_skinning(skills_with_combat_on_load(hs.skills, hs.combat_xp, 0, 0), hs.skinning_xp);
         assert_eq!((six[crate::skill_xp::SKINNING], crate::skill_xp::with_mining(six, hs.mining_xp)[crate::skill_xp::MINING]), (45, 0));
         for k in ["hide", "scrap", "skinning_xp"] { json.as_object_mut().unwrap().remove(k); }
@@ -928,7 +940,7 @@ mod tests {
         save_blob_at(&temp.path, &b);
         let a = load_blob_at(&temp.path).unwrap();
         assert_eq!((a.hide, a.scrap, a.skinning_xp), (Some(7), Some(2), Some(45)));
-        assert_eq!(crate::hunt_skin::loaded_materials(a.hide, a.scrap), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 0, bandages: 0 });
+        assert_eq!(crate::hunt_skin::loaded_materials(a.hide, a.scrap), crate::hunt_skin::Materials { hide: 7, scrap: 2, ore: 0, bandages: 0, cells: 0 });
         assert_eq!(crate::skill_xp::with_skinning(skills_with_combat_on_load(a.skills, a.combat_xp, 0, 0), a.skinning_xp)[crate::skill_xp::SKINNING], 45);
         let mut json = serde_json::to_value(&a).unwrap();
         for k in ["hide", "scrap", "skinning_xp"] { json.as_object_mut().unwrap().remove(k); }
@@ -1430,13 +1442,13 @@ mod tests {
         });
         let loaded = load_blob_at(&temp.path).unwrap();
         let mats = crate::hunt_skin::loaded_materials_full(loaded.hide, loaded.scrap, loaded.ore, loaded.bandages);
-        assert_eq!(mats, crate::hunt_skin::Materials { hide: 2, scrap: 4, ore: 1, bandages: 3 });
+        assert_eq!(mats, crate::hunt_skin::Materials { hide: 2, scrap: 4, ore: 1, bandages: 3, cells: 0 });
 
         // Older save without `bandages` loads cleanly at 0 while preserving Hide/Scrap/Ore.
         fs::write(&temp.path, r#"{"schema":"powrush_local_session_v1","vitality":1.0,"harmony":0.0,"joy":0.0,"harvests":1,"tends":1,"realm":0,"first_harvest_lived":true,"whisper_lived":true,"hide":2,"scrap":4,"ore":1}"#).unwrap();
         let old = load_blob_at(&temp.path).unwrap();
         let old_mats = crate::hunt_skin::loaded_materials_full(old.hide, old.scrap, old.ore, old.bandages);
-        assert_eq!(old_mats, crate::hunt_skin::Materials { hide: 2, scrap: 4, ore: 1, bandages: 0 });
+        assert_eq!(old_mats, crate::hunt_skin::Materials { hide: 2, scrap: 4, ore: 1, bandages: 0, cells: 0 });
     }
 
     /// BANDAGE-USE-1 — using a Bandage mutates Materials, marks LocalSessionPersist dirty,
@@ -2078,5 +2090,116 @@ mod tests {
             legacy_restored.turn_in_unbound(Some(&mut gear), None, None, Some(&mut skills)),
             crate::quest_unbound::UnboundTurnIn::NotReady
         );
+    }
+
+    #[test]
+    fn pc1_save_reload_mid_count_never_replays_or_skips_and_old_saves_default_zero() {
+        let temp = TempSession::new("pc1-mid-count");
+
+        // Old save without cells or threshold_sentry_kills loads both as 0.
+        let legacy_json = r#"{"vitality":1.0,"harmony":1.0,"joy":1.0,"harvests":2,"tends":1,"realm":1,"first_harvest_lived":true,"whisper_lived":true,"hide":2,"scrap":4,"ore":1,"bandages":1}"#;
+        fs::write(&temp.path, legacy_json).expect("write legacy save");
+        let old = load_blob_at(&temp.path).expect("load legacy save");
+        let old_mats = crate::hunt_skin::loaded_materials_with_cells(
+            old.hide,
+            old.scrap,
+            old.ore,
+            old.bandages,
+            old.cells,
+        );
+        assert_eq!(old_mats.cells, 0, "old save loads with 0 cells");
+        assert_eq!(old.threshold_sentry_kills, 0, "old save loads with 0 sentry kills");
+
+        // Mid-count save after 2 kills -> reload -> kill 3 gives 0, kill 4 gives 1 -> save -> reload -> kills 5-7 give 0, kill 8 gives 2.
+        let mut mats = crate::hunt_skin::Materials::default();
+        let mut kills = crate::hunt_skin::ThresholdSentryKills::default();
+        for _ in 0..2 {
+            assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(false));
+        }
+        assert_eq!((kills.count, mats.cells), (2, 0));
+
+        let mid_blob = SessionBlob {
+            cells: Some(mats.cells),
+            threshold_sentry_kills: kills.count,
+            ..SessionBlob::default()
+        };
+        assert!(save_blob_at(&temp.path, &mid_blob));
+        let reloaded = load_blob_at(&temp.path).expect("reload mid-count save");
+        mats = crate::hunt_skin::loaded_materials_with_cells(
+            reloaded.hide,
+            reloaded.scrap,
+            reloaded.ore,
+            reloaded.bandages,
+            reloaded.cells,
+        );
+        kills.count = reloaded.threshold_sentry_kills;
+        assert_eq!((kills.count, mats.cells), (2, 0));
+
+        assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(false));
+        assert_eq!((kills.count, mats.cells), (3, 0));
+        assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(true));
+        assert_eq!((kills.count, mats.cells), (4, 1));
+
+        // Save after kill 4, reload, verify no replay of kill 4 and kill 8 grants the 2nd cell.
+        let post4_blob = SessionBlob {
+            cells: Some(mats.cells),
+            threshold_sentry_kills: kills.count,
+            ..SessionBlob::default()
+        };
+        assert!(save_blob_at(&temp.path, &post4_blob));
+        let reloaded4 = load_blob_at(&temp.path).expect("reload post-4 save");
+        mats = crate::hunt_skin::loaded_materials_with_cells(
+            reloaded4.hide,
+            reloaded4.scrap,
+            reloaded4.ore,
+            reloaded4.bandages,
+            reloaded4.cells,
+        );
+        kills.count = reloaded4.threshold_sentry_kills;
+        assert_eq!((kills.count, mats.cells), (4, 1));
+
+        for k in 5..=7u32 {
+            assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(false));
+            assert_eq!((kills.count, mats.cells), (k, 1));
+        }
+        assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(true));
+        assert_eq!((kills.count, mats.cells), (8, 2));
+    }
+
+    #[test]
+    fn pc1_every_sentry_kill_step_marks_save_dirty() {
+        let mut app = App::new();
+        app.insert_resource(SoftRbePool::default())
+            .insert_resource(SoftPlayerRealm::default())
+            .insert_resource(FirstHarvestEpiphany::default())
+            .insert_resource(PersistentWeb::default())
+            .insert_resource(CompanionBond::default())
+            .insert_resource(crate::hunt_skin::Materials::default())
+            .insert_resource(crate::hunt_skin::ThresholdSentryKills::default())
+            .insert_resource(LocalSessionPersist {
+                loaded: true,
+                dirty: false,
+                ..LocalSessionPersist::default()
+            })
+            .add_systems(Update, mark_dirty);
+
+        app.update();
+        app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+
+        for step in 1..=4u32 {
+            {
+                let mut mats = *app.world().resource::<crate::hunt_skin::Materials>();
+                let mut kills = *app.world().resource::<crate::hunt_skin::ThresholdSentryKills>();
+                let _ = crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills);
+                *app.world_mut().resource_mut::<crate::hunt_skin::Materials>() = mats;
+                *app.world_mut().resource_mut::<crate::hunt_skin::ThresholdSentryKills>() = kills;
+            }
+            app.update();
+            assert!(
+                app.world().resource::<LocalSessionPersist>().dirty,
+                "kill step {step} must mark save dirty"
+            );
+            app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+        }
     }
 }

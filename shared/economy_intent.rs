@@ -28,6 +28,12 @@ pub const RUSTGATE_SCRAP_PER_ORE: u32 = 3;
 /// Rustgate Deal 2 cost: 4 Scrap for +1 Temper up to +9.
 pub const RUSTGATE_SCRAP_PER_TEMPER: u32 = 4;
 
+/// Rustgate Deal 3 barter cost: 6 Scrap for 1 Power Cell (one-way).
+pub const RUSTGATE_SCRAP_PER_POWER_CELL: u32 = 6;
+
+/// Interim Threshold Sentry drop cadence in Heartwood: every 4th kill grants 1 Power Cell.
+pub const THRESHOLD_SENTRY_KILLS_PER_POWER_CELL: u32 = 4;
+
 /// Canonical display name of the Unbound Salvage quest reward blade.
 pub const UNBOUND_REWARD_ITEM_NAME: &str = "Unbound Salvage Blade";
 
@@ -59,6 +65,7 @@ pub enum MaterialId {
     Scrap,
     Ore,
     Bandage,
+    PowerCell,
 }
 
 impl MaterialId {
@@ -69,6 +76,7 @@ impl MaterialId {
             Self::Scrap => "mat:scrap",
             Self::Ore => "mat:ore",
             Self::Bandage => "mat:bandage",
+            Self::PowerCell => "mat:power-cell",
         }
     }
 }
@@ -107,6 +115,11 @@ impl ItemId {
         Self::from_gear_name(OATHBREAKER_ITEM_NAME)
     }
 
+    /// Stable id for Power Cell (never salvageable).
+    pub fn power_cell() -> Self {
+        Self(MaterialId::PowerCell.as_id().to_string())
+    }
+
     /// Stable id for a +1 or +2 kill-drop fodder blade.
     pub fn plus_drop(tier: u8) -> Self {
         if tier <= 1 {
@@ -134,6 +147,11 @@ impl DealId {
     /// Rustgate Salvage Broker Deal 2: 4 Scrap for +1 Temper up to +9.
     pub fn rustgate_temper_equipped() -> Self {
         Self("deal:rustgate:temper-plus-1".to_string())
+    }
+
+    /// Rustgate Salvage Broker Deal 3: 6 Scrap bartered for 1 Power Cell, one-way.
+    pub fn rustgate_scrap_for_power_cell() -> Self {
+        Self("deal:rustgate:scrap-for-power-cell".to_string())
     }
 
     pub fn as_str(&self) -> &str {
@@ -182,6 +200,8 @@ pub struct MaterialBag {
     pub ore: u32,
     #[serde(default)]
     pub bandages: u32,
+    #[serde(default)]
+    pub cells: u32,
 }
 
 impl MaterialBag {
@@ -191,6 +211,7 @@ impl MaterialBag {
             MaterialId::Scrap => self.scrap,
             MaterialId::Ore => self.ore,
             MaterialId::Bandage => self.bandages,
+            MaterialId::PowerCell => self.cells,
         }
     }
 
@@ -200,6 +221,7 @@ impl MaterialBag {
             MaterialId::Scrap => self.scrap = value,
             MaterialId::Ore => self.ore = value,
             MaterialId::Bandage => self.bandages = value,
+            MaterialId::PowerCell => self.cells = value,
         }
     }
 }
@@ -235,6 +257,8 @@ pub struct EconomyState {
     pub quest_ready: BTreeSet<QuestId>,
     #[serde(default)]
     pub claimed_rewards: BTreeSet<RewardId>,
+    #[serde(default)]
+    pub threshold_sentry_kills: u32,
 }
 
 impl EconomyState {
@@ -300,6 +324,8 @@ pub enum EconomyIntent {
     ClaimQuestReward { quest_id: QuestId, reward_id: RewardId },
     /// Explicit inventory state move.
     InventoryMove(InventoryOp),
+    /// Record one Heartwood Threshold Sentry kill; every 4th kill grants 1 Power Cell.
+    RecordThresholdSentryKill,
 }
 
 /// Typed rejection returned by `apply_intent` without mutating state.
@@ -314,6 +340,7 @@ pub enum IntentReject {
     QuestNotReady(QuestId),
     RewardAlreadyClaimed(RewardId),
     ItemNotFound(ItemId),
+    ItemNotSalvageable(ItemId),
 }
 
 /// Description of the state transition produced by a valid intent.
@@ -345,6 +372,10 @@ pub enum IntentEffect {
         leveled: Option<(usize, u32)>,
     },
     InventoryMoved(InventoryOp),
+    ThresholdSentryKill {
+        kills: u32,
+        power_cell_granted: bool,
+    },
 }
 
 /// Result of a validated and applied economy intent.
@@ -393,35 +424,80 @@ pub fn apply_intent(
             apply_claim_quest_reward(state, quest_id, reward_id)
         }
         EconomyIntent::InventoryMove(op) => apply_inventory_move(state, op),
+        EconomyIntent::RecordThresholdSentryKill => apply_threshold_sentry_kill(state),
     }
 }
 
-fn apply_barter(state: &EconomyState, deal_id: &DealId) -> Result<IntentApplied, IntentReject> {
-    if *deal_id != DealId::rustgate_scrap_for_ore() {
-        return Err(IntentReject::UnknownDeal(deal_id.clone()));
-    }
-    let available = state.materials.scrap;
-    if available < RUSTGATE_SCRAP_PER_ORE {
-        return Err(IntentReject::InsufficientMaterial {
-            material: MaterialId::Scrap,
-            required: RUSTGATE_SCRAP_PER_ORE,
-            available,
-        });
-    }
-    if state.materials.ore.saturating_add(1) > MATERIAL_CAP {
+fn apply_threshold_sentry_kill(state: &EconomyState) -> Result<IntentApplied, IntentReject> {
+    let next_kills = state.threshold_sentry_kills.saturating_add(1);
+    let due = next_kills.is_multiple_of(THRESHOLD_SENTRY_KILLS_PER_POWER_CELL);
+    if due && state.materials.cells.saturating_add(1) > MATERIAL_CAP {
         return Err(IntentReject::InventoryFull);
     }
     let mut next = state.clone();
-    next.materials.scrap -= RUSTGATE_SCRAP_PER_ORE;
-    next.materials.ore += 1;
+    next.threshold_sentry_kills = next_kills;
+    if due {
+        next.materials.cells += 1;
+    }
     Ok(IntentApplied {
         state: next,
-        effect: IntentEffect::Bartered {
-            deal_id: deal_id.clone(),
-            given: (MaterialId::Scrap, RUSTGATE_SCRAP_PER_ORE),
-            received: (MaterialId::Ore, 1),
+        effect: IntentEffect::ThresholdSentryKill {
+            kills: next_kills,
+            power_cell_granted: due,
         },
     })
+}
+
+fn apply_barter(state: &EconomyState, deal_id: &DealId) -> Result<IntentApplied, IntentReject> {
+    if *deal_id == DealId::rustgate_scrap_for_ore() {
+        let available = state.materials.scrap;
+        if available < RUSTGATE_SCRAP_PER_ORE {
+            return Err(IntentReject::InsufficientMaterial {
+                material: MaterialId::Scrap,
+                required: RUSTGATE_SCRAP_PER_ORE,
+                available,
+            });
+        }
+        if state.materials.ore.saturating_add(1) > MATERIAL_CAP {
+            return Err(IntentReject::InventoryFull);
+        }
+        let mut next = state.clone();
+        next.materials.scrap -= RUSTGATE_SCRAP_PER_ORE;
+        next.materials.ore += 1;
+        return Ok(IntentApplied {
+            state: next,
+            effect: IntentEffect::Bartered {
+                deal_id: deal_id.clone(),
+                given: (MaterialId::Scrap, RUSTGATE_SCRAP_PER_ORE),
+                received: (MaterialId::Ore, 1),
+            },
+        });
+    }
+    if *deal_id == DealId::rustgate_scrap_for_power_cell() {
+        let available = state.materials.scrap;
+        if available < RUSTGATE_SCRAP_PER_POWER_CELL {
+            return Err(IntentReject::InsufficientMaterial {
+                material: MaterialId::Scrap,
+                required: RUSTGATE_SCRAP_PER_POWER_CELL,
+                available,
+            });
+        }
+        if state.materials.cells.saturating_add(1) > MATERIAL_CAP {
+            return Err(IntentReject::InventoryFull);
+        }
+        let mut next = state.clone();
+        next.materials.scrap -= RUSTGATE_SCRAP_PER_POWER_CELL;
+        next.materials.cells += 1;
+        return Ok(IntentApplied {
+            state: next,
+            effect: IntentEffect::Bartered {
+                deal_id: deal_id.clone(),
+                given: (MaterialId::Scrap, RUSTGATE_SCRAP_PER_POWER_CELL),
+                received: (MaterialId::PowerCell, 1),
+            },
+        });
+    }
+    Err(IntentReject::UnknownDeal(deal_id.clone()))
 }
 
 fn apply_temper(
@@ -469,6 +545,9 @@ fn apply_temper(
 }
 
 fn apply_salvage(state: &EconomyState, item_id: &ItemId) -> Result<IntentApplied, IntentReject> {
+    if *item_id == ItemId::power_cell() || *item_id == ItemId::from_gear_name("Power Cell") {
+        return Err(IntentReject::ItemNotSalvageable(item_id.clone()));
+    }
     let mut next = state.clone();
     let (scrap_yield, bandage_yield) = if *item_id == ItemId::plus_drop(1) {
         if next.plus1_drops == 0 {
@@ -782,7 +861,8 @@ mod tests {
     fn scrap_equivalent_value(st: &EconomyState) -> u64 {
         let mut total = u64::from(st.materials.scrap)
             + u64::from(st.materials.ore) * 3
-            + u64::from(st.materials.bandages);
+            + u64::from(st.materials.bandages)
+            + u64::from(st.materials.cells) * u64::from(RUSTGATE_SCRAP_PER_POWER_CELL);
         for (id, entry) in &st.crafted_gear {
             let t = u64::from(st.temper_of(id));
             total += u64::from(entry.count) * (4 + 4 * t);
@@ -808,6 +888,9 @@ mod tests {
                 let single_intents = [
                     EconomyIntent::BarterDeal {
                         deal_id: DealId::rustgate_scrap_for_ore(),
+                    },
+                    EconomyIntent::BarterDeal {
+                        deal_id: DealId::rustgate_scrap_for_power_cell(),
                     },
                     EconomyIntent::TemperItem {
                         deal_id: DealId::rustgate_temper_equipped(),
@@ -930,5 +1013,113 @@ mod tests {
             ),
             Err(IntentReject::NoGearEquipped)
         );
+    }
+
+    #[test]
+    fn power_cell_threshold_sentry_drop_golden_and_deterministic_replay() {
+        let mut st = EconomyState::default();
+        assert_eq!((st.threshold_sentry_kills, st.materials.cells), (0, 0));
+
+        // Kills 1-3 give 0 cells; kill 4 gives 1; kills 5-7 stay 1; kill 8 gives 2.
+        let expected = [
+            (1, 0, false),
+            (2, 0, false),
+            (3, 0, false),
+            (4, 1, true),
+            (5, 1, false),
+            (6, 1, false),
+            (7, 1, false),
+            (8, 2, true),
+        ];
+        for (want_kills, want_cells, want_granted) in expected {
+            let applied = apply_intent(&st, &EconomyIntent::RecordThresholdSentryKill)
+                .expect("sentry kill intent");
+            assert_eq!(
+                applied.effect,
+                IntentEffect::ThresholdSentryKill {
+                    kills: want_kills,
+                    power_cell_granted: want_granted,
+                }
+            );
+            assert_eq!(applied.state.threshold_sentry_kills, want_kills);
+            assert_eq!(applied.state.materials.cells, want_cells);
+            st = applied.state;
+        }
+
+        // Replaying the same 8-kill sequence from a fresh state produces identical state.
+        let mut replay = EconomyState::default();
+        for _ in 0..8 {
+            replay = apply_intent(&replay, &EconomyIntent::RecordThresholdSentryKill)
+                .expect("replay kill")
+                .state;
+        }
+        assert_eq!(replay, st);
+
+        // At MATERIAL_CAP = 50 on the 4th kill, drop refuses with InventoryFull and changes nothing.
+        let mut full = EconomyState::default();
+        full.threshold_sentry_kills = 3;
+        full.materials.cells = MATERIAL_CAP;
+        assert_eq!(
+            apply_intent(&full, &EconomyIntent::RecordThresholdSentryKill),
+            Err(IntentReject::InventoryFull)
+        );
+        assert_eq!((full.threshold_sentry_kills, full.materials.cells), (3, MATERIAL_CAP));
+    }
+
+    #[test]
+    fn power_cell_barter_deal_goldens() {
+        let deal = EconomyIntent::BarterDeal {
+            deal_id: DealId::rustgate_scrap_for_power_cell(),
+        };
+
+        // Success: 6 Scrap -> 0 Scrap, 0 -> 1 Power Cell.
+        let mut st = EconomyState::default();
+        st.materials.scrap = 6;
+        assert_eq!((st.materials.scrap, st.materials.cells), (6, 0));
+        let applied = apply_intent(&st, &deal).expect("barter 6 Scrap for 1 Power Cell");
+        assert_eq!((applied.state.materials.scrap, applied.state.materials.cells), (0, 1));
+        assert_eq!(
+            applied.effect,
+            IntentEffect::Bartered {
+                deal_id: DealId::rustgate_scrap_for_power_cell(),
+                given: (MaterialId::Scrap, 6),
+                received: (MaterialId::PowerCell, 1),
+            }
+        );
+
+        // NotEnoughScrap at 5 Scrap: refused, nothing taken.
+        let mut short = EconomyState::default();
+        short.materials.scrap = 5;
+        short.materials.cells = 2;
+        assert_eq!(
+            apply_intent(&short, &deal),
+            Err(IntentReject::InsufficientMaterial {
+                material: MaterialId::Scrap,
+                required: 6,
+                available: 5,
+            })
+        );
+        assert_eq!((short.materials.scrap, short.materials.cells), (5, 2));
+
+        // InventoryFull with cells at 50: refused, nothing taken.
+        let mut full = EconomyState::default();
+        full.materials.scrap = 12;
+        full.materials.cells = MATERIAL_CAP;
+        assert_eq!(apply_intent(&full, &deal), Err(IntentReject::InventoryFull));
+        assert_eq!((full.materials.scrap, full.materials.cells), (12, MATERIAL_CAP));
+    }
+
+    #[test]
+    fn power_cell_salvage_item_is_refused() {
+        let mut st = EconomyState::default();
+        st.materials.cells = 3;
+        st.materials.scrap = 4;
+        for id in [ItemId::power_cell(), ItemId::from_gear_name("Power Cell")] {
+            assert_eq!(
+                apply_intent(&st, &EconomyIntent::SalvageItem { item_id: id.clone() }),
+                Err(IntentReject::ItemNotSalvageable(id))
+            );
+        }
+        assert_eq!((st.materials.cells, st.materials.scrap), (3, 4));
     }
 }

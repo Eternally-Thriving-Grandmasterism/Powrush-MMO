@@ -76,8 +76,10 @@ pub const LINES: [&str; 2] = [
 ];
 pub const DEAL_ORE_LABEL: &str = "[1] Trade 3 Scrap for 1 Ore";
 pub const DEAL_TEMPER_LABEL: &str = "[2] Temper equipped gear +1 for 4 Scrap";
+pub const DEAL_POWER_CELL_LABEL: &str = "[3] Barter 6 Scrap for 1 Power Cell";
 pub const SCRAP_PER_ORE: u32 = 3;
 pub const SCRAP_PER_TEMPER: u32 = 4;
+pub const SCRAP_PER_POWER_CELL: u32 = shared::economy_intent::RUSTGATE_SCRAP_PER_POWER_CELL;
 
 /// Prompt shown within talk reach.
 pub fn talk_prompt() -> String {
@@ -143,6 +145,7 @@ pub fn barter_scrap_for_ore(materials: &mut Materials) -> BarterOutcome {
             scrap: materials.scrap,
             ore: materials.ore,
             bandages: materials.bandages,
+            cells: materials.cells,
         },
         ..EconomyState::default()
     };
@@ -154,6 +157,33 @@ pub fn barter_scrap_for_ore(materials: &mut Materials) -> BarterOutcome {
             materials.scrap = applied.state.materials.scrap;
             materials.ore = applied.state.materials.ore;
             BarterOutcome::Done(format!("Traded {SCRAP_PER_ORE} Scrap for 1 Ore."))
+        }
+        Err(IntentReject::InsufficientMaterial { .. }) => BarterOutcome::NotEnoughScrap,
+        Err(IntentReject::InventoryFull) => BarterOutcome::InventoryFull,
+        Err(_) => BarterOutcome::NotEnoughScrap,
+    }
+}
+
+/// Deal 3: 6 Scrap bartered for 1 Power Cell, one-way. Refuses without taking Scrap at MATERIAL_CAP.
+pub fn barter_scrap_for_power_cell(materials: &mut Materials) -> BarterOutcome {
+    let state = EconomyState {
+        materials: MaterialBag {
+            hide: materials.hide,
+            scrap: materials.scrap,
+            ore: materials.ore,
+            bandages: materials.bandages,
+            cells: materials.cells,
+        },
+        ..EconomyState::default()
+    };
+    let intent = EconomyIntent::BarterDeal {
+        deal_id: DealId::rustgate_scrap_for_power_cell(),
+    };
+    match apply_intent(&state, &intent) {
+        Ok(applied) => {
+            materials.scrap = applied.state.materials.scrap;
+            materials.cells = applied.state.materials.cells;
+            BarterOutcome::Done(format!("Traded {SCRAP_PER_POWER_CELL} Scrap for 1 Power Cell."))
         }
         Err(IntentReject::InsufficientMaterial { .. }) => BarterOutcome::NotEnoughScrap,
         Err(IntentReject::InventoryFull) => BarterOutcome::InventoryFull,
@@ -181,6 +211,7 @@ pub fn barter_temper_service(
             scrap: materials.scrap,
             ore: materials.ore,
             bandages: materials.bandages,
+            cells: materials.cells,
         },
         equipped_gear: Some(item_id.clone()),
         ..EconomyState::default()
@@ -693,6 +724,9 @@ pub(crate) fn salvage_broker_barter(
         if k.just_pressed(KeyCode::Digit2) || k.just_pressed(KeyCode::Numpad2) {
             clicked.push(2);
         }
+        if k.just_pressed(KeyCode::Digit3) || k.just_pressed(KeyCode::Numpad3) {
+            clicked.push(3);
+        }
     }
     let Some(deal) = clicked.first().copied() else {
         return;
@@ -703,6 +737,7 @@ pub(crate) fn salvage_broker_barter(
     let outcome = match deal {
         1 => barter_scrap_for_ore(materials),
         2 => barter_temper_service(materials, stores.finds.as_deref(), stores.crafted.as_deref(), stores.plus.as_deref_mut()),
+        3 => barter_scrap_for_power_cell(materials),
         _ => return,
     };
     state.result = outcome.line();
@@ -850,6 +885,7 @@ fn spawn_card(cmd: &mut Commands, cam: Entity, result: &str) {
             }
             deal_button(c, 1, DEAL_ORE_LABEL, trim);
             deal_button(c, 2, DEAL_TEMPER_LABEL, trim);
+            deal_button(c, 3, DEAL_POWER_CELL_LABEL, trim);
             c.spawn((
                 BrokerResultText,
                 Text::new(result),
@@ -894,7 +930,7 @@ mod tests {
             .insert_resource(PlayerInput::default())
             .insert_resource(MapState::default())
             .insert_resource(ButtonInput::<KeyCode>::default())
-            .insert_resource(Materials { hide: 0, scrap: 0, ore: 0, bandages: 0 })
+            .insert_resource(Materials { hide: 0, scrap: 0, ore: 0, bandages: 0, cells: 0 })
             .insert_resource(CraftedGear { items: Vec::new(), equipped: None })
             .insert_resource(LootPlusState::default())
             .add_plugins(SalvageCompactPlugin);
@@ -941,7 +977,7 @@ mod tests {
     }
 
     fn mats(scrap: u32, ore: u32) -> Materials {
-        Materials { hide: 0, scrap, ore, bandages: 0 }
+        Materials { hide: 0, scrap, ore, bandages: 0, cells: 0 }
     }
 
     #[test]
@@ -1368,10 +1404,12 @@ mod tests {
             talk_prompt(),
             DEAL_ORE_LABEL.to_string(),
             DEAL_TEMPER_LABEL.to_string(),
+            DEAL_POWER_CELL_LABEL.to_string(),
         ];
         all.extend(LINES.iter().map(|s| s.to_string()));
         for o in [
             BarterOutcome::Done("Traded 3 Scrap for 1 Ore.".to_string()),
+            BarterOutcome::Done("Traded 6 Scrap for 1 Power Cell.".to_string()),
             BarterOutcome::NotEnoughScrap,
             BarterOutcome::NoGearEquipped,
             BarterOutcome::AlreadyMaxTemper,
@@ -1383,10 +1421,7 @@ mod tests {
             assert!(s.is_ascii(), "non-ASCII: {s}");
             assert!(!s.contains("\\n"), "literal newline escape: {s}");
             assert!(!s.contains("Severed Signal"), "dropped name: {s}");
-            for bad in ["auction", "Auction", "Market", "listing", "coin price", "Online"] {
-                if bad == "coin price" {
-                    continue;
-                }
+            for bad in ["auction", "Auction", "Market", "listing", "sell", "Sell", "price", "Price", "Online"] {
                 assert!(!s.contains(bad), "{bad} in {s}");
             }
         }
@@ -1395,6 +1430,34 @@ mod tests {
         assert!(docs.contains("locked by Sherif 2026-12-28 (t3711u, 1a)"));
         assert!(docs.contains("dropped by Sherif 2026-12-28 (t3711u, 3b)"));
         assert!(!docs.to_lowercase().contains("held for sherif"));
+    }
+
+    #[test]
+    fn pc1_deal_3_barters_6_scrap_for_1_power_cell_and_enforces_short_and_cap() {
+        let mut m = Materials { hide: 0, scrap: 6, ore: 0, bandages: 0, cells: 0 };
+        let ok = barter_scrap_for_power_cell(&mut m);
+        assert_eq!(ok, BarterOutcome::Done("Traded 6 Scrap for 1 Power Cell.".to_string()));
+        assert_eq!((m.scrap, m.cells), (0, 1));
+
+        let mut short = Materials { hide: 0, scrap: 5, ore: 0, bandages: 0, cells: 2 };
+        assert_eq!(barter_scrap_for_power_cell(&mut short), BarterOutcome::NotEnoughScrap);
+        assert_eq!((short.scrap, short.cells), (5, 2));
+
+        let mut full = Materials { hide: 0, scrap: 12, ore: 0, bandages: 0, cells: MATERIAL_CAP };
+        assert_eq!(barter_scrap_for_power_cell(&mut full), BarterOutcome::InventoryFull);
+        assert_eq!((full.scrap, full.cells), (12, MATERIAL_CAP));
+
+        // Key 3 on an open card runs Deal 3.
+        let mut app = test_app(PlaceId::Heartwood);
+        stand(&mut app, BROKER_SPOT[0], BROKER_SPOT[1]);
+        app.world_mut().resource_mut::<Materials>().scrap = 6;
+        app.world_mut().resource_mut::<SalvageBrokerState>().open = true;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit3);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Digit3);
+        let m_after = *app.world().resource::<Materials>();
+        assert_eq!((m_after.scrap, m_after.cells), (0, 1));
+        assert_eq!(app.world().resource::<SalvageBrokerState>().result, "Traded 6 Scrap for 1 Power Cell.");
     }
 
     /// INTENT-SEAM-1 pre/post golden reference for legacy Deal 1 behaviour.

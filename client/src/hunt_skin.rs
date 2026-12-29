@@ -5,6 +5,9 @@
 //! words for the coming ORE-VEIN-1 and FORGE-1 cards (bar + hide makes the first smithed tier; scrap builds the first droid).
 
 use bevy::prelude::*;
+use shared::economy_intent::{
+    apply_intent, EconomyIntent, EconomyState, IntentEffect, IntentReject, MaterialBag,
+};
 
 use crate::combat_core::{foe_name, play_find, CombatState, Predator, HEALTH};
 use crate::droid::{DroidState, DROID_HOME};
@@ -34,6 +37,7 @@ pub const XP_PER_SKIN: u32 = 15;
 pub const HIDE: &str = "Hide";
 pub const SCRAP: &str = "Scrap";
 pub const BANDAGE: &str = "Bandage";
+pub const POWER_CELL: &str = "Power Cell";
 /// Seconds the added line shows.
 pub const ADDED_SECS: f64 = 3.0;
 /// Where the body lies: its centre this high over the ground, turned on its side.
@@ -54,11 +58,44 @@ pub const INVENTORY_FULL: &str = "Inventory full";
 /// "Hide added" / "Scrap added" (2 words).
 pub fn added_line(name: &str) -> String { format!("{name} added") }
 /// The added line is a reward moment, so a clean HUD shows it (hud_presets::pulse_passes_clean_hide).
-pub fn pulse_line_is_added(line: &str) -> bool { [HIDE, SCRAP, crate::ore_vein::ORE].iter().any(|n| line == added_line(n)) }
+pub fn pulse_line_is_added(line: &str) -> bool { [HIDE, SCRAP, crate::ore_vein::ORE, POWER_CELL].iter().any(|n| line == added_line(n)) }
 
 /// The satchel's materials. Saved (local_session_persist.rs).
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Materials { pub hide: u32, pub scrap: u32, pub ore: u32, pub bandages: u32 }
+pub struct Materials { pub hide: u32, pub scrap: u32, pub ore: u32, pub bandages: u32, pub cells: u32 }
+
+/// POWER-CELL-1: Heartwood Threshold Sentry kill counter for the every-4th-kill Power Cell drop.
+/// Saved additively inside the SAVE-SCHEMA-1 envelope (local_session_persist.rs).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ThresholdSentryKills { pub count: u32 }
+
+/// POWER-CELL-1: apply one Heartwood Threshold Sentry kill through shared economy intents.
+/// Returns Ok(true) when a Power Cell was granted, Ok(false) on non-drop kills, or Err(InventoryFull)
+/// when cells are already at MATERIAL_CAP (leaving state unchanged).
+pub fn record_threshold_sentry_kill(
+    materials: &mut Materials,
+    kills: &mut ThresholdSentryKills,
+) -> Result<bool, IntentReject> {
+    let state = EconomyState {
+        materials: MaterialBag {
+            hide: materials.hide,
+            scrap: materials.scrap,
+            ore: materials.ore,
+            bandages: materials.bandages,
+            cells: materials.cells,
+        },
+        threshold_sentry_kills: kills.count,
+        ..EconomyState::default()
+    };
+    let applied = apply_intent(&state, &EconomyIntent::RecordThresholdSentryKill)?;
+    kills.count = applied.state.threshold_sentry_kills;
+    materials.cells = applied.state.materials.cells;
+    let granted = matches!(
+        applied.effect,
+        IntentEffect::ThresholdSentryKill { power_cell_granted: true, .. }
+    );
+    Ok(granted)
+}
 
 /// The unified Inventory MATERIALS line: only shows non-zero materials ("Hide 3 · Scrap 1 · Ore 2 · Bandage 1").
 pub fn materials_line(m: &Materials) -> Option<String> {
@@ -67,6 +104,7 @@ pub fn materials_line(m: &Materials) -> Option<String> {
     if m.scrap > 0 { parts.push(format!("{SCRAP} {}", m.scrap)); }
     if m.ore > 0 { parts.push(format!("{} {}", crate::ore_vein::ORE, m.ore)); }
     if m.bandages > 0 { parts.push(format!("{BANDAGE} {}", m.bandages)); }
+    if m.cells > 0 { parts.push(format!("{POWER_CELL} {}", m.cells)); }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
@@ -82,11 +120,23 @@ pub fn loaded_materials_with_ore(hide: Option<u32>, scrap: Option<u32>, ore: Opt
 
 /// SALVAGE-1: a save's Hide, Scrap, Ore and Bandages (`None` = an older save: 0), each held to MATERIAL_CAP.
 pub fn loaded_materials_full(hide: Option<u32>, scrap: Option<u32>, ore: Option<u32>, bandages: Option<u32>) -> Materials {
+    loaded_materials_with_cells(hide, scrap, ore, bandages, None)
+}
+
+/// POWER-CELL-1: a save's Hide, Scrap, Ore, Bandages and Power Cells (`None` = an older save: 0), each held to MATERIAL_CAP.
+pub fn loaded_materials_with_cells(
+    hide: Option<u32>,
+    scrap: Option<u32>,
+    ore: Option<u32>,
+    bandages: Option<u32>,
+    cells: Option<u32>,
+) -> Materials {
     Materials {
         hide: hide.unwrap_or(0).min(MATERIAL_CAP),
         scrap: scrap.unwrap_or(0).min(MATERIAL_CAP),
         ore: ore.unwrap_or(0).min(MATERIAL_CAP),
         bandages: bandages.unwrap_or(0).min(MATERIAL_CAP),
+        cells: cells.unwrap_or(0).min(MATERIAL_CAP),
     }
 }
 
@@ -130,17 +180,24 @@ pub fn scrap_material() -> StandardMaterial {
 type Assets3d<'w> = (Option<ResMut<'w, Assets<Mesh>>>, Option<ResMut<'w, Assets<StandardMaterial>>>);
 type Foes<'w> = (Option<Res<'w, CombatState>>, Option<Res<'w, DroidState>>);
 type Here<'w> = (Option<Res<'w, HexTravelState>>, Option<Res<'w, SoftPresence>>);
+type CellDrop<'w> = (
+    Option<ResMut<'w, Materials>>,
+    Option<ResMut<'w, ThresholdSentryKills>>,
+    Option<ResMut<'w, FirstHarvestEpiphany>>,
+    Option<Res<'w, Time>>,
+    Sound<'w>,
+);
 
 /// The frame the Prowler goes down its body lies where it stood; the frame the Sentry goes down its scrap lands a step past its home.
 /// A newer body or scrap replaces an older one.
 fn spawn_hunt_drops(
     mut cmd: Commands,
-    (combat, droid): Foes,
-    (travel, presence): Here,
+    ((combat, droid), (travel, presence)): (Foes, Here),
     mut last: Local<(u32, u32)>,
     foe: Query<(&Transform, Option<&Mesh3d>), With<Predator>>,
     old: HuntMarks,
     (meshes, mats): Assets3d,
+    (mut materials, mut sentry_kills, mut epi, time, (assets, mute)): CellDrop,
 ) {
     let Some(travel) = travel else { return };
     let place = travel.current;
@@ -182,6 +239,24 @@ fn spawn_hunt_drops(
             ));
             if let (Some(me), Some(m)) = (meshes.as_mut(), mats.as_mut()) {
                 e.insert((Mesh3d(me.add(Cuboid::from_size(SCRAP_SIZE))), MeshMaterial3d(m.add(scrap_material()))));
+            }
+            if let (Some(m), Some(k)) = (materials.as_deref_mut(), sentry_kills.as_deref_mut()) {
+                let now = time.as_deref().map_or(0.0, Time::elapsed_secs_f64);
+                match record_threshold_sentry_kill(m, k) {
+                    Ok(true) => {
+                        if let Some(epi) = epi.as_mut() {
+                            crate::combat_core::set_pulse(epi, added_line(POWER_CELL), now + ADDED_SECS);
+                        }
+                        play_find(&mut cmd, assets.as_deref(), mute.as_deref());
+                    }
+                    Ok(false) => {}
+                    Err(IntentReject::InventoryFull) => {
+                        if let Some(epi) = epi.as_mut() {
+                            crate::combat_core::set_pulse(epi, INVENTORY_FULL.to_string(), now + ADDED_SECS);
+                        }
+                    }
+                    Err(_) => {}
+                }
             }
         }
     }
@@ -288,7 +363,7 @@ pub(crate) fn tend_hunt(
 pub struct HuntSkinPlugin;
 impl Plugin for HuntSkinPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Materials>().add_systems(
+        app.init_resource::<Materials>().init_resource::<ThresholdSentryKills>().add_systems(
             Update,
             (spawn_hunt_drops, tend_hunt).chain()
                 .after(crate::combat_core::combat_fire)
@@ -344,7 +419,7 @@ mod tests {
     #[test]
     fn hs1_r1_the_numbers_words_cap_and_hold() {
         assert_eq!((HIDE, SCRAP, added_line(HIDE).as_str(), added_line(SCRAP).as_str()), ("Hide", "Scrap", "Hide added", "Scrap added"));
-        for line in [added_line(HIDE), added_line(SCRAP), skin_line("E"), crate::find_label::take_line("E"), materials_line(&Materials { hide: MATERIAL_CAP, scrap: MATERIAL_CAP, ore: 0, bandages: 0 }).unwrap()] {
+        for line in [added_line(HIDE), added_line(SCRAP), added_line(POWER_CELL), skin_line("E"), crate::find_label::take_line("E"), materials_line(&Materials { hide: MATERIAL_CAP, scrap: MATERIAL_CAP, ore: 0, bandages: 0, cells: 0 }).unwrap()] {
             assert!(line.split_whitespace().count() <= 6 && line.chars().count() <= 44, "{line}");
         }
         assert_eq!(skin_line("E"), "Hold E Skin");
@@ -364,9 +439,9 @@ mod tests {
         assert_eq!(skin_step(0.9, false, true, 0.2), (0.0, false), "let go: starts over");
         assert_eq!(skin_step(0.9, true, false, 0.2), (0.0, false), "not E's: starts over");
         assert_eq!(loaded_materials(None, None), Materials::default());
-        assert_eq!(loaded_materials(Some(3), Some(MATERIAL_CAP + 9)), Materials { hide: 3, scrap: MATERIAL_CAP, ore: 0, bandages: 0 });
+        assert_eq!(loaded_materials(Some(3), Some(MATERIAL_CAP + 9)), Materials { hide: 3, scrap: MATERIAL_CAP, ore: 0, bandages: 0, cells: 0 });
         assert_eq!(materials_line(&Materials::default()), None);
-        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 0, bandages: 0 }).as_deref(), Some("Hide 3 · Scrap 1"));
+        assert_eq!(materials_line(&Materials { hide: 3, scrap: 1, ore: 0, bandages: 0, cells: 0 }).as_deref(), Some("Hide 3 \u{00b7} Scrap 1"));
         const RISE: f32 = crate::combat_core::PREDATOR_RESPAWN_SECS - crate::combat_core::PREDATOR_TELL_SECS;
         const { assert!(BODY_SECS < RISE) };
         const { assert!(SCRAP_SECS < RISE) };
@@ -634,9 +709,34 @@ mod tests {
 
     #[test]
     fn bu1_materials_line_hides_zero_scrap_and_hide() {
-        assert_eq!(materials_line(&Materials { hide: 1, scrap: 0, ore: 0, bandages: 0 }).as_deref(), Some("Hide 1"));
-        assert_eq!(materials_line(&Materials { hide: 0, scrap: 2, ore: 0, bandages: 0 }).as_deref(), Some("Scrap 2"));
-        assert_eq!(materials_line(&Materials { hide: 1, scrap: 0, ore: 2, bandages: 1 }).as_deref(), Some("Hide 1 · Ore 2 · Bandage 1"));
-        assert_eq!(materials_line(&Materials { hide: 1, scrap: 2, ore: 3, bandages: 4 }).as_deref(), Some("Hide 1 · Scrap 2 · Ore 3 · Bandage 4"));
+        assert_eq!(materials_line(&Materials { hide: 1, scrap: 0, ore: 0, bandages: 0, cells: 0 }).as_deref(), Some("Hide 1"));
+        assert_eq!(materials_line(&Materials { hide: 0, scrap: 2, ore: 0, bandages: 0, cells: 0 }).as_deref(), Some("Scrap 2"));
+        assert_eq!(materials_line(&Materials { hide: 1, scrap: 0, ore: 2, bandages: 1, cells: 0 }).as_deref(), Some("Hide 1 \u{00b7} Ore 2 \u{00b7} Bandage 1"));
+        assert_eq!(materials_line(&Materials { hide: 1, scrap: 2, ore: 3, bandages: 4, cells: 0 }).as_deref(), Some("Hide 1 \u{00b7} Scrap 2 \u{00b7} Ore 3 \u{00b7} Bandage 4"));
+        assert_eq!(materials_line(&Materials { hide: 0, scrap: 0, ore: 0, bandages: 0, cells: 2 }).as_deref(), Some("Power Cell 2"));
+    }
+
+    #[test]
+    fn pc1_threshold_sentry_every_4th_kill_drops_power_cell_and_respects_cap() {
+        let mut app = hunt_app(PlaceId::Heartwood);
+        for kill in 1..=8u32 {
+            app.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+            tick(&mut app, 0.05);
+            app.world_mut().resource_mut::<DroidState>().taken = 0;
+            tick(&mut app, 0.05);
+            let want_cells = kill / 4;
+            assert_eq!(mats(&app).cells, want_cells, "after kill {kill}");
+            assert_eq!(app.world().resource::<ThresholdSentryKills>().count, kill);
+        }
+        assert_eq!(pulse(&app), added_line(POWER_CELL));
+
+        // Cap at 50: 4th kill shows Inventory full, leaves cells at 50 and counter at 11.
+        app.world_mut().resource_mut::<Materials>().cells = MATERIAL_CAP;
+        app.world_mut().resource_mut::<ThresholdSentryKills>().count = 11;
+        app.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+        tick(&mut app, 0.05);
+        assert_eq!(pulse(&app), INVENTORY_FULL);
+        assert_eq!(mats(&app).cells, MATERIAL_CAP);
+        assert_eq!(app.world().resource::<ThresholdSentryKills>().count, 11);
     }
 }
