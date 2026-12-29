@@ -94,7 +94,7 @@ Earlier docs keep their history. Where this file settles a point, this file gove
 - The steps, thresholds and bounds of regional abundance, including what makes a region maxed and how far it regresses.
 - The rising Temper cost at each level and the amounts of upkeep and wear.
 - The weekly barter threshold, the weekly reset, and what happens after the soft cap.
-- How power cells are obtained and their barter ratios.
+- Power cell sources and barter ratio (settled as interim by POWER-CELL-1, 4-seat council 2026-12-29; open to Sherif's veto): every 4th Heartwood Threshold Sentry kill drops 1 Power Cell, and the Rustgate Salvage Broker barters 1 Power Cell for 6 Scrap one-way (no salvage back). Both are interim first-hour/offline sources; the logistics chain remains the eventual primary source (`docs/LAYERED_GAMES_AND_SERVER.md:434`, section 1 above). Charge decay of stored cells is deferred to the upkeep card.
 - The migration that unifies Reserve storage, and the conversion of Reserve into a Lineage contribution record.
 
 ## NET-CANON-1

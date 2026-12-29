@@ -2874,7 +2874,7 @@ mod tests {
     #[test]
     fn sgs1_quest_counts_only_post_accept_progress() {
         let mut st = StartingQuestState::default();
-        let mut materials = Materials { ore: 4, hide: 2, scrap: 2, bandages: 0 };
+        let mut materials = Materials { ore: 4, hide: 2, scrap: 2, bandages: 0, cells: 0 };
         let mut crafted = CraftedGear::default();
         crafted.add(FORGED_BLADE);
         let mut skills = SkillXp::default();

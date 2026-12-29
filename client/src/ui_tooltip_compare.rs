@@ -79,6 +79,7 @@ pub enum ItemKind {
     Scrap,
     Ore,
     Bandage,
+    PowerCell,
     LaneCrate,
     HonorFragment,
 }
@@ -144,6 +145,7 @@ pub fn inventory_items(src: &InventorySources) -> Vec<InvItem> {
             (m.scrap, ItemKind::Scrap),
             (m.ore, ItemKind::Ore),
             (m.bandages, ItemKind::Bandage),
+            (m.cells, ItemKind::PowerCell),
         ] {
             if n > 0 {
                 out.push(InvItem { kind, count: n });
@@ -265,6 +267,7 @@ pub fn row_label(item: &InvItem, src: &InventorySources) -> String {
         ItemKind::Scrap => format!("{SCRAP} {}", item.count),
         ItemKind::Ore => format!("{} {}", crate::ore_vein::ORE, item.count),
         ItemKind::Bandage => format!("{BANDAGE} {}", item.count),
+        ItemKind::PowerCell => format!("{} {}", crate::hunt_skin::POWER_CELL, item.count),
         ItemKind::LaneCrate => format!("LaneCrate {}", item.count),
         ItemKind::HonorFragment => format!("{} {}", crate::bladehold::HONOR_FRAGMENT_NAME, item.count),
     };
@@ -282,7 +285,7 @@ pub fn row_label(item: &InvItem, src: &InventorySources) -> String {
 fn is_stack_material(kind: &ItemKind) -> bool {
     matches!(
         kind,
-        ItemKind::Hide | ItemKind::Scrap | ItemKind::Ore | ItemKind::Bandage
+        ItemKind::Hide | ItemKind::Scrap | ItemKind::Ore | ItemKind::Bandage | ItemKind::PowerCell
     )
 }
 
@@ -290,7 +293,7 @@ fn is_stack_material(kind: &ItemKind) -> bool {
 pub fn materials_full(m: Option<&Materials>) -> bool {
     m.is_some_and(|m| {
         let cap = crate::hunt_skin::MATERIAL_CAP;
-        m.hide >= cap || m.scrap >= cap || m.ore >= cap || m.bandages >= cap
+        m.hide >= cap || m.scrap >= cap || m.ore >= cap || m.bandages >= cap || m.cells >= cap
     })
 }
 
@@ -603,6 +606,13 @@ fn material_inspection(item: &InvItem) -> Inspection {
             "Salvage can yield Bandages",
             "B uses a Bandage",
         ),
+        ItemKind::PowerCell => (
+            crate::hunt_skin::POWER_CELL,
+            "Barter good",
+            "Material",
+            "Stored energy cell; no live use yet",
+            "Kept in Materials",
+        ),
         ItemKind::HonorFragment => (
             crate::bladehold::HONOR_FRAGMENT_NAME,
             "Keepsake",
@@ -741,7 +751,13 @@ struct GearTemperLine;
 pub(crate) fn is_material(kind: &ItemKind) -> bool {
     matches!(
         kind,
-        ItemKind::Hide | ItemKind::Scrap | ItemKind::Ore | ItemKind::Bandage | ItemKind::LaneCrate | ItemKind::HonorFragment
+        ItemKind::Hide
+            | ItemKind::Scrap
+            | ItemKind::Ore
+            | ItemKind::Bandage
+            | ItemKind::PowerCell
+            | ItemKind::LaneCrate
+            | ItemKind::HonorFragment
     )
 }
 #[derive(Component)]
@@ -1080,15 +1096,7 @@ fn sync_item_rows(
     if let (Some(g), Some(m)) = (gear_container, mat_container) {
         if existing < items.len() {
             for (i, it) in items.iter().enumerate().skip(existing) {
-                let gear = !matches!(
-                    it.kind,
-                    ItemKind::Hide
-                        | ItemKind::Scrap
-                        | ItemKind::Ore
-                        | ItemKind::Bandage
-                        | ItemKind::LaneCrate
-                        | ItemKind::HonorFragment
-                );
+                let gear = !is_material(&it.kind);
                 commands
                     .spawn((
                         Node {
@@ -1569,6 +1577,7 @@ mod tests {
                 scrap: 2,
                 ore: 1,
                 bandages: 1,
+                cells: 0,
             }),
             ..default()
         });
@@ -1881,6 +1890,7 @@ mod tests {
             scrap: 2,
             ore: 1,
             bandages: 1,
+            cells: 0,
         });
         app.world_mut().spawn((
             Window {
@@ -2247,6 +2257,7 @@ mod tests {
             scrap: crate::hunt_skin::MATERIAL_CAP,
             ore: 1,
             bandages: 1,
+            cells: 0,
         });
         // A crafted, tempered Tend Hook: "Tend Hook +3 · Lumen 1/1 · Ward: Shell".
         let mut hook = TemperedItem::hands(7, "stranger");
@@ -2315,5 +2326,29 @@ mod tests {
         let mats2 = hidden_body_text::<InventoryMaterialsBody>(&mut app);
         let original2 = original_inventory_lines(&gear2, &mats2);
         assert_eq!(visible2, original2, "order holds after rows change");
+    }
+
+    #[test]
+    fn pc1_power_cell_tooltip_is_minimal_ascii_and_claims_no_live_use() {
+        let mats = Materials { hide: 0, scrap: 0, ore: 0, bandages: 0, cells: 3 };
+        let src = InventorySources {
+            materials: Some(&mats),
+            ..default()
+        };
+        let rows = inventory_items(&src);
+        assert_eq!(rows, vec![InvItem { kind: ItemKind::PowerCell, count: 3 }]);
+        let ins = inspect(&rows[0], &src);
+        assert_eq!(ins.tooltip.name, "Power Cell");
+        assert_eq!(ins.tooltip.quality, "Barter good");
+        assert_eq!(ins.tooltip.slot, "Material");
+        assert_eq!(ins.tooltip.stats, vec!["Carried 3", "Stored energy cell; no live use yet"]);
+        assert_eq!(ins.tooltip.hint, "Kept in Materials");
+        assert!(ins.compare.is_none());
+        assert!(is_material(&ItemKind::PowerCell));
+        assert!(is_stack_material(&ItemKind::PowerCell));
+        assert!(materials_full(Some(&Materials {
+            cells: crate::hunt_skin::MATERIAL_CAP,
+            ..Default::default()
+        })));
     }
 }

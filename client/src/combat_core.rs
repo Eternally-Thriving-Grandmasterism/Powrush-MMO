@@ -3591,7 +3591,7 @@ mod tests {
             app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(home[0], 0.9, home[1] - 2.0);
             app.init_resource::<SalvageBrokerState>();
             app.world_mut().resource_mut::<SalvageBrokerState>().open = true;
-            app.insert_resource(Materials { hide: 0, scrap: 30, ore: 0, bandages: 0 })
+            app.insert_resource(Materials { hide: 0, scrap: 30, ore: 0, bandages: 0, cells: 0 })
                 .init_resource::<crate::loot_plus::LootPlusState>()
                 .init_resource::<crate::human_inventory::HumanInventory>()
                 .init_resource::<crate::rbe_allocate_choice::RbeAllocateChoice>()
