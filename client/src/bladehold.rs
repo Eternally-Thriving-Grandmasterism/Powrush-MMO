@@ -9,7 +9,7 @@
 //! Rules:
 //! - Contested rogue/breakaway warband keep, never a whole-species burn list.
 //! - Distinct, non-circular Korrath architecture: stepped iron-slate bastion deck,
-//!   broken-blade palisade, framed honour duel ring, war banner, and forge-pit.
+//!   broken-blade palisade, framed honor duel ring, war banner, and forge-pit.
 //! - Every colour passes !climate_plane::is_brown_beige_family and rig rules.
 //! - No foliage on stone or deck. Every prop sits flush on ground or deck.
 //! - No WorldMark on any Bladehold prop or NPC, so hunt cleanup leaves Bladehold intact.
@@ -27,7 +27,7 @@ use crate::combat_core::{
     combat_fire, flash_strength, ground_shot_connects, hit_pulse_scale, hurt_edge, hurt_pulse,
     play_defeat, play_hit, play_hurt, play_tell, set_pulse, strike_gates, tell_arm, CombatState,
     HIT, LUNGE_TELL_DOTS, LUNGE_TELL_DOT_HEIGHT,
-    LUNGE_TELL_DOT_RADIUS, LUNGE_TELL_LIFT, REACH,
+    LUNGE_TELL_DOT_RADIUS, REACH,
 };
 use crate::difficulty::{cue_line, enemy_hit, hides_cues, AreaDifficulty, DifficultyTier};
 use crate::first_harvest_epiphany::FirstHarvestEpiphany;
@@ -56,20 +56,20 @@ pub const PARAPET_TOP_Y: f32 = KEEP_TOP_Y + PARAPET_H;
 
 /// World position of the Duel Warden on the south-east approach of the deck.
 pub const WARDEN_SPOT: [f32; 2] = [23.2, -18.8];
-/// World position of the Korrath Champion at the centre of the honour duel ring.
+/// World position of the Korrath Champion at the centre of the honor duel ring.
 pub const CHAMPION_SPOT: [f32; 2] = [21.5, -21.3];
-/// Half-width of the framed square honour duel ring.
+/// Half-width of the framed square honor duel ring.
 pub const RING_HALF: f32 = 1.9;
 
 /// Talk reach to open the Duel Warden card and leave reach to auto-close it.
 pub const TALK_REACH: f32 = 2.6;
 pub const TALK_LEAVE: f32 = 3.2;
-/// Combat reach for the Korrath Champion honour duel.
+/// Combat reach for the Korrath Champion honor duel.
 pub const DUEL_REACH: f32 = REACH;
 /// Stepping beyond this distance from the ring yields an active duel cleanly.
 pub const DUEL_ABANDON_DIST: f32 = 12.0;
 
-/// Korrath Champion honour-duel health pool (10 basic strikes of 8, faster with tempered gear).
+/// Korrath Champion honor-duel health pool (10 basic strikes of 8, faster with tempered gear).
 pub const CHAMPION_HEALTH: u32 = 80;
 /// Base cleave damage per telegraphed strike (scaled by AreaDifficulty, mitigated by Plate/Wall).
 pub const CHAMPION_HIT: u32 = 18;
@@ -85,9 +85,9 @@ pub const FACTION_NAME: &str = "Korrath Broken-Blade Warband";
 pub const KEEP_NAME: &str = "Bladehold";
 pub const WARDEN_ROLE: &str = "Duel Warden";
 pub const CHAMPION_NAME: &str = "Korrath Champion";
-/// Unique Temper/Forge/Salvage-eligible drop granted on first honour duel victory.
+/// Unique Temper/Forge/Salvage-eligible drop granted on first honor duel victory.
 pub const REWARD_ITEM: &str = "Korrath Oathbreaker Blade";
-/// Repeatable honour-duel keepsake (UNPLAYABLE_FACTIONS.md section 4); not a token or currency.
+/// Repeatable honor-duel keepsake (UNPLAYABLE_FACTIONS.md section 4); not a token or currency.
 pub const HONOR_FRAGMENT_NAME: &str = "Korrath Honor Fragment";
 
 /// Player-visible copy (ASCII only, no literal \n in HUD Now cards).
@@ -98,41 +98,69 @@ pub const WARDEN_REDEMPTION_LINE: &str =
     "Oath-breakers who shatter their Crownstone chains can still return to Korrath honor.";
 pub const WARDEN_ACTIVE_LINE: &str =
     "The Korrath Champion awaits your steel inside the ring.";
-pub const DUEL_START_BTN: &str = "[1] Begin Honour Duel";
-pub const DUEL_YIELD_BTN: &str = "[1] Yield Honour Duel";
+pub const DUEL_START_BTN: &str = "[1] Begin Honor Duel";
+pub const DUEL_YIELD_BTN: &str = "[1] Yield Honor Duel";
 pub const DUEL_STARTED_PULSE: &str =
-    "Honour duel begun - face the Korrath Champion in the ring";
-pub const DUEL_YIELDED_PULSE: &str = "Honour duel yielded";
+    "Honor duel begun - face the Korrath Champion in the ring";
+pub const DUEL_YIELDED_PULSE: &str = "Honor duel yielded";
 pub const DUEL_LOST_PULSE: &str =
-    "Honour duel lost - the Korrath Champion spares you. Rest and try again.";
+    "Honor duel lost - the Korrath Champion spares you. Rest and try again.";
 pub const DUEL_TELL_TEXT: &str = "Look out, the Korrath Champion raises a heavy cleave";
 pub const DUEL_WIN_UNIQUE_PULSE: &str =
-    "Honour duel won - Korrath Oathbreaker Blade and Korrath Honor Fragment";
-pub const DUEL_WIN_REPEAT_PULSE: &str = "Honour duel won - Korrath Honor Fragment";
-pub const DUEL_WIN_CAP_PULSE: &str = "Honour duel won - honour proven";
+    "Honor duel won - Korrath Oathbreaker Blade and Korrath Honor Fragment";
+pub const DUEL_WIN_REPEAT_PULSE: &str = "Honor duel won - Korrath Honor Fragment";
+pub const DUEL_WIN_CAP_PULSE: &str = "Honor duel won - honor proven";
 pub const DUEL_WIN_INV_FULL_PULSE: &str =
     "Inventory full - free a gear slot for Korrath Oathbreaker Blade";
 
-/// Bladehold palette: cool iron greys, dark slate, pale steel, deep crimson and cool ivory.
-/// The neutral colours carry a blue bias so they stay cool under the warm Depths light.
+/// Bladehold palette: canon Korrath tarnished gold and purple.
+/// Deep crimson is kept from main as the accent and remains open to Sherif's veto.
+/// Sherif chose tarnished gold and purple on 2026-12-29 (t3740u, 1b), replacing cool steel and slate.
+/// Tarnished gold is aged metallic gold (red > green > blue, wide red-blue gap), never tan or brown.
 /// Every colour passes !climate_plane::is_brown_beige_family and ART_BIBLE rig rules.
-pub const IRON_DARK: [f32; 3] = [0.18, 0.23, 0.34];
-pub const SLATE_DEEP: [f32; 3] = [0.11, 0.15, 0.25];
-pub const STEEL_BRIGHT: [f32; 3] = [0.34, 0.47, 0.70];
+/// Darker, slightly greener aged brass for recessed trim and lower accents.
+pub const GOLD_DEEP: [f32; 3] = [0.725, 0.615, 0.215];
+pub const PURPLE_DEEP: [f32; 3] = [0.235, 0.157, 0.314];
+pub const GOLD_TARNISHED: [f32; 3] = [0.770, 0.655, 0.255];
 pub const CRIMSON_DEEP: [f32; 3] = [0.58, 0.05, 0.12];
 pub const EMBER_RED: [f32; 3] = [0.78, 0.08, 0.16];
-pub const BONE_WHITE: [f32; 3] = [0.48, 0.62, 0.86];
-/// Bright steel used for the lower pair of Korrath arms so all four arms separate visually.
-const ARM_LIGHT: [f32; 3] = [0.30, 0.42, 0.64];
-/// Cool hit flash for the Korrath Champion.
-const CHAMPION_FLASH: [f32; 3] = [0.62, 0.74, 0.95];
-pub const PALETTE: [[f32; 3]; 6] = [
-    IRON_DARK,
-    SLATE_DEEP,
-    STEEL_BRIGHT,
+pub const GOLD_PALE: [f32; 3] = [0.775, 0.665, 0.260];
+/// Brighter tarnished gold for the lower pair of Korrath arms so all four arms separate visually.
+const ARM_LIGHT: [f32; 3] = [0.750, 0.638, 0.235];
+/// Bright gold hit flash for the Korrath Champion.
+const CHAMPION_FLASH: [f32; 3] = [0.830, 0.715, 0.300];
+/// Sickly purple trim for the Korrath figures, clearly purple rather than grey.
+pub const PURPLE_TRIM: [f32; 3] = [0.39, 0.255, 0.49];
+/// Darkest purple for the bastion base, parapet and figure underlayers.
+pub const PURPLE_SHADOW: [f32; 3] = [0.216, 0.137, 0.286];
+/// Deep purple duel mat, one step lighter than the surrounding deck.
+pub const PURPLE_MAT: [f32; 3] = [0.267, 0.176, 0.353];
+pub const PALETTE: [[f32; 3]; 7] = [
+    GOLD_DEEP,
+    PURPLE_DEEP,
+    GOLD_TARNISHED,
     CRIMSON_DEEP,
     EMBER_RED,
-    BONE_WHITE,
+    GOLD_PALE,
+    PURPLE_TRIM,
+];
+
+/// Text colours used by the Duel Warden prompt and card.
+const UI_PROMPT_TEXT: [f32; 3] = [0.92, 0.36, 0.38];
+const UI_CARD_CRIMSON: [f32; 3] = [0.78, 0.20, 0.24];
+/// Light gold for the Warden's name and buttons, readable on the dark card.
+const UI_GOLD_TEXT: [f32; 3] = [0.96, 0.87, 0.44];
+const UI_DIM_TEXT: [f32; 3] = [0.76, 0.68, 0.84];
+const UI_BODY_TEXT: [f32; 3] = [0.92, 0.94, 0.97];
+const UI_STATUS_TEXT: [f32; 3] = [0.96, 0.72, 0.72];
+#[cfg(test)]
+const UI_TEXT_COLOURS: [(&str, [f32; 3]); 6] = [
+    ("UI_PROMPT_TEXT", UI_PROMPT_TEXT),
+    ("UI_CARD_CRIMSON", UI_CARD_CRIMSON),
+    ("UI_GOLD_TEXT", UI_GOLD_TEXT),
+    ("UI_DIM_TEXT", UI_DIM_TEXT),
+    ("UI_BODY_TEXT", UI_BODY_TEXT),
+    ("UI_STATUS_TEXT", UI_STATUS_TEXT),
 ];
 
 /// Prompt shown when standing within talk reach of the Duel Warden.
@@ -140,7 +168,7 @@ pub fn talk_prompt() -> String {
     format!("E talk to {WARDEN_ROLE}")
 }
 
-/// Outcome of resolving an honour duel victory.
+/// Outcome of resolving an honor duel victory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DuelReward {
     /// First victory: granted both the unique Korrath Oathbreaker Blade and a Korrath Honor Fragment.
@@ -195,7 +223,7 @@ struct WardenActionBtnText;
 #[derive(Component)]
 struct WardenCloseBtn;
 
-/// Runtime and persisted state for Bladehold's Duel Warden and Korrath Champion honour duel.
+/// Runtime and persisted state for Bladehold's Duel Warden and Korrath Champion honor duel.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct BladeholdState {
     pub near: bool,
@@ -271,7 +299,7 @@ impl BladeholdState {
     }
 }
 
-/// True when the player is in Depths, an honour duel is active, the Champion stands,
+/// True when the player is in Depths, an honor duel is active, the Champion stands,
 /// and the player is within DUEL_REACH of CHAMPION_SPOT.
 pub fn bladehold_in_reach(place: PlaceId, state: &BladeholdState, x: f32, z: f32) -> bool {
     place == PlaceId::Depths
@@ -285,7 +313,7 @@ pub fn cleave_telling(place: PlaceId, state: &BladeholdState, x: f32, z: f32) ->
         && state.cleave_timer >= CLEAVE_SECS - CLEAVE_TELL_SECS
 }
 
-/// Resolve honour duel victory: grants Korrath Oathbreaker Blade once (with Inventory full
+/// Resolve honor duel victory: grants Korrath Oathbreaker Blade once (with Inventory full
 /// protection and no double-claim) and increments Korrath Honor Fragments up to MATERIAL_CAP.
 pub fn resolve_duel_victory(
     state: &mut BladeholdState,
@@ -344,12 +372,15 @@ pub fn resolve_duel_victory(
 
 /// Ground telegraph dot positions around CHAMPION_SPOT.
 pub fn duel_tell_ring(home: [f32; 2]) -> [Vec3; LUNGE_TELL_DOTS] {
+    // RING-DOTS-1: keep each dot, including its radius, inside the square ring inset.
+    let limit = RING_HALF - 0.16 - LUNGE_TELL_DOT_RADIUS * 1.6;
     std::array::from_fn(|i| {
         let a = std::f32::consts::TAU * i as f32 / LUNGE_TELL_DOTS as f32;
         Vec3::new(
-            home[0] + DUEL_REACH * a.cos(),
-            KEEP_TOP_Y + LUNGE_TELL_LIFT,
-            home[1] + DUEL_REACH * a.sin(),
+            home[0] + (DUEL_REACH * a.cos()).clamp(-limit, limit),
+            // Ring mat top is KEEP_TOP_Y + 0.03; lift dots above it so the inset ring stays visible.
+            KEEP_TOP_Y + 0.045,
+            home[1] + (DUEL_REACH * a.sin()).clamp(-limit, limit),
         )
     })
 }
@@ -359,6 +390,7 @@ pub struct BladeholdPlugin;
 impl Plugin for BladeholdPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BladeholdState>()
+            .init_resource::<BladeholdGoldWear>()
             .add_systems(
                 Update,
                 (
@@ -377,7 +409,8 @@ impl Plugin for BladeholdPlugin {
             )
             .add_systems(Update, bladehold_pending_reward.after(bladehold_duel_tick))
             .add_systems(Update, bladehold_duel_tick.after(combat_fire))
-            .add_systems(Update, bladehold_champion_flash.after(bladehold_duel_tick));
+            .add_systems(Update, bladehold_champion_flash.after(bladehold_duel_tick))
+            .add_systems(Update, bladehold_apply_gold_wear.after(sync_bladehold_keep));
     }
 }
 
@@ -389,6 +422,101 @@ fn col(rgb: [f32; 3]) -> Color {
 /// picking up the warm Depths light. Bladehold-local; global lighting is unchanged.
 fn cool(rgb: [f32; 3], k: f32) -> LinearRgba {
     LinearRgba::from(col(rgb)) * k
+}
+
+/// A dim emissive lift is only one additive term of the rendered colour.
+/// Judge a subtle gold lift together with its base colour; the base itself must pass unchanged.
+#[cfg(test)]
+fn bladehold_emission_check_color(m: &StandardMaterial) -> Color {
+    let base = LinearRgba::from(m.base_color);
+    let e = m.emissive;
+    let gold = [GOLD_DEEP, GOLD_TARNISHED, GOLD_PALE, ARM_LIGHT]
+        .iter()
+        .any(|c| m.base_color == col(*c));
+    if gold && m.metallic >= 0.85 && e.red <= base.red * 1.20
+        && (e.red / base.red - e.green / base.green).abs() < 1e-3
+        && (e.red / base.red - e.blue / base.blue).abs() < 1e-3
+    {
+        return Color::LinearRgba(LinearRgba::new(
+            base.red + e.red,
+            base.green + e.green,
+            base.blue + e.blue,
+            1.0,
+        ));
+    }
+    Color::LinearRgba(e)
+}
+
+#[derive(Resource, Default)]
+struct BladeholdGoldWear {
+    shine: Option<Handle<Image>>,
+}
+
+/// Procedural worn-metal variation: broad reflected bands, darker tarnished edges,
+/// and a little surface wear. No external texture asset is needed.
+fn bladehold_wear_images() -> Image {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const N: u32 = 64;
+    let mut shine = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let u = (x as f32 + 0.5) / N as f32;
+            let v = (y as f32 + 0.5) / N as f32;
+            let edge = u.min(1.0 - u).min(v.min(1.0 - v));
+            let bevel = (edge / 0.12).clamp(0.0, 1.0);
+            let diagonal = u * 0.35 + v * 0.65;
+            let band = (-((diagonal - 0.38) / 0.13).powi(2)).exp();
+            let secondary = (-((diagonal - 0.78) / 0.08).powi(2)).exp();
+            let wear = ((x * 17 + y * 31 + (x * y) % 13) % 23) as f32 / 22.0;
+            let lift = ((0.76 + 0.16 * band + 0.08 * secondary) * (0.86 + 0.14 * bevel)
+                * (0.94 + 0.06 * wear)).clamp(0.0, 1.0);
+            // Reflected bands are slightly paler, like light on aged brass.
+            shine.extend_from_slice(&[
+                (lift * 255.0).round() as u8,
+                (lift * 255.0).round() as u8,
+                ((lift + 0.18 * band * lift) * 255.0).round() as u8,
+                255,
+            ]);
+        }
+    }
+    let make = |data| {
+        Image::new(
+            Extent3d { width: N, height: N, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+    };
+    make(shine)
+}
+
+fn bladehold_apply_gold_wear(
+    mut wear: ResMut<BladeholdGoldWear>,
+    images: Option<ResMut<Assets<Image>>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    parts: Query<(&Name, &MeshMaterial3d<StandardMaterial>), Added<MeshMaterial3d<StandardMaterial>>>,
+) {
+    let Some(mut images) = images else { return };
+    let gold = [GOLD_DEEP, GOLD_TARNISHED, GOLD_PALE, ARM_LIGHT];
+    for (name, handle) in &parts {
+        if !name.as_str().starts_with("Bladehold") {
+            continue;
+        }
+        let is_gold = mats.get(&handle.0).is_some_and(|m| {
+            m.metallic >= 0.85 && gold.iter().any(|c| m.base_color == col(*c))
+        });
+        if !is_gold {
+            continue;
+        }
+        if wear.shine.is_none() {
+            wear.shine = Some(images.add(bladehold_wear_images()));
+        }
+        if let Some(mut m) = mats.get_mut(&handle.0) {
+            m.emissive_texture = wear.shine.clone();
+        }
+    }
 }
 
 fn part(
@@ -500,11 +628,13 @@ fn spawn_keep(
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
 ) {
-    let iron = mats.add(StandardMaterial { base_color: col(IRON_DARK), emissive: cool(IRON_DARK, 0.55), perceptual_roughness: 0.72, metallic: 0.15, reflectance: 0.15, ..default() });
-    let slate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), emissive: cool(SLATE_DEEP, 0.55), perceptual_roughness: 0.85, reflectance: 0.15, ..default() });
-    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), emissive: cool(STEEL_BRIGHT, 0.55), perceptual_roughness: 0.60, metallic: 0.15, reflectance: 0.15, ..default() });
+    let iron = mats.add(StandardMaterial { base_color: col(GOLD_DEEP), emissive: cool(GOLD_DEEP, 0.90), perceptual_roughness: 0.52, metallic: 0.90, reflectance: 0.60, ..default() });
+    let shadow = mats.add(StandardMaterial { base_color: col(PURPLE_SHADOW), emissive: cool(PURPLE_SHADOW, 0.65), perceptual_roughness: 0.86, metallic: 0.05, reflectance: 0.25, ..default() });
+    let mat = mats.add(StandardMaterial { base_color: col(PURPLE_MAT), emissive: cool(PURPLE_MAT, 0.65), perceptual_roughness: 0.86, metallic: 0.05, reflectance: 0.25, ..default() });
+    let slate = mats.add(StandardMaterial { base_color: col(PURPLE_DEEP), emissive: cool(PURPLE_DEEP, 0.65), perceptual_roughness: 0.86, metallic: 0.05, reflectance: 0.25, ..default() });
+    let steel = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.15), perceptual_roughness: 0.44, metallic: 0.90, reflectance: 0.60, ..default() });
     let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), emissive: cool(CRIMSON_DEEP, 0.45), perceptual_roughness: 0.70, ..default() });
-    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), emissive: cool(BONE_WHITE, 0.55), perceptual_roughness: 0.65, reflectance: 0.15, ..default() });
+    let bone = mats.add(StandardMaterial { base_color: col(GOLD_PALE), emissive: cool(GOLD_PALE, 1.15), perceptual_roughness: 0.42, metallic: 0.90, reflectance: 0.60, ..default() });
     let ember = mats.add(StandardMaterial {
         base_color: col(EMBER_RED),
         emissive: LinearRgba::new(1.2, 0.06, 0.12, 1.0),
@@ -520,7 +650,7 @@ fn spawn_keep(
     let blade_band_mesh = meshes.add(Cuboid::new(0.28, 0.16, 0.16));
     let blade_notch_mesh = meshes.add(Cuboid::new(0.16, 0.50, 0.10));
 
-    // Framed square honour duel ring: inset mat, 4 iron curbs, 4 bone-white corner oath-pillars.
+    // Framed square honor duel ring: inset mat, 4 iron curbs, 4 bone-white corner oath-pillars.
     let ring_mat_mesh = meshes.add(Cuboid::new(RING_HALF * 2.0, 0.03, RING_HALF * 2.0));
     let curb_x_mesh = meshes.add(Cuboid::new(RING_HALF * 2.0 + 0.24, 0.14, 0.16));
     let curb_z_mesh = meshes.add(Cuboid::new(0.16, 0.14, RING_HALF * 2.0 + 0.24));
@@ -555,13 +685,13 @@ fn spawn_keep(
         // 1. Main iron-slate bastion deck, flush with y = 0.
         part(p, "BladeholdDeck", deck_mesh, slate.clone(), Transform::from_xyz(0.0, d * 0.5, 0.0));
         // 2. Stepped north rear parapet, flush on top of main deck.
-        part(p, "BladeholdParapet", parapet_mesh, iron.clone(), Transform::from_xyz(0.0, d + PARAPET_H * 0.5, -KEEP_HALF[1] + 0.7));
+        part(p, "BladeholdParapet", parapet_mesh, shadow.clone(), Transform::from_xyz(0.0, d + PARAPET_H * 0.5, -KEEP_HALF[1] + 0.7));
 
         // 3. Broken-blade palisade along north parapet and east/west flanks (south approach open).
         let north_stakes: [f32; 5] = [-3.4, -1.7, 0.0, 1.7, 3.4];
         for (i, x) in north_stakes.into_iter().enumerate() {
             let z = -KEEP_HALF[1] + 0.45;
-            part(p, "BladeholdPlinth", plinth_mesh.clone(), slate.clone(), Transform::from_xyz(x, p_top + 0.22, z));
+            part(p, "BladeholdPlinth", plinth_mesh.clone(), shadow.clone(), Transform::from_xyz(x, p_top + 0.22, z));
             let tilt = if i % 2 == 0 { 0.14 } else { -0.12 };
             part(
                 p,
@@ -589,7 +719,7 @@ fn spawn_keep(
         for side in [-1.0_f32, 1.0] {
             let x = side * (KEEP_HALF[0] - 0.45);
             for z in [-2.3_f32, 0.4, 2.4] {
-                part(p, "BladeholdFlankPlinth", plinth_mesh.clone(), slate.clone(), Transform::from_xyz(x, d + 0.22, z));
+                part(p, "BladeholdFlankPlinth", plinth_mesh.clone(), shadow.clone(), Transform::from_xyz(x, d + 0.22, z));
                 part(
                     p,
                     "BladeholdFlankBlade",
@@ -607,9 +737,9 @@ fn spawn_keep(
             }
         }
 
-        // 4. Framed square honour duel ring at local (0.0, 0.2) = world CHAMPION_SPOT.
+        // 4. Framed square honor duel ring at local (0.0, 0.2) = world CHAMPION_SPOT.
         let rz = 0.2_f32;
-        part(p, "BladeholdDuelRingMat", ring_mat_mesh, slate.clone(), Transform::from_xyz(0.0, d + 0.015, rz));
+        part(p, "BladeholdDuelRingMat", ring_mat_mesh, mat, Transform::from_xyz(0.0, d + 0.015, rz));
         for sz in [-1.0_f32, 1.0] {
             part(p, "BladeholdRingCurbX", curb_x_mesh.clone(), iron.clone(), Transform::from_xyz(0.0, d + 0.07, rz + sz * RING_HALF));
         }
@@ -643,7 +773,7 @@ fn spawn_keep(
             part(p, "BladeholdForgeWallZ", pit_wall_z.clone(), slate.clone(), Transform::from_xyz(fx + sx, d + 0.26, fz));
         }
         part(p, "BladeholdForgeCoals", coal_mesh, ember, Transform::from_xyz(fx, d + 0.11, fz));
-        part(p, "BladeholdAnvilBase", anvil_base, iron.clone(), Transform::from_xyz(fx, d + 0.22, fz + 1.25));
+        part(p, "BladeholdAnvilBase", anvil_base, shadow, Transform::from_xyz(fx, d + 0.22, fz + 1.25));
         part(p, "BladeholdAnvilTop", anvil_top, steel, Transform::from_xyz(fx, d + 0.44 + 0.10, fz + 1.25));
         p.spawn((
             Name::new("BladeholdForgeLight"),
@@ -656,17 +786,30 @@ fn spawn_keep(
             },
             Transform::from_xyz(fx, d + 1.10, fz),
         ));
-        // Bladehold-local cool fill offsets the warm Depths light over this keep only.
+        // Bladehold-local warm fill keeps tarnished gold reading as gold under the Depths light.
         p.spawn((
-            Name::new("BladeholdCoolFillLight"),
+            Name::new("BladeholdWarmFillLight"),
             PointLight {
-                color: Color::srgb(0.55, 0.70, 1.0),
+                color: Color::srgb(1.0, 0.98, 0.89),
                 intensity: 180_000.0,
                 range: 14.0,
                 shadow_maps_enabled: false,
                 ..default()
             },
             Transform::from_xyz(0.0, d + 4.0, 0.5),
+        ));
+        // Low front light picks out highlights on the south-facing gold trim and armour.
+        p.spawn((
+            Name::new("BladeholdWarmFillLight"),
+            PointLight {
+                color: Color::srgb(1.0, 0.98, 0.89),
+                intensity: 150_000.0,
+                radius: 0.5,
+                range: 12.0,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_xyz(-1.5, d + 2.6, 4.6),
         ));
     });
 }
@@ -681,12 +824,13 @@ fn spawn_korrath_figure(
     yaw: f32,
     is_champion: bool,
 ) {
-    let armour = mats.add(StandardMaterial { base_color: col(IRON_DARK), emissive: cool(IRON_DARK, 0.70), perceptual_roughness: 0.60, metallic: 0.15, reflectance: 0.15, ..default() });
-    let plate = mats.add(StandardMaterial { base_color: col(SLATE_DEEP), emissive: cool(SLATE_DEEP, 0.65), perceptual_roughness: 0.72, reflectance: 0.15, ..default() });
+    let armour = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.15), perceptual_roughness: 0.48, metallic: 0.90, reflectance: 0.60, ..default() });
+    let plate = mats.add(StandardMaterial { base_color: col(PURPLE_SHADOW), emissive: cool(PURPLE_SHADOW, 0.65), perceptual_roughness: 0.86, metallic: 0.05, reflectance: 0.25, ..default() });
     let crimson = mats.add(StandardMaterial { base_color: col(CRIMSON_DEEP), emissive: cool(CRIMSON_DEEP, 0.45), perceptual_roughness: 0.60, ..default() });
-    let bone = mats.add(StandardMaterial { base_color: col(BONE_WHITE), emissive: cool(BONE_WHITE, 0.55), perceptual_roughness: 0.58, reflectance: 0.15, ..default() });
-    let steel = mats.add(StandardMaterial { base_color: col(STEEL_BRIGHT), emissive: cool(STEEL_BRIGHT, 0.55), perceptual_roughness: 0.50, metallic: 0.15, reflectance: 0.15, ..default() });
-    let arm_light = mats.add(StandardMaterial { base_color: col(ARM_LIGHT), emissive: cool(ARM_LIGHT, 0.55), perceptual_roughness: 0.60, reflectance: 0.15, ..default() });
+    let bone = mats.add(StandardMaterial { base_color: col(GOLD_PALE), emissive: cool(GOLD_PALE, 1.15), perceptual_roughness: 0.42, metallic: 0.90, reflectance: 0.60, ..default() });
+    let steel = mats.add(StandardMaterial { base_color: col(GOLD_TARNISHED), emissive: cool(GOLD_TARNISHED, 1.15), perceptual_roughness: 0.44, metallic: 0.90, reflectance: 0.60, ..default() });
+    let accent = mats.add(StandardMaterial { base_color: col(PURPLE_TRIM), emissive: cool(PURPLE_TRIM, 0.10), perceptual_roughness: 0.72, metallic: 0.05, reflectance: 0.30, ..default() });
+    let arm_light = mats.add(StandardMaterial { base_color: col(ARM_LIGHT), emissive: cool(ARM_LIGHT, 1.15), perceptual_roughness: 0.40, metallic: 0.90, reflectance: 0.60, ..default() });
 
     let scale = if is_champion { 1.12 } else { 1.04 };
     let boot = meshes.add(Cuboid::new(0.20, 0.34, 0.28));
@@ -721,12 +865,12 @@ fn spawn_korrath_figure(
         .id()
     };
 
-    // The Champion wears a gunmetal helm; the Duel Warden keeps a cool ivory face.
+    // The Champion wears a tarnished-gold helm; the Duel Warden keeps a pale gold face.
     let champion_helm = armour.clone();
     cmd.entity(root).with_children(|p| {
         for side in [-1.0_f32, 1.0] {
             part(p, "BladeholdKorrathBoot", boot.clone(), plate.clone(), Transform::from_xyz(side * 0.19, 0.17, 0.0));
-            part(p, "BladeholdKorrathLeg", leg.clone(), armour.clone(), Transform::from_xyz(side * 0.19, 0.60, 0.0));
+            part(p, "BladeholdKorrathLeg", leg.clone(), plate.clone(), Transform::from_xyz(side * 0.19, 0.60, 0.0));
             part(p, "BladeholdKorrathPauldron", pauldron.clone(), crimson.clone(), Transform::from_xyz(side * 0.46, 1.44, 0.0));
             // Four-armed Korrath canon silhouette (ENSLAVED_MINION_SPECIES.md section 2.2).
             // Upper pair reaches up and out; lower pair reaches out and down, with a clear gap.
@@ -752,10 +896,10 @@ fn spawn_korrath_figure(
             part(p, "BladeholdChampionChestBand", pauldron.clone(), crimson.clone(), Transform::from_xyz(0.0, 1.40, 0.22).with_scale(Vec3::new(2.2, 0.55, 0.15)));
             part(p, "BladeholdChampionSash", pauldron.clone(), crimson, Transform::from_xyz(0.0, 0.94, 0.0).with_scale(Vec3::new(2.5, 0.50, 1.25)));
         } else {
-            part(p, "BladeholdWardenTorso", torso, armour, Transform::from_xyz(0.0, 1.24, 0.0));
+            part(p, "BladeholdWardenTorso", torso, plate.clone(), Transform::from_xyz(0.0, 1.24, 0.0));
             // Duel Warden's grounded broken-blade standard seated flush on the deck.
             part(p, "BladeholdWardenStandard", weapon, steel, Transform::from_xyz(0.56, 0.675, 0.18));
-            part(p, "BladeholdWardenCrest", crest, bone.clone(), Transform::from_xyz(0.0, 1.94, 0.0));
+            part(p, "BladeholdWardenCrest", crest, accent, Transform::from_xyz(0.0, 1.94, 0.0));
         }
         let helm = if is_champion { champion_helm } else { bone };
         part(p, "BladeholdKorrathHead", head, helm, Transform::from_xyz(0.0, 1.78, 0.0));
@@ -900,7 +1044,7 @@ fn bladehold_warden_interact(
     }
 }
 
-/// Key 1 or the card button begins (or yields) an honour duel while the card is the active top panel.
+/// Key 1 or the card button begins (or yields) an honor duel while the card is the active top panel.
 fn bladehold_read_overlays(overlays: BladeholdOverlays, mut state: ResMut<BladeholdState>) {
     let blocked = overlays.any_open();
     if state.overlay_blocked != blocked {
@@ -963,7 +1107,7 @@ fn bladehold_card_action(
     }
 }
 
-/// An honour duel is not to the death: the Champion spares the player, who recovers at Bladehold.
+/// An honor duel is not to the death: the Champion spares the player, who recovers at Bladehold.
 /// A loss gives no reward and keeps everything already earned.
 fn lose_duel(state: &mut BladeholdState, combat: &mut CombatState) {
     state.reset_duel();
@@ -1203,7 +1347,7 @@ fn bladehold_champion_flash(
         0.0
     };
     let s = hit_pulse_scale(f);
-    let base = col(IRON_DARK).to_srgba();
+    let base = col(GOLD_TARNISHED).to_srgba();
     let flash = col(CHAMPION_FLASH).to_srgba();
     let blended = Color::srgb(
         base.red + (flash.red - base.red) * f,
@@ -1244,7 +1388,7 @@ fn bladehold_warden_ui(
     >,
 ) {
     let Ok(cam) = cams.single() else { return };
-    let crimson_hi = Color::srgb(0.92, 0.36, 0.38);
+    let crimson_hi = col(UI_PROMPT_TEXT);
 
     let want_prompt = state.near && !state.open;
     match (want_prompt, prompt_roots.iter().next()) {
@@ -1321,9 +1465,9 @@ fn bladehold_warden_ui(
 }
 
 fn spawn_warden_card(cmd: &mut Commands, cam: Entity, status: &str, btn_label: &str) {
-    let trim = Color::srgb(0.78, 0.20, 0.24);
-    let bone = col(BONE_WHITE);
-    let text_dim = Color::srgb(0.78, 0.82, 0.88);
+    let trim = col(UI_CARD_CRIMSON);
+    let bone = col(UI_GOLD_TEXT);
+    let text_dim = col(UI_DIM_TEXT);
     cmd.spawn((
         WardenCardRoot,
         Node {
@@ -1364,7 +1508,7 @@ fn spawn_warden_card(cmd: &mut Commands, cam: Entity, status: &str, btn_label: &
             c.spawn((
                 Text::new(WARDEN_IDLE_LINE),
                 TextFont { font_size: FontSize::Px(15.0), ..default() },
-                TextColor(Color::srgb(0.92, 0.94, 0.97)),
+                TextColor(col(UI_BODY_TEXT)),
             ));
             c.spawn((
                 Text::new(WARDEN_REDEMPTION_LINE),
@@ -1375,7 +1519,7 @@ fn spawn_warden_card(cmd: &mut Commands, cam: Entity, status: &str, btn_label: &
                 WardenStatusText,
                 Text::new(status),
                 TextFont { font_size: FontSize::Px(14.0), ..default() },
-                TextColor(Color::srgb(0.96, 0.72, 0.72)),
+                TextColor(col(UI_STATUS_TEXT)),
             ));
             c.spawn((
                 Node {
@@ -1413,8 +1557,8 @@ fn spawn_warden_card(cmd: &mut Commands, cam: Entity, status: &str, btn_label: &
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.14, 0.16, 0.21)),
-                    BorderColor::all(Color::srgb(0.45, 0.48, 0.56)),
+                    BackgroundColor(Color::srgb(0.16, 0.07, 0.26)),
+                    BorderColor::all(col(PURPLE_TRIM)),
                 ))
                 .with_children(|b| {
                     b.spawn((
@@ -1602,7 +1746,7 @@ mod tests {
             for e in descendants(w, r) {
                 if let Some(mh) = w.get::<MeshMaterial3d<StandardMaterial>>(e) {
                     let m = w.resource::<Assets<StandardMaterial>>().get(&mh.0).unwrap();
-                    for c in [m.base_color, Color::LinearRgba(m.emissive)] {
+                    for c in [m.base_color, bladehold_emission_check_color(m)] {
                         let s = c.to_srgba();
                         assert!(!crate::climate_plane::is_brown_beige_family(c), "brown/beige {s:?}");
                         assert!(!(s.green > s.red + 0.08 && s.green > s.blue + 0.08), "green/leaf {s:?}");
@@ -1618,7 +1762,7 @@ mod tests {
     }
 
     #[test]
-    fn bh1_cool_materials_keep_margin_under_warm_light_and_champion_has_four_arms() {
+    fn bh1_canon_gold_and_purple_materials_and_champion_has_four_arms() {
         let mut app = test_app(PlaceId::Depths);
         app.update();
         app.update();
@@ -1642,8 +1786,8 @@ mod tests {
                         assert!(light.intensity <= 2_500.0 && light.range <= 3.5, "forge light too strong");
                     } else {
                         let lc = light.color.to_srgba();
-                        assert_eq!(name, "BladeholdCoolFillLight");
-                        assert!(lc.blue >= lc.red + 0.10, "fill light must be cool");
+                        assert_eq!(name, "BladeholdWarmFillLight");
+                        assert!(lc.red >= lc.blue + 0.10, "fill light must keep gold warm");
                     }
                 }
                 let Some(mh) = w.get::<MeshMaterial3d<StandardMaterial>>(e) else { continue };
@@ -1652,34 +1796,55 @@ mod tests {
                 assert!(!crate::climate_plane::is_brown_beige_family(m.base_color), "{name}: brown/beige");
                 let red_accent = same(m.base_color, CRIMSON_DEEP) || same(m.base_color, EMBER_RED);
                 if !red_accent {
-                    assert!(base.blue >= base.red + 0.10, "{name}: needs a cool margin {base:?}");
-                    assert!(base.blue >= base.green, "{name}: blue bias {base:?}");
+                    let gold = same(m.base_color, GOLD_DEEP)
+                        || same(m.base_color, GOLD_TARNISHED)
+                        || same(m.base_color, GOLD_PALE)
+                        || same(m.base_color, ARM_LIGHT);
+                    let purple = same(m.base_color, PURPLE_DEEP)
+                        || same(m.base_color, PURPLE_SHADOW)
+                        || same(m.base_color, PURPLE_MAT)
+                        || same(m.base_color, PURPLE_TRIM);
+                    assert!(gold || purple, "{name}: not a canon gold or purple {base:?}");
+                    if gold {
+                        assert!(base.red > base.green && base.green > base.blue, "{name}: gold order {base:?}");
+                        assert!(base.red - base.blue >= 0.50, "{name}: gold must clear the brown/beige threshold by 0.05 {base:?}");
+                        assert!((0.85..=1.0).contains(&m.metallic), "{name}: tarnished gold must be metallic");
+                        assert!((0.40..=0.55).contains(&m.perceptual_roughness), "{name}: gold roughness");
+                        assert!(base.red <= 0.78, "{name}: gold base must stay below full brightness");
+                        assert!(m.emissive.red <= LinearRgba::from(m.base_color).red * 1.20 + 1e-5, "{name}: gold must not glow flat yellow");
+                    } else {
+                        assert!(base.blue > base.red && base.blue > base.green, "{name}: purple order {base:?}");
+                        assert!(base.blue - base.green >= 0.12 && base.red - base.green >= 0.06, "{name}: purple must stay purple, not grey {base:?}");
+                        if matches!(name, "BladeholdDeck" | "BladeholdDuelRingMat" | "BladeholdParapet") {
+                            assert!(base.blue <= 0.354 && base.red <= 0.295, "{name}: large purple surfaces must stay dark");
+                        }
+                    }
                     // Simulate warm Depths light: warm the linear colour and still stay out of brown/beige.
                     let lin = LinearRgba::from(m.base_color);
                     let warmed = Color::LinearRgba(LinearRgba::new(lin.red * 1.35, lin.green * 1.10, lin.blue, 1.0));
                     assert!(!crate::climate_plane::is_brown_beige_family(warmed), "{name}: warm light makes it beige {:?}", warmed);
-                    let em = Color::LinearRgba(m.emissive);
+                    let em = bladehold_emission_check_color(m);
                     assert!(!crate::climate_plane::is_brown_beige_family(em), "{name}: emissive brown/beige");
                     cool_count += 1;
                 }
                 if matches!(name, "BladeholdPalisadeBlade" | "BladeholdFlankBlade" | "BladeholdOathPillar") {
-                    assert!(same(m.base_color, STEEL_BRIGHT) || same(m.base_color, BONE_WHITE), "{name}");
+                    assert!(same(m.base_color, GOLD_TARNISHED) || same(m.base_color, GOLD_PALE), "{name}");
                     pale += 1;
                 }
                 if name == "BladeholdChampionTorso" || name == "BladeholdChampionLeg" {
-                    assert!(same(m.base_color, IRON_DARK), "{name}: Champion armour must stay gunmetal at rest");
+                    assert!(same(m.base_color, GOLD_TARNISHED), "{name}: Champion armour must stay tarnished gold at rest");
                 }
             }
         }
         assert_eq!(pale, 15, "11 palisade blades and 4 oath-pillars");
-        assert!(cool_count >= 50, "only {cool_count} cool materials");
+        assert!(cool_count >= 50, "only {cool_count} gold or purple materials");
 
         let torso = descendants(w, champ)
             .into_iter()
             .find(|&e| w.get::<Name>(e).is_some_and(|n| n.as_str() == "BladeholdChampionTorso"))
             .unwrap();
         let tm = w.resource::<Assets<StandardMaterial>>().get(&w.get::<MeshMaterial3d<StandardMaterial>>(torso).unwrap().0).unwrap();
-        assert!(same(tm.base_color, IRON_DARK));
+        assert!(same(tm.base_color, GOLD_TARNISHED));
 
         let arms: Vec<(&str, Transform)> = descendants(w, champ)
             .into_iter()
@@ -1776,7 +1941,7 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<BladeholdState>().duel_active, "overlay blocks card key 1");
 
-        // Close Inventory -> key 1 starts the honour duel and closes the card.
+        // Close Inventory -> key 1 starts the honor duel and closes the card.
         app.world_mut().resource_mut::<HumanInventory>().open = false;
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit1);
         app.update();
@@ -1839,7 +2004,7 @@ mod tests {
     }
 
     #[test]
-    fn bh1_copy_is_ascii_canon_and_honour_framed() {
+    fn bh1_copy_is_ascii_canon_and_honor_framed() {
         assert!(include_str!("bladehold.rs").is_ascii(), "bladehold.rs must be ASCII only");
         for s in [
             FACTION_NAME,
@@ -1869,6 +2034,145 @@ mod tests {
         }
         assert!(WARDEN_REDEMPTION_LINE.contains("Crownstone"));
         assert!(WARDEN_IDLE_LINE.contains("single combat"));
+        assert_eq!(DUEL_START_BTN, "[1] Begin Honor Duel");
+        assert_eq!(DUEL_YIELD_BTN, "[1] Yield Honor Duel");
+        assert_eq!(DUEL_STARTED_PULSE, "Honor duel begun - face the Korrath Champion in the ring");
+        assert_eq!(DUEL_YIELDED_PULSE, "Honor duel yielded");
+        assert_eq!(
+            DUEL_LOST_PULSE,
+            "Honor duel lost - the Korrath Champion spares you. Rest and try again."
+        );
+        assert_eq!(
+            DUEL_WIN_UNIQUE_PULSE,
+            "Honor duel won - Korrath Oathbreaker Blade and Korrath Honor Fragment"
+        );
+        assert_eq!(DUEL_WIN_REPEAT_PULSE, "Honor duel won - Korrath Honor Fragment");
+        assert_eq!(DUEL_WIN_CAP_PULSE, "Honor duel won - honor proven");
+        for s in [
+            DUEL_START_BTN,
+            DUEL_YIELD_BTN,
+            DUEL_STARTED_PULSE,
+            DUEL_YIELDED_PULSE,
+            DUEL_LOST_PULSE,
+            DUEL_WIN_UNIQUE_PULSE,
+            DUEL_WIN_REPEAT_PULSE,
+            DUEL_WIN_CAP_PULSE,
+        ] {
+            assert!(!s.contains("Honour") && !s.contains("honour"), "British spelling: {s}");
+        }
+    }
+
+    #[test]
+    fn kp1_cleave_telegraph_dots_stay_inside_square_ring_inset() {
+        let limit = RING_HALF - 0.16 - LUNGE_TELL_DOT_RADIUS * 1.6;
+        for dot in duel_tell_ring(CHAMPION_SPOT) {
+            assert!((dot.x - CHAMPION_SPOT[0]).abs() <= limit + 1e-4, "dot x {}", dot.x);
+            assert!((dot.z - CHAMPION_SPOT[1]).abs() <= limit + 1e-4, "dot z {}", dot.z);
+        }
+    }
+
+    #[test]
+    fn kp1_palette_constants_are_canon_tarnished_gold_and_purple() {
+        assert_eq!(GOLD_DEEP, [0.725, 0.615, 0.215]);
+        assert_eq!(PURPLE_DEEP, [0.235, 0.157, 0.314]);
+        assert_eq!(GOLD_TARNISHED, [0.770, 0.655, 0.255]);
+        assert_eq!(GOLD_PALE, [0.775, 0.665, 0.260]);
+        assert_eq!(PURPLE_TRIM, [0.39, 0.255, 0.49]);
+        assert_eq!(PURPLE_SHADOW, [0.216, 0.137, 0.286]);
+        assert_eq!(PURPLE_MAT, [0.267, 0.176, 0.353]);
+        assert_eq!(CRIMSON_DEEP, [0.58, 0.05, 0.12]);
+        for c in PALETTE.into_iter().chain([PURPLE_SHADOW, PURPLE_MAT, ARM_LIGHT, CHAMPION_FLASH]) {
+            assert!(!crate::climate_plane::is_brown_beige_family(col(c)), "brown/beige {c:?}");
+        }
+
+        // Exercise both states of the real Warden UI, so a colour used by any
+        // spawned text cannot escape the palette check.
+        let mut ui = App::new();
+        ui.init_resource::<BladeholdState>()
+            .add_systems(Update, bladehold_warden_ui);
+        ui.world_mut().spawn(LivedUiCamera);
+        let mut seen_text = 0;
+        for open in [false, true] {
+            {
+                let mut state = ui.world_mut().resource_mut::<BladeholdState>();
+                state.near = true;
+                state.open = open;
+            }
+            ui.update();
+            for text in ui.world_mut().query::<&TextColor>().iter(ui.world()) {
+                let c = text.0.to_srgba();
+                assert!(!crate::climate_plane::is_brown_beige_family(text.0), "brown/beige UI text {c:?}");
+                assert!(
+                    UI_TEXT_COLOURS.iter().any(|(_, v)| col(*v) == text.0),
+                    "UI text colour missing from the checked list {c:?}"
+                );
+                seen_text += 1;
+            }
+        }
+        assert_eq!(seen_text, 8, "one prompt text and seven card texts");
+
+        // Every authored palette and inline sRGB colour in production code.
+        let production = include_str!("bladehold.rs")
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap();
+        let mut authored = 0;
+        for line in production.lines() {
+            let t = line.trim();
+            if t.contains("const ") && t.contains(": [f32; 3] = [") {
+                let values = t.split_once("= [").unwrap().1.split(']').next().unwrap();
+                let rgb: Vec<f32> = values.split(',').map(|v| v.trim().parse::<f32>().unwrap()).collect();
+                assert_eq!(rgb.len(), 3, "{t}");
+                assert!(
+                    !crate::climate_plane::is_brown_beige_family(col([rgb[0], rgb[1], rgb[2]])),
+                    "brown/beige palette or text colour: {t}"
+                );
+                authored += 1;
+            }
+        }
+        assert_eq!(authored, 17, "11 palette colours and 6 UI text colours");
+        for (prefix, expected) in [("Color::srgb(", 6), ("Color::srgba(", 1)] {
+            let mut checked = 0;
+            for rest in production.split(prefix).skip(1) {
+                let args = rest.split(')').next().unwrap();
+                let values: Vec<f32> = args.trim().split(',').filter_map(|v| v.trim().parse::<f32>().ok()).collect();
+                if values.len() >= 3 {
+                    assert!(
+                        !crate::climate_plane::is_brown_beige_family(col([values[0], values[1], values[2]])),
+                        "brown/beige inline colour {args}"
+                    );
+                    checked += 1;
+                } else {
+                    assert!(
+                        args.starts_with("rgb[0]") || (rest.trim_start().starts_with("base.red +")),
+                        "unchecked dynamic colour: {rest:.80}"
+                    );
+                }
+            }
+            assert_eq!(checked, expected, "{prefix}");
+        }
+
+        // Gold must clear the R-B < 0.45 brown/beige threshold with a clear margin.
+        for (c, old_lightness) in [
+            (GOLD_DEEP, (0.680 + 0.220) / 2.0),
+            (GOLD_TARNISHED, (0.725 + 0.270) / 2.0),
+            (GOLD_PALE, (0.730 + 0.275) / 2.0),
+            (ARM_LIGHT, (0.705 + 0.250) / 2.0),
+            (CHAMPION_FLASH, (0.80 + 0.30) / 2.0),
+        ] {
+            let [r, g, b] = c;
+            assert!(r > g && g > b, "gold order {c:?}");
+            assert!(r - b - 0.45 >= 0.05, "gold needs at least 0.05 margin above the brown/beige threshold: {c:?}");
+            let lightness = (r + b) / 2.0;
+            assert!(lightness > old_lightness, "gold must be slightly lighter: {c:?}");
+            assert!((r - g) / (r - b) <= 0.25, "gold must be less red: {c:?}");
+            assert!(r <= 0.84, "gold must stay aged, not bright yellow: {c:?}");
+        }
+        for (name, c) in UI_TEXT_COLOURS {
+            assert!(!crate::climate_plane::is_brown_beige_family(col(c)), "brown/beige {name}: {c:?}");
+        }
+        assert!(UI_GOLD_TEXT[0] - UI_GOLD_TEXT[2] - 0.45 >= 0.05);
+
     }
 
     fn real_combat_app(combat_first: bool) -> App {

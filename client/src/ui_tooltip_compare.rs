@@ -607,7 +607,7 @@ fn material_inspection(item: &InvItem) -> Inspection {
             crate::bladehold::HONOR_FRAGMENT_NAME,
             "Keepsake",
             "Material - Keepsake",
-            "Won in an honour duel with the Korrath Champion",
+            "Won in an honor duel with the Korrath Champion",
             "Kept in Materials",
         ),
         _ => (
