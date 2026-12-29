@@ -13,7 +13,7 @@
 use bevy::prelude::*;
 
 use shared::economy_intent::{
-    apply_intent, salvage_yield_for_gear, salvage_yield_for_plus, EconomyIntent, EconomyState,
+    apply_intent, salvage_refusal_with_capacity, salvage_yield_for_gear, salvage_yield_for_plus, EconomyIntent, EconomyState,
     GearEntry, IntentEffect, IntentReject, InventoryOp, ItemId, MaterialBag, MaterialId,
 };
 
@@ -416,9 +416,12 @@ pub fn execute_salvage(
             materials.bandages = applied.state.materials.bandages;
             SalvageOutcome::Salvaged(y)
         }
-        Err(IntentReject::InventoryFull) => SalvageOutcome::InventoryFull,
-        Err(IntentReject::ItemNotFound(_)) | Err(IntentReject::ItemNotSalvageable(_)) | Err(_) => {
-            SalvageOutcome::NothingToSalvage
+        Err(reject) => {
+            let y = salvage_yield(target);
+            match salvage_refusal_with_capacity(&state.materials, (y.scrap, y.bandages), reject) {
+                IntentReject::InventoryFull => SalvageOutcome::InventoryFull,
+                _ => SalvageOutcome::NothingToSalvage,
+            }
         }
     }
 }
@@ -1173,6 +1176,91 @@ mod tests {
             assert_eq!(out_cell, SalvageOutcome::NothingToSalvage);
             assert_eq!(cell_gear, g_before);
             assert_eq!(m_cell, m_before);
+        }
+
+        // 6. Remaining refusals, plus capacity taking precedence over every refusal.
+        let find0 = shared::temper::NAMED_FINDS[0].name;
+        let find1 = shared::temper::NAMED_FINDS[1].name;
+        let crafted_target = |name: &str| SalvageTarget::Crafted {
+            name: name.into(), temper: 0, equipped: false,
+        };
+        let find_target = |name: &str| SalvageTarget::NamedFind {
+            name: name.into(), temper: 0, shown_temper: 0, equipped: false,
+        };
+        // (case name, target, has crafted, has plus, has finds)
+        let refusals: Vec<(&str, SalvageTarget, bool, bool, bool)> = vec![
+            ("crafted resource absent", crafted_target(FORGED_BLADE), false, true, true),
+            ("crafted item not owned", crafted_target("Unbound Salvage Blade"), true, true, true),
+            ("named finds resource absent", find_target(find0), true, true, false),
+            ("named find not owned", find_target(find1), true, true, true),
+            ("plus resource absent for +1", SalvageTarget::PlusDrop(1), true, false, true),
+            ("plus resource absent for +2", SalvageTarget::PlusDrop(2), true, false, true),
+            ("missing +2 drop", SalvageTarget::PlusDrop(2), true, true, true),
+            ("invalid +3 drop", SalvageTarget::PlusDrop(3), true, true, true),
+            ("invalid +0 drop", SalvageTarget::PlusDrop(0), true, true, true),
+        ];
+        for (case, target, has_c, has_p, has_f) in refusals {
+            for material_case in 0..4 {
+                let mut c = CraftedGear::default();
+                c.add(FORGED_BLADE);
+                c.add("Power Cell");
+                c.equipped = Some(FORGED_BLADE.to_string());
+                let mut p = LootPlusState { plus1_drops: 2, plus2_drops: 0, ..Default::default() };
+                p.gear_temper.insert(FORGED_BLADE.to_string(), 3);
+                let mut f = finds_with(&[find0], Some(find0));
+                f.lift.insert(find0, 2);
+                let m = match material_case {
+                    0 => Materials { hide: 1, scrap: 7, ore: 2, bandages: 3, cells: 2 },
+                    1 => Materials { hide: 1, scrap: MATERIAL_CAP, ore: 2, bandages: 3, cells: 2 },
+                    // A bandage-only overflow refuses targets that yield a Bandage.
+                    2 => Materials { hide: 1, scrap: 7, ore: 2, bandages: MATERIAL_CAP, cells: 2 },
+                    _ => Materials {
+                        hide: 1, scrap: MATERIAL_CAP, ore: 2, bandages: MATERIAL_CAP, cells: 2,
+                    },
+                };
+                let initial = (c.clone(), p.clone(), f.clone(), m);
+                let mut old = (
+                    has_c.then(|| c.clone()),
+                    has_p.then(|| p.clone()),
+                    has_f.then(|| f.clone()),
+                    m,
+                );
+                let mut new = old.clone();
+                let before_old = format!("{:?}", old).into_bytes();
+                let before_new = format!("{:?}", new).into_bytes();
+                let o_old = base_execute_salvage(
+                    &target, old.0.as_mut(), old.1.as_mut(), old.2.as_mut(), &mut old.3,
+                );
+                let o_new = execute_salvage(
+                    &target, new.0.as_mut(), new.1.as_mut(), new.2.as_mut(), &mut new.3,
+                );
+                let plus1 = matches!(target, SalvageTarget::PlusDrop(1));
+                let want = match material_case {
+                    1 | 3 => SalvageOutcome::InventoryFull,
+                    2 if !plus1 => SalvageOutcome::InventoryFull,
+                    _ => SalvageOutcome::NothingToSalvage,
+                };
+                assert_eq!(o_old, want, "BASE {case}, materials {material_case}");
+                assert_eq!(o_new, want, "new {case}, materials {material_case}");
+                assert_eq!(o_new, o_old, "{case}, materials {material_case}");
+                assert_eq!(format!("{:?}", old).into_bytes(), before_old, "BASE {case}");
+                assert_eq!(format!("{:?}", new).into_bytes(), before_new, "new {case}");
+                assert_eq!(new, old, "{case}, materials {material_case}");
+                assert_eq!(new.0.as_ref(), has_c.then_some(&initial.0), "{case}");
+                assert_eq!(new.1.as_ref(), has_p.then_some(&initial.1), "{case}");
+                assert_eq!(new.2.as_ref(), has_f.then_some(&initial.2), "{case}");
+                let want_materials = match material_case {
+                    0 => (1, 7, 2, 3, 2),
+                    1 => (1, 50, 2, 3, 2),
+                    2 => (1, 7, 2, 50, 2),
+                    _ => (1, 50, 2, 50, 2),
+                };
+                assert_eq!(
+                    (new.3.hide, new.3.scrap, new.3.ore, new.3.bandages, new.3.cells),
+                    want_materials,
+                    "{case}, materials {material_case}"
+                );
+            }
         }
     }
 

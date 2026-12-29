@@ -408,6 +408,23 @@ pub fn salvage_yield_for_plus(tier: u8) -> (u32, u32) {
     if tier <= 1 { (1, 0) } else { (2, 1) }
 }
 
+/// Preserve the offline salvage refusal order: when a yielded material would
+/// exceed MATERIAL_CAP, capacity refusal precedes a missing or unsalvageable item.
+pub fn salvage_refusal_with_capacity(
+    materials: &MaterialBag,
+    (scrap, bandages): (u32, u32),
+    reject: IntentReject,
+) -> IntentReject {
+    let scrap_overflows = scrap > 0 && materials.scrap.saturating_add(scrap) > MATERIAL_CAP;
+    let bandage_overflows =
+        bandages > 0 && materials.bandages.saturating_add(bandages) > MATERIAL_CAP;
+    if scrap_overflows || bandage_overflows {
+        IntentReject::InventoryFull
+    } else {
+        reject
+    }
+}
+
 /// Pure, deterministic economy intent validator and applier.
 ///
 /// Uses no wall clock, no RNG (`sim_rng` is never touched), and no hash-map order.
