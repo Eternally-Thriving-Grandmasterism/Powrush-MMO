@@ -1269,6 +1269,7 @@ struct InventoryRead<'w, 's> {
     crafted: Option<Res<'w, crate::forge::CraftedGear>>,
     loot_plus: Option<Res<'w, crate::loot_plus::LootPlusState>>,
     materials: Option<Res<'w, crate::hunt_skin::Materials>>,
+    bladehold: Option<Res<'w, crate::bladehold::BladeholdState>>,
     combat: Option<Res<'w, crate::combat_core::CombatState>>,
     pads: Query<'w, 's, (), With<Gamepad>>,
     settings: Option<Res<'w, LocalSettingsState>>,
@@ -1429,6 +1430,9 @@ fn update_satchel(
     }
     if let Some(n) = read.yard.as_ref().map(|y| y.fab.crate_stock).filter(|n| *n > 0) {
         mat_lines.push(format!("LaneCrate {n}"));
+    }
+    if let Some(n) = read.bladehold.as_deref().map(|b| b.honor_fragments).filter(|n| *n > 0) {
+        mat_lines.push(format!("{} {n}", crate::bladehold::HONOR_FRAGMENT_NAME));
     }
     let mat_display = if mat_lines.is_empty() { Display::None } else { Display::Flex };
     for mut node in &mut layout.materials_sec {

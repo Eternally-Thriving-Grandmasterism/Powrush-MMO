@@ -755,7 +755,7 @@ pub fn combat_fire(
     mut combat: ResMut<CombatState>,
     skills: Option<ResMut<SkillXp>>,
     input: Option<Res<PlayerInput>>,
-    (allocate, voice, ledger, satchel, realm, loot_plus, broker): (
+    (allocate, voice, ledger, satchel, realm, loot_plus, broker, bladehold): (
         Option<Res<RbeAllocateChoice>>,
         Option<Res<VoiceYard>>,
         Option<Res<LedgerYard>>,
@@ -763,6 +763,7 @@ pub fn combat_fire(
         Option<Res<HumanSoftPanels>>,
         Option<Res<crate::loot_plus::LootPlusState>>,
         Option<Res<crate::salvage_compact::SalvageBrokerState>>,
+        Option<Res<crate::bladehold::BladeholdState>>,
     ),
     (buffer, fixed, diff, runs, mut cmd, assets, mute, mut finds, crafted, mut body, droid): (
         Option<ResMut<StrikeBuffer>>,
@@ -786,7 +787,7 @@ pub fn combat_fire(
         ledger.is_some_and(|l| l.sash_open),
         satchel.is_some_and(|i| i.open),
         realm.is_some_and(|r| r.realm_open),
-    ) && !broker.is_some_and(|b| b.open); // SALVAGE-COMPACT-1: the open barter card owns the digits (INPUT_CANON K1)
+    ) && !broker.is_some_and(|b| b.open) && !bladehold.as_deref().is_some_and(|b| b.blocks_combat_digits()); // SALVAGE-COMPACT-1 + BLADEHOLD-1: open NPC card owns digits (INPUT_CANON K1)
     let plate_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(1); // COMBAT-CORE-2a: key 2, digit path only
     let wall_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(2); // BULWARK-WALL-1: key 3, digit path only
     // CLASS-KIT-1: the class's kit decides keys 2 and 3; a kit without Plate or Wall (Vaultlance) leaves them to class_kits.
@@ -803,12 +804,20 @@ pub fn combat_fire(
         let prompts = guidance.as_deref().is_some_and(|g| { let (strip, prompt) = action_bar_prompts_showing(care.as_deref(), epi.as_deref(), nearby.as_deref(), g, time.elapsed_secs_f64(), hidden, foe_near); strip || prompt });
         let droid_near = droid.as_deref().zip(travel.as_deref()).zip(presence.as_deref()).is_some_and(|((d, t), p)| crate::droid::droid_in_reach(t.current, d, p.position.x, p.position.z)); // SENTRY-VISIBLE-1
         let arena_near = arena.as_deref().zip(presence.as_ref()).is_some_and(|(a, p)| a.target_in_strike_reach(Vec2::new(p.position.x, p.position.z))); // ENDGAME-ARENA-1
-        let prompts = prompts_block(prompts, foe_near || droid_near || arena_near); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1: the sentry's reach counts too
+        let bladehold_near = bladehold.as_deref().zip(travel.as_deref()).zip(presence.as_deref()).is_some_and(|((b, t), p)| crate::bladehold::bladehold_in_reach(t.current, b, p.position.x, p.position.z)); // BLADEHOLD-1
+        let prompts = prompts_block(prompts, foe_near || droid_near || arena_near || bladehold_near); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1; BLADEHOLD-1
         let plate_open = plate.as_deref().is_some_and(places_plate_open);
         #[allow(deprecated)]
         let ui_busy = ui.iter().any(|i| *i != Interaction::None);
         combat.strike_terms = Some((grab, plate_open, ui_busy, prompts));
         combat.digits_blocked = !gate; // CLASS-KIT-1: the same panel gate Plate and Wall already obey
+    }
+    if bladehold.as_deref().is_some_and(|b| b.digits_held_this_frame()) {
+        if let Some(mut buf) = buffer {
+            buf.fire = false;
+            buf.until = None;
+        }
+        return;
     }
     let (true, Some(travel), Some(presence), Some(mut skills)) = (pressed || pulse, travel, presence, skills) else {
         return;
@@ -828,15 +837,24 @@ pub fn combat_fire(
     });
     let droid_reach = droid.as_deref().is_some_and(|s| crate::droid::droid_in_reach(travel.current, s, presence.position.x, presence.position.z)); // SENTRY-VISIBLE-1: read before the prompt rule
     let arena_near = arena.as_deref().zip(Some(&*presence)).is_some_and(|(a, p)| a.target_in_strike_reach(Vec2::new(p.position.x, p.position.z))); // ENDGAME-ARENA-1
-    let prompts = prompts_block(prompts, reach || droid_reach || arena_near); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1: the sentry's reach counts too
+    let bladehold_reach = bladehold.as_deref().is_some_and(|b| crate::bladehold::bladehold_in_reach(travel.current, b, presence.position.x, presence.position.z)); // BLADEHOLD-1
+    let prompts = prompts_block(prompts, reach || droid_reach || arena_near || bladehold_reach); // FIRST-FIGHT-SIGNPOST-1; SENTRY-VISIBLE-1; BLADEHOLD-1
     let plate_open = plate.as_deref().is_some_and(places_plate_open);
     let allowed = fire_allowed(grab, plate_open, ui.iter().any(|i| *i != Interaction::None), prompts);
     let plate_before = combat.plate_secs;
+    // BLADEHOLD-1: the Champion's cleave telegraph opens the existing Plate and Wall window.
+    // Restore the droid's own telegraph afterwards so its next tick is unaffected.
+    let bladehold_tell = bladehold.as_deref().is_some_and(|b| crate::bladehold::cleave_telling(travel.current, b, presence.position.x, presence.position.z));
+    let droid_tell_before = combat.droid_tell;
+    if bladehold_tell {
+        combat.droid_tell = true;
+    }
     if plate_key && allowed { plate_arm(&mut combat, reach, true); }
     if combat.plate_secs > plate_before { // CLASS-KIT-1: a Shell adds inside the Bulwark kit only
         combat.plate_secs += crate::class_kits::shell_plate_bonus(shell_equipped(finds.as_deref()), kitst.as_deref().and_then(|k| crate::class_kits::live_kit(k.class)));
     }
     if wall_key && allowed { wall_raise(&mut combat, [presence.position.x, presence.position.z]); }
+    combat.droid_tell = droid_tell_before;
     if (pressed || buffer.as_ref().is_some_and(|b| b.fire)) && reach {
         let home = fight_home(travel.current);
         let to = Vec2::new(home[0] - presence.position.x, home[1] - presence.position.z);
@@ -848,7 +866,7 @@ pub fn combat_fire(
     let now_fixed = fixed.map_or(0.0, |t| t.elapsed_secs_f64());
     // DROID-STRIKE-BUFFER-1: the buffer accepts the sentry's reach. `land_hit_paid` below stays on predator `reach`.
     let run = match buffer {
-        Some(mut buf) => strike_buffer_step(&mut buf, &[], (pressed, allowed, gate, reach || droid_reach), now_fixed),
+        Some(mut buf) => strike_buffer_step(&mut buf, &[], (pressed, allowed, gate, reach || droid_reach || bladehold_reach), now_fixed),
         None => pressed && allowed,
     };
     let tier = diff.as_deref().map_or(DifficultyTier::Sheltered, |d| d.tier(travel.current));
