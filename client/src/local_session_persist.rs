@@ -2333,4 +2333,125 @@ mod tests {
         app.update();
         assert!(app.world().resource::<LocalSessionPersist>().dirty);
     }
+
+    /// POWER-CELL-2: a saved ordinal at u64::MAX wraps to 0 without panicking, and the real
+    /// persistence systems load it, mark that roll dirty, save it and load the wrapped value.
+    #[test]
+    fn pc2_saved_ordinal_u64_max_wraps_to_zero_and_marks_save_dirty() {
+        use crate::hunt_skin::{Materials, PowerCellRollState};
+        use bevy::ecs::system::RunSystemOnce;
+        use shared::economy_intent::{PowerCellRollOutcome, PowerCellSource};
+
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        fn session_app() -> App {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .init_resource::<LocalSessionPersist>()
+                .init_resource::<SoftRbePool>()
+                .init_resource::<SoftPlayerRealm>()
+                .init_resource::<FirstHarvestEpiphany>()
+                .init_resource::<HumanInventory>()
+                .init_resource::<PersistentWeb>()
+                .init_resource::<CompanionBond>()
+                .init_resource::<Materials>()
+                .init_resource::<PowerCellRollState>()
+                .add_systems(Startup, load_local_session)
+                .add_systems(Update, mark_dirty);
+            crate::test_env::single_thread(&mut app);
+            app
+        }
+
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-pc2-wrap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp session dir");
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        let live = persist_path();
+        assert_eq!(live, dir.join("powrush_local_session.json"));
+
+        // DEFAULT_WORLD_SEED at ordinal u64::MAX: Heartwood and Rival rolls drop; the arena
+        // Sentry roll misses. The miss changes no material, so only the roll state can dirty it.
+        for (source, want, want_cells, want_dry) in [
+            (PowerCellSource::ThresholdSentry, PowerCellRollOutcome::Dropped, 3, 0),
+            (PowerCellSource::ArenaThresholdSentry, PowerCellRollOutcome::Missed, 2, 3),
+            (PowerCellSource::ArenaRivalDefender, PowerCellRollOutcome::Dropped, 3, 0),
+        ] {
+            let blob = SessionBlob {
+                cells: Some(2),
+                power_cell_roll_ordinal: Some(u64::MAX),
+                power_cell_dry_kills: Some(2),
+                ..SessionBlob::default()
+            };
+            assert!(save_blob_at(&live, &blob));
+
+            let mut app = session_app();
+            app.update();
+            app.update();
+            app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+            app.update();
+            assert!(!app.world().resource::<LocalSessionPersist>().dirty, "quiet frame stays clean");
+            assert_eq!(
+                *app.world().resource::<PowerCellRollState>(),
+                PowerCellRollState { ordinal: u64::MAX, dry_kills: 2 }
+            );
+            let mut mats = *app.world().resource::<Materials>();
+            assert_eq!(mats.cells, 2);
+
+            let rolled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut rolls = app.world_mut().resource_mut::<PowerCellRollState>();
+                crate::hunt_skin::roll_power_cell_drop(
+                    &mut mats,
+                    &mut rolls,
+                    source,
+                    shared::sim_tick::DEFAULT_WORLD_SEED,
+                )
+            }));
+            let outcome = rolled.expect("rolling at u64::MAX must not panic");
+            assert_eq!(outcome, want, "{source:?}");
+            assert_eq!(
+                *app.world().resource::<PowerCellRollState>(),
+                PowerCellRollState { ordinal: 0, dry_kills: want_dry },
+                "{source:?}"
+            );
+            assert_eq!(mats.cells, want_cells, "{source:?}");
+
+            // Only PowerCellRollState is stored before this frame, so the dirty flag proves
+            // mark_dirty sees the wrapped roll state itself.
+            app.update();
+            assert!(
+                app.world().resource::<LocalSessionPersist>().dirty,
+                "{source:?}: wrapped roll must mark save dirty"
+            );
+
+            *app.world_mut().resource_mut::<Materials>() = mats;
+            app.world_mut()
+                .run_system_once(save_local_session)
+                .expect("save_local_session runs");
+            let saved = load_blob_at(&live).expect("read saved wrapped roll");
+            assert_eq!(saved.power_cell_roll_ordinal, Some(0), "{source:?}");
+            assert_eq!(saved.power_cell_dry_kills, Some(want_dry), "{source:?}");
+            assert_eq!(saved.cells, Some(want_cells), "{source:?}");
+
+            let mut reloaded = session_app();
+            reloaded.update();
+            assert_eq!(
+                *reloaded.world().resource::<PowerCellRollState>(),
+                PowerCellRollState { ordinal: 0, dry_kills: want_dry },
+                "{source:?}"
+            );
+            assert_eq!(reloaded.world().resource::<Materials>().cells, want_cells);
+        }
+        drop(env);
+    }
 }
