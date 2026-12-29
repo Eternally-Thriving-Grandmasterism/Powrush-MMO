@@ -4595,7 +4595,7 @@ child_style.clone(),
 
     #[test]
     fn pulse_home_1_bladehold_duel_start_shows_in_classic_and_minimal() {
-        assert_eq!(crate::bladehold::DUEL_STARTED_PULSE, "Honour duel begun - face the Korrath Champion in the ring");
+        assert_eq!(crate::bladehold::DUEL_STARTED_PULSE, "Honor duel begun - face the Korrath Champion in the ring");
         pulse_home_1_check(crate::bladehold::DUEL_STARTED_PULSE);
     }
 
@@ -4627,8 +4627,8 @@ child_style.clone(),
                 "Recover Depths salvage caches (4/3)",
                 "Recover Depths salvage caches (1/4)",
                 "Recover Depths salvage caches (01/3)",
-                "Honour duel begun",
-                "Honour duel begun - face the Korrath Champion in the ring!",
+                "Honor duel begun",
+                "Honor duel begun - face the Korrath Champion in the ring!",
                 "Look out, the Korrath Champion raises a heavy cleave again",
             ] {
                 assert!(!pulse_passes_clean_hide(line), "{line}");
