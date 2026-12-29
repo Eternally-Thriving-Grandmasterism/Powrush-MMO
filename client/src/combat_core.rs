@@ -4919,29 +4919,6 @@ mod tests {").next().unwrap();
             }
         }
 
-        fn base_predator_tick_plated(
-            combat: &mut CombatState,
-            dt: f32,
-            reach: bool,
-            grounded: bool,
-            tier: DifficultyTier,
-            plate: bool,
-        ) -> bool {
-            combat.lunge_timer = if reach { combat.lunge_timer + dt.max(0.0) } else { 0.0 };
-            combat.plate_armed &= reach && combat.lunge_timer < LUNGE_SECS;
-            while combat.lunge_timer >= LUNGE_SECS {
-                combat.lunge_timer -= LUNGE_SECS;
-                if grounded {
-                    let hit = enemy_hit(tier, LUNGE_HIT);
-                    combat.player_taken = combat
-                        .player_taken
-                        .saturating_add(if plate { (hit * 70 + 50) / 100 } else { hit })
-                        .min(HEALTH);
-                }
-            }
-            combat.player_taken >= HEALTH
-        }
-
         // 1. Out-of-range miss (atomic refusal).
         let (mut c_base, mut s_base) = (CombatState { pool_div: 2, ..Default::default() }, SkillXp::default());
         let (mut c_new, mut s_new) = (CombatState { pool_div: 2, ..Default::default() }, SkillXp::default());
@@ -5069,5 +5046,251 @@ mod tests {").next().unwrap();
 
         // 7. STRIKE_OVER_PROMPT unchanged.
         assert!(STRIKE_OVER_PROMPT && !prompts_block(true, true) && prompts_block(true, false));
+    }
+
+    // SIM-SHARED-1 r3: byte-verbatim BASE copies from 1326d6ac, kept in their own
+    // module so their helper calls reach the BASE helpers and no other test is shadowed.
+    #[cfg(test)]
+    mod ss1_base_combat {
+        use crate::combat_core::*;
+        use crate::difficulty::{DAMAGE_HARD_MAX_PCT, UNBROKEN_DAMAGE_PCT};
+        pub fn plate_hit(hit: u32) -> u32 { (hit * 70 + 50) / 100 }
+        pub fn ground_shot_connects(grounded: bool) -> bool {
+            grounded
+        }
+        pub fn tell_visible(lunge_timer: f32, reach: bool) -> bool {
+            reach && lunge_timer >= LUNGE_SECS - LUNGE_TELL_SECS
+        }
+        pub fn fight_present(place: PlaceId) -> bool { place == PlaceId::Heartwood || place == PlaceId::Sanctuary }
+        pub fn fight_home(place: PlaceId) -> [f32; 2] { if place == PlaceId::Sanctuary { STAVEHOLD_FIGHT_HOME } else { PREDATOR_HOME } }
+        pub fn plate_arm(combat: &mut CombatState, reach: bool, shell: bool) -> bool {
+            let arm = shell && (tell_visible(combat.lunge_timer, reach) || combat.droid_tell) && !combat.plate_armed && combat.plate_secs <= 0.0;
+            if arm { (combat.plate_secs, combat.plate_armed) = (PLATE_SECS, true); }
+            arm
+        }
+        pub fn wall_raise(combat: &mut CombatState, at: [f32; 2]) -> bool {
+            let arm = combat.droid_tell && !combat.wall_armed && combat.wall_secs <= 0.0;
+            if arm { (combat.wall_secs, combat.wall_armed, combat.wall_at) = (WALL_SECS, true, at); }
+            arm
+        }
+        pub fn in_reach(place: PlaceId, combat: &CombatState, x: f32, z: f32) -> bool {
+            let d = Vec2::new(x, z).distance(Vec2::from_array(fight_home(place)));
+            fight_present(place) && combat.predator_taken < HEALTH && d <= REACH
+        }
+        pub fn facing_ok(body_fwd: Option<Vec3>, player: Vec3, target: [f32; 2]) -> bool {
+            let to = Vec2::new(target[0] - player.x, target[1] - player.z);
+            body_fwd.is_none_or(|f| to.length() <= 0.1 || Vec2::new(f.x, f.z).normalize_or_zero().dot(to.normalize()) >= 0.5)
+        }
+        pub const fn kill_bonus_xp(worth: u32) -> u32 { worth / KILL_XP_DEN }
+        pub fn respawn_step(elapsed: f32, dt: f32, down: bool) -> (f32, bool) {
+            if !down {
+                return (0.0, false);
+            }
+            if dt <= 0.0 {
+                return (elapsed, false);
+            }
+            let elapsed = elapsed + dt;
+            if elapsed >= PREDATOR_RESPAWN_SECS {
+                (0.0, true)
+            } else {
+                (elapsed, false)
+            }
+        }
+        pub fn predator_tick_plated(combat: &mut CombatState, dt: f32, reach: bool, grounded: bool, tier: DifficultyTier, plate: bool) -> bool {
+            combat.lunge_timer = if reach { combat.lunge_timer + dt.max(0.0) } else { 0.0 };
+            combat.plate_armed &= reach && combat.lunge_timer < LUNGE_SECS;
+            while combat.lunge_timer >= LUNGE_SECS {
+                combat.lunge_timer -= LUNGE_SECS;
+                if ground_shot_connects(grounded) {
+                    let hit = enemy_hit(tier, LUNGE_HIT);
+                    combat.player_taken = combat.player_taken.saturating_add(if plate { plate_hit(hit) } else { hit }).min(HEALTH);
+                }
+            }
+            combat.player_taken >= HEALTH
+        }
+        pub fn reseat_at(place: PlaceId, combat: &mut CombatState, presence: &mut SoftPresence) {
+            let [x, z] = if place == PlaceId::Sanctuary { STAVEHOLD_GATE_SPOT } else { HEARTWOOD_ENTRANCE };
+            (presence.position, presence.velocity) = (Vec3::new(x, STAND_HEIGHT, z), Vec3::ZERO);
+            presence.grounded = true;
+            (combat.player_taken, combat.lunge_timer, combat.plate_secs, combat.plate_armed) = (0, 0.0, 0.0, false);
+            (combat.wall_secs, combat.wall_armed) = (0.0, false); // BULWARK-WALL-TIP-1: defeat drops the Wall as it drops Plate
+        }
+        pub const fn enemy_hit(tier: DifficultyTier, base: u32) -> u32 {
+            let DifficultyTier::Unbroken = tier else { return base };
+            let pct = if UNBROKEN_DAMAGE_PCT < DAMAGE_HARD_MAX_PCT { UNBROKEN_DAMAGE_PCT } else { DAMAGE_HARD_MAX_PCT };
+            let (hit, cap) = ((base * (100 + pct) + 50) / 100, (base * 125 + 50) / 100);
+            if hit < cap { hit } else { cap }
+        }
+    }
+
+    use ss1_base_combat::{
+        plate_hit as base_plate_hit,
+        ground_shot_connects as base_ground_shot_connects,
+        tell_visible as base_tell_visible,
+        fight_present as base_fight_present,
+        fight_home as base_fight_home,
+        plate_arm as base_plate_arm,
+        wall_raise as base_wall_raise,
+        in_reach as base_in_reach,
+        facing_ok as base_facing_ok,
+        kill_bonus_xp as base_kill_bonus_xp,
+        respawn_step as base_respawn_step,
+        predator_tick_plated as base_predator_tick_plated,
+        reseat_at as base_reseat_at,
+        enemy_hit as base_enemy_hit,
+    };
+
+    #[test]
+    fn sim_shared_1_golden_predator_tick_plated_verbatim_base() {
+        // (label, start taken, start timer, armed, dt, reach, grounded, tier, plate,
+        //  expected defeated, expected taken, expected timer, expected armed)
+        let cases = [
+            ("plated lunge", 0, 1.0, true, 0.5, true, true, DifficultyTier::Steady, true, false, 11, 0.0, false),
+            ("unplated lunge", 0, 1.0, true, 0.5, true, true, DifficultyTier::Steady, false, false, 15, 0.0, false),
+            ("before lunge", 0, 0.25, true, 0.5, true, true, DifficultyTier::Steady, false, false, 0, 0.75, true),
+            ("out of reach", 30, 1.0, true, 0.5, false, true, DifficultyTier::Steady, false, false, 30, 0.0, false),
+            ("airborne dodge", 30, 1.0, false, 0.5, true, false, DifficultyTier::Steady, false, false, 30, 0.0, false),
+            ("negative dt", 30, 0.5, true, -0.5, true, true, DifficultyTier::Steady, false, false, 30, 0.5, true),
+            ("double plated lunge", 0, 0.0, true, 3.0, true, true, DifficultyTier::Steady, true, false, 22, 0.0, false),
+            ("unbroken unplated", 0, 1.0, false, 0.5, true, true, DifficultyTier::Unbroken, false, false, 17, 0.0, false),
+            ("unbroken plated", 0, 1.0, false, 0.5, true, true, DifficultyTier::Unbroken, true, false, 12, 0.0, false),
+            ("death", 190, 1.0, true, 0.5, true, true, DifficultyTier::Steady, false, true, 200, 0.0, false),
+            ("plated death", 190, 1.0, true, 0.5, true, true, DifficultyTier::Steady, true, true, 200, 0.0, false),
+        ];
+        for (label, taken, timer, armed, dt, reach, grounded, tier, plate, want_dead, want_taken, want_timer, want_armed) in cases {
+            let init = || CombatState { player_taken: taken, lunge_timer: timer, plate_armed: armed, ..Default::default() };
+            let (mut cb, mut ch) = (init(), init());
+            let rb = base_predator_tick_plated(&mut cb, dt, reach, grounded, tier, plate);
+            let rh = predator_tick_plated(&mut ch, dt, reach, grounded, tier, plate);
+            assert_eq!(format!("{:?}", ch), format!("{:?}", cb), "{label}");
+            assert_eq!(rh, rb, "{label}");
+            assert_eq!((rh, ch.player_taken, ch.lunge_timer, ch.plate_armed), (want_dead, want_taken, want_timer, want_armed), "{label}");
+        }
+        assert!(base_ground_shot_connects(true) && !base_ground_shot_connects(false));
+    }
+
+    #[test]
+    fn sim_shared_1_golden_reseat_at_verbatim_base() {
+        for (place, want) in [
+            (PlaceId::Heartwood, Vec3::new(0.0, 0.9, 6.0)),
+            (PlaceId::Sanctuary, Vec3::new(0.0, 0.9, -11.0)),
+        ] {
+            let combat = || CombatState {
+                player_taken: 200,
+                predator_taken: 48,
+                lunge_timer: 1.25,
+                plate_secs: 2.0,
+                plate_armed: true,
+                wall_secs: 3.0,
+                wall_armed: true,
+                wall_at: [1.0, 2.0],
+                strikes: 7,
+                ..Default::default()
+            };
+            let presence = || SoftPresence { position: Vec3::new(-18.0, 2.0, -18.0), velocity: Vec3::new(1.0, 2.0, 3.0), grounded: false, prev_tick: None, curr_tick: Some(Vec3::new(-18.0, 2.0, -18.0)) };
+            let (mut cb, mut ch) = (combat(), combat());
+            let (mut pb, mut ph) = (presence(), presence());
+            base_reseat_at(place, &mut cb, &mut pb);
+            reseat_at(place, &mut ch, &mut ph);
+            assert_eq!(format!("{:?}", ch), format!("{:?}", cb), "{place:?}");
+            assert_eq!(format!("{:?}", ph), format!("{:?}", pb), "{place:?}");
+            assert_eq!((ph.position, ph.velocity, ph.grounded), (want, Vec3::ZERO, true), "{place:?}");
+            assert_eq!((ch.player_taken, ch.lunge_timer, ch.plate_secs, ch.plate_armed), (0, 0.0, 0.0, false));
+            assert_eq!((ch.wall_secs, ch.wall_armed), (0.0, false));
+            assert_eq!((ch.predator_taken, ch.strikes, ch.wall_at), (48, 7, [1.0, 2.0]), "other combat fields stay");
+        }
+    }
+
+    #[test]
+    fn sim_shared_1_golden_combat_helpers_verbatim_base() {
+        for (hit, want) in [(0, 0), (15, 11), (17, 12), (100, 70)] {
+            assert_eq!(base_plate_hit(hit), plate_hit(hit));
+            assert_eq!(plate_hit(hit), want, "plate_hit {hit}");
+        }
+
+        // (label, lunge timer, droid tell, armed, plate secs, reach, shell, want armed result, want secs, want armed)
+        for (label, timer, droid, armed, secs, reach, shell, want) in [
+            ("tell arms plate", 1.25, false, false, 0.0, true, true, (true, 3.0, true)),
+            ("no shell", 1.25, false, false, 0.0, true, false, (false, 0.0, false)),
+            ("before tell", 0.5, false, false, 0.0, true, true, (false, 0.0, false)),
+            ("out of reach", 1.25, false, false, 0.0, false, true, (false, 0.0, false)),
+            ("droid tell arms plate", 0.0, true, false, 0.0, false, true, (true, 3.0, true)),
+            ("plate still active", 1.25, false, false, 1.5, true, true, (false, 1.5, false)),
+            ("already armed", 1.25, false, true, 0.0, true, true, (false, 0.0, true)),
+        ] {
+            let init = || CombatState { lunge_timer: timer, droid_tell: droid, plate_armed: armed, plate_secs: secs, ..Default::default() };
+            let (mut cb, mut ch) = (init(), init());
+            let (rb, rh) = (base_plate_arm(&mut cb, reach, shell), plate_arm(&mut ch, reach, shell));
+            assert_eq!(format!("{:?}", ch), format!("{:?}", cb), "plate_arm {label}");
+            assert_eq!(rb, rh, "plate_arm {label}");
+            assert_eq!((rh, ch.plate_secs, ch.plate_armed), want, "plate_arm {label}");
+        }
+
+        for (label, droid, armed, secs, want) in [
+            ("droid tell raises wall", true, false, 0.0, (true, 4.0, true, [2.0, -3.0])),
+            ("no droid tell", false, false, 0.0, (false, 0.0, false, [0.0, 0.0])),
+            ("wall still standing", true, false, 1.0, (false, 1.0, false, [0.0, 0.0])),
+            ("already armed", true, true, 0.0, (false, 0.0, true, [0.0, 0.0])),
+        ] {
+            let init = || CombatState { droid_tell: droid, wall_armed: armed, wall_secs: secs, ..Default::default() };
+            let (mut cb, mut ch) = (init(), init());
+            let (rb, rh) = (base_wall_raise(&mut cb, [2.0, -3.0]), wall_raise(&mut ch, [2.0, -3.0]));
+            assert_eq!(format!("{:?}", ch), format!("{:?}", cb), "wall_raise {label}");
+            assert_eq!(rb, rh, "wall_raise {label}");
+            assert_eq!((rh, ch.wall_secs, ch.wall_armed, ch.wall_at), want, "wall_raise {label}");
+        }
+
+        for (place, taken, x, z, want) in [
+            (PlaceId::Heartwood, 0, -18.0, -18.0, true),
+            (PlaceId::Heartwood, 199, -16.0, -18.0, true),
+            (PlaceId::Heartwood, 0, -15.0, -18.0, false),
+            (PlaceId::Heartwood, 200, -18.0, -18.0, false),
+            (PlaceId::Sanctuary, 0, 0.0, -15.0, true),
+            (PlaceId::Sanctuary, 0, 3.0, -17.0, false),
+            (PlaceId::Depths, 0, -18.0, -18.0, false),
+        ] {
+            let c = CombatState { predator_taken: taken, ..Default::default() };
+            assert_eq!(base_in_reach(place, &c, x, z), in_reach(place, &c, x, z));
+            assert_eq!(in_reach(place, &c, x, z), want, "in_reach {place:?} {taken} {x} {z}");
+        }
+
+        for (fwd, target, want) in [
+            (None, [0.0, -2.0], true),
+            (Some(Vec3::Z), [0.0, 2.0], true),
+            (Some(Vec3::Z), [0.0, -2.0], false),
+            (Some(Vec3::Z), [2.0, 0.0], false),
+            (Some(Vec3::Z), [0.0, -0.05], true),
+            (Some(Vec3::ZERO), [0.0, 2.0], false),
+        ] {
+            assert_eq!(base_facing_ok(fwd, Vec3::ZERO, target), facing_ok(fwd, Vec3::ZERO, target));
+            assert_eq!(facing_ok(fwd, Vec3::ZERO, target), want, "facing_ok {fwd:?} {target:?}");
+        }
+
+        for (worth, want) in [(0, 0), (9, 0), (125, 12), (250, 25)] {
+            assert_eq!(base_kill_bonus_xp(worth), kill_bonus_xp(worth));
+            assert_eq!(kill_bonus_xp(worth), want, "kill_bonus_xp {worth}");
+        }
+
+        for (elapsed, dt, down, want) in [
+            (5.0, 1.0, true, (6.0, false)),
+            (5.0, 0.0, true, (5.0, false)),
+            (5.0, -1.0, true, (5.0, false)),
+            (29.0, 1.0, true, (0.0, true)),
+            (29.5, 2.0, true, (0.0, true)),
+            (5.0, 1.0, false, (0.0, false)),
+            (5.0, 0.0, false, (0.0, false)),
+        ] {
+            assert_eq!(base_respawn_step(elapsed, dt, down), respawn_step(elapsed, dt, down));
+            assert_eq!(respawn_step(elapsed, dt, down), want, "respawn_step {elapsed} {dt} {down}");
+        }
+
+        // The copied BASE helpers agree with the unchanged client helpers.
+        for (tier, want) in [(DifficultyTier::Steady, 15), (DifficultyTier::Unbroken, 17)] {
+            assert_eq!(base_enemy_hit(tier, LUNGE_HIT), want);
+            assert_eq!(enemy_hit(tier, LUNGE_HIT), want);
+        }
+        assert!(base_tell_visible(1.25, true) && !base_tell_visible(0.5, true));
+        assert_eq!(base_fight_home(PlaceId::Sanctuary), [0.0, -17.0]);
+        assert!(base_fight_present(PlaceId::Heartwood) && !base_fight_present(PlaceId::Depths));
     }
 }

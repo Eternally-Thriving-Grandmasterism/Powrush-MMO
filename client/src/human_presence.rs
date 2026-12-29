@@ -8473,7 +8473,7 @@ mod tests {
 
     // SIM-SHARED-1 r2: verbatim BASE apply_locomotion (1326d6ac:1430-1639) with its verbatim
     // BASE helpers approach_horizontal (1407-1428) and push_out_of_plate_edge (1705-1716).
-    fn approach_horizontal(current: Vec2, wish: Vec2, accel: f32, decel: f32, dt: f32) -> Vec2 {
+    fn base_approach_horizontal(current: Vec2, wish: Vec2, accel: f32, decel: f32, dt: f32) -> Vec2 {
         if wish.length_squared() < 1e-8 {
             let speed = current.length();
             let max_step = decel * dt;
@@ -8598,7 +8598,7 @@ mod tests {
             wish_vel = Vec2::new(wish.x * speed, wish.z * speed);
             // CARD MOVE-FEEL-1 — no air control. Takeoff and landing snap below.
             if began_grounded {
-                let horiz = approach_horizontal(
+                let horiz = base_approach_horizontal(
                     carried,
                     wish_vel,
                     MOVE_ACCEL,
@@ -8878,8 +8878,8 @@ mod tests {
 
         // approach_horizontal wrapper still matches its verbatim BASE body.
         let dt = 1.0_f32 / 60.0_f32;
-        let turned = super::approach_horizontal(Vec2::new(2.0, 0.0), Vec2::new(0.0, -3.4), MOVE_ACCEL, MOVE_DECEL, dt);
-        assert_eq!(turned, approach_horizontal(Vec2::new(2.0, 0.0), Vec2::new(0.0, -3.4), MOVE_ACCEL, MOVE_DECEL, dt));
+        let turned = approach_horizontal(Vec2::new(2.0, 0.0), Vec2::new(0.0, -3.4), MOVE_ACCEL, MOVE_DECEL, dt);
+        assert_eq!(turned, base_approach_horizontal(Vec2::new(2.0, 0.0), Vec2::new(0.0, -3.4), MOVE_ACCEL, MOVE_DECEL, dt));
         assert_eq!(turned, Vec2::new(1.1999999, -0.4666667));
     }
 }
