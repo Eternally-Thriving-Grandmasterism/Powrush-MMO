@@ -165,3 +165,7 @@ Under Approved foundations, after Dual GREEN + merge of this file:
 3. Bot 1 Hands executes; Canon votes YELLOW only.
 4. Core gate green on the Hands PR; human look when client/**.
 5. POST-MERGE COURT unlocks the *next* single foundation step — not bulk E–F.
+
+## ECONOMY-CANON-1
+
+The 2026-12-28 economy decision, which amends and reconciles this design, is recorded in [ECONOMY_CANON.md](ECONOMY_CANON.md).

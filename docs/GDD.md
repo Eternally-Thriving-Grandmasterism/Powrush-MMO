@@ -344,3 +344,9 @@ One row per tracked `.md` under `docs/` at `9248857a`, outside `docs/visual-pass
 | [weekly-war-unlock-v14.5.md](weekly-war-unlock-v14.5.md) | listed | Weekly war unlock and dynamic content mechanics (v14.5) |
 | `docs/visual-pass/` (12 `.md` files) | listed | Visual pass board and HUD map: [visual-pass/TARGET_BOARD.md](visual-pass/TARGET_BOARD.md), [visual-pass/HUD_SLAB_MAP.md](visual-pass/HUD_SLAB_MAP.md) |
 | Repo root `*.md` (38 files) | listed | Not indexed one by one; see [DOC_CANON.md](DOC_CANON.md) and [archive/README.md](archive/README.md) |
+
+## Later additions
+
+| Doc | Status | What it is |
+|---|---|---|
+| [ECONOMY_CANON.md](ECONOMY_CANON.md) | foundation (ECONOMY-CANON-1, `docs/ECONOMY_CANON.md:5`) | Economy canon of 2026-12-28: barter, Reserve, abundance, sinks, end state, authority and network |

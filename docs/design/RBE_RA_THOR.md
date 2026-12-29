@@ -82,3 +82,7 @@ The size of each bar. How many different parties finish each common task. Which 
 ## 6. Where this meets existing law
 
 No currency; pity does the job (`docs/LOOT_RULINGS.md` F4). Vendor law: nothing converts into a find (`docs/JOY_WITHOUT_MALL.md:29`, `shared/temper.rs:251-253`). The chase item and the top drop are earned and never sold, and party trade is item for item (`docs/LOOT_RULINGS.md` Q6 and §4). The offline economy is climate plus the House week, and Flow and Reserve never sell, never price and never tick (`docs/OFFLINE_ECONOMY_COURT.md:13-18`). All of these stand unchanged.
+
+## ECONOMY-CANON-1
+
+See [ECONOMY_CANON.md](../ECONOMY_CANON.md) for the 2026-12-28 economy decision. Its reconciliation records how The Waking relates to the Crownstone ending as an open point.
