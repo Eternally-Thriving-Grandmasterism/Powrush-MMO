@@ -755,13 +755,14 @@ pub fn combat_fire(
     mut combat: ResMut<CombatState>,
     skills: Option<ResMut<SkillXp>>,
     input: Option<Res<PlayerInput>>,
-    (allocate, voice, ledger, satchel, realm, loot_plus): (
+    (allocate, voice, ledger, satchel, realm, loot_plus, broker): (
         Option<Res<RbeAllocateChoice>>,
         Option<Res<VoiceYard>>,
         Option<Res<LedgerYard>>,
         Option<Res<HumanInventory>>,
         Option<Res<HumanSoftPanels>>,
         Option<Res<crate::loot_plus::LootPlusState>>,
+        Option<Res<crate::salvage_compact::SalvageBrokerState>>,
     ),
     (buffer, fixed, diff, runs, mut cmd, assets, mute, mut finds, crafted, mut body, droid): (
         Option<ResMut<StrikeBuffer>>,
@@ -785,7 +786,7 @@ pub fn combat_fire(
         ledger.is_some_and(|l| l.sash_open),
         satchel.is_some_and(|i| i.open),
         realm.is_some_and(|r| r.realm_open),
-    );
+    ) && !broker.is_some_and(|b| b.open); // SALVAGE-COMPACT-1: the open barter card owns the digits (INPUT_CANON K1)
     let plate_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(1); // COMBAT-CORE-2a: key 2, digit path only
     let wall_key = gate && input.as_deref().and_then(|i| i.ability_slot) == Some(2); // BULWARK-WALL-1: key 3, digit path only
     // CLASS-KIT-1: the class's kit decides keys 2 and 3; a kit without Plate or Wall (Vaultlance) leaves them to class_kits.
@@ -3563,6 +3564,79 @@ mod tests {
             });
         }
     }
+    #[test]
+    fn sc1_broker_card_owns_digits_and_closed_card_restores_combat() {
+        use crate::hunt_skin::Materials;
+        use crate::salvage_compact::SalvageBrokerState;
+        ck1("sc1digits", shared::persona::ClassChoice::Vaultlance, Some(0), |app| {
+            let home = PREDATOR_HOME;
+            app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(home[0], 0.9, home[1] - 2.0);
+            app.init_resource::<SalvageBrokerState>();
+            app.world_mut().resource_mut::<SalvageBrokerState>().open = true;
+            app.insert_resource(Materials { hide: 0, scrap: 30, ore: 0, bandages: 0 })
+                .init_resource::<crate::loot_plus::LootPlusState>()
+                .init_resource::<crate::human_inventory::HumanInventory>()
+                .init_resource::<crate::rbe_allocate_choice::RbeAllocateChoice>()
+                .init_resource::<crate::human_soft_panels::HumanSoftPanels>()
+                .add_systems(Update, crate::salvage_compact::salvage_broker_barter.after(crate::input::InputMapSet));
+            tick(app, 0.0);
+            let before = {
+                let c = app.world().resource::<CombatState>();
+                (c.strikes, c.predator_taken)
+            };
+
+            cc2a_keys(app, &[KeyCode::Digit1]);
+            cc2a_keys(app, &[KeyCode::Digit2]);
+            let m = *app.world().resource::<Materials>();
+            assert_eq!((m.scrap, m.ore), (23, 1), "open card: 1 and 2 run both barter deals");
+            let c = app.world().resource::<CombatState>();
+            assert_eq!((c.strikes, c.predator_taken), before, "open card: no strike");
+            assert!(c.digits_blocked);
+            assert!(app.world().resource::<crate::class_kits::KitState>().lance_fire_at.is_none(), "open card: no lance");
+            assert!(app.world().get_resource::<StrikeBuffer>().is_none_or(|b| b.until.is_none() && !b.fire), "open card: no buffered strike");
+
+            for panel in 0..3 {
+                let open = |app: &mut App, on: bool| match panel {
+                    0 => app.world_mut().resource_mut::<crate::human_inventory::HumanInventory>().open = on,
+                    1 => app.world_mut().resource_mut::<crate::rbe_allocate_choice::RbeAllocateChoice>().panel_open = on,
+                    _ => app.world_mut().resource_mut::<crate::human_soft_panels::HumanSoftPanels>().realm_open = on,
+                };
+                open(app, true);
+                cc2a_keys(app, &[KeyCode::Digit1]);
+                cc2a_keys(app, &[KeyCode::Digit2]);
+                assert_eq!(*app.world().resource::<Materials>(), m, "overlay {panel}: no Scrap spent");
+                assert!(app.world().resource::<crate::class_kits::KitState>().lance_fire_at.is_none());
+                assert_eq!(app.world().resource::<CombatState>().strikes, before.0);
+                open(app, false);
+            }
+
+            app.world_mut().resource_mut::<SalvageBrokerState>().open = false;
+            tick(app, 0.0);
+            cc2a_keys(app, &[KeyCode::Digit2]);
+            assert!(app.world().resource::<crate::class_kits::KitState>().lance_fire_at.is_some(), "closed card: 2 arms the lance");
+            cc2a_keys(app, &[KeyCode::Digit1]);
+            let c = app.world().resource::<CombatState>();
+            assert!(!c.digits_blocked);
+            assert_eq!(c.strikes, before.0 + 1, "closed card: 1 strikes");
+            assert_eq!(*app.world().resource::<Materials>(), m, "closed card: combat keys do not barter");
+        });
+    }
+
+    #[test]
+    fn sc1_broker_card_blocks_plate_and_closed_card_restores_it() {
+        cc2a("sc1plate", DifficultyTier::Sheltered, Some(0), |app| {
+            app.init_resource::<crate::salvage_compact::SalvageBrokerState>();
+            app.world_mut().resource_mut::<crate::salvage_compact::SalvageBrokerState>().open = true;
+            cc2a_press_at(app, CC2A_TELL);
+            let c = app.world().resource::<CombatState>();
+            assert!(!c.plate_armed && c.plate_secs == 0.0, "open card: 2 does not raise Plate");
+            app.world_mut().resource_mut::<crate::salvage_compact::SalvageBrokerState>().open = false;
+            cc2a_press_at(app, CC2A_TELL);
+            let c = app.world().resource::<CombatState>();
+            assert!(c.plate_armed && c.plate_secs > 0.0, "closed card: 2 raises Plate");
+        });
+    }
+
     #[test]
     fn ck1_w4_the_tip_shows_the_class_keys() {
         ck1("ck1w4", shared::persona::ClassChoice::Vaultlance, None, |app| {
