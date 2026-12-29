@@ -1314,6 +1314,15 @@ pub(crate) fn pulse_passes_clean_hide(pulse_line: &str) -> bool {
         || pulse_line == crate::first_session_guidance::H_TOAST // GOALS-ALWAYS-1: the first H tells how to bring things back
         || crate::starting_quests::pulse_line_is_quest(pulse_line) // QUEST-SANCTUARY-1: "Quest accepted: <Title>" / "Quest complete: <Title>"
         || crate::worker_droid::pulse_line_is_worker_droid(pulse_line) // WORKER-DROID-1: Mining Droid craft/deploy/deposit/pause toasts
+        || pulse_line == crate::bladehold::DUEL_STARTED_PULSE // PULSE-HOME-1: Bladehold duel start
+        || pulse_line == crate::bladehold::DUEL_TELL_TEXT // PULSE-HOME-1: Bladehold cleave warning
+        || pulse_line_is_unbound_progress(pulse_line) // PULSE-HOME-1: Unbound Salvage cache progress
+}
+
+/// PULSE-HOME-1: only the progress lines sent when an Unbound Salvage cache is recovered.
+fn pulse_line_is_unbound_progress(line: &str) -> bool {
+    let q = crate::quest_unbound::unbound_quest();
+    (1..=q.target).any(|n| line == format!("{} ({}/{})", q.objective_label, n, q.target))
 }
 
 pub fn lived_classic_coded_joiner_overlap(
@@ -4547,5 +4556,85 @@ child_style.clone(),
         for (saved, want) in pairs {
             assert_eq!(layout_corner(saved), want, "{saved:?}");
         }
+    }
+
+    fn pulse_home_1_visible(preset: HudPresetId, line: &str, want: Visibility) {
+        let mut app = layout_app();
+        app.insert_resource(LaunchDoor::InYard);
+        let mut epi = crate::first_harvest_epiphany::FirstHarvestEpiphany::default();
+        (epi.pulse_line, epi.pulse_until) = (line.to_string(), 4.0);
+        app.insert_resource(epi);
+        let pulse = app.world_mut().spawn((sentinel_style(), Visibility::Visible, HudSlab(ID_PULSE))).id();
+        app.world_mut().resource_mut::<ActiveHudPreset>().id = Some(preset);
+        app.update();
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(pulse).expect("pulse slab"), want, "{preset:?} {line}");
+        assert_eq!(app.world().resource::<crate::first_harvest_epiphany::FirstHarvestEpiphany>().pulse_line, line);
+    }
+
+    fn pulse_home_1_check(line: &str) {
+        assert!(pulse_passes_clean_hide(line), "{line}");
+        for preset in [HudPresetId::Classic, HudPresetId::Minimal, HudPresetId::Management] {
+            pulse_home_1_visible(preset, line, Visibility::Visible);
+        }
+    }
+
+    #[test]
+    fn pulse_home_1_unbound_progress_shows_in_classic_and_minimal() {
+        for (n, expected) in [
+            (1, "Recover Depths salvage caches (1/3)"),
+            (2, "Recover Depths salvage caches (2/3)"),
+            (3, "Recover Depths salvage caches (3/3)"),
+        ] {
+            let q = crate::quest_unbound::unbound_quest();
+            let line = format!("{} ({}/{})", q.objective_label, n, q.target);
+            assert_eq!(line, expected);
+            pulse_home_1_check(&line);
+        }
+    }
+
+    #[test]
+    fn pulse_home_1_bladehold_duel_start_shows_in_classic_and_minimal() {
+        assert_eq!(crate::bladehold::DUEL_STARTED_PULSE, "Honour duel begun - face the Korrath Champion in the ring");
+        pulse_home_1_check(crate::bladehold::DUEL_STARTED_PULSE);
+    }
+
+    #[test]
+    fn pulse_home_1_bladehold_cleave_shows_in_classic_and_minimal() {
+        assert_eq!(crate::bladehold::DUEL_TELL_TEXT, "Look out, the Korrath Champion raises a heavy cleave");
+        for tier in crate::difficulty::TIERS {
+            let health = crate::bladehold::CHAMPION_HEALTH;
+            let line = crate::difficulty::cue_line(tier, crate::bladehold::DUEL_TELL_TEXT.to_string(), health, health);
+            pulse_home_1_check(&line);
+        }
+    }
+
+    #[test]
+    fn pulse_home_1_controls_keep_existing_lines_and_hide_unregistered_ones() {
+        for preset in [HudPresetId::Classic, HudPresetId::Minimal] {
+            // Positive controls: existing quest and combat warning lines.
+            for line in [
+                crate::starting_quests::quest_accepted_line("Unbound Salvage"),
+                crate::combat_core::LUNGE_TELL_TEXT.to_string(),
+            ] {
+                pulse_home_1_visible(preset, &line, Visibility::Visible);
+            }
+            for line in [
+                "",
+                "Walk to a glow",
+                "Recover Depths salvage caches",
+                "Recover Depths salvage caches (0/3)",
+                "Recover Depths salvage caches (4/3)",
+                "Recover Depths salvage caches (1/4)",
+                "Recover Depths salvage caches (01/3)",
+                "Honour duel begun",
+                "Honour duel begun - face the Korrath Champion in the ring!",
+                "Look out, the Korrath Champion raises a heavy cleave again",
+            ] {
+                assert!(!pulse_passes_clean_hide(line), "{line}");
+                pulse_home_1_visible(preset, line, Visibility::Hidden);
+            }
+        }
+        pulse_home_1_visible(HudPresetId::Management, "Walk to a glow", Visibility::Visible);
     }
 }
