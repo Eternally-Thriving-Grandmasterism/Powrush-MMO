@@ -125,7 +125,7 @@ impl CombatState {
 /// COMBAT-CORE-2a — COMBAT_AND_PVP.md:456 "Plate, 3 s, incoming damage reduced by 30%".
 pub const PLATE_SECS: f32 = 3.0;
 /// COMBAT-CORE-2a — a lunge under Plate: ×0.7, integer half-up like `enemy_hit` (15→11, 17→12).
-pub fn plate_hit(hit: u32) -> u32 { (hit * 70 + 50) / 100 }
+pub fn plate_hit(hit: u32) -> u32 { shared::sim_step::plate_hit(hit) }
 /// COMBAT-CORE-2a — the equipped owned find carries the Shell ward.
 pub fn shell_equipped(finds: Option<&FoundFinds>) -> bool { finds.and_then(FoundFinds::equipped_find).is_some_and(|f| f.ward == Some(shared::temper::WardKind::Shell)) }
 /// CLASS-KIT-1 (Sherif Q4 c) — the class decides the kit; a find never grants one (the Shell once granted Bulwark, CLASS-KIT-EQUIP-1).
@@ -134,9 +134,8 @@ pub fn equipped_kit(class: shared::persona::ClassChoice) -> Option<shared::perso
 /// COMBAT-CORE-2a — key 2 raises Plate only inside the visible tell, once per lunge, never while it is up. True when it armed.
 /// BULWARK-PLATE-DROID-1 — the droid's visible shot tell (`droid_tell`) arms it too, like `wall_raise`; the 3 s Plate outlasts the 0.5 s tell.
 pub fn plate_arm(combat: &mut CombatState, reach: bool, shell: bool) -> bool {
-    let arm = shell && (tell_visible(combat.lunge_timer, reach) || combat.droid_tell) && !combat.plate_armed && combat.plate_secs <= 0.0;
-    if arm { (combat.plate_secs, combat.plate_armed) = (PLATE_SECS, true); }
-    arm
+    let tell = tell_visible(combat.lunge_timer, reach) || combat.droid_tell;
+    shared::sim_step::try_arm_plate(&mut combat.plate_secs, &mut combat.plate_armed, tell, shell)
 }
 /// BULWARK-WALL-1 — COMBAT_AND_PVP.md:456 "Wall, 4 m, 4 s, blocks shots".
 pub const WALL_SECS: f32 = 4.0;
@@ -144,9 +143,7 @@ pub const WALL_SECS: f32 = 4.0;
 pub const WALL_M: f32 = 4.0;
 /// BULWARK-WALL-1 — key 3 raises a Wall where the player stands, only inside the droid's visible tell, once per shot, never while one stands. True when raised.
 pub fn wall_raise(combat: &mut CombatState, at: [f32; 2]) -> bool {
-    let arm = combat.droid_tell && !combat.wall_armed && combat.wall_secs <= 0.0;
-    if arm { (combat.wall_secs, combat.wall_armed, combat.wall_at) = (WALL_SECS, true, at); }
-    arm
+    shared::sim_step::try_raise_wall(&mut combat.wall_secs, &mut combat.wall_armed, &mut combat.wall_at, combat.droid_tell, at)
 }
 /// BULWARK-WALL-1 — a standing Wall blocks a shot on a player within `WALL_M / 2` of it.
 pub fn wall_blocks(combat: &CombatState, at: Option<Vec3>) -> bool {
@@ -345,14 +342,12 @@ pub fn home_shift(place: PlaceId) -> Vec3 { let ([hx, hz], [px, pz]) = (fight_ho
 pub fn clears_area(place: PlaceId) -> bool { place != PlaceId::Sanctuary } // Sanctuary clears on entry
 
 pub fn in_reach(place: PlaceId, combat: &CombatState, x: f32, z: f32) -> bool {
-    let d = Vec2::new(x, z).distance(Vec2::from_array(fight_home(place)));
-    fight_present(place) && combat.predator_taken < HEALTH && d <= REACH
+    shared::sim_step::in_reach_2d(fight_present(place), combat.predator_taken, HEALTH, REACH, [x, z], fight_home(place))
 }
 /// STRIKE-FACING-1 — "aimed at a body in front of you" (COMBAT_AND_PVP.md:435): the target sits inside ±60° of the body's +Z
 /// (cos 60° = 0.5). No body yaw, or within 0.1 m of the target, fails open. Only the strike reads it: never in_reach, Plate or the lunge.
 pub fn facing_ok(body_fwd: Option<Vec3>, player: Vec3, target: [f32; 2]) -> bool {
-    let to = Vec2::new(target[0] - player.x, target[1] - player.z);
-    body_fwd.is_none_or(|f| to.length() <= 0.1 || Vec2::new(f.x, f.z).normalize_or_zero().dot(to.normalize()) >= 0.5)
+    shared::sim_step::facing_ok_2d(body_fwd.map(|f| [f.x, f.y, f.z]), [player.x, player.y, player.z], target)
 }
 /// COMBAT-SIGNPOST-1 — arrival at the fight home, predator up or down (not `in_reach`).
 pub fn at_fight_home(place: PlaceId, x: f32, z: f32) -> bool { fight_present(place) && Vec2::new(x, z).distance(Vec2::from_array(fight_home(place))) <= REACH }
@@ -425,23 +420,31 @@ pub fn land_hit_geared(
     row: Option<RunRow>,
     gear: (Option<&FoundFinds>, Option<&crate::forge::CraftedGear>, Option<&crate::loot_plus::LootPlusState>),
 ) -> (bool, Option<u32>) {
-    if !reach || combat.predator_taken >= HEALTH {
+    let strike_bonus = crate::gear_power::active_strike_bonus_with_plus(gear.0, gear.1, gear.2);
+    let pool_div = combat.div();
+    let hit_clock = combat.hit_clock;
+    let out = shared::sim_step::step_strike(
+        &mut combat.predator_taken,
+        &mut combat.hit_xp,
+        &shared::sim_step::StrikeInput {
+            reach,
+            target_kind: crate::hit_xp::FoeKind::Hostile,
+            strike_bonus,
+            pool_div,
+            cooldown_remaining: 0.0,
+            day_hits_used: skills.combat_day_hits,
+            day_hits_cap: crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY,
+            now: hit_clock,
+        },
+    );
+    if !out.hit {
         return (false, None);
     }
-    let before = combat.predator_taken;
-    if before == 0 { combat.hit_xp.new_foe(); } // HIT-XP-1: an untouched Prowler is a new foe life
-    let swing = (HIT + crate::gear_power::active_strike_bonus_with_plus(gear.0, gear.1, gear.2)) * combat.div();
-    combat.predator_taken = combat.predator_taken.saturating_add(swing).min(HEALTH);
-    if skills.combat_day_hits < crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY {
-        // HIT-XP-1: the Prowler is hostile and has no regen or leash, so those guards read false here. The hit counts its whole swing
-        // (the killing blow too, so a kill by hits pays what it did before); the per-foe cap bounds the total.
-        let hit = crate::hit_xp::FoeHit { kind: crate::hit_xp::FoeKind::Hostile, dealt: swing, max: HEALTH, worth: crate::hit_xp::foe_worth(HEALTH / combat.div()), full_regen: false, leashing: false };
-        let base = combat.hit_xp.pay(hit, combat.hit_clock);
-        if base == 0 { return (true, None); }
+    if out.paid_hit {
         skills.combat_day_hits += 1;
-        (true, skills.gain(COMBAT, premium_paid(tier, base, row, SKILL_PREMIUM_LIVE)))
+        (true, skills.gain(COMBAT, premium_paid(tier, out.hit_xp_base, row, SKILL_PREMIUM_LIVE)))
     } else {
-        (true, None) // COMBAT-XP-PACE-1: past the daily cap `gain` never runs
+        (true, None)
     }
 }
 
@@ -469,7 +472,7 @@ pub fn line_hits_paid(book: &mut crate::hit_xp::HitXpBook, skills: &mut SkillXp,
 /// KILL-XP-1 — Sherif t3236u ("1b"): a monster kill pays a small bonus on top of its capped hit XP, a tenth of the foe's worth
 /// (the Prowler: 12 on the 100 pool, 25 on the 200 pool), through the same tier premium as a hit. Council placeholder for playtest.
 pub const KILL_XP_DEN: u32 = 10;
-pub const fn kill_bonus_xp(worth: u32) -> u32 { worth / KILL_XP_DEN }
+pub const fn kill_bonus_xp(worth: u32) -> u32 { shared::sim_step::kill_bonus_xp(worth) }
 /// KILL-XP-1 — the kill bonus, paid once on the blow that downs the foe and only when that blow itself paid hit XP (paid_kill), so the
 /// daily cap, the per-foe cap and the 0 for player hits hold for it too. It stays outside the hit book, so the hit caps do not move.
 /// Returns the XP gained and the level crossed.
@@ -499,33 +502,22 @@ pub fn predator_tick(combat: &mut CombatState, dt: f32, reach: bool, grounded: b
 }
 /// COMBAT-CORE-2a — `predator_tick` with Plate: a due wrap lands `plate_hit` while `plate`. A wrap or reset ends the lunge's arm.
 pub fn predator_tick_plated(combat: &mut CombatState, dt: f32, reach: bool, grounded: bool, tier: DifficultyTier, plate: bool) -> bool {
-    combat.lunge_timer = if reach { combat.lunge_timer + dt.max(0.0) } else { 0.0 };
-    combat.plate_armed &= reach && combat.lunge_timer < LUNGE_SECS;
-    while combat.lunge_timer >= LUNGE_SECS {
-        combat.lunge_timer -= LUNGE_SECS;
-        if ground_shot_connects(grounded) {
-            let hit = enemy_hit(tier, LUNGE_HIT);
-            combat.player_taken = combat.player_taken.saturating_add(if plate { plate_hit(hit) } else { hit }).min(HEALTH);
-        }
-    }
-    combat.player_taken >= HEALTH
+    shared::sim_step::step_predator_tick(
+        &mut combat.player_taken,
+        &mut combat.lunge_timer,
+        &mut combat.plate_armed,
+        dt,
+        reach,
+        ground_shot_connects(grounded),
+        enemy_hit(tier, LUNGE_HIT),
+        plate,
+    )
 }
 
 /// PREDATOR-RESPAWN-1 — one step of the down timer: `(elapsed, fire)`.
 /// Fires when `elapsed + dt >= PREDATOR_RESPAWN_SECS`; zero while alive, inert at `dt <= 0`.
 pub fn respawn_step(elapsed: f32, dt: f32, down: bool) -> (f32, bool) {
-    if !down {
-        return (0.0, false);
-    }
-    if dt <= 0.0 {
-        return (elapsed, false);
-    }
-    let elapsed = elapsed + dt;
-    if elapsed >= PREDATOR_RESPAWN_SECS {
-        (0.0, true)
-    } else {
-        (elapsed, false)
-    }
+    shared::sim_step::step_respawn(elapsed, dt, down)
 }
 
 /// Wake at the entrance at full health. Only presence and health move.
@@ -538,8 +530,14 @@ pub fn reseat_at(place: PlaceId, combat: &mut CombatState, presence: &mut SoftPr
     let [x, z] = if place == PlaceId::Sanctuary { STAVEHOLD_GATE_SPOT } else { HEARTWOOD_ENTRANCE };
     (presence.position, presence.velocity) = (Vec3::new(x, STAND_HEIGHT, z), Vec3::ZERO);
     presence.grounded = true;
-    (combat.player_taken, combat.lunge_timer, combat.plate_secs, combat.plate_armed) = (0, 0.0, 0.0, false);
-    (combat.wall_secs, combat.wall_armed) = (0.0, false); // BULWARK-WALL-TIP-1: defeat drops the Wall as it drops Plate
+    shared::sim_step::step_reseat_combat(
+        &mut combat.player_taken,
+        &mut combat.lunge_timer,
+        &mut combat.plate_secs,
+        &mut combat.plate_armed,
+        &mut combat.wall_secs,
+        &mut combat.wall_armed,
+    );
 }
 
 /// FEEL-PASS-1 — the line for one FIRE that passed `fire_allowed`. `gained` is the real XP change.
@@ -4885,5 +4883,164 @@ mod tests {").next().unwrap();
         assert_eq!(app.world().resource::<SkillXp>().xp[COMBAT], lvl2 - 1 + 12);
         assert_eq!(app.world().resource::<crate::level_up::LevelUpQueue>().ups, vec![(COMBAT, 2)], "the moment, once");
         assert_eq!(app.world().resource::<FirstHarvestEpiphany>().pulse_line, fire_line(PlaceId::Heartwood, app.world().resource::<CombatState>(), true, hit, Some(2)).unwrap());
+    }
+
+    /// SIM-SHARED-1 golden: verbatim BASE combat copy vs shared::sim_step across
+    /// hit, out-of-range miss, on-cooldown refusal, kill + BASE kill-XP bonus,
+    /// 0 XP for hits on players (t3236u), death + reseat, and STRIKE_OVER_PROMPT.
+    #[test]
+    fn sim_shared_1_golden_combat_hit_miss_cooldown_kill_pvp_zero_xp_death_matches_base() {
+        fn base_land_hit_geared(
+            combat: &mut CombatState,
+            skills: &mut SkillXp,
+            reach: bool,
+            tier: DifficultyTier,
+        ) -> (bool, Option<u32>) {
+            if !reach || combat.predator_taken >= HEALTH {
+                return (false, None);
+            }
+            if combat.predator_taken == 0 {
+                combat.hit_xp.new_foe();
+            }
+            let swing = HIT * combat.div();
+            combat.predator_taken = combat.predator_taken.saturating_add(swing).min(HEALTH);
+            if skills.combat_day_hits < crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY {
+                let hit = crate::hit_xp::FoeHit {
+                    kind: crate::hit_xp::FoeKind::Hostile,
+                    dealt: swing,
+                    max: HEALTH,
+                    worth: crate::hit_xp::foe_worth(HEALTH / combat.div()),
+                    full_regen: false,
+                    leashing: false,
+                };
+                let base = combat.hit_xp.pay(hit, combat.hit_clock);
+                if base == 0 {
+                    return (true, None);
+                }
+                skills.combat_day_hits += 1;
+                (true, skills.gain(COMBAT, premium_paid(tier, base, None, SKILL_PREMIUM_LIVE)))
+            } else {
+                (true, None)
+            }
+        }
+
+        fn base_predator_tick_plated(
+            combat: &mut CombatState,
+            dt: f32,
+            reach: bool,
+            grounded: bool,
+            tier: DifficultyTier,
+            plate: bool,
+        ) -> bool {
+            combat.lunge_timer = if reach { combat.lunge_timer + dt.max(0.0) } else { 0.0 };
+            combat.plate_armed &= reach && combat.lunge_timer < LUNGE_SECS;
+            while combat.lunge_timer >= LUNGE_SECS {
+                combat.lunge_timer -= LUNGE_SECS;
+                if grounded {
+                    let hit = enemy_hit(tier, LUNGE_HIT);
+                    combat.player_taken = combat
+                        .player_taken
+                        .saturating_add(if plate { (hit * 70 + 50) / 100 } else { hit })
+                        .min(HEALTH);
+                }
+            }
+            combat.player_taken >= HEALTH
+        }
+
+        // 1. Out-of-range miss (atomic refusal).
+        let (mut c_base, mut s_base) = (CombatState { pool_div: 2, ..Default::default() }, SkillXp::default());
+        let (mut c_new, mut s_new) = (CombatState { pool_div: 2, ..Default::default() }, SkillXp::default());
+        let far_reach = in_reach(PlaceId::Heartwood, &c_new, PREDATOR_HOME[0] + REACH + 1.0, PREDATOR_HOME[1]);
+        assert!(!far_reach);
+        assert_eq!(
+            land_hit_geared(&mut c_new, &mut s_new, far_reach, DifficultyTier::Sheltered, None, (None, None, None)),
+            base_land_hit_geared(&mut c_base, &mut s_base, far_reach, DifficultyTier::Sheltered)
+        );
+        assert_eq!((c_new.predator_taken, s_new.xp[COMBAT], s_new.combat_day_hits), (0, 0, 0));
+
+        // 2. Landed hit (Sheltered pool_div = 2 -> swing 16, hit XP 10).
+        let near_reach = in_reach(PlaceId::Heartwood, &c_new, PREDATOR_HOME[0], PREDATOR_HOME[1]);
+        assert!(near_reach);
+        let r_base = base_land_hit_geared(&mut c_base, &mut s_base, near_reach, DifficultyTier::Sheltered);
+        let r_new = land_hit_geared(&mut c_new, &mut s_new, near_reach, DifficultyTier::Sheltered, None, (None, None, None));
+        assert_eq!(r_new, r_base);
+        assert_eq!((c_new.predator_taken, s_new.xp[COMBAT], s_new.combat_day_hits), (16, 10, 1));
+
+        // 3. On-cooldown refusal: Plate active/armed refuses atomically, and step_strike refuses while cooldown > 0.
+        let mut c_plate = CombatState { lunge_timer: LUNGE_SECS - 0.1, ..Default::default() };
+        assert!(plate_arm(&mut c_plate, true, true));
+        assert_eq!((c_plate.plate_secs, c_plate.plate_armed), (PLATE_SECS, true));
+        assert!(!plate_arm(&mut c_plate, true, true), "already active/armed refuses");
+        assert_eq!((c_plate.plate_secs, c_plate.plate_armed), (PLATE_SECS, true));
+        let mut cd_taken = 16u32;
+        let mut cd_book = crate::hit_xp::HitXpBook::default();
+        let cd_out = shared::sim_step::step_strike(
+            &mut cd_taken,
+            &mut cd_book,
+            &shared::sim_step::StrikeInput {
+                reach: true,
+                target_kind: crate::hit_xp::FoeKind::Hostile,
+                strike_bonus: 0,
+                pool_div: 2,
+                cooldown_remaining: 0.5,
+                day_hits_used: 1,
+                day_hits_cap: crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY,
+                now: 0.5,
+            },
+        );
+        assert!(!cd_out.hit && cd_out.refused_cooldown && cd_taken == 16 && cd_book.foe_paid == 0);
+
+        // 4. Kill + BASE kill-XP bonus (12 more hits on Sheltered down the 200-space pool; bonus = 12).
+        for _ in 0..12 {
+            let rb = base_land_hit_geared(&mut c_base, &mut s_base, true, DifficultyTier::Sheltered);
+            let rn = land_hit_geared(&mut c_new, &mut s_new, true, DifficultyTier::Sheltered, None, (None, None, None));
+            assert_eq!(rn, rb);
+        }
+        assert_eq!((c_new.predator_taken, c_base.predator_taken), (HEALTH, HEALTH));
+        assert_eq!((s_new.xp[COMBAT], s_base.xp[COMBAT]), (130, 130));
+        let worth = crate::hit_xp::foe_worth(HEALTH / c_new.div());
+        assert_eq!(worth, 125);
+        let (bonus_new, _) = kill_bonus_paid(&mut s_new, true, worth, DifficultyTier::Sheltered, None);
+        assert_eq!(bonus_new, 12, "BASE Sheltered kill-XP bonus is 12");
+        assert_eq!(s_new.xp[COMBAT], 142);
+
+        // 5. 0 XP for hits on players (Sherif t3236u / PK-RULES-1).
+        let mut pvp_taken = 192u32;
+        let mut pvp_book = crate::hit_xp::HitXpBook::default();
+        let pvp = shared::sim_step::step_strike(
+            &mut pvp_taken,
+            &mut pvp_book,
+            &shared::sim_step::StrikeInput {
+                reach: true,
+                target_kind: crate::hit_xp::FoeKind::Player,
+                strike_bonus: 0,
+                pool_div: 1,
+                cooldown_remaining: 0.0,
+                day_hits_used: 0,
+                day_hits_cap: crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY,
+                now: 1.0,
+            },
+        );
+        assert!(pvp.hit && pvp.killed && pvp.damage_dealt == 8 && pvp_taken == HEALTH);
+        assert_eq!((pvp.hit_xp_base, pvp.kill_bonus_base, pvp_book.foe_paid), (0, 0, 0));
+
+        // 6. Death + reseat (predator lunges on Steady = 15 dmg/lunge; 14 lunges -> 200 clamped -> defeated).
+        let (mut d_base, mut d_new) = (CombatState::default(), CombatState::default());
+        let mut dead_new = false;
+        for _ in 0..14 {
+            let dead_base = base_predator_tick_plated(&mut d_base, LUNGE_SECS, true, true, DifficultyTier::Steady, false);
+            dead_new = predator_tick_plated(&mut d_new, LUNGE_SECS, true, true, DifficultyTier::Steady, false);
+            assert_eq!(dead_new, dead_base);
+            assert_eq!(d_new.player_taken, d_base.player_taken);
+            assert_eq!(d_new.lunge_timer, d_base.lunge_timer);
+        }
+        assert!(dead_new && d_new.player_taken == HEALTH);
+        let mut p_reseat = SoftPresence { position: Vec3::new(-18.0, STAND_HEIGHT, -18.0), ..Default::default() };
+        reseat_at(PlaceId::Heartwood, &mut d_new, &mut p_reseat);
+        assert_eq!(d_new.player_taken, 0);
+        assert_eq!(p_reseat.position, Vec3::new(HEARTWOOD_ENTRANCE[0], STAND_HEIGHT, HEARTWOOD_ENTRANCE[1]));
+
+        // 7. STRIKE_OVER_PROMPT unchanged.
+        assert!(STRIKE_OVER_PROMPT && !prompts_block(true, true) && prompts_block(true, false));
     }
 }

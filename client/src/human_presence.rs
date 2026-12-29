@@ -141,12 +141,15 @@ const STAND: f32 = 0.90;
 pub(crate) const STAND_HEIGHT: f32 = STAND;
 const WALK: f32 = 3.4;
 const SPRINT: f32 = 5.4;
+#[cfg(test)]
 const GRAVITY: f32 = 18.0;
+#[cfg(test)]
 const JUMP: f32 = 6.62;
 /// CARD JUMP-BUFFER-1 — airborne jump press window in seconds (tunable; council-set, Sherif may veto).
 pub const JUMP_BUFFER_SECS: f32 = 0.12;
 /// CARD JUMP-LAND-RECOVERY-1 — jump lock after an airborne STAND clamp. Nine fixed
 /// 1/60 ticks hold a fresh press; the first allowed (tenth) fires it once. Movement is not locked.
+#[cfg(test)]
 const LANDING_RECOVERY_SECS: f32 = 0.15;
 /// The Ambrosian lift's base offset, back and up (the play view's default before CAMERA-CO-1).
 const CAM_BACK: f32 = 6.4;
@@ -1405,26 +1408,14 @@ fn strafe_wish(
 /// Approach horizontal velocity. Held wish: opposing motion drops on the tick, sideways
 /// motion brakes at `decel`, motion along the wish ramps at `accel`. Release: decel to zero.
 pub fn approach_horizontal(current: Vec2, wish: Vec2, accel: f32, decel: f32, dt: f32) -> Vec2 {
-    if wish.length_squared() < 1e-8 {
-        let speed = current.length();
-        let max_step = decel * dt;
-        if speed <= max_step {
-            return Vec2::ZERO;
-        }
-        return current * ((speed - max_step) / speed);
-    }
-    let wish_speed = wish.length();
-    let dir = wish / wish_speed;
-    let along = current.dot(dir).max(0.0);
-    let along = along + (wish_speed - along).clamp(-accel * dt, accel * dt);
-    let side = current - dir * current.dot(dir);
-    let side_speed = side.length();
-    let side = if side_speed <= decel * dt {
-        Vec2::ZERO
-    } else {
-        side * ((side_speed - decel * dt) / side_speed)
-    };
-    (dir * along + side).clamp_length_max(current.length().max(wish_speed))
+    let out = shared::sim_step::approach_horizontal(
+        [current.x, current.y],
+        [wish.x, wish.y],
+        accel,
+        decel,
+        dt,
+    );
+    Vec2::new(out[0], out[1])
 }
 
 fn apply_locomotion(
@@ -1451,44 +1442,19 @@ fn apply_locomotion(
         Option<Res<crate::homeland::HomelandSolids>>,
     ),
 ) {
-    // PLAYTEST-STRAFE-FIX-1 — snapshot last tick's end before integrating.
-    // CARD JUMP-BUFFER-1 — reseat guard, read before anything moves the position this tick.
-    let seated = presence.curr_tick == Some(presence.position);
-    presence.prev_tick = Some(presence.position);
+    // SIM-SHARED-1: offline keeps 60 Hz FixedUpdate dt; movement integration and
+    // ground/bounds clamps delegate to shared::sim_step.
     let dt = time.delta_secs();
-    // Clamp tick begins at 0. A tick that starts above zero is locked, including
-    // the ninth fixed step, whose subtract reaches zero. f32 `0.15 - 9*(1/60)`
-    // leaves ~1e-8; that dust must not hold a tenth locked step.
-    let recovering = landing.remaining > 0.0;
-    let mut next_remaining = (landing.remaining - dt).max(0.0);
-    if next_remaining < dt * 1.0e-3 {
-        next_remaining = 0.0;
-    }
-    landing.remaining = next_remaining;
     let sprint_ok = body.as_ref().map(|b| b.can_sprint()).unwrap_or(true);
-    let mut speed = if input.sprint && sprint_ok {
-        SPRINT
-    } else {
-        WALK
-    };
-    if let Some(b) = body.as_ref() {
-        speed *= b.carry_mul();
-    }
-    if bond.map(|b| b.mounted).unwrap_or(false) {
-        speed *= 1.28;
-    }
-    // CARD STILL-BEFORE-YARD-1 — wish and jump only in the open yard.
-    // A closed gate zeros horizontal velocity so a walk stops. Gravity still runs below.
-    // A missing door or house keeps today's move.
-    let carried = Vec2::new(presence.velocity.x, presence.velocity.z);
-    let mut wish_vel = Vec2::ZERO;
-    let began_grounded = presence.grounded;
+    let carry_mul = body.as_ref().map(|b| b.carry_mul()).unwrap_or(1.0);
+    let mounted = bond.map(|b| b.mounted).unwrap_or(false);
     let yard_step = match (door.as_deref(), house.as_deref()) {
         (Some(door), Some(label)) => *door == LaunchDoor::InYard && !label.settings_open,
         _ => true,
     };
+    let mut wish_dir_xz = [0.0, 0.0];
     if yard_step {
-        // CARD MOVE-STRAFE-DEFAULT-1 — yaw 0 keeps today's wish (x, 0, -y).
+        // CARD MOVE-STRAFE-DEFAULT-1 -- yaw 0 keeps today's wish (x, 0, -y).
         let preset_now = preset.as_deref().copied().unwrap_or_default();
         let orbit_yaw = orbit.as_deref().map(|o| o.yaw).unwrap_or(0.0);
         let keys = keyboard_axes(
@@ -1513,65 +1479,35 @@ fn apply_locomotion(
                 facing.yaw = camera_forward_yaw(orbit_yaw);
             }
         }
-        wish_vel = Vec2::new(wish.x * speed, wish.z * speed);
-        // CARD MOVE-FEEL-1 — no air control. Takeoff and landing snap below.
-        if began_grounded {
-            let horiz = approach_horizontal(
-                carried,
-                wish_vel,
-                MOVE_ACCEL,
-                MOVE_DECEL,
-                dt,
-            );
-            presence.velocity.x = horiz.x;
-            presence.velocity.z = horiz.y;
-        }
-    } else {
-        presence.velocity.x = 0.0;
-        presence.velocity.z = 0.0;
-        if let Some(facing) = facing.as_deref_mut() {
-            facing.turning = false;
-        }
+        wish_dir_xz = [wish.x, wish.z];
+    } else if let Some(facing) = facing.as_deref_mut() {
+        facing.turning = false;
     }
-    presence.velocity.y -= GRAVITY * dt;
-    // CARD JUMP-BUFFER-1 — the clamp-landing flag is read and cleared on every tick.
-    let clamp_landed = std::mem::take(&mut latch.clamp_landed);
-    let buffered = yard_step && latch.buffer > 0.0 && clamp_landed && seated;
-    if recovering {
-        // CARD JUMP-PRESS-1 — old buffer dropped; a fresh open-yard, seated press is held for the first allowed tick.
-        latch.pending &= yard_step && seated;
-        latch.buffer = 0.0;
-    } else if presence.grounded && buffered {
-        // Buffered jump on the first grounded tick after a clamp landing: one press, one jump.
-        presence.velocity.y = JUMP;
-        presence.grounded = false;
-        latch.pending = false;
-        latch.buffer = 0.0;
-    } else if yard_step && presence.grounded && latch.pending {
-        presence.velocity.y = JUMP;
-        presence.grounded = false;
-        latch.pending = false;
-        latch.buffer = 0.0;
-    } else if !presence.grounded {
-        // Airborne: a pending edge arms the buffer, then it decrements on the same tick.
-        // Decrement on airborne ticks only. Pending never carries to landing (no auto-hop).
-        if yard_step && latch.pending {
-            latch.buffer = JUMP_BUFFER_SECS;
-        }
-        latch.pending = false;
-        latch.buffer = if yard_step { latch.buffer - dt } else { 0.0 };
-    } else {
-        // Grounded tick that does not fire: drop the buffer; a paused grounded press keeps pending.
-        latch.buffer = 0.0;
-    }
-    if began_grounded && !presence.grounded {
-        let snap = if wish_vel.length_squared() > 1e-8 { wish_vel } else { carried };
-        presence.velocity.x = snap.x;
-        presence.velocity.z = snap.y;
-    }
-    let (velocity, pre_y) = (presence.velocity, presence.position.y);
-    presence.position += velocity * dt;
-    // CARD PT-COLLIDE-1 — trunks and yard rocks push out on x/z, only for the set shown in this realm.
+
+    let mut body_state = shared::sim_step::MoveBodyState {
+        position: [presence.position.x, presence.position.y, presence.position.z],
+        velocity: [presence.velocity.x, presence.velocity.y, presence.velocity.z],
+        grounded: presence.grounded,
+        prev_tick: presence.prev_tick.map(|v| [v.x, v.y, v.z]),
+        curr_tick: presence.curr_tick.map(|v| [v.x, v.y, v.z]),
+        jump_pending: latch.pending,
+        jump_buffer: latch.buffer,
+        clamp_landed: latch.clamp_landed,
+        landing_remaining: landing.remaining,
+    };
+    let move_input = shared::sim_step::MoveStepInput {
+        wish_dir_xz,
+        yard_step,
+        sprint_pressed: input.sprint,
+        can_sprint: sprint_ok,
+        carry_mul,
+        mounted,
+    };
+    let step_out = shared::sim_step::step_move_integrate(&mut body_state, &move_input, dt);
+    presence.position = Vec3::from_array(body_state.position);
+    presence.velocity = Vec3::from_array(body_state.velocity);
+
+    // CARD PT-COLLIDE-1 -- trunks and yard rocks push out on x/z, only for the set shown in this realm.
     use crate::living_ecology::{yard_rocks_shown, yard_trees_shown, YARD_ROCK_SPOTS, YARD_TREE_SPOTS, YARD_TRUNK_R};
     let realm = trees.0.as_ref().and_then(|realm| realm.current);
     let yard = yard_trees_shown(realm).then_some(YARD_TREE_SPOTS).into_iter().flatten().map(|spot| (spot.xz(), YARD_TRUNK_R));
@@ -1580,62 +1516,41 @@ fn apply_locomotion(
     let feet = silhouette().feet;
     let mut vel = presence.velocity;
     crate::collide::push_out_clear(&mut presence.position, &mut vel, yard);
-    // CARD ROCK-SHAPE-1 — yard rocks push as their yawed mesh ellipse, only while the feet are under the rock top.
+    // CARD ROCK-SHAPE-1 -- yard rocks push as their yawed mesh ellipse, only while the feet are under the rock top.
     for spot in yard_rocks_shown(realm).then_some(YARD_ROCK_SPOTS).into_iter().flatten() {
         crate::collide::push_out_of_rock(&mut presence.position, &mut vel, spot, STAND, feet);
     }
     crate::collide::push_out_clear(&mut presence.position, &mut vel, field.chain(owned).chain(crate::collide::prop_solids(trees.3.as_ref().map(|s| s.current), realm)).chain(trees.4.iter().flat_map(|h| h.0.iter().copied())));
     if crate::water::water_shown(realm) { push_out_of_moat(&mut presence.position, &mut vel); }
     let plan = crate::terrain::live_plan(settings.as_deref());
-    push_out_of_riser_lips(&mut presence.position, &mut vel, plan, realm, pre_y);
-    presence.velocity = vel;
-    // CARD TERRAIN-GROUND-1 / YARD-EDGE-1 — outer shelf bound after the push-outs; outward vel drops M8-style.
-    let (plate, n) = push_out_of_plate_edge(presence.position.xz(), realm);
-    (presence.position.x, presence.position.z) = (plate.x, plate.y);
-    let into = presence.velocity.x * n.x + presence.velocity.z * n.y;
-    if into < 0.0 {
-        presence.velocity.x -= into * n.x;
-        presence.velocity.z -= into * n.y;
-    }
-    // The landing snap below reads `wish_vel`; at the edge it keeps only the part along the bound.
-    let (_, rim) = push_out_of_plate_edge(presence.position.xz() + wish_vel * dt, realm);
-    wish_vel -= wish_vel.dot(rim).min(0.0) * rim;
-    let ground = crate::terrain::ground_offset(presence.position.x, presence.position.z, plan, realm);
-    let hip = STAND + ground;
-    let tread_drop = ground < -1e-4;
-    if tread_drop && presence.grounded && presence.position.y > hip + 1e-4 && presence.position.y <= STAND {
-        let still = wish_vel.length_squared() < 1e-8
-            && Vec2::new(presence.velocity.x, presence.velocity.z).length_squared() < 1e-8
-            && presence.velocity.y <= 1e-4;
-        if still {
-            presence.position.y = hip;
-            presence.velocity.y = 0.0;
-            latch.clamp_landed = true;
-        } else {
-            presence.grounded = false;
-        }
-    }
-    if presence.position.y <= hip {
-        // Airline is the pre-clamp grounded flag plus the seated guard.
-        // Height and vertical speed do not arm recovery by themselves.
-        let landed_from_air = !presence.grounded && seated;
-        presence.position.y = hip;
-        presence.velocity.y = 0.0;
-        presence.grounded = true;
-        if landed_from_air {
-            latch.pending = false;
-            latch.buffer = 0.0;
-            latch.clamp_landed = false;
-            landing.remaining = LANDING_RECOVERY_SECS;
-            if wish_vel.length_squared() > 1e-8 {
-                presence.velocity.x = wish_vel.x;
-                presence.velocity.z = wish_vel.y;
-            }
-        } else {
-            latch.clamp_landed = true;
-        }
-    }
-    presence.curr_tick = Some(presence.position);
+    push_out_of_riser_lips(&mut presence.position, &mut vel, plan, realm, step_out.pre_y);
+    body_state.position = [presence.position.x, presence.position.y, presence.position.z];
+    body_state.velocity = [vel.x, vel.y, vel.z];
+
+    let circular_plate = crate::terrain::terrace_shown(realm);
+    let plate_bound = if circular_plate {
+        crate::terrain::SHELF_OUTER[crate::terrain::SHELF_COUNT - 1] - PLAYER_TRUNK_RADIUS
+    } else {
+        crate::terrain::PLAY_HALF - PLAYER_TRUNK_RADIUS
+    };
+    shared::sim_step::step_move_ground_and_bounds(
+        &mut body_state,
+        &step_out,
+        plate_bound,
+        circular_plate,
+        |x, z| crate::terrain::ground_offset(x, z, plan, realm),
+        dt,
+    );
+
+    presence.position = Vec3::from_array(body_state.position);
+    presence.velocity = Vec3::from_array(body_state.velocity);
+    presence.grounded = body_state.grounded;
+    presence.prev_tick = body_state.prev_tick.map(Vec3::from_array);
+    presence.curr_tick = body_state.curr_tick.map(Vec3::from_array);
+    latch.pending = body_state.jump_pending;
+    latch.buffer = body_state.jump_buffer;
+    latch.clamp_landed = body_state.clamp_landed;
+    landing.remaining = body_state.landing_remaining;
 }
 
 pub(crate) use crate::collide::push_out_of_trunks;
@@ -1698,23 +1613,6 @@ fn push_out_of_riser_lips(pos: &mut Vec3, vel: &mut Vec3, plan: crate::terrain::
             vel.z -= into * center.y;
         }
     }
-}
-
-/// CARD YARD-EDGE-1 — clamp x/z inside the outermost shelf. `n` is the push direction back onto it, ZERO inside.
-/// WORLD-TRAVEL-1a — where no terrace is drawn (realms 1–4) the walk stops at the plate rail instead.
-fn push_out_of_plate_edge(xz: Vec2, realm: Option<u8>) -> (Vec2, Vec2) {
-    if !crate::terrain::terrace_shown(realm) {
-        let b = crate::terrain::PLAY_HALF - PLAYER_TRUNK_RADIUS;
-        let at = xz.clamp(Vec2::splat(-b), Vec2::splat(b));
-        return (at, (at - xz).normalize_or_zero());
-    }
-    let bound = crate::terrain::SHELF_OUTER[crate::terrain::SHELF_COUNT - 1] - PLAYER_TRUNK_RADIUS;
-    let r = xz.length();
-    if r <= bound {
-        return (xz, Vec2::ZERO);
-    }
-    let at = xz.normalize_or_zero() * bound;
-    (at, (at - xz).normalize_or_zero())
 }
 
 /// Latch the existing Peace **E** into a Use read the body can show.
@@ -8572,5 +8470,248 @@ mod tests {
         // About 41% larger on screen than the old 11 m default.
         assert!((11.0 / d) > 1.35 && (11.0 / d) < 1.50, "scale {}", 11.0 / d);
     }
-}
 
+    /// SIM-SHARED-1 golden: verbatim BASE locomotion copy vs shared::sim_step across
+    /// walk, sprint, mounted, stop/decel, bounds clamp, and jump/landing at 60 Hz dt.
+    #[test]
+    fn sim_shared_1_golden_movement_walk_sprint_mounted_stop_bounds_matches_base() {
+        fn base_approach_horizontal(current: Vec2, wish: Vec2, accel: f32, decel: f32, dt: f32) -> Vec2 {
+            if wish.length_squared() < 1e-8 {
+                let speed = current.length();
+                let max_step = decel * dt;
+                if speed <= max_step {
+                    return Vec2::ZERO;
+                }
+                return current * ((speed - max_step) / speed);
+            }
+            let wish_speed = wish.length();
+            let dir = wish / wish_speed;
+            let along = current.dot(dir).max(0.0);
+            let along = along + (wish_speed - along).clamp(-accel * dt, accel * dt);
+            let side = current - dir * current.dot(dir);
+            let side_speed = side.length();
+            let side = if side_speed <= decel * dt {
+                Vec2::ZERO
+            } else {
+                side * ((side_speed - decel * dt) / side_speed)
+            };
+            (dir * along + side).clamp_length_max(current.length().max(wish_speed))
+        }
+
+        fn base_push_out_of_plate_edge(xz: Vec2, circular: bool, bound: f32) -> (Vec2, Vec2) {
+            if !circular {
+                let at = xz.clamp(Vec2::splat(-bound), Vec2::splat(bound));
+                return (at, (at - xz).normalize_or_zero());
+            }
+            let r = xz.length();
+            if r <= bound {
+                return (xz, Vec2::ZERO);
+            }
+            let at = xz.normalize_or_zero() * bound;
+            (at, (at - xz).normalize_or_zero())
+        }
+
+        #[derive(Clone, Debug)]
+        struct BaseState {
+            pos: Vec3,
+            vel: Vec3,
+            grounded: bool,
+            prev_tick: Option<Vec3>,
+            curr_tick: Option<Vec3>,
+            jump_pending: bool,
+            jump_buffer: f32,
+            clamp_landed: bool,
+            landing_remaining: f32,
+        }
+
+        fn base_step(
+            s: &mut BaseState,
+            wish_dir: Vec2,
+            sprint: bool,
+            mounted: bool,
+            yard_step: bool,
+            circular: bool,
+            bound: f32,
+            dt: f32,
+        ) {
+            let seated = s.curr_tick == Some(s.pos);
+            s.prev_tick = Some(s.pos);
+            let recovering = s.landing_remaining > 0.0;
+            let mut next_remaining = (s.landing_remaining - dt).max(0.0);
+            if next_remaining < dt * 1.0e-3 {
+                next_remaining = 0.0;
+            }
+            s.landing_remaining = next_remaining;
+            let mut speed = if sprint { SPRINT } else { WALK };
+            if mounted {
+                speed *= 1.28;
+            }
+            let carried = Vec2::new(s.vel.x, s.vel.z);
+            let mut wish_vel = Vec2::ZERO;
+            let began_grounded = s.grounded;
+            if yard_step {
+                wish_vel = Vec2::new(wish_dir.x * speed, wish_dir.y * speed);
+                if began_grounded {
+                    let horiz = base_approach_horizontal(carried, wish_vel, MOVE_ACCEL, MOVE_DECEL, dt);
+                    s.vel.x = horiz.x;
+                    s.vel.z = horiz.y;
+                }
+            } else {
+                s.vel.x = 0.0;
+                s.vel.z = 0.0;
+            }
+            s.vel.y -= GRAVITY * dt;
+            let clamp_landed = std::mem::take(&mut s.clamp_landed);
+            let buffered = yard_step && s.jump_buffer > 0.0 && clamp_landed && seated;
+            if recovering {
+                s.jump_pending &= yard_step && seated;
+                s.jump_buffer = 0.0;
+            } else if s.grounded && buffered {
+                s.vel.y = JUMP;
+                s.grounded = false;
+                s.jump_pending = false;
+                s.jump_buffer = 0.0;
+            } else if yard_step && s.grounded && s.jump_pending {
+                s.vel.y = JUMP;
+                s.grounded = false;
+                s.jump_pending = false;
+                s.jump_buffer = 0.0;
+            } else if !s.grounded {
+                if yard_step && s.jump_pending {
+                    s.jump_buffer = JUMP_BUFFER_SECS;
+                }
+                s.jump_pending = false;
+                s.jump_buffer = if yard_step { s.jump_buffer - dt } else { 0.0 };
+            } else {
+                s.jump_buffer = 0.0;
+            }
+            if began_grounded && !s.grounded {
+                let snap = if wish_vel.length_squared() > 1e-8 { wish_vel } else { carried };
+                s.vel.x = snap.x;
+                s.vel.z = snap.y;
+            }
+            s.pos += s.vel * dt;
+            let (plate, n) = base_push_out_of_plate_edge(s.pos.xz(), circular, bound);
+            (s.pos.x, s.pos.z) = (plate.x, plate.y);
+            let into = s.vel.x * n.x + s.vel.z * n.y;
+            if into < 0.0 {
+                s.vel.x -= into * n.x;
+                s.vel.z -= into * n.y;
+            }
+            let (_, rim) = base_push_out_of_plate_edge(s.pos.xz() + wish_vel * dt, circular, bound);
+            wish_vel -= wish_vel.dot(rim).min(0.0) * rim;
+            let hip = STAND;
+            if s.pos.y <= hip {
+                let landed_from_air = !s.grounded && seated;
+                s.pos.y = hip;
+                s.vel.y = 0.0;
+                s.grounded = true;
+                if landed_from_air {
+                    s.jump_pending = false;
+                    s.jump_buffer = 0.0;
+                    s.clamp_landed = false;
+                    s.landing_remaining = LANDING_RECOVERY_SECS;
+                    if wish_vel.length_squared() > 1e-8 {
+                        s.vel.x = wish_vel.x;
+                        s.vel.z = wish_vel.y;
+                    }
+                } else {
+                    s.clamp_landed = true;
+                }
+            }
+            s.curr_tick = Some(s.pos);
+        }
+
+        let dt = 1.0_f32 / 60.0_f32;
+        let sq_bound = crate::terrain::PLAY_HALF - PLAYER_TRUNK_RADIUS;
+
+        let run_seq = |start_pos: [f32; 3], circular: bool, bound: f32, steps: &[(Vec2, bool, bool, bool, bool)]| -> (BaseState, shared::sim_step::MoveBodyState) {
+            let mut b = BaseState {
+                pos: Vec3::from_array(start_pos),
+                vel: Vec3::ZERO,
+                grounded: true,
+                prev_tick: None,
+                curr_tick: Some(Vec3::from_array(start_pos)),
+                jump_pending: false,
+                jump_buffer: 0.0,
+                clamp_landed: false,
+                landing_remaining: 0.0,
+            };
+            let mut m = shared::sim_step::MoveBodyState {
+                position: start_pos,
+                curr_tick: Some(start_pos),
+                ..Default::default()
+            };
+            for &(wish, sprint, mounted, jump, yard_step) in steps {
+                if jump {
+                    b.jump_pending = true;
+                    m.jump_pending = true;
+                }
+                base_step(&mut b, wish, sprint, mounted, yard_step, circular, bound, dt);
+                let inp = shared::sim_step::MoveStepInput {
+                    wish_dir_xz: [wish.x, wish.y],
+                    yard_step,
+                    sprint_pressed: sprint,
+                    can_sprint: true,
+                    carry_mul: 1.0,
+                    mounted,
+                };
+                let out = shared::sim_step::step_move_integrate(&mut m, &inp, dt);
+                shared::sim_step::step_move_ground_and_bounds(&mut m, &out, bound, circular, |_, _| 0.0, dt);
+                assert_eq!(m.position, [b.pos.x, b.pos.y, b.pos.z]);
+                assert_eq!(m.velocity, [b.vel.x, b.vel.y, b.vel.z]);
+                assert_eq!(m.grounded, b.grounded);
+                assert_eq!(m.landing_remaining, b.landing_remaining);
+            }
+            (b, m)
+        };
+
+        // 1. Walk 30 frames (-Z) then stop 10 frames.
+        let mut walk_seq = vec![(Vec2::new(0.0, -1.0), false, false, false, true); 30];
+        let (_, m_walk30) = run_seq([0.0, STAND, 0.0], false, sq_bound, &walk_seq);
+        assert!((m_walk30.position[2] - (-1.5211107730865479)).abs() < 1e-4, "walk30 z: {}", m_walk30.position[2]);
+        assert!((m_walk30.velocity[2] - (-3.4)).abs() < 1e-4, "walk30 vz: {}", m_walk30.velocity[2]);
+        walk_seq.extend(vec![(Vec2::ZERO, false, false, false, true); 10]);
+        let (_, m_stop) = run_seq([0.0, STAND, 0.0], false, sq_bound, &walk_seq);
+        assert_eq!(m_stop.velocity, [0.0, 0.0, 0.0], "stop zeros velocity");
+        assert!((m_stop.position[2] - (-1.6144440174102783)).abs() < 1e-4, "stop z: {}", m_stop.position[2]);
+
+        // 2. Sprint 30 frames (-Z).
+        let sprint_seq = vec![(Vec2::new(0.0, -1.0), true, false, false, true); 30];
+        let (_, m_sprint) = run_seq([0.0, STAND, 0.0], false, sq_bound, &sprint_seq);
+        assert!((m_sprint.position[2] - (-2.2233335971832275)).abs() < 1e-4, "sprint30 z: {}", m_sprint.position[2]);
+        assert!((m_sprint.velocity[2] - (-5.4)).abs() < 1e-4, "sprint30 vz: {}", m_sprint.velocity[2]);
+
+        // 3. Mounted sprint 30 frames (-Z, 1.28x multiplier -> 6.912 m/s).
+        let mount_seq = vec![(Vec2::new(0.0, -1.0), true, true, false, true); 30];
+        let (_, m_mount) = run_seq([0.0, STAND, 0.0], false, sq_bound, &mount_seq);
+        assert!((m_mount.velocity[2] - (-6.912)).abs() < 1e-4, "mount30 vz: {}", m_mount.velocity[2]);
+        assert!((m_mount.position[2] - (-2.659867286682129)).abs() < 1e-4, "mount30 z: {}", m_mount.position[2]);
+
+        // 4. Square plate bounds clamp (start near +X rail and sprint outward).
+        let clamp_seq = vec![(Vec2::new(1.0, 0.0), true, false, false, true); 20];
+        let (_, m_sq) = run_seq([sq_bound - 0.1, STAND, 0.0], false, sq_bound, &clamp_seq);
+        assert_eq!(m_sq.position[0], sq_bound, "clamped at square rail");
+        assert_eq!(m_sq.velocity[0], 0.0, "outward velocity zeroed at rail");
+
+        // 5. Circular shelf bounds clamp.
+        let circ_bound = crate::terrain::SHELF_OUTER[crate::terrain::SHELF_COUNT - 1] - PLAYER_TRUNK_RADIUS;
+        let (_, m_circ) = run_seq([circ_bound - 0.1, STAND, 0.0], true, circ_bound, &clamp_seq);
+        assert!((m_circ.position[0] - circ_bound).abs() < 1e-4, "clamped at circular shelf");
+        assert!(m_circ.velocity[0].abs() < 1e-4, "outward velocity zeroed at shelf");
+
+        // 6. Jump takeoff and landing recovery lock.
+        let mut jump_seq = vec![(Vec2::new(0.0, -1.0), false, false, true, true)];
+        jump_seq.extend(vec![(Vec2::new(0.0, -1.0), false, false, false, true); 50]);
+        let (_, m_jump) = run_seq([0.0, STAND, 0.0], false, sq_bound, &jump_seq);
+        assert!(m_jump.grounded, "landed after 51 frames");
+        assert_eq!(m_jump.position[1], STAND);
+        assert!(m_jump.landing_remaining > 0.0, "landing recovery armed");
+
+        // Verify approach_horizontal wrapper matches BASE directly.
+        assert_eq!(
+            approach_horizontal(Vec2::new(2.0, 0.0), Vec2::new(0.0, -3.4), MOVE_ACCEL, MOVE_DECEL, dt),
+            base_approach_horizontal(Vec2::new(2.0, 0.0), Vec2::new(0.0, -3.4), MOVE_ACCEL, MOVE_DECEL, dt)
+        );
+    }
+}
