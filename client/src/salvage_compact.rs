@@ -29,12 +29,18 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui::{Pressed, UiTargetCamera};
 use bevy::ui_widgets::Button;
+use shared::economy_intent::{
+    apply_intent, DealId, EconomyIntent, EconomyState, GearEntry, IntentEffect, IntentReject,
+    ItemId, MaterialBag,
+};
 use shared::hex_travel::PlaceId;
 
 use crate::forge::CraftedGear;
 use crate::hex_travel::HexTravelState;
 use crate::human_presence::SoftPresence;
-use crate::hunt_skin::{Materials, INVENTORY_FULL, MATERIAL_CAP};
+use crate::hunt_skin::{Materials, INVENTORY_FULL};
+#[cfg(test)]
+use crate::hunt_skin::MATERIAL_CAP;
 use crate::input::PlayerInput;
 use crate::loot_drops::FoundFinds;
 use crate::loot_plus::{equipped_gear_name, gear_display_name, LootPlusState, TEMPER_MAX};
@@ -131,15 +137,28 @@ impl BarterOutcome {
 
 /// Deal 1: 3 Scrap for 1 Ore. Refuses without taking Scrap when Ore is at MATERIAL_CAP.
 pub fn barter_scrap_for_ore(materials: &mut Materials) -> BarterOutcome {
-    if materials.scrap < SCRAP_PER_ORE {
-        return BarterOutcome::NotEnoughScrap;
+    let state = EconomyState {
+        materials: MaterialBag {
+            hide: materials.hide,
+            scrap: materials.scrap,
+            ore: materials.ore,
+            bandages: materials.bandages,
+        },
+        ..EconomyState::default()
+    };
+    let intent = EconomyIntent::BarterDeal {
+        deal_id: DealId::rustgate_scrap_for_ore(),
+    };
+    match apply_intent(&state, &intent) {
+        Ok(applied) => {
+            materials.scrap = applied.state.materials.scrap;
+            materials.ore = applied.state.materials.ore;
+            BarterOutcome::Done(format!("Traded {SCRAP_PER_ORE} Scrap for 1 Ore."))
+        }
+        Err(IntentReject::InsufficientMaterial { .. }) => BarterOutcome::NotEnoughScrap,
+        Err(IntentReject::InventoryFull) => BarterOutcome::InventoryFull,
+        Err(_) => BarterOutcome::NotEnoughScrap,
     }
-    if materials.ore.saturating_add(1) > MATERIAL_CAP {
-        return BarterOutcome::InventoryFull;
-    }
-    materials.scrap -= SCRAP_PER_ORE;
-    materials.ore += 1;
-    BarterOutcome::Done(format!("Traded {SCRAP_PER_ORE} Scrap for 1 Ore."))
 }
 
 /// Deal 2: 4 Scrap tempers the equipped gear by +1, up to +9.
@@ -155,17 +174,51 @@ pub fn barter_temper_service(
     let Some(plus) = plus else {
         return BarterOutcome::NoGearEquipped;
     };
+    let item_id = ItemId::from_gear_name(&name);
+    let mut state = EconomyState {
+        materials: MaterialBag {
+            hide: materials.hide,
+            scrap: materials.scrap,
+            ore: materials.ore,
+            bandages: materials.bandages,
+        },
+        equipped_gear: Some(item_id.clone()),
+        ..EconomyState::default()
+    };
+    state.crafted_gear.insert(
+        item_id.clone(),
+        GearEntry {
+            id: item_id.clone(),
+            name: name.clone(),
+            count: 1,
+        },
+    );
     let cur = plus.temper_of(&name);
-    if cur >= TEMPER_MAX {
-        return BarterOutcome::AlreadyMaxTemper;
+    if cur > 0 {
+        state.gear_temper.insert(item_id.clone(), cur);
     }
-    if materials.scrap < SCRAP_PER_TEMPER {
-        return BarterOutcome::NotEnoughScrap;
+    let intent = EconomyIntent::TemperItem {
+        deal_id: DealId::rustgate_temper_equipped(),
+        item_id: Some(item_id),
+    };
+    match apply_intent(&state, &intent) {
+        Ok(applied) => {
+            materials.scrap = applied.state.materials.scrap;
+            let next = match applied.effect {
+                IntentEffect::Tempered { new_level, .. } => new_level,
+                _ => cur.saturating_add(1).min(TEMPER_MAX),
+            };
+            plus.gear_temper.insert(name.clone(), next);
+            BarterOutcome::Done(format!(
+                "Tempered {} for {SCRAP_PER_TEMPER} Scrap.",
+                gear_display_name(&name, next)
+            ))
+        }
+        Err(IntentReject::NoGearEquipped) => BarterOutcome::NoGearEquipped,
+        Err(IntentReject::AlreadyMaxTemper { .. }) => BarterOutcome::AlreadyMaxTemper,
+        Err(IntentReject::InsufficientMaterial { .. }) => BarterOutcome::NotEnoughScrap,
+        Err(_) => BarterOutcome::NoGearEquipped,
     }
-    materials.scrap -= SCRAP_PER_TEMPER;
-    let next = cur + 1;
-    plus.gear_temper.insert(name.clone(), next);
-    BarterOutcome::Done(format!("Tempered {} for {SCRAP_PER_TEMPER} Scrap.", gear_display_name(&name, next)))
 }
 
 /// Marker on the spawned Rustgate root.
@@ -1343,5 +1396,111 @@ mod tests {
         assert!(docs.contains("dropped by Sherif 2026-12-28 (t3711u, 3b)"));
         assert!(!docs.to_lowercase().contains("held for sherif"));
     }
-}
 
+    /// INTENT-SEAM-1 pre/post golden reference for legacy Deal 1 behaviour.
+    fn legacy_barter_scrap_for_ore(materials: &mut Materials) -> BarterOutcome {
+        if materials.scrap < SCRAP_PER_ORE {
+            return BarterOutcome::NotEnoughScrap;
+        }
+        if materials.ore.saturating_add(1) > MATERIAL_CAP {
+            return BarterOutcome::InventoryFull;
+        }
+        materials.scrap -= SCRAP_PER_ORE;
+        materials.ore += 1;
+        BarterOutcome::Done(format!("Traded {SCRAP_PER_ORE} Scrap for 1 Ore."))
+    }
+
+    /// INTENT-SEAM-1 pre/post golden reference for legacy Deal 2 behaviour.
+    fn legacy_barter_temper_service(
+        materials: &mut Materials,
+        finds: Option<&FoundFinds>,
+        crafted: Option<&CraftedGear>,
+        plus: Option<&mut LootPlusState>,
+    ) -> BarterOutcome {
+        let Some(name) = equipped_gear_name(finds, crafted).map(str::to_string) else {
+            return BarterOutcome::NoGearEquipped;
+        };
+        let Some(plus) = plus else {
+            return BarterOutcome::NoGearEquipped;
+        };
+        let cur = plus.temper_of(&name);
+        if cur >= TEMPER_MAX {
+            return BarterOutcome::AlreadyMaxTemper;
+        }
+        if materials.scrap < SCRAP_PER_TEMPER {
+            return BarterOutcome::NotEnoughScrap;
+        }
+        materials.scrap -= SCRAP_PER_TEMPER;
+        let next = cur + 1;
+        plus.gear_temper.insert(name.clone(), next);
+        BarterOutcome::Done(format!(
+            "Tempered {} for {SCRAP_PER_TEMPER} Scrap.",
+            gear_display_name(&name, next)
+        ))
+    }
+
+    #[test]
+    fn intent_seam_1_golden_barter_scrap_for_ore() {
+        let cases = [
+            (0, 0),
+            (2, 0),
+            (3, 0),
+            (7, 10),
+            (9, MATERIAL_CAP - 1),
+            (9, MATERIAL_CAP),
+            (2, MATERIAL_CAP),
+        ];
+        for (scrap, ore) in cases {
+            let mut old_m = mats(scrap, ore);
+            let mut new_m = mats(scrap, ore);
+            let old_out = legacy_barter_scrap_for_ore(&mut old_m);
+            let new_out = barter_scrap_for_ore(&mut new_m);
+            assert_eq!(new_out, old_out, "outcome mismatch for ({scrap}, {ore})");
+            assert_eq!(new_out.line(), old_out.line());
+            assert_eq!(new_m, old_m, "state mismatch for ({scrap}, {ore})");
+        }
+    }
+
+    #[test]
+    fn intent_seam_1_golden_barter_temper_service() {
+        let blade = "Unbound Salvage Blade";
+        for (scrap, initial_temper, equipped, has_plus) in [
+            (8, 0, true, true),
+            (4, 5, true, true),
+            (4, TEMPER_MAX, true, true),
+            (0, TEMPER_MAX, true, true),
+            (3, 2, true, true),
+            (8, 0, false, true),
+            (8, 0, true, false),
+        ] {
+            let gear = CraftedGear {
+                items: vec![blade.to_string()],
+                equipped: equipped.then(|| blade.to_string()),
+            };
+            let mut old_m = mats(scrap, 0);
+            let mut new_m = mats(scrap, 0);
+            let mut old_plus = LootPlusState::default();
+            let mut new_plus = LootPlusState::default();
+            if initial_temper > 0 {
+                old_plus.gear_temper.insert(blade.to_string(), initial_temper);
+                new_plus.gear_temper.insert(blade.to_string(), initial_temper);
+            }
+            let old_out = legacy_barter_temper_service(
+                &mut old_m,
+                None,
+                Some(&gear),
+                has_plus.then_some(&mut old_plus),
+            );
+            let new_out = barter_temper_service(
+                &mut new_m,
+                None,
+                Some(&gear),
+                has_plus.then_some(&mut new_plus),
+            );
+            assert_eq!(new_out, old_out);
+            assert_eq!(new_out.line(), old_out.line());
+            assert_eq!(new_m, old_m);
+            assert_eq!(new_plus.gear_temper, old_plus.gear_temper);
+        }
+    }
+}

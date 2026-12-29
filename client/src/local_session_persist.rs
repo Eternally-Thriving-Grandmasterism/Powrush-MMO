@@ -130,6 +130,8 @@ struct SessionBlob {
     #[serde(default)] unbound_quest_phase: Option<u8>,
     #[serde(default)] unbound_quest_progress: Option<u32>,
     #[serde(default)] unbound_quest_caches: Option<u8>,
+    /// INTENT-SEAM-1. Claimed quest reward ids for idempotent replay safety; None on older saves.
+    #[serde(default)] claimed_rewards: Option<Vec<String>>,
     /// BLADEHOLD-1. Korrath Honor Fragments and unique blade claim; None (older save) loads 0 / false.
     #[serde(default)] korrath_honor_fragments: Option<u32>,
     #[serde(default)] bladehold_blade_claimed: Option<bool>,
@@ -195,6 +197,7 @@ impl Default for SessionBlob {
             unbound_quest_phase: None,
             unbound_quest_progress: None,
             unbound_quest_caches: None,
+            claimed_rewards: None,
             korrath_honor_fragments: None,
             bladehold_blade_claimed: None,
             bladehold_pending_reward: None,
@@ -601,6 +604,7 @@ fn load_local_session(
             blob.unbound_quest_progress,
             blob.unbound_quest_caches,
         );
+        q.restore_claimed_rewards(blob.claimed_rewards.clone());
     }
     if let Some(mut settings) = tips_settings {
         apply_gameplay_tips_from_session(&mut settings.inner, blob.gameplay_tips_enabled, blob.gameplay_tips_prompt_seen);
@@ -736,6 +740,7 @@ fn save_local_session(
         unbound_quest_phase: quests.as_ref().and_then(|q| q.unbound_to_save().0),
         unbound_quest_progress: quests.as_ref().and_then(|q| q.unbound_to_save().1),
         unbound_quest_caches: quests.as_ref().and_then(|q| q.unbound_to_save().2),
+        claimed_rewards: quests.as_ref().and_then(|q| q.claimed_rewards_to_save()),
         korrath_honor_fragments: bladehold.as_ref().and_then(|b| b.to_save().0),
         bladehold_blade_claimed: bladehold.as_ref().and_then(|b| b.to_save().1),
         bladehold_pending_reward: bladehold.as_ref().map(|b| b.pending_reward),
@@ -2005,5 +2010,73 @@ mod tests {
         blob.harvests = 77;
         assert!(save_blob_at(&temp.path, &blob));
         assert_eq!(fs::read(&v0_bak).unwrap(), legacy_bytes);
+    }
+
+    /// INTENT-SEAM-1: Unbound reward claim persists through SAVE-SCHEMA-1 envelope and blocks replay.
+    #[test]
+    fn intent_seam_1_unbound_claim_persists_and_blocks_replay() {
+        let temp = TempSession::new("is1-unbound-replay");
+        let mut st = crate::starting_quests::StartingQuestState::default();
+        st.accept_unbound();
+        for i in 0..3 {
+            assert!(st.recover_unbound_cache(true, i));
+        }
+        let mut gear = crate::forge::CraftedGear::default();
+        let mut skills = SkillXp::default();
+
+        assert!(matches!(
+            st.turn_in_unbound(Some(&mut gear), None, None, Some(&mut skills)),
+            crate::quest_unbound::UnboundTurnIn::Completed { .. }
+        ));
+        assert_eq!(gear.count(crate::quest_unbound::REWARD_ITEM), 1);
+        assert_eq!(skills.xp[crate::skill_xp::SMITHING], 40);
+
+        let (phase, progress, mask) = st.unbound_to_save();
+        let blob = SessionBlob {
+            unbound_quest_phase: phase,
+            unbound_quest_progress: progress,
+            unbound_quest_caches: mask,
+            claimed_rewards: st.claimed_rewards_to_save(),
+            smithing_xp: Some(skills.xp[crate::skill_xp::SMITHING]),
+            crafted_gear: Some(gear.items.clone()),
+            ..SessionBlob::default()
+        };
+        assert!(save_blob_at(&temp.path, &blob));
+
+        let loaded = load_blob_at(&temp.path).expect("reload save envelope");
+        assert!(
+            loaded
+                .claimed_rewards
+                .as_ref()
+                .is_some_and(|v| v.contains(&"reward:unbound-salvage".to_string())),
+            "claimed_rewards must survive SAVE-SCHEMA-1 round-trip"
+        );
+
+        let mut restored = crate::starting_quests::StartingQuestState::default();
+        restored.restore_unbound(
+            loaded.unbound_quest_phase,
+            loaded.unbound_quest_progress,
+            loaded.unbound_quest_caches,
+        );
+        restored.restore_claimed_rewards(loaded.claimed_rewards.clone());
+
+        // Even if phase is forced back to ReadyToTurnIn, persisted claimed_rewards blocks replay.
+        restored.unbound_phase = crate::starting_quests::QuestPhase::ReadyToTurnIn;
+        assert_eq!(
+            restored.turn_in_unbound(Some(&mut gear), None, None, Some(&mut skills)),
+            crate::quest_unbound::UnboundTurnIn::NotReady
+        );
+        assert_eq!(gear.count(crate::quest_unbound::REWARD_ITEM), 1);
+        assert_eq!(skills.xp[crate::skill_xp::SMITHING], 40);
+
+        // Old save without claimed_rewards (phase = 3) still loads cleanly and blocks replay.
+        let mut legacy_restored = crate::starting_quests::StartingQuestState::default();
+        legacy_restored.restore_unbound(Some(3), Some(3), Some(0b111));
+        legacy_restored.restore_claimed_rewards(None);
+        legacy_restored.unbound_phase = crate::starting_quests::QuestPhase::ReadyToTurnIn;
+        assert_eq!(
+            legacy_restored.turn_in_unbound(Some(&mut gear), None, None, Some(&mut skills)),
+            crate::quest_unbound::UnboundTurnIn::NotReady
+        );
     }
 }
