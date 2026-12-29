@@ -96,3 +96,7 @@ Earlier docs keep their history. Where this file settles a point, this file gove
 - The weekly barter threshold, the weekly reset, and what happens after the soft cap.
 - How power cells are obtained and their barter ratios.
 - The migration that unifies Reserve storage, and the conversion of Reserve into a Lineage contribution record.
+
+## NET-CANON-1
+
+Networking, deferred in section 8 item 16, is detailed in [NET_CANON.md](NET_CANON.md). Points it leaves open stay open. Online stays grey.

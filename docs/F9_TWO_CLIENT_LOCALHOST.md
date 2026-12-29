@@ -135,3 +135,7 @@ cargo test -p powrush-client --lib powrush_net_localhost_gates_connect_title_sta
 - [ ] No postcard / public URL / Peace key edits
 
 **Thunder locked in.** Yoi ⚡
+
+## NET-CANON-1
+
+The private loopback co-op lab (F9-LOOPBACK-1) and the limits of internal testing are recorded in [NET_CANON.md](NET_CANON.md). Online stays grey.
