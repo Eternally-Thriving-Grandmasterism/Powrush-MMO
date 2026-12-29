@@ -386,7 +386,13 @@ pub(crate) fn camp_keeper_interact(
     mut ctx: KeeperInput,
     close_clicks: Query<(), (Added<Pressed>, With<KeeperCloseBtn>)>,
     keepers: Query<(), With<CampKeeperNpc>>,
+    quests: Option<Res<crate::starting_quests::StartingQuestState>>,
 ) {
+    // UNBOUND-QUEST-1: until the Unbound Salvage quest is complete, E at the Camp Keeper opens
+    // the shared quest card (quest_unbound.rs) instead of this plain card.
+    let quest_owns_e = quests
+        .as_deref()
+        .is_some_and(|q| q.unbound_phase != crate::starting_quests::QuestPhase::AllCompleted);
     let here = ctx.travel.as_deref().is_some_and(|t| t.current == PlaceId::Depths);
     if !here || keepers.is_empty() {
         if state.open || state.near {
@@ -418,7 +424,7 @@ pub(crate) fn camp_keeper_interact(
                 }
             }
         }
-    } else if pressed && state.near && !map_open && !state.hold_e_until_release {
+    } else if pressed && state.near && !map_open && !state.hold_e_until_release && !quest_owns_e {
         state.open = true;
         state.opened_frame = true;
         state.hold_e_until_release = true;
@@ -445,8 +451,12 @@ fn camp_keeper_ui(
     prompt_roots: Query<Entity, With<KeeperPromptRoot>>,
     mut prompt_texts: Query<&mut Text, With<KeeperPromptText>>,
     cards: Query<Entity, With<KeeperCardRoot>>,
+    quests: Option<Res<crate::starting_quests::StartingQuestState>>,
 ) {
     let Ok(cam) = cams.single() else { return };
+    let quest_done = quests
+        .as_deref()
+        .is_some_and(|q| q.unbound_phase == crate::starting_quests::QuestPhase::AllCompleted);
     let gold = Color::srgb(DULL_GOLD[0], DULL_GOLD[1], DULL_GOLD[2]);
 
     let want_prompt = state.near && !state.open;
@@ -492,7 +502,7 @@ fn camp_keeper_ui(
     }
 
     match (state.open, cards.iter().next()) {
-        (true, None) => spawn_card(&mut cmd, cam),
+        (true, None) => spawn_card(&mut cmd, cam, quest_done),
         (false, Some(_)) => {
             for e in &cards {
                 cmd.entity(e).despawn();
@@ -502,7 +512,7 @@ fn camp_keeper_ui(
     }
 }
 
-fn spawn_card(cmd: &mut Commands, cam: Entity) {
+fn spawn_card(cmd: &mut Commands, cam: Entity, quest_done: bool) {
     let trim = Color::srgb(CRIMSON[0], CRIMSON[1], CRIMSON[2]);
     cmd.spawn((
         KeeperCardRoot,
@@ -546,6 +556,13 @@ fn spawn_card(cmd: &mut Commands, cam: Entity) {
                     Text::new(line),
                     TextFont { font_size: FontSize::Px(15.0), ..default() },
                     TextColor(Color::srgb(0.86, 0.84, 0.92)),
+                ));
+            }
+            if quest_done {
+                c.spawn((
+                    Text::new(crate::quest_unbound::KEEPER_DONE_LINE),
+                    TextFont { font_size: FontSize::Px(15.0), ..default() },
+                    TextColor(Color::srgb(DULL_GOLD[0], DULL_GOLD[1], DULL_GOLD[2])),
                 ));
             }
             c.spawn((

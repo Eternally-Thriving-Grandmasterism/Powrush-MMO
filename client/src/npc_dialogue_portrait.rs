@@ -209,6 +209,9 @@ pub fn quest_view(state: &StartingQuestState) -> QuestView {
     if state.stalactite_dialogue {
         return stalactite_quest_view(state);
     }
+    if state.unbound_dialogue {
+        return unbound_quest_view(state);
+    }
     let stage = DialogueStage::from_phase(state.phase);
     let zone = state.sanctuary_zone();
     let completed_titles = state
@@ -311,6 +314,26 @@ fn taun_quest_view(state: &StartingQuestState) -> QuestView {
         objective_label: q.objective_label.to_string(),
         objective: Some(q.objective),
         progress: state.taun_progress.min(q.target),
+        target: q.target,
+        mined: false,
+        forged: false,
+        reward_summary: q.reward.summary.to_string(),
+        completed_titles: Vec::new(),
+    }
+}
+
+fn unbound_quest_view(state: &StartingQuestState) -> QuestView {
+    let q = crate::quest_unbound::unbound_quest();
+    let stage = DialogueStage::from_phase(state.unbound_phase);
+    QuestView {
+        stage,
+        quest_index: 0,
+        title: q.title.to_string(),
+        lore: q.lore.to_string(),
+        turn_in_lore: q.turn_in_lore.to_string(),
+        objective_label: q.objective_label.to_string(),
+        objective: Some(q.objective),
+        progress: state.unbound_progress.min(q.target),
         target: q.target,
         mined: false,
         forged: false,
@@ -1579,7 +1602,7 @@ fn drive_portrait_panel(
         .map_or(1.0 / 60.0, |t| t.delta_secs());
     panel.fade = (panel.fade + dt / BODY_FADE_SECS).min(1.0);
     let mut body = topic_body_for(panel.topic, &view, quests.peoples);
-    if (quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue || quests.taun_dialogue || quests.tbs_dialogue || quests.stalactite_dialogue)
+    if (quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue || quests.taun_dialogue || quests.tbs_dialogue || quests.stalactite_dialogue || quests.unbound_dialogue)
         && panel.topic == LoreTopic::Quest
         && view.stage == DialogueStage::Completed
     {
@@ -1587,7 +1610,9 @@ fn drive_portrait_panel(
     }
     panel.body = body.clone();
 
-    let zone = if quests.stalactite_dialogue {
+    let zone = if quests.unbound_dialogue {
+        crate::quest_unbound::unbound_zone()
+    } else if quests.stalactite_dialogue {
         crate::quest_stalactite::stalactite_zone()
     } else if quests.tbs_dialogue {
         crate::quest_tbs::tbs_zone()
@@ -1606,7 +1631,7 @@ fn drive_portrait_panel(
         if view.stage == DialogueStage::Completed && !quests.heartwood_dialogue && !quests.depths_dialogue {
             // r2: the legacy card's completed-chain heading.
             CHAIN_COMPLETE_HEADING.to_string()
-        } else if quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue || quests.taun_dialogue || quests.tbs_dialogue || quests.stalactite_dialogue {
+        } else if quests.heartwood_dialogue || quests.depths_dialogue || quests.well_dialogue || quests.taun_dialogue || quests.tbs_dialogue || quests.stalactite_dialogue || quests.unbound_dialogue {
             view.title.clone()
         } else {
             quest_topic_label(&view)

@@ -468,6 +468,13 @@ pub struct StartingQuestState {
     pub stalactite_mask: u8,
     /// Which giver opened the shared dialogue. True is the Frame Steward in Stalactite City.
     pub stalactite_dialogue: bool,
+    /// UNBOUND-QUEST-1: Unbound Salvage phase, kept apart from the other chains.
+    pub unbound_phase: QuestPhase,
+    pub unbound_progress: u32,
+    /// Bit i is set when Dominion salvage cache i has been recovered.
+    pub unbound_mask: u8,
+    /// Which giver opened the shared dialogue. True is the Camp Keeper at the Unbound Camp.
+    pub unbound_dialogue: bool,
 }
 
 impl Default for StartingQuestState {
@@ -524,6 +531,10 @@ impl Default for StartingQuestState {
             stalactite_progress: 0,
             stalactite_mask: 0,
             stalactite_dialogue: false,
+            unbound_phase: QuestPhase::Available,
+            unbound_progress: 0,
+            unbound_mask: 0,
+            unbound_dialogue: false,
         }
     }
 }
@@ -557,6 +568,10 @@ impl StartingQuestState {
             return self.heartwood_hud_tracker_line();
         }
         if place == PlaceId::Depths {
+            // UNBOUND-QUEST-1: an accepted, unfinished Unbound Salvage quest owns the Depths tracker.
+            if matches!(self.unbound_phase, QuestPhase::Active | QuestPhase::ReadyToTurnIn) {
+                return self.unbound_hud_tracker_line();
+            }
             return self.depths_hud_tracker_line();
         }
         if place == PlaceId::TheWell {
@@ -1856,7 +1871,10 @@ fn interact_quest_giver(
 #[derive(SystemParam)]
 pub(crate) struct RewardTargets<'w> {
     pub(crate) materials: Option<ResMut<'w, Materials>>,
-    crafted: Option<ResMut<'w, CraftedGear>>,
+    pub(crate) crafted: Option<ResMut<'w, CraftedGear>>,
+    /// UNBOUND-QUEST-1: held named finds and plus drops, to read the Inventory gear slots on turn-in.
+    pub(crate) finds: Option<Res<'w, crate::loot_drops::FoundFinds>>,
+    pub(crate) plus: Option<Res<'w, crate::loot_plus::LootPlusState>>,
     pub(crate) skills: Option<ResMut<'w, SkillXp>>,
     pub(crate) epi: Option<ResMut<'w, FirstHarvestEpiphany>>,
     pool: Option<Res<'w, crate::harvest_feel::SoftRbePool>>,
@@ -2042,6 +2060,10 @@ pub(crate) fn drive_quest_dialogue(
     }
     if state.depths_dialogue {
         drive_depths_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
+        return;
+    }
+    if state.unbound_dialogue {
+        crate::quest_unbound::drive_unbound_dialogue(&mut cmd, &mut state, &mut keyboard, &mut ui, &mut rewards, &mut just_opened, &mut bridge);
         return;
     }
     if state.stalactite_dialogue {

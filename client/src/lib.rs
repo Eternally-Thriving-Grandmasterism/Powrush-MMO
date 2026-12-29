@@ -29,6 +29,7 @@ pub mod quest_the_well; // QUEST-THE-WELL-1: Prism Choir Stations with the Prism
 pub mod quest_taun; // QUEST-TAUN-1: Nexus Relay Beacons with the Relay Captain in TAUN
 pub mod quest_tbs; // QUEST-TBS-1: Psionic Relay Nodes with the Dominion Commander in TBS
 pub mod quest_stalactite; // QUEST-STALACTITE-1: Conduit Relay Check with the Frame Steward in Stalactite City
+pub mod quest_unbound; // UNBOUND-QUEST-1: Unbound Salvage with the Camp Keeper at the Unbound Camp in Depths
 pub mod heartwood_lip;
 pub mod heartwood_wards;
 pub mod heartwood_plaque;
@@ -481,6 +482,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(quest_taun::QuestTaunPlugin);
         app.add_plugins(quest_tbs::QuestTbsPlugin);
         app.add_plugins(quest_stalactite::QuestStalactitePlugin);
+        app.add_plugins(quest_unbound::QuestUnboundPlugin);
         app.add_plugins(local_settings::LocalSettingsPlugin);
         app.add_plugins(age_gate::AgeGatePlugin);
         app.add_plugins(licences_screen::LicencesScreenPlugin);

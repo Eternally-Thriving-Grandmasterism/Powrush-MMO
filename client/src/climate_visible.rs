@@ -545,6 +545,17 @@ fn update_climate_state_slab(
         .as_deref()
         .filter(|_| travel.current == PlaceId::StalactiteCity)
         .and_then(|sq| sq.stalactite_hud_tracker_line());
+    // UNBOUND-QUEST-1: in Depths, once Unbound Salvage is accepted and unfinished, the Now card's last line is the live Unbound quest tracker.
+    let unbound_quest_line = starting_quests
+        .as_deref()
+        .filter(|_| travel.current == PlaceId::Depths)
+        .filter(|sq| {
+            matches!(
+                sq.unbound_phase,
+                crate::starting_quests::QuestPhase::Active | crate::starting_quests::QuestPhase::ReadyToTurnIn
+            )
+        })
+        .and_then(|sq| sq.unbound_hud_tracker_line());
     let line = if let Some(q) = well_quest_line {
         format!("{line}\n{q}")
     } else if travel.current == PlaceId::TheWell {
@@ -564,6 +575,8 @@ fn update_climate_state_slab(
     } else if travel.current == PlaceId::StalactiteCity {
         // HUB-STALACTITE-1: Stalactite City shows its plain return-pad prompt instead of Sanctuary's glow-tending goal.
         format!("{line}\n{}", crate::stalactite_city_hub::RETURN_PAD_PROMPT)
+    } else if let Some(q) = unbound_quest_line {
+        format!("{line}\n{q}")
     } else {
         match goal.as_deref().map(|g| g.0.as_str()).filter(|g| !g.is_empty()) {
             Some(goal) if line.is_empty() => goal.to_string(),
