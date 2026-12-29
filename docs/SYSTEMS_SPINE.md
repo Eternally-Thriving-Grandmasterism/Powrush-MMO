@@ -487,3 +487,7 @@ Owner: `client/src/human_presence.rs`. Known-today lines in this section were re
 **§18.6 Locomotion.** `apply_locomotion` (`client/src/human_presence.rs:1336`) runs in FixedUpdate (`client/src/human_presence.rs:865`). Riser lips go through `push_out_of_riser_lips` (`client/src/human_presence.rs:1575`). Tests: `ground_snap_2_walk_height_matches_drawn_tread_every_preset` (`client/src/human_presence.rs:7706`), `ground_snap_4_walk_height_follows_drawn_ground_per_realm` (`client/src/human_presence.rs:7809`), `ground_snap_5_still_near_rim_stays_on_tread` (`client/src/human_presence.rs:7912`) and `ground_snap_5_airborne_lip_reads_feet_before_fall` (`client/src/human_presence.rs:7937`).
 
 **§18.7 Authored body lane.** At Startup, `spawn_human_presence` takes an authored body lane when `use_optional_glb` (`client/src/gltf_integration.rs:151`) is true (`client/src/human_presence.rs:889`), and then skips the primitives of §18.1 to §18.5 (`client/src/human_presence.rs:891`). That lane spawns `AuthoredBodyRoot` (`client/src/human_presence.rs:232`) in `spawn_authored_ual1_presence` (`client/src/human_presence.rs:1765`). Its animation systems are registered at `client/src/human_presence.rs:859` and `client/src/human_presence.rs:860`. This page does not name the asset or its source. Those stay with Sherif (§17).
+
+## ECONOMY-CANON-1
+
+Section 7 (Economy and transport), section 12 (NET-READY) and section 14 (SAVE): the 2026-12-28 economy and authority decisions are recorded in [ECONOMY_CANON.md](ECONOMY_CANON.md). Docs only; existing owners are unchanged.

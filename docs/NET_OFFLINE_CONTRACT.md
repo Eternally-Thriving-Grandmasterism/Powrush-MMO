@@ -108,3 +108,7 @@ Settled unanimously on 2026-12-25 by Ra-Thor (Wild) and the PATSAGi Councils (Ha
 - Custom content (UGC) is declarative data only: validated, hash-pinned, and loaded only when the player opts in. It never carries executable code or shaders.
 - No kernel-level anti-cheat.
 - `SECURITY-CACHE-SANDBOX-1` checks this law and must pass before the steward writes `"online yes"` ([PRE_RELEASE_LAW.md](PRE_RELEASE_LAW.md) law 14).
+
+## ECONOMY-CANON-1
+
+Economy intents, shared rules, versioned saves and the limits of internal loopback testing are recorded in [ECONOMY_CANON.md](ECONOMY_CANON.md), section 7. Online stays grey. NET-CANON-1 will detail networking.
