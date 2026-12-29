@@ -211,6 +211,41 @@ pub enum ArenaTargetArchetype {
     StrongholdPillar,
 }
 
+/// POWER-CELL-2: explicit allowlist mapping arena target archetypes to Power Cell roll sources.
+/// Beasts (AlphaProwler, HeartwoodProwler) and StrongholdPillar objects are excluded.
+pub const fn arena_target_power_cell_source(
+    archetype: ArenaTargetArchetype,
+) -> Option<shared::economy_intent::PowerCellSource> {
+    match archetype {
+        ArenaTargetArchetype::ThresholdSentry => {
+            Some(shared::economy_intent::PowerCellSource::ArenaThresholdSentry)
+        }
+        ArenaTargetArchetype::StrongholdDefender => {
+            Some(shared::economy_intent::PowerCellSource::ArenaRivalDefender)
+        }
+        ArenaTargetArchetype::AlphaProwler
+        | ArenaTargetArchetype::HeartwoodProwler
+        | ArenaTargetArchetype::StrongholdPillar => None,
+    }
+}
+
+/// POWER-CELL-2: apply one arena target kill through shared economy intents if allowlisted.
+/// Non-eligible targets return None and leave roll state and Materials untouched.
+pub fn apply_arena_kill_power_cell_roll(
+    archetype: ArenaTargetArchetype,
+    materials: &mut crate::hunt_skin::Materials,
+    rolls: &mut crate::hunt_skin::PowerCellRollState,
+    world_seed: u64,
+) -> Option<shared::economy_intent::PowerCellRollOutcome> {
+    let source = arena_target_power_cell_source(archetype)?;
+    Some(crate::hunt_skin::roll_power_cell_drop(
+        materials,
+        rolls,
+        source,
+        world_seed,
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArenaTargetSpec {
     pub id: u64,
@@ -1643,6 +1678,8 @@ struct ArenaCombatCtx<'w, 's> {
     diff: Option<Res<'w, crate::difficulty::AreaDifficulty>>,
     travel: Option<Res<'w, crate::hex_travel::HexTravelState>>,
     runs: Option<Res<'w, crate::run_ledger::RunLedger>>,
+    materials: Option<ResMut<'w, crate::hunt_skin::Materials>>,
+    cell_rolls: Option<ResMut<'w, crate::hunt_skin::PowerCellRollState>>,
 }
 
 fn arena_combat_tick(
@@ -1789,13 +1826,40 @@ fn arena_combat_tick(
                 String::new()
             };
 
+            let cell_outcome = if killed {
+                enc.targets.get(index).and_then(|t| {
+                    if let (Some(m), Some(r)) =
+                        (ctx.materials.as_deref_mut(), ctx.cell_rolls.as_deref_mut())
+                    {
+                        apply_arena_kill_power_cell_roll(
+                            t.archetype,
+                            m,
+                            r,
+                            shared::sim_tick::DEFAULT_WORLD_SEED,
+                        )
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
+
             if let Some(epi) = ctx.epi.as_deref_mut() {
                 let line = if killed {
-                    format!(
-                        "{name} defeated! ({}/{}){xp_suffix}",
-                        enc.defeated_count(),
-                        enc.total_targets()
-                    )
+                    match cell_outcome {
+                        Some(shared::economy_intent::PowerCellRollOutcome::Dropped) => {
+                            crate::hunt_skin::added_line(crate::hunt_skin::POWER_CELL)
+                        }
+                        Some(shared::economy_intent::PowerCellRollOutcome::CapRefused) => {
+                            crate::hunt_skin::INVENTORY_FULL.to_string()
+                        }
+                        _ => format!(
+                            "{name} defeated! ({}/{}){xp_suffix}",
+                            enc.defeated_count(),
+                            enc.total_targets()
+                        ),
+                    }
                 } else {
                     format!("{name} {rem_hp} / {max_hp}{xp_suffix}")
                 };
@@ -3402,5 +3466,83 @@ mod tests {
             0.576 * 0.80,
             0.343 * 0.66
         )));
+    }
+
+    #[test]
+    fn pc2_arena_allowlist_and_pre_post_kill_roll_golden() {
+        use shared::economy_intent::{PowerCellRollOutcome, PowerCellSource, MATERIAL_CAP};
+
+        // Allowlist proof: only ArenaThresholdSentry and ArenaRivalDefender are eligible.
+        assert_eq!(
+            arena_target_power_cell_source(ArenaTargetArchetype::ThresholdSentry),
+            Some(PowerCellSource::ArenaThresholdSentry)
+        );
+        assert_eq!(
+            arena_target_power_cell_source(ArenaTargetArchetype::StrongholdDefender),
+            Some(PowerCellSource::ArenaRivalDefender)
+        );
+        assert_eq!(arena_target_power_cell_source(ArenaTargetArchetype::AlphaProwler), None);
+        assert_eq!(arena_target_power_cell_source(ArenaTargetArchetype::HeartwoodProwler), None);
+        assert_eq!(arena_target_power_cell_source(ArenaTargetArchetype::StrongholdPillar), None);
+
+        // Verbatim BASE behavior: arena kills never touched PowerCellRollState or Materials.cells.
+        let mut mats = crate::hunt_skin::Materials::default();
+        let mut rolls = crate::hunt_skin::PowerCellRollState::default();
+
+        // Non-eligible kills leave ordinal and dry_kills completely unchanged.
+        for arch in [
+            ArenaTargetArchetype::AlphaProwler,
+            ArenaTargetArchetype::HeartwoodProwler,
+            ArenaTargetArchetype::StrongholdPillar,
+        ] {
+            assert_eq!(
+                apply_arena_kill_power_cell_roll(
+                    arch,
+                    &mut mats,
+                    &mut rolls,
+                    shared::sim_tick::DEFAULT_WORLD_SEED,
+                ),
+                None
+            );
+        }
+        assert_eq!((rolls.ordinal, rolls.dry_kills, mats.cells), (0, 0, 0));
+
+        // Eligible kills (arena sentry and rival defender) advance ordinal and roll through apply_intent.
+        let mut seq = String::new();
+        for i in 0..10u32 {
+            let arch = if i % 2 == 0 {
+                ArenaTargetArchetype::ThresholdSentry
+            } else {
+                ArenaTargetArchetype::StrongholdDefender
+            };
+            let out = apply_arena_kill_power_cell_roll(
+                arch,
+                &mut mats,
+                &mut rolls,
+                shared::sim_tick::DEFAULT_WORLD_SEED,
+            )
+            .expect("eligible arena kill");
+            seq.push(match out {
+                PowerCellRollOutcome::Dropped => 'D',
+                PowerCellRollOutcome::Missed => '.',
+                PowerCellRollOutcome::CapRefused => 'C',
+            });
+        }
+        assert_eq!(rolls.ordinal, 10);
+        assert_eq!(mats.cells, seq.chars().filter(|&c| c == 'D').count() as u32);
+        assert!(mats.cells >= 1, "at least one drop within 10 eligible arena kills (pity at 8)");
+
+        // Cap refusal at 50 on pity kill leaves cells at 50 and still advances ordinal.
+        mats.cells = MATERIAL_CAP;
+        rolls = crate::hunt_skin::PowerCellRollState { ordinal: 42, dry_kills: 8 };
+        let cap_out = apply_arena_kill_power_cell_roll(
+            ArenaTargetArchetype::StrongholdDefender,
+            &mut mats,
+            &mut rolls,
+            shared::sim_tick::DEFAULT_WORLD_SEED,
+        );
+        assert_eq!(cap_out, Some(PowerCellRollOutcome::CapRefused));
+        assert_eq!(mats.cells, MATERIAL_CAP);
+        assert_eq!(rolls.ordinal, 43);
     }
 }

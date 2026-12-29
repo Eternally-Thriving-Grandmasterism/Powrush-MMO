@@ -86,8 +86,12 @@ struct SessionBlob {
     #[serde(default)] bandages: Option<u32>,
     /// POWER-CELL-1. Power Cells held in Inventory; `None` (an older save) loads as 0.
     #[serde(default)] cells: Option<u32>,
-    /// POWER-CELL-1. Heartwood Threshold Sentry kill counter; defaults to 0 on older saves.
+    /// POWER-CELL-1 (retired). Legacy Heartwood Threshold Sentry kill counter; kept readable for old saves.
     #[serde(default)] threshold_sentry_kills: u32,
+    /// POWER-CELL-2. Ever-rising eligible-kill ordinal for counter-hash Power Cell rolls.
+    #[serde(default)] power_cell_roll_ordinal: Option<u64>,
+    /// POWER-CELL-2. Hidden dry eligible-kill counter since last Power Cell drop (pity at 8).
+    #[serde(default)] power_cell_dry_kills: Option<u32>,
     /// SANCTUARY-GUIDE-SYNC-1. Sanctuary questline progress and Mining Droid ownership; `None` loads fresh.
     #[serde(default)] sanctuary_quest_index: Option<usize>,
     #[serde(default)] sanctuary_quest_phase: Option<u8>,
@@ -172,6 +176,7 @@ impl Default for SessionBlob {
             smithing_xp: None, crafted_gear: None, equipped_crafted: None,
             plus1_drops: None, plus2_drops: None, gear_temper: None, bandages: None,
             cells: None, threshold_sentry_kills: 0,
+            power_cell_roll_ordinal: None, power_cell_dry_kills: None,
             sanctuary_quest_index: None, sanctuary_quest_phase: None, sanctuary_quest_progress: None,
             sanctuary_quest_completed: None, sanctuary_quest_mined: None, sanctuary_quest_forged: None,
             worker_droid_owned: None,
@@ -273,7 +278,7 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 63] = [
+const LENIENT_KEYS: [&str; 65] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
     "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
@@ -291,7 +296,7 @@ const LENIENT_KEYS: [&str; 63] = [
     "tbs_quest_phase", "tbs_quest_progress", "tbs_quest_nodes",
     "stalactite_quest_phase", "stalactite_quest_progress", "stalactite_quest_stations",
     "unbound_quest_phase", "unbound_quest_progress", "unbound_quest_caches",
-    "cells", "threshold_sentry_kills",
+    "cells", "threshold_sentry_kills", "power_cell_roll_ordinal", "power_cell_dry_kills",
     "gameplay_tips_enabled", "gameplay_tips_prompt_seen",
 ];
 
@@ -436,6 +441,7 @@ impl Plugin for LocalSessionPersistPlugin {
 type GearMatsMut<'w> = (
     Option<ResMut<'w, crate::hunt_skin::Materials>>,
     Option<ResMut<'w, crate::hunt_skin::ThresholdSentryKills>>,
+    Option<ResMut<'w, crate::hunt_skin::PowerCellRollState>>,
     Option<ResMut<'w, crate::forge::CraftedGear>>,
     Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
     Option<ResMut<'w, crate::starting_quests::StartingQuestState>>,
@@ -445,6 +451,7 @@ type GearMatsMut<'w> = (
 type GearMatsRef<'w> = (
     Option<Res<'w, crate::hunt_skin::Materials>>,
     Option<Res<'w, crate::hunt_skin::ThresholdSentryKills>>,
+    Option<Res<'w, crate::hunt_skin::PowerCellRollState>>,
     Option<Res<'w, crate::forge::CraftedGear>>,
     Option<Res<'w, crate::loot_plus::LootPlusState>>,
     Option<Res<'w, crate::starting_quests::StartingQuestState>>,
@@ -494,7 +501,7 @@ fn load_local_session(
     diff: Option<ResMut<AreaDifficulty>>,
     ledger: Option<ResMut<RunLedger>>,
     kit: Option<ResMut<crate::class_kits::KitState>>,
-    (mut materials, mut sentry_kills, mut crafted, loot_plus, quests, worker_droid, bladehold): GearMatsMut,
+    (mut materials, mut sentry_kills, mut cell_rolls, mut crafted, loot_plus, quests, worker_droid, bladehold): GearMatsMut,
     (sim_clock, sim_rng): SimTickMut,
 ) {
     if persist.loaded {
@@ -547,6 +554,15 @@ fn load_local_session(
     if let Some(mut k) = kit { k.keys_kept = kit_keys_kept_on_load(blob.kit_keys_kept); } // LEVEL-3-GOAL-1
     if let Some(m) = materials.as_mut() { **m = crate::hunt_skin::loaded_materials_with_cells(blob.hide, blob.scrap, blob.ore, blob.bandages, blob.cells); }
     if let Some(k) = sentry_kills.as_mut() { k.count = blob.threshold_sentry_kills; }
+    if let Some(r) = cell_rolls.as_mut() {
+        let (ord, dry) = shared::economy_intent::migrate_legacy_power_cell_state(
+            blob.threshold_sentry_kills,
+            blob.power_cell_roll_ordinal,
+            blob.power_cell_dry_kills,
+        );
+        r.ordinal = ord;
+        r.dry_kills = dry;
+    }
     if let Some(g) = crafted.as_mut() { **g = crate::forge::CraftedGear::from_save(blob.crafted_gear, blob.equipped_crafted); }
     if let Some(mut p) = loot_plus { *p = crate::loot_plus::LootPlusState::from_save(blob.plus1_drops, blob.plus2_drops, blob.gear_temper); }
     let mut skills = skills;
@@ -647,7 +663,7 @@ fn mark_dirty(
     mut persist: ResMut<LocalSessionPersist>,
     ledger: Option<Res<RunLedger>>,
     tips_settings: Option<Res<crate::local_settings::LocalSettingsState>>,
-    (materials, sentry_kills, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
+    (materials, sentry_kills, cell_rolls, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
 ) {
     if pool.is_changed()
         || realm.is_changed()
@@ -657,6 +673,7 @@ fn mark_dirty(
         || ledger.as_ref().is_some_and(|l| l.is_changed())
         || materials.as_ref().is_some_and(|m| m.is_changed())
         || sentry_kills.as_ref().is_some_and(|k| k.is_changed())
+        || cell_rolls.as_ref().is_some_and(|r| r.is_changed())
         || crafted.as_ref().is_some_and(|c| c.is_changed())
         || loot_plus.as_ref().is_some_and(|p| p.is_changed())
         || quests.as_ref().is_some_and(|q| q.is_changed())
@@ -682,7 +699,7 @@ fn save_local_session(
     diff: Option<Res<AreaDifficulty>>,
     ledger: Option<Res<RunLedger>>,
     kit: Option<Res<crate::class_kits::KitState>>,
-    (materials, sentry_kills, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
+    (materials, sentry_kills, cell_rolls, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
     (sim_clock, sim_rng): SimTickRef,
 ) {
     if !persist.dirty || persist.refused_newer_version {
@@ -715,6 +732,8 @@ fn save_local_session(
         bandages: materials.as_ref().map(|m| m.bandages),
         cells: materials.as_ref().map(|m| m.cells),
         threshold_sentry_kills: sentry_kills.as_ref().map_or(0, |k| k.count),
+        power_cell_roll_ordinal: cell_rolls.as_ref().map(|r| r.ordinal),
+        power_cell_dry_kills: cell_rolls.as_ref().map(|r| r.dry_kills),
         sanctuary_quest_index: qsaved.as_ref().and_then(|q| q.quest_index),
         sanctuary_quest_phase: qsaved.as_ref().and_then(|q| q.phase),
         sanctuary_quest_progress: qsaved.as_ref().and_then(|q| q.progress),
@@ -2094,9 +2113,13 @@ mod tests {
 
     #[test]
     fn pc1_save_reload_mid_count_never_replays_or_skips_and_old_saves_default_zero() {
-        let temp = TempSession::new("pc1-mid-count");
+        use shared::economy_intent::{
+            migrate_legacy_power_cell_state, PowerCellRollOutcome, PowerCellSource,
+        };
+        const FIXED_SEED: u64 = 0x2026_1229_0000_0002;
+        let temp = TempSession::new("pc2-mid-stream");
 
-        // Old save without cells or threshold_sentry_kills loads both as 0.
+        // 1. Pre-PC1 old save without cells, threshold_sentry_kills, or power_cell_roll_* loads as 0.
         let legacy_json = r#"{"vitality":1.0,"harmony":1.0,"joy":1.0,"harvests":2,"tends":1,"realm":1,"first_harvest_lived":true,"whisper_lived":true,"hide":2,"scrap":4,"ore":1,"bandages":1}"#;
         fs::write(&temp.path, legacy_json).expect("write legacy save");
         let old = load_blob_at(&temp.path).expect("load legacy save");
@@ -2109,65 +2132,81 @@ mod tests {
         );
         assert_eq!(old_mats.cells, 0, "old save loads with 0 cells");
         assert_eq!(old.threshold_sentry_kills, 0, "old save loads with 0 sentry kills");
+        assert_eq!(
+            migrate_legacy_power_cell_state(
+                old.threshold_sentry_kills,
+                old.power_cell_roll_ordinal,
+                old.power_cell_dry_kills,
+            ),
+            (0, 0)
+        );
 
-        // Mid-count save after 2 kills -> reload -> kill 3 gives 0, kill 4 gives 1 -> save -> reload -> kills 5-7 give 0, kill 8 gives 2.
+        // 2. Legacy POWER-CELL-1 save with threshold_sentry_kills = 3 migrates to (ordinal=3, dry=3).
+        let pc1_json = r#"{"vitality":1.0,"harmony":1.0,"joy":1.0,"harvests":2,"tends":1,"realm":1,"first_harvest_lived":true,"whisper_lived":true,"cells":1,"threshold_sentry_kills":3}"#;
+        fs::write(&temp.path, pc1_json).expect("write pc1 save");
+        let pc1 = load_blob_at(&temp.path).expect("load pc1 save");
+        assert_eq!(pc1.cells, Some(1));
+        assert_eq!(pc1.threshold_sentry_kills, 3);
+        assert_eq!(pc1.power_cell_roll_ordinal, None);
+        assert_eq!(pc1.power_cell_dry_kills, None);
+        assert_eq!(
+            migrate_legacy_power_cell_state(
+                pc1.threshold_sentry_kills,
+                pc1.power_cell_roll_ordinal,
+                pc1.power_cell_dry_kills,
+            ),
+            (3, 3)
+        );
+
+        // 3. Mid-stream save/reload across 24 kills (saving at kill 5 and kill 9) neither replays nor skips.
         let mut mats = crate::hunt_skin::Materials::default();
-        let mut kills = crate::hunt_skin::ThresholdSentryKills::default();
-        for _ in 0..2 {
-            assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(false));
+        let mut rolls = crate::hunt_skin::PowerCellRollState::default();
+        let mut seq = String::new();
+        for step in 1..=24u64 {
+            let out = crate::hunt_skin::roll_power_cell_drop(
+                &mut mats,
+                &mut rolls,
+                PowerCellSource::ThresholdSentry,
+                FIXED_SEED,
+            );
+            seq.push(match out {
+                PowerCellRollOutcome::Dropped => 'D',
+                PowerCellRollOutcome::Missed => '.',
+                PowerCellRollOutcome::CapRefused => 'C',
+            });
+            if step == 5 || step == 9 {
+                let blob = SessionBlob {
+                    cells: Some(mats.cells),
+                    power_cell_roll_ordinal: Some(rolls.ordinal),
+                    power_cell_dry_kills: Some(rolls.dry_kills),
+                    ..SessionBlob::default()
+                };
+                assert!(save_blob_at(&temp.path, &blob));
+                let reloaded = load_blob_at(&temp.path).expect("reload mid-stream");
+                mats = crate::hunt_skin::loaded_materials_with_cells(
+                    reloaded.hide,
+                    reloaded.scrap,
+                    reloaded.ore,
+                    reloaded.bandages,
+                    reloaded.cells,
+                );
+                let (ord, dry) = migrate_legacy_power_cell_state(
+                    reloaded.threshold_sentry_kills,
+                    reloaded.power_cell_roll_ordinal,
+                    reloaded.power_cell_dry_kills,
+                );
+                rolls = crate::hunt_skin::PowerCellRollState { ordinal: ord, dry_kills: dry };
+                assert_eq!(rolls.ordinal, step);
+            }
         }
-        assert_eq!((kills.count, mats.cells), (2, 0));
-
-        let mid_blob = SessionBlob {
-            cells: Some(mats.cells),
-            threshold_sentry_kills: kills.count,
-            ..SessionBlob::default()
-        };
-        assert!(save_blob_at(&temp.path, &mid_blob));
-        let reloaded = load_blob_at(&temp.path).expect("reload mid-count save");
-        mats = crate::hunt_skin::loaded_materials_with_cells(
-            reloaded.hide,
-            reloaded.scrap,
-            reloaded.ore,
-            reloaded.bandages,
-            reloaded.cells,
-        );
-        kills.count = reloaded.threshold_sentry_kills;
-        assert_eq!((kills.count, mats.cells), (2, 0));
-
-        assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(false));
-        assert_eq!((kills.count, mats.cells), (3, 0));
-        assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(true));
-        assert_eq!((kills.count, mats.cells), (4, 1));
-
-        // Save after kill 4, reload, verify no replay of kill 4 and kill 8 grants the 2nd cell.
-        let post4_blob = SessionBlob {
-            cells: Some(mats.cells),
-            threshold_sentry_kills: kills.count,
-            ..SessionBlob::default()
-        };
-        assert!(save_blob_at(&temp.path, &post4_blob));
-        let reloaded4 = load_blob_at(&temp.path).expect("reload post-4 save");
-        mats = crate::hunt_skin::loaded_materials_with_cells(
-            reloaded4.hide,
-            reloaded4.scrap,
-            reloaded4.ore,
-            reloaded4.bandages,
-            reloaded4.cells,
-        );
-        kills.count = reloaded4.threshold_sentry_kills;
-        assert_eq!((kills.count, mats.cells), (4, 1));
-
-        for k in 5..=7u32 {
-            assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(false));
-            assert_eq!((kills.count, mats.cells), (k, 1));
-        }
-        assert_eq!(crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills), Ok(true));
-        assert_eq!((kills.count, mats.cells), (8, 2));
+        assert_eq!(seq, "........DD..D...D...D.DD");
+        assert_eq!((rolls.ordinal, rolls.dry_kills, mats.cells), (24, 0, 7));
     }
 
     #[test]
     fn pc1_every_sentry_kill_step_marks_save_dirty() {
+        use shared::economy_intent::{PowerCellRollOutcome, PowerCellSource, MATERIAL_CAP};
+
         let mut app = App::new();
         app.insert_resource(SoftRbePool::default())
             .insert_resource(SoftPlayerRealm::default())
@@ -2176,6 +2215,7 @@ mod tests {
             .insert_resource(CompanionBond::default())
             .insert_resource(crate::hunt_skin::Materials::default())
             .insert_resource(crate::hunt_skin::ThresholdSentryKills::default())
+            .insert_resource(crate::hunt_skin::PowerCellRollState::default())
             .insert_resource(LocalSessionPersist {
                 loaded: true,
                 dirty: false,
@@ -2186,21 +2226,53 @@ mod tests {
         app.update();
         app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
 
-        for step in 1..=4u32 {
+        // Steps 1..=8 on DEFAULT_WORLD_SEED include 7 misses and 1 drop; every step marks dirty.
+        for step in 1..=8u64 {
             {
                 let mut mats = *app.world().resource::<crate::hunt_skin::Materials>();
-                let mut kills = *app.world().resource::<crate::hunt_skin::ThresholdSentryKills>();
-                let _ = crate::hunt_skin::record_threshold_sentry_kill(&mut mats, &mut kills);
+                let mut rolls = *app.world().resource::<crate::hunt_skin::PowerCellRollState>();
+                let _ = crate::hunt_skin::roll_power_cell_drop(
+                    &mut mats,
+                    &mut rolls,
+                    PowerCellSource::ThresholdSentry,
+                    shared::sim_tick::DEFAULT_WORLD_SEED,
+                );
                 *app.world_mut().resource_mut::<crate::hunt_skin::Materials>() = mats;
-                *app.world_mut().resource_mut::<crate::hunt_skin::ThresholdSentryKills>() = kills;
+                *app.world_mut().resource_mut::<crate::hunt_skin::PowerCellRollState>() = rolls;
             }
             app.update();
             assert!(
                 app.world().resource::<LocalSessionPersist>().dirty,
-                "kill step {step} must mark save dirty"
+                "roll step {step} must mark save dirty"
             );
             app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
         }
+
+        // Cap-refused roll also marks save dirty because ordinal advances.
+        app.world_mut().resource_mut::<crate::hunt_skin::Materials>().cells = MATERIAL_CAP;
+        *app.world_mut().resource_mut::<crate::hunt_skin::PowerCellRollState>() =
+            crate::hunt_skin::PowerCellRollState { ordinal: 7, dry_kills: 7 };
+        app.update();
+        app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+        {
+            let mut mats = *app.world().resource::<crate::hunt_skin::Materials>();
+            let mut rolls = *app.world().resource::<crate::hunt_skin::PowerCellRollState>();
+            let out = crate::hunt_skin::roll_power_cell_drop(
+                &mut mats,
+                &mut rolls,
+                PowerCellSource::ThresholdSentry,
+                shared::sim_tick::DEFAULT_WORLD_SEED,
+            );
+            assert_eq!(out, PowerCellRollOutcome::CapRefused);
+            assert_eq!(rolls.ordinal, 8);
+            *app.world_mut().resource_mut::<crate::hunt_skin::Materials>() = mats;
+            *app.world_mut().resource_mut::<crate::hunt_skin::PowerCellRollState>() = rolls;
+        }
+        app.update();
+        assert!(
+            app.world().resource::<LocalSessionPersist>().dirty,
+            "cap-refused roll must mark save dirty"
+        );
     }
 
     #[test]
