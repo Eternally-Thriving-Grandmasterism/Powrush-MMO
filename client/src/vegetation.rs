@@ -1940,7 +1940,7 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 36] = [
+        const NOT_TREES: [(&str, usize, &str); 37] = [
             ("atmos_light_sky.rs", 1, "ATMOS-LIGHT-SKY-1: the luminous sun disc sphere on the sky dome"),
             ("aim_assist.rs", 1, "AIM-ASSIST-1: the thin gold aim line from the player to the assisted target"),
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
@@ -1977,6 +1977,7 @@ mod tests {
             ("prop_shapes.rs", 0, "none: the deer, the rock and the stepping stone are shaped meshes"),
             ("yard_regrowth.rs", 0, "none: the sapling is the shaped spruce"),
             ("unbound_camp.rs", 13, "UNBOUND-CAMP-1: angular salvaged deck plates, shelter plates, posts, mast, seams and crate of the Unbound camp, not trees"),
+            ("salvage_compact.rs", 20, "SALVAGE-COMPACT-1: rectangular steel yard deck, stacked salvaged plates, gantry crane, barter bench, scale and banner poles of Rustgate, not trees"),
         ];
         // Tree-shaped primitives that are still primitives, flagged for the lead: the experimental light-gen scatter.
         const TREE_SHAPED_LEFT: [(&str, usize, &str); 1] = [("light_gen.rs", 4, "POWRUSH_GEN=light scatter (off by default): trunk cylinder, canopy and bush spheres and a rock sphere; not in the normal game")];

@@ -13,9 +13,10 @@ from the Powrush Google Drive concept art, `docs/GDD.md` and the
 powrush.com visual direction.
 
 This file records the canon lock for those factions. It builds nothing.
-Every working name below that is not already canon is held for Sherif's
-name-lock or veto before any on-screen client copy uses it (see the
-Sherif name-veto table at the end).
+Sherif locked the faction names on 2026-12-28 (t3711u, "1a 2a 3b 4a"):
+The Salvage Compact at Rustgate, the Korrath Broken-Blade Warband at
+Bladehold, and The Quiet Hand. The Severed Signal is dropped. See the
+Sherif name table at the end.
 
 ## 1. Hard gates (all hubs)
 
@@ -52,8 +53,8 @@ Sherif name-veto table at the end).
 
 ## 3. Neutral barter and salvage outpost (WoW Goblin role)
 
-- Working council name, held for Sherif: **The Salvage Compact**.
-  Outpost working name, held for Sherif: **Rustgate**.
+- Name, locked by Sherif on 2026-12-28 (t3711u, 1a): **The Salvage Compact**.
+  Outpost name, locked by Sherif on 2026-12-28 (t3711u, 1a): **Rustgate**.
 - Placement: outer fringe of the Threshold shelf, the neutral Earth
   borderland, on `PlaceId::Heartwood`. The Threshold shelf rides the
   Heartwood hex; `PlaceId` has no separate Threshold variant
@@ -65,16 +66,17 @@ Sherif name-veto table at the end).
   maintenance). Neutral to every race and guild.
 - Not allowed: no auction house, no listing board, no Market, no mall,
   no RMT, no second currency.
-- Canon note: canon has no named neutral NPC trade faction today. Neutral
-  is a player stance, and trade stays barter. The name is therefore a
-  council working name only.
+- Canon note: canon had no named neutral NPC trade faction before the
+  lock. Neutral is a player stance, and trade stays barter. Sherif named
+  the faction and its outpost on 2026-12-28 (t3711u, 1a).
 
 ## 4. Contested stronghold loot faction (WoW Ogre role)
 
-- Working proposal (awaiting Sherif's name approval or veto): the
+- Name, locked by Sherif on 2026-12-28 (t3711u, 2a): the
   **Korrath Broken-Blade Warband**. Only the Korrath species is canon
   (`ENSLAVED_MINION_SPECIES.md` section 2.2).
-- Stronghold working name, held for Sherif: **Bladehold**.
+- Stronghold name, locked by Sherif on 2026-12-28 (t3711u, 2a):
+  **Bladehold**.
 - Placement: outer north-east fringe of `PlaceId::Depths`, opposite the
   Unbound Camp at `[-16.0, 15.0]`, clear of spawn, the Peace node, the
   Dominion Commander, the Deep Lantern, veins, the rail and pre-existing
@@ -91,18 +93,17 @@ Sherif name-veto table at the end).
 
 ## 5. Specialist and infiltrator guild (Elder Scrolls specialist guild role)
 
-- Working council name, held for Sherif: **The Severed Signal**.
-  Alternate council suggestion, held for Sherif: **The Quiet Hand**.
+- Name, locked by Sherif on 2026-12-28 (t3711u, 3b): **The Quiet Hand**.
+  The Severed Signal, the earlier council working name, is dropped.
 - Canon seed: `DRAEK_ORIGIN_AND_THE_GREAT_BETRAYAL.md` line 105 (Draek
   espionage and infiltration) and line 62 (the fled Draek sect, a deep
   secret that stays secret in-world). The guild may draw on renegade
   operatives across the peoples, working against the Crownstone. Nothing
   here reveals the fled-sect secret in play.
-- Placement: not settled. Options on the table are a hidden shadow alcove
-  on the `PlaceId::Depths` shadow fringe, or the outer perimeter of
-  `PlaceId::StalactiteCity`, kept separate from the Unbound Camp and the
-  Korrath stronghold. The Stalactite City main cavern stays a Cydruid
-  base. One council seat asked that the guild stay off Stalactite City.
+- Placement, locked by Sherif on 2026-12-28 (t3711u, 4a): a hidden shadow
+  alcove on the `PlaceId::Depths` shadow fringe, kept separate from the
+  Unbound Camp and the Korrath stronghold. Stalactite City stays purely
+  Cydruid.
 - Role: an invite-only or quest-gated covert contract board: scouting,
   Crownstone relay sabotage, extraction and bounties on high-value
   military targets. No assassination-of-innocents framing, no Elder
@@ -122,23 +123,27 @@ Sherif name-veto table at the end).
   warband. Hands held that no enslaved people anchors a loot stronghold,
   citing `LEGACY_GDD_RECONCILIATION.md` line 76. This file records the
   Korrath warband only as a rogue or breakaway warband with a redemption
-  path, and flags the point for Sherif.
+  path. Sherif settled the anchor on 2026-12-28 (t3711u, 2a): the
+  Korrath Broken-Blade Warband at Bladehold, a breakaway warband with a
+  redemption path, never a whole-species burn list. Hands's dissent stays
+  on record above.
 - Names: Hands held all three new names for Sherif. Clerk asked that new
   proper names be flagged for Sherif before on-screen copy. All new names
-  below stay working names.
+  below were working names until Sherif locked them (t3711u).
 
-## 7. Sherif name-veto table
+## 7. Sherif name table
 
-| Working name | Used for | Canon status | Needs Sherif |
+| Name | Used for | Canon status | Needs Sherif |
 |---|---|---|---|
 | The Unbound | Unbound Camp, Depths | canon (`FACTION_LEADERS.md` section 8) | no, already canon |
-| The Salvage Compact | neutral barter and salvage outpost | council working name | yes, name-lock or veto |
-| Rustgate | outpost of The Salvage Compact | council working name | yes, name-lock or veto |
+| The Salvage Compact | neutral barter and salvage outpost | locked by Sherif 2026-12-28 (t3711u, 1a) | no, locked |
+| Rustgate | outpost of The Salvage Compact | locked by Sherif 2026-12-28 (t3711u, 1a) | no, locked |
 | Korrath | stronghold species | canon (`ENSLAVED_MINION_SPECIES.md` section 2.2) | no, already canon |
-| Korrath Broken-Blade Warband | stronghold faction label | council working name | yes, name-lock or veto |
-| Bladehold | Korrath stronghold | council working name | yes, name-lock or veto |
-| The Severed Signal | specialist and infiltrator guild | council working name | yes, name-lock or veto |
-| The Quiet Hand | alternate guild name | council working name | yes, name-lock or veto |
+| Korrath Broken-Blade Warband | stronghold faction label | locked by Sherif 2026-12-28 (t3711u, 2a) | no, locked |
+| Bladehold | Korrath stronghold | locked by Sherif 2026-12-28 (t3711u, 2a) | no, locked |
+| The Severed Signal | specialist and infiltrator guild | dropped by Sherif 2026-12-28 (t3711u, 3b) | no, dropped |
+| The Quiet Hand | specialist and infiltrator guild | locked by Sherif 2026-12-28 (t3711u, 3b) | no, locked |
 
-No working name in this table may appear in client strings until Sherif
-locks it.
+A dropped name (The Severed Signal) may not appear in client strings.
+Role titles coined for an NPC office are listed for Sherif's veto on
+their own card.
