@@ -907,3 +907,7 @@ See §10, CARD EPIPHANY-PLAY-1 (docs first, Online grey).
 ## ECONOMY-CANON-1
 
 The 2026-12-28 economy and authority decisions amend the economy spectrum and the ledger plan above. See [ECONOMY_CANON.md](ECONOMY_CANON.md), including its reconciliation in section 8.
+
+## NET-CANON-1
+
+The 2026-12-28 multiplayer decision is recorded in [NET_CANON.md](NET_CANON.md): design for multiplayer now, enable it later, with game rules in engine-free `shared/`. Online stays grey.

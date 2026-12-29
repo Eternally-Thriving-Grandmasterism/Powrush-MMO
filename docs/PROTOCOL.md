@@ -179,3 +179,7 @@ Shared `hex_protocol` + `hex_join` (or equivalent) must cover:
 `LAUNCH_UX.md` · `SHARD_JOIN.md` · `F9_TWO_CLIENT_LOCALHOST.md` (dev recipe) · T-net honest mode · L3 lived-tick ingest · Peace keys law.
 
 **Thunder locked in.** Yoi ⚡
+
+## NET-CANON-1
+
+Transport and protocol status, including the open final protocol choice, is recorded in [NET_CANON.md](NET_CANON.md). Online stays grey.

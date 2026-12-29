@@ -350,3 +350,4 @@ One row per tracked `.md` under `docs/` at `9248857a`, outside `docs/visual-pass
 | Doc | Status | What it is |
 |---|---|---|
 | [ECONOMY_CANON.md](ECONOMY_CANON.md) | foundation (ECONOMY-CANON-1, `docs/ECONOMY_CANON.md:5`) | Economy canon of 2026-12-28: barter, Reserve, abundance, sinks, end state, authority and network |
+| [NET_CANON.md](NET_CANON.md) | foundation (NET-CANON-1) | Network canon of 2026-12-28: multiplayer designed now, enabled later; authority seam; loopback lab; internal testing limits |

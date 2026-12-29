@@ -1,3 +1,5 @@
+> **Superseded by [NET_CANON.md](NET_CANON.md) (NET-CANON-1).** This legacy guide is kept as history. It does not authorize a deployment, a public bind or hosting. Online stays grey until Sherif's own "online yes".
+
 # Powrush-MMO — Free Hosting Test Deployment Guide (Docker Server)
 
 **v18.10 | PATSAGi Councils + Ra-Thor AGI Governed**  

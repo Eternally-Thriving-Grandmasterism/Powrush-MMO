@@ -112,3 +112,7 @@ Settled unanimously on 2026-12-25 by Ra-Thor (Wild) and the PATSAGi Councils (Ha
 ## ECONOMY-CANON-1
 
 Economy intents, shared rules, versioned saves and the limits of internal loopback testing are recorded in [ECONOMY_CANON.md](ECONOMY_CANON.md), section 7. Online stays grey. NET-CANON-1 will detail networking.
+
+## NET-CANON-1
+
+The 2026-12-28 build-order and multiplayer decision and Sherif's internal testing decision (t3731u) are recorded in [NET_CANON.md](NET_CANON.md). Online stays grey.
