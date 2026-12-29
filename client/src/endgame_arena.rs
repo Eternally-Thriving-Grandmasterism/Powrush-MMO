@@ -211,6 +211,41 @@ pub enum ArenaTargetArchetype {
     StrongholdPillar,
 }
 
+/// POWER-CELL-2: explicit allowlist mapping arena target archetypes to Power Cell roll sources.
+/// Beasts (AlphaProwler, HeartwoodProwler) and StrongholdPillar objects are excluded.
+pub const fn arena_target_power_cell_source(
+    archetype: ArenaTargetArchetype,
+) -> Option<shared::economy_intent::PowerCellSource> {
+    match archetype {
+        ArenaTargetArchetype::ThresholdSentry => {
+            Some(shared::economy_intent::PowerCellSource::ArenaThresholdSentry)
+        }
+        ArenaTargetArchetype::StrongholdDefender => {
+            Some(shared::economy_intent::PowerCellSource::ArenaRivalDefender)
+        }
+        ArenaTargetArchetype::AlphaProwler
+        | ArenaTargetArchetype::HeartwoodProwler
+        | ArenaTargetArchetype::StrongholdPillar => None,
+    }
+}
+
+/// POWER-CELL-2: apply one arena target kill through shared economy intents if allowlisted.
+/// Non-eligible targets return None and leave roll state and Materials untouched.
+pub fn apply_arena_kill_power_cell_roll(
+    archetype: ArenaTargetArchetype,
+    materials: &mut crate::hunt_skin::Materials,
+    rolls: &mut crate::hunt_skin::PowerCellRollState,
+    world_seed: u64,
+) -> Option<shared::economy_intent::PowerCellRollOutcome> {
+    let source = arena_target_power_cell_source(archetype)?;
+    Some(crate::hunt_skin::roll_power_cell_drop(
+        materials,
+        rolls,
+        source,
+        world_seed,
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArenaTargetSpec {
     pub id: u64,
@@ -1643,7 +1678,13 @@ struct ArenaCombatCtx<'w, 's> {
     diff: Option<Res<'w, crate::difficulty::AreaDifficulty>>,
     travel: Option<Res<'w, crate::hex_travel::HexTravelState>>,
     runs: Option<Res<'w, crate::run_ledger::RunLedger>>,
+    materials: Option<ResMut<'w, crate::hunt_skin::Materials>>,
+    cell_rolls: Option<ResMut<'w, crate::hunt_skin::PowerCellRollState>>,
 }
+
+/// POWER-CELL-2: a Power Cell line waiting to follow the arena notice: (line, earliest time).
+#[derive(Default)]
+struct PowerCellFollowUp(Option<(String, f64)>);
 
 fn arena_combat_tick(
     mut commands: Commands,
@@ -1652,9 +1693,25 @@ fn arena_combat_tick(
     mut group: ResMut<GroupState>,
     mut ctx: ArenaCombatCtx,
     mut last_strikes: Local<u32>,
+    mut cell_follow_up: Local<PowerCellFollowUp>,
 ) {
     let dt = ctx.time.delta_secs();
     let now_secs = ctx.time.elapsed_secs_f64();
+
+    // POWER-CELL-2: show a queued "Power Cell added" / "Inventory full" on the existing pulse
+    // line once the arena notice on screen has run its time. A newer queued line replaces an
+    // older one that has not shown yet.
+    if let Some((line, due)) = cell_follow_up.0.clone() {
+        if now_secs >= due {
+            if let Some(epi) = ctx.epi.as_deref_mut() {
+                if now_secs >= epi.pulse_until {
+                    epi.pulse_line = line;
+                    epi.pulse_until = now_secs + crate::hunt_skin::ADDED_SECS;
+                    cell_follow_up.0 = None;
+                }
+            }
+        }
+    }
 
     if arena.victory_banner_secs > 0.0 {
         arena.victory_banner_secs = (arena.victory_banner_secs - dt).max(0.0);
@@ -1789,6 +1846,25 @@ fn arena_combat_tick(
                 String::new()
             };
 
+            let cell_outcome = if killed {
+                enc.targets.get(index).and_then(|t| {
+                    if let (Some(m), Some(r)) =
+                        (ctx.materials.as_deref_mut(), ctx.cell_rolls.as_deref_mut())
+                    {
+                        apply_arena_kill_power_cell_roll(
+                            t.archetype,
+                            m,
+                            r,
+                            shared::sim_tick::DEFAULT_WORLD_SEED,
+                        )
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
+
             if let Some(epi) = ctx.epi.as_deref_mut() {
                 let line = if killed {
                     format!(
@@ -1801,6 +1877,25 @@ fn arena_combat_tick(
                 };
                 epi.pulse_line = line;
                 epi.pulse_until = now_secs + 3.8;
+            }
+
+            // POWER-CELL-2: the defeat and Combat XP notice above stays exactly as BASE.
+            // A dropped cell or a cap refusal is queued and shown on the same pulse line
+            // once that notice has run its time, reusing "Power Cell added" / "Inventory full".
+            match cell_outcome {
+                Some(shared::economy_intent::PowerCellRollOutcome::Dropped) => {
+                    cell_follow_up.0 = Some((
+                        crate::hunt_skin::added_line(crate::hunt_skin::POWER_CELL),
+                        now_secs + 3.8,
+                    ));
+                }
+                Some(shared::economy_intent::PowerCellRollOutcome::CapRefused) => {
+                    cell_follow_up.0 = Some((
+                        crate::hunt_skin::INVENTORY_FULL.to_string(),
+                        now_secs + 3.8,
+                    ));
+                }
+                _ => {}
             }
 
             if cleared {
@@ -3402,5 +3497,289 @@ mod tests {
             0.576 * 0.80,
             0.343 * 0.66
         )));
+    }
+
+    /// Verbatim BASE copy of the arena strike notice (main 5de325ec,
+    /// client/src/endgame_arena.rs:1786-1804). BASE arena kills dropped no Power Cell,
+    /// so this notice is the pre-side of the rerouted arena kill path.
+    struct BaseArenaNoticeCtx<'a> {
+        epi: Option<&'a mut FirstHarvestEpiphany>,
+    }
+    struct BaseArenaNoticeEnc {
+        defeated: usize,
+        total: usize,
+    }
+    impl BaseArenaNoticeEnc {
+        fn defeated_count(&self) -> usize {
+            self.defeated
+        }
+        fn total_targets(&self) -> usize {
+            self.total
+        }
+    }
+    fn base_arena_strike_notice(
+        epi: &mut FirstHarvestEpiphany,
+        killed: bool,
+        name: &str,
+        rem_hp: u32,
+        max_hp: u32,
+        xp_gain: u32,
+        defeated: usize,
+        total: usize,
+        now_secs: f64,
+    ) {
+        let mut ctx = BaseArenaNoticeCtx { epi: Some(epi) };
+        let enc = BaseArenaNoticeEnc { defeated, total };
+            let xp_suffix = if xp_gain > 0 {
+                format!("  ·  +{xp_gain} Combat XP")
+            } else {
+                String::new()
+            };
+
+            if let Some(epi) = ctx.epi.as_deref_mut() {
+                let line = if killed {
+                    format!(
+                        "{name} defeated! ({}/{}){xp_suffix}",
+                        enc.defeated_count(),
+                        enc.total_targets()
+                    )
+                } else {
+                    format!("{name} {rem_hp} / {max_hp}{xp_suffix}")
+                };
+                epi.pulse_line = line;
+                epi.pulse_until = now_secs + 3.8;
+            }
+    }
+
+    fn pc2_outcome_char(o: Option<shared::economy_intent::PowerCellRollOutcome>) -> char {
+        use shared::economy_intent::PowerCellRollOutcome as O;
+        match o {
+            Some(O::Dropped) => 'D',
+            Some(O::Missed) => '.',
+            Some(O::CapRefused) => 'C',
+            None => '-',
+        }
+    }
+
+    #[test]
+    fn pc2_arena_allowlist_and_pre_post_kill_roll_golden() {
+        use shared::economy_intent::{PowerCellRollOutcome, PowerCellSource, MATERIAL_CAP};
+        let seed = shared::sim_tick::DEFAULT_WORLD_SEED;
+
+        // Allowlist proof: only ArenaThresholdSentry and ArenaRivalDefender are eligible.
+        assert_eq!(
+            arena_target_power_cell_source(ArenaTargetArchetype::ThresholdSentry),
+            Some(PowerCellSource::ArenaThresholdSentry)
+        );
+        assert_eq!(
+            arena_target_power_cell_source(ArenaTargetArchetype::StrongholdDefender),
+            Some(PowerCellSource::ArenaRivalDefender)
+        );
+        assert_eq!(arena_target_power_cell_source(ArenaTargetArchetype::AlphaProwler), None);
+        assert_eq!(arena_target_power_cell_source(ArenaTargetArchetype::HeartwoodProwler), None);
+        assert_eq!(arena_target_power_cell_source(ArenaTargetArchetype::StrongholdPillar), None);
+
+        // BASE pre-side: arena kills never rolled, so cells stay 0 and no roll state exists.
+        // The verbatim BASE notice for a kill is the defeat line with its Combat XP suffix.
+        let mut epi = FirstHarvestEpiphany::default();
+        base_arena_strike_notice(&mut epi, true, "Threshold Sentry", 0, 48, 12, 1, 3, 10.0);
+        assert_eq!(epi.pulse_line, "Threshold Sentry defeated! (1/3)  ·  +12 Combat XP");
+        assert_eq!(epi.pulse_until, 13.8);
+
+        // Non-eligible kills leave ordinal, dry_kills and cells unchanged (outcome None).
+        let mut mats = crate::hunt_skin::Materials::default();
+        let mut rolls = crate::hunt_skin::PowerCellRollState::default();
+        for arch in [
+            ArenaTargetArchetype::AlphaProwler,
+            ArenaTargetArchetype::HeartwoodProwler,
+            ArenaTargetArchetype::StrongholdPillar,
+        ] {
+            assert_eq!(apply_arena_kill_power_cell_roll(arch, &mut mats, &mut rolls, seed), None);
+        }
+        assert_eq!((rolls.ordinal, rolls.dry_kills, mats.cells), (0, 0, 0));
+
+        // POST arena sentries (foe id 2), DEFAULT_WORLD_SEED, 12 kills from ordinal 0:
+        // exact (ordinal, dry_kills, cells, outcome) after each kill.
+        let mut mats = crate::hunt_skin::Materials::default();
+        let mut rolls = crate::hunt_skin::PowerCellRollState::default();
+        let mut rows = Vec::new();
+        let mut seq = String::new();
+        for _ in 0..12 {
+            let out = apply_arena_kill_power_cell_roll(
+                ArenaTargetArchetype::ThresholdSentry,
+                &mut mats,
+                &mut rolls,
+                seed,
+            );
+            seq.push(pc2_outcome_char(out));
+            rows.push((rolls.ordinal, rolls.dry_kills, mats.cells));
+        }
+        assert_eq!(seq, ".....D....D.");
+        assert_eq!(
+            rows,
+            vec![
+                (1, 1, 0),
+                (2, 2, 0),
+                (3, 3, 0),
+                (4, 4, 0),
+                (5, 5, 0),
+                (6, 0, 1),
+                (7, 1, 1),
+                (8, 2, 1),
+                (9, 3, 1),
+                (10, 4, 1),
+                (11, 0, 2),
+                (12, 1, 2),
+            ]
+        );
+
+        // POST arena Rival defenders (foe id 3), DEFAULT_WORLD_SEED, 12 kills from ordinal 0,
+        // including the hidden pity drop on kill 11 after 8 dry kills (outcome Dropped).
+        let mut mats = crate::hunt_skin::Materials::default();
+        let mut rolls = crate::hunt_skin::PowerCellRollState::default();
+        let mut rows = Vec::new();
+        let mut seq = String::new();
+        for _ in 0..12 {
+            let out = apply_arena_kill_power_cell_roll(
+                ArenaTargetArchetype::StrongholdDefender,
+                &mut mats,
+                &mut rolls,
+                seed,
+            );
+            seq.push(pc2_outcome_char(out));
+            rows.push((rolls.ordinal, rolls.dry_kills, mats.cells));
+        }
+        assert_eq!(seq, ".D........D.");
+        assert_eq!(
+            rows,
+            vec![
+                (1, 1, 0),
+                (2, 0, 1),
+                (3, 1, 1),
+                (4, 2, 1),
+                (5, 3, 1),
+                (6, 4, 1),
+                (7, 5, 1),
+                (8, 6, 1),
+                (9, 7, 1),
+                (10, 8, 1),
+                (11, 0, 2),
+                (12, 1, 2),
+            ]
+        );
+
+        // POST cap at 50 on the Rival pity kill (ordinal 10, dry 8): CapRefused, cells 50,
+        // ordinal advances to 11, pity kept at 8.
+        let mut mats = crate::hunt_skin::Materials { cells: MATERIAL_CAP, ..Default::default() };
+        let mut rolls = crate::hunt_skin::PowerCellRollState { ordinal: 10, dry_kills: 8 };
+        let cap_out = apply_arena_kill_power_cell_roll(
+            ArenaTargetArchetype::StrongholdDefender,
+            &mut mats,
+            &mut rolls,
+            seed,
+        );
+        assert_eq!(cap_out, Some(PowerCellRollOutcome::CapRefused));
+        assert_eq!((rolls.ordinal, rolls.dry_kills, mats.cells), (11, 8, MATERIAL_CAP));
+
+        // POST cap at 50 on the arena sentry natural drop at ordinal 5: CapRefused, ordinal 6.
+        let mut mats = crate::hunt_skin::Materials { cells: MATERIAL_CAP, ..Default::default() };
+        let mut rolls = crate::hunt_skin::PowerCellRollState { ordinal: 5, dry_kills: 5 };
+        let cap_out = apply_arena_kill_power_cell_roll(
+            ArenaTargetArchetype::ThresholdSentry,
+            &mut mats,
+            &mut rolls,
+            seed,
+        );
+        assert_eq!(cap_out, Some(PowerCellRollOutcome::CapRefused));
+        assert_eq!((rolls.ordinal, rolls.dry_kills, mats.cells), (6, 5, MATERIAL_CAP));
+    }
+
+    fn pc2_step(app: &mut App, secs: f32) {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f32(secs),
+        ));
+        app.update();
+    }
+
+    /// Fights the current encounter until one target is down, returning the pulse line shown.
+    fn pc2_kill_one(app: &mut App) -> String {
+        let before = app
+            .world()
+            .resource::<EndgameArenaState>()
+            .active
+            .as_ref()
+            .map_or(0, |e| e.defeated_count());
+        for _ in 0..80 {
+            let next_home = {
+                let arena = app.world().resource::<EndgameArenaState>();
+                let Some(enc) = arena.active.as_ref() else { break };
+                if enc.defeated_count() > before {
+                    break;
+                }
+                enc.targets.iter().find(|t| t.alive()).map(|t| t.home)
+            };
+            let Some([tx, tz]) = next_home else { break };
+            app.world_mut().resource_mut::<SoftPresence>().position = Vec3::new(tx, 0.9, tz + 1.8);
+            app.world_mut().resource_mut::<CombatState>().strikes += 1;
+            pc2_step(app, 0.05);
+        }
+        app.world().resource::<FirstHarvestEpiphany>().pulse_line.clone()
+    }
+
+    #[test]
+    fn pc2_arena_drop_kill_keeps_defeat_and_combat_xp_notice_then_shows_cell_line() {
+        use crate::hunt_skin::{PowerCellRollState, Materials};
+        for (stronghold, pity_ordinal) in [(false, false), (true, false), (true, true)] {
+            let mut app = arena_harness();
+            app.init_resource::<Materials>().init_resource::<PowerCellRollState>();
+            unlock_via_muster(&mut app);
+            if stronghold {
+                assert!(app
+                    .world_mut()
+                    .resource_mut::<EndgameArenaState>()
+                    .deploy_stronghold(StrongholdId::StaveholdGate, Vec3::ZERO));
+            } else {
+                assert!(app
+                    .world_mut()
+                    .resource_mut::<EndgameArenaState>()
+                    .deploy_expedition(ExpeditionId::ThresholdSentryVault, Vec3::ZERO));
+            }
+            pc2_step(&mut app, 0.05);
+            // Ordinal 5 on an arena sentry and ordinal 1 on a Rival are natural drops;
+            // ordinal 10 / dry 8 on a Rival is the hidden pity drop.
+            *app.world_mut().resource_mut::<PowerCellRollState>() = if pity_ordinal {
+                PowerCellRollState { ordinal: 10, dry_kills: 8 }
+            } else if stronghold {
+                PowerCellRollState { ordinal: 1, dry_kills: 1 }
+            } else {
+                PowerCellRollState { ordinal: 5, dry_kills: 5 }
+            };
+            let line = pc2_kill_one(&mut app);
+            let cells = app.world().resource::<Materials>().cells;
+            assert_eq!(cells, 1, "drop kill grants one cell (stronghold={stronghold})");
+            let name = if stronghold { "Rival Gate Warden" } else { "Threshold Sentry" };
+            let want_prefix = format!("{name} defeated! (1/3)");
+            assert!(line.starts_with(&want_prefix), "defeat notice kept, got {line:?}");
+            assert_ne!(line, crate::hunt_skin::added_line(crate::hunt_skin::POWER_CELL));
+
+            // Verbatim BASE notice for the same kill, with the XP the live strike paid.
+            let xp: u32 = line
+                .rsplit_once("  ·  +")
+                .and_then(|(_, r)| r.strip_suffix(" Combat XP"))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            let mut epi = FirstHarvestEpiphany::default();
+            base_arena_strike_notice(&mut epi, true, name, 0, 48, xp, 1, 3, 0.0);
+            assert_eq!(line, epi.pulse_line, "notice text identical to BASE");
+
+            // After the defeat notice runs its time, the existing pulse line shows the cell line.
+            for _ in 0..50 {
+                pc2_step(&mut app, 0.1);
+            }
+            assert_eq!(
+                app.world().resource::<FirstHarvestEpiphany>().pulse_line,
+                crate::hunt_skin::added_line(crate::hunt_skin::POWER_CELL)
+            );
+        }
     }
 }

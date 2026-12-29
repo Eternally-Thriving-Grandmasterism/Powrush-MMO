@@ -31,8 +31,18 @@ pub const RUSTGATE_SCRAP_PER_TEMPER: u32 = 4;
 /// Rustgate Deal 3 barter cost: 6 Scrap for 1 Power Cell (one-way).
 pub const RUSTGATE_SCRAP_PER_POWER_CELL: u32 = 6;
 
-/// Interim Threshold Sentry drop cadence in Heartwood: every 4th kill grants 1 Power Cell.
-pub const THRESHOLD_SENTRY_KILLS_PER_POWER_CELL: u32 = 4;
+/// Distinct domain salt for POWER-CELL-2 counter-hash rolls (ASCII "PCELL2!#").
+pub const POWER_CELL_ROLL_SALT: u64 = 0x5043_454C_4C32_2123;
+
+/// Base Power Cell drop chance in basis points (2500 / 10000 = 25%). Tunable.
+pub const POWER_CELL_DROP_BPS: u32 = 2_500;
+
+/// Basis-point denominator for Power Cell drop rolls (10000 = 100%).
+pub const POWER_CELL_ROLL_BPS: u32 = 10_000;
+
+/// Hidden saved pity threshold (LOOT-PITY-1 pattern): after 8 dry eligible kills,
+/// the next eligible kill guarantees a drop. Never shown to players. Tunable.
+pub const POWER_CELL_PITY_AFTER: u32 = 8;
 
 /// Canonical display name of the Unbound Salvage quest reward blade.
 pub const UNBOUND_REWARD_ITEM_NAME: &str = "Unbound Salvage Blade";
@@ -257,8 +267,97 @@ pub struct EconomyState {
     pub quest_ready: BTreeSet<QuestId>,
     #[serde(default)]
     pub claimed_rewards: BTreeSet<RewardId>,
+    /// POWER-CELL-1 (retired): legacy counter kept readable for old-save migration.
     #[serde(default)]
     pub threshold_sentry_kills: u32,
+    /// POWER-CELL-2: ever-rising eligible-kill ordinal for counter-hash Power Cell rolls.
+    #[serde(default)]
+    pub power_cell_roll_ordinal: u64,
+    /// POWER-CELL-2: hidden dry eligible-kill count since last drop (pity at POWER_CELL_PITY_AFTER).
+    #[serde(default)]
+    pub power_cell_dry_kills: u32,
+}
+
+/// POWER-CELL-2: explicit allowlist of foes eligible to roll a Power Cell drop on kill.
+/// Excluded: beasts, players, Unbound, Salvage Compact, The Quiet Hand, Korrath, enslaved species.
+/// No open-world hostile humanoid exists yet; new ones join by name when built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PowerCellSource {
+    /// Open-world Heartwood Threshold Sentry (hostile machine).
+    ThresholdSentry,
+    /// Arena expedition Threshold Sentry variants (ThresholdSentryVault).
+    ArenaThresholdSentry,
+    /// Arena Stronghold rival defenders (Rival Gate/Relay/Citadel Wardens/Guards).
+    ArenaRivalDefender,
+}
+
+impl PowerCellSource {
+    /// Stable numeric foe id mixed into the counter hash.
+    pub const fn foe_id(self) -> u32 {
+        match self {
+            PowerCellSource::ThresholdSentry => 1,
+            PowerCellSource::ArenaThresholdSentry => 2,
+            PowerCellSource::ArenaRivalDefender => 3,
+        }
+    }
+}
+
+/// Outcome of one POWER-CELL-2 eligible-kill roll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PowerCellRollOutcome {
+    /// Roll hit (naturally or via hidden pity) and 1 Power Cell was added to Materials.
+    Dropped,
+    /// Roll missed; hidden dry-kill counter incremented.
+    Missed,
+    /// Roll hit, but Materials.cells was already at MATERIAL_CAP (50); ordinal still advanced.
+    CapRefused,
+}
+
+/// Pure counter-based hash for POWER-CELL-2 drops (no sim_rng, no raw loot_hash).
+/// Mixes the ever-rising eligible-kill ordinal, foe id, world seed and distinct salt.
+/// Uses wrapping arithmetic so large u64 ordinals never saturate or overflow.
+pub const fn power_cell_roll_hash(ordinal: u64, foe_id: u32, world_seed: u64) -> u64 {
+    let mut z = ordinal
+        .wrapping_add(POWER_CELL_ROLL_SALT)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ world_seed.wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ (foe_id as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Pure drop decision for one eligible kill. Returns (dropped, pity_triggered).
+pub const fn power_cell_roll_hits(
+    ordinal: u64,
+    dry_kills: u32,
+    foe_id: u32,
+    world_seed: u64,
+) -> (bool, bool) {
+    if dry_kills >= POWER_CELL_PITY_AFTER {
+        return (true, true);
+    }
+    let roll = (power_cell_roll_hash(ordinal, foe_id, world_seed)
+        % POWER_CELL_ROLL_BPS as u64) as u32;
+    (roll < POWER_CELL_DROP_BPS, false)
+}
+
+/// Migrates a legacy POWER-CELL-1 save (threshold_sentry_kills only) into POWER-CELL-2 roll state.
+/// When saved_ordinal / saved_dry_kills are present (Some), they are used verbatim.
+pub const fn migrate_legacy_power_cell_state(
+    legacy_sentry_kills: u32,
+    saved_ordinal: Option<u64>,
+    saved_dry_kills: Option<u32>,
+) -> (u64, u32) {
+    let ordinal = match saved_ordinal {
+        Some(v) => v,
+        None => legacy_sentry_kills as u64,
+    };
+    let dry_kills = match saved_dry_kills {
+        Some(v) => v,
+        None => legacy_sentry_kills % 4,
+    };
+    (ordinal, dry_kills)
 }
 
 impl EconomyState {
@@ -325,8 +424,11 @@ pub enum EconomyIntent {
     ClaimQuestReward { quest_id: QuestId, reward_id: RewardId },
     /// Explicit inventory state move.
     InventoryMove(InventoryOp),
-    /// Record one Heartwood Threshold Sentry kill; every 4th kill grants 1 Power Cell.
-    RecordThresholdSentryKill,
+    /// POWER-CELL-2: roll a counter-hash Power Cell drop for one allowlisted foe kill.
+    RollPowerCellDrop {
+        source: PowerCellSource,
+        world_seed: u64,
+    },
 }
 
 /// Typed rejection returned by `apply_intent` without mutating state.
@@ -373,9 +475,12 @@ pub enum IntentEffect {
         leveled: Option<(usize, u32)>,
     },
     InventoryMoved(InventoryOp),
-    ThresholdSentryKill {
-        kills: u32,
-        power_cell_granted: bool,
+    PowerCellRolled {
+        source: PowerCellSource,
+        ordinal: u64,
+        dry_kills: u32,
+        outcome: PowerCellRollOutcome,
+        pity_triggered: bool,
     },
 }
 
@@ -442,26 +547,48 @@ pub fn apply_intent(
             apply_claim_quest_reward(state, quest_id, reward_id)
         }
         EconomyIntent::InventoryMove(op) => apply_inventory_move(state, op),
-        EconomyIntent::RecordThresholdSentryKill => apply_threshold_sentry_kill(state),
+        EconomyIntent::RollPowerCellDrop { source, world_seed } => {
+            apply_power_cell_roll(state, *source, *world_seed)
+        }
     }
 }
 
-fn apply_threshold_sentry_kill(state: &EconomyState) -> Result<IntentApplied, IntentReject> {
-    let next_kills = state.threshold_sentry_kills.saturating_add(1);
-    let due = next_kills.is_multiple_of(THRESHOLD_SENTRY_KILLS_PER_POWER_CELL);
-    if due && state.materials.cells.saturating_add(1) > MATERIAL_CAP {
-        return Err(IntentReject::InventoryFull);
-    }
+fn apply_power_cell_roll(
+    state: &EconomyState,
+    source: PowerCellSource,
+    world_seed: u64,
+) -> Result<IntentApplied, IntentReject> {
+    let (dropped, pity_triggered) = power_cell_roll_hits(
+        state.power_cell_roll_ordinal,
+        state.power_cell_dry_kills,
+        source.foe_id(),
+        world_seed,
+    );
+    let next_ordinal = state.power_cell_roll_ordinal.wrapping_add(1);
     let mut next = state.clone();
-    next.threshold_sentry_kills = next_kills;
-    if due {
-        next.materials.cells += 1;
-    }
+    next.power_cell_roll_ordinal = next_ordinal;
+
+    let outcome = if dropped {
+        if state.materials.cells < MATERIAL_CAP {
+            next.materials.cells += 1;
+            next.power_cell_dry_kills = 0;
+            PowerCellRollOutcome::Dropped
+        } else {
+            PowerCellRollOutcome::CapRefused
+        }
+    } else {
+        next.power_cell_dry_kills = state.power_cell_dry_kills.saturating_add(1);
+        PowerCellRollOutcome::Missed
+    };
+
     Ok(IntentApplied {
-        state: next,
-        effect: IntentEffect::ThresholdSentryKill {
-            kills: next_kills,
-            power_cell_granted: due,
+        state: next.clone(),
+        effect: IntentEffect::PowerCellRolled {
+            source,
+            ordinal: next_ordinal,
+            dry_kills: next.power_cell_dry_kills,
+            outcome,
+            pity_triggered,
         },
     })
 }
@@ -1095,53 +1222,344 @@ mod tests {
 
     #[test]
     fn power_cell_threshold_sentry_drop_golden_and_deterministic_replay() {
+        let seed = crate::sim_tick::DEFAULT_WORLD_SEED;
+        let intent = EconomyIntent::RollPowerCellDrop {
+            source: PowerCellSource::ThresholdSentry,
+            world_seed: seed,
+        };
         let mut st = EconomyState::default();
-        assert_eq!((st.threshold_sentry_kills, st.materials.cells), (0, 0));
+        assert_eq!((st.power_cell_roll_ordinal, st.power_cell_dry_kills, st.materials.cells), (0, 0, 0));
 
-        // Kills 1-3 give 0 cells; kill 4 gives 1; kills 5-7 stay 1; kill 8 gives 2.
-        let expected = [
-            (1, 0, false),
-            (2, 0, false),
-            (3, 0, false),
-            (4, 1, true),
-            (5, 1, false),
-            (6, 1, false),
-            (7, 1, false),
-            (8, 2, true),
-        ];
-        for (want_kills, want_cells, want_granted) in expected {
-            let applied = apply_intent(&st, &EconomyIntent::RecordThresholdSentryKill)
-                .expect("sentry kill intent");
-            assert_eq!(
-                applied.effect,
-                IntentEffect::ThresholdSentryKill {
-                    kills: want_kills,
-                    power_cell_granted: want_granted,
-                }
-            );
-            assert_eq!(applied.state.threshold_sentry_kills, want_kills);
-            assert_eq!(applied.state.materials.cells, want_cells);
+        // DEFAULT_WORLD_SEED over 20 eligible kills: drops at kill index 7 (ord 8) and 15 (ord 16).
+        let mut seq = String::new();
+        for step in 1..=20u64 {
+            let applied = apply_intent(&st, &intent).expect("roll intent");
+            let IntentEffect::PowerCellRolled {
+                source,
+                ordinal,
+                outcome,
+                pity_triggered,
+                ..
+            } = applied.effect else {
+                panic!("expected PowerCellRolled");
+            };
+            assert_eq!(source, PowerCellSource::ThresholdSentry);
+            assert_eq!(ordinal, step);
+            assert!(!pity_triggered);
+            seq.push(match outcome {
+                PowerCellRollOutcome::Dropped => 'D',
+                PowerCellRollOutcome::Missed => '.',
+                PowerCellRollOutcome::CapRefused => 'C',
+            });
             st = applied.state;
         }
+        assert_eq!(seq, ".......D.......D....");
+        assert_eq!((st.power_cell_roll_ordinal, st.power_cell_dry_kills, st.materials.cells), (20, 4, 2));
 
-        // Replaying the same 8-kill sequence from a fresh state produces identical state.
+        // Replaying the same 20-kill sequence from a fresh state produces identical state.
         let mut replay = EconomyState::default();
-        for _ in 0..8 {
-            replay = apply_intent(&replay, &EconomyIntent::RecordThresholdSentryKill)
-                .expect("replay kill")
-                .state;
+        for _ in 0..20 {
+            replay = apply_intent(&replay, &intent).expect("replay roll").state;
         }
         assert_eq!(replay, st);
 
-        // At MATERIAL_CAP = 50 on the 4th kill, drop refuses with InventoryFull and changes nothing.
+        // At MATERIAL_CAP = 50 on a hitting roll (ord 7), refusal adds nothing but ordinal advances.
         let mut full = EconomyState::default();
-        full.threshold_sentry_kills = 3;
+        full.power_cell_roll_ordinal = 7;
+        full.power_cell_dry_kills = 7;
         full.materials.cells = MATERIAL_CAP;
+        let refused = apply_intent(&full, &intent).expect("cap refusal persists ordinal");
         assert_eq!(
-            apply_intent(&full, &EconomyIntent::RecordThresholdSentryKill),
-            Err(IntentReject::InventoryFull)
+            refused.effect,
+            IntentEffect::PowerCellRolled {
+                source: PowerCellSource::ThresholdSentry,
+                ordinal: 8,
+                dry_kills: 7,
+                outcome: PowerCellRollOutcome::CapRefused,
+                pity_triggered: false,
+            }
         );
-        assert_eq!((full.threshold_sentry_kills, full.materials.cells), (3, MATERIAL_CAP));
+        assert_eq!(refused.state.materials.cells, MATERIAL_CAP);
+        assert_eq!(refused.state.power_cell_roll_ordinal, 8);
+    }
+
+    #[test]
+    fn power_cell_2_fixed_seed_24_kill_golden_with_pity_trigger() {
+        const FIXED_SEED: u64 = 0x2026_1229_0000_0002;
+        let intent = EconomyIntent::RollPowerCellDrop {
+            source: PowerCellSource::ThresholdSentry,
+            world_seed: FIXED_SEED,
+        };
+        let mut st = EconomyState::default();
+        let mut seq = String::new();
+        let mut pity_ordinals = Vec::new();
+
+        for step in 1..=24u64 {
+            let applied = apply_intent(&st, &intent).expect("roll intent");
+            let IntentEffect::PowerCellRolled {
+                ordinal,
+                outcome,
+                pity_triggered,
+                ..
+            } = applied.effect else {
+                panic!("expected PowerCellRolled");
+            };
+            assert_eq!(ordinal, step);
+            if pity_triggered {
+                pity_ordinals.push(step);
+            }
+            seq.push(match (outcome, pity_triggered) {
+                (PowerCellRollOutcome::Dropped, true) => 'P',
+                (PowerCellRollOutcome::Dropped, false) => 'D',
+                (PowerCellRollOutcome::Missed, _) => '.',
+                (PowerCellRollOutcome::CapRefused, _) => 'C',
+            });
+            st = applied.state;
+        }
+
+        // Exact 24-kill golden: 8 misses -> pity drop on 9th kill -> 6 natural drops.
+        assert_eq!(seq, "........PD..D...D...D.DD");
+        assert_eq!(pity_ordinals, vec![9]);
+        assert_eq!((st.power_cell_roll_ordinal, st.power_cell_dry_kills, st.materials.cells), (24, 0, 7));
+
+        // Mid-stream save/reload at kill 5 and kill 9 neither replays nor skips any roll.
+        let mut split = EconomyState::default();
+        let mut split_seq = String::new();
+        for step in 1..=24u64 {
+            let applied = apply_intent(&split, &intent).expect("split roll");
+            let IntentEffect::PowerCellRolled { outcome, pity_triggered, .. } = applied.effect else {
+                panic!("expected PowerCellRolled");
+            };
+            split_seq.push(match (outcome, pity_triggered) {
+                (PowerCellRollOutcome::Dropped, true) => 'P',
+                (PowerCellRollOutcome::Dropped, false) => 'D',
+                (PowerCellRollOutcome::Missed, _) => '.',
+                (PowerCellRollOutcome::CapRefused, _) => 'C',
+            });
+            split = applied.state;
+            if step == 5 || step == 9 {
+                let json = serde_json::to_string(&split).expect("serialize mid-stream");
+                split = serde_json::from_str(&json).expect("reload mid-stream");
+            }
+        }
+        assert_eq!(split_seq, seq);
+        assert_eq!(split, st);
+    }
+
+    #[test]
+    fn power_cell_2_large_ordinal_no_saturation_or_overflow() {
+        let seed = crate::sim_tick::DEFAULT_WORLD_SEED;
+        let intent = EconomyIntent::RollPowerCellDrop {
+            source: PowerCellSource::ArenaRivalDefender,
+            world_seed: seed,
+        };
+
+        // Past u32::MAX advances without saturation.
+        let mut near_u32 = EconomyState::default();
+        near_u32.power_cell_roll_ordinal = u64::from(u32::MAX);
+        let a1 = apply_intent(&near_u32, &intent).expect("u32::MAX roll");
+        assert_eq!(a1.state.power_cell_roll_ordinal, u64::from(u32::MAX) + 1);
+
+        // Across u64::MAX wraps cleanly to 0 with no panic and distinct hashes.
+        let mut near_u64 = EconomyState::default();
+        near_u64.power_cell_roll_ordinal = u64::MAX - 1;
+        let b1 = apply_intent(&near_u64, &intent).expect("u64::MAX - 1 roll");
+        assert_eq!(b1.state.power_cell_roll_ordinal, u64::MAX);
+        let b2 = apply_intent(&b1.state, &intent).expect("u64::MAX roll");
+        assert_eq!(b2.state.power_cell_roll_ordinal, 0);
+        let b3 = apply_intent(&b2.state, &intent).expect("wrapped 0 roll");
+        assert_eq!(b3.state.power_cell_roll_ordinal, 1);
+
+        let h_max = power_cell_roll_hash(u64::MAX, PowerCellSource::ArenaRivalDefender.foe_id(), seed);
+        let h_zero = power_cell_roll_hash(0, PowerCellSource::ArenaRivalDefender.foe_id(), seed);
+        assert_ne!(h_max, h_zero);
+    }
+
+    #[test]
+    fn power_cell_2_legacy_migration_golden() {
+        assert_eq!(migrate_legacy_power_cell_state(0, None, None), (0, 0));
+        assert_eq!(migrate_legacy_power_cell_state(3, None, None), (3, 3));
+        assert_eq!(migrate_legacy_power_cell_state(4, None, None), (4, 0));
+        assert_eq!(migrate_legacy_power_cell_state(7, None, None), (7, 3));
+        assert_eq!(migrate_legacy_power_cell_state(3, Some(10), Some(2)), (10, 2));
+        assert_eq!(migrate_legacy_power_cell_state(3, Some(0), Some(0)), (0, 0));
+    }
+
+    /// Verbatim BASE copies for POWER-CELL-2 pre/post goldens (main 5de325ec).
+    /// Only change: apply_threshold_sentry_kill renamed base_apply_threshold_sentry_kill.
+    mod base_pc1 {
+        use super::{EconomyState, IntentReject, MATERIAL_CAP};
+
+        /// BASE IntentApplied.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub struct IntentApplied {
+            pub state: EconomyState,
+            pub effect: IntentEffect,
+        }
+
+        /// BASE IntentEffect::ThresholdSentryKill.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum IntentEffect {
+            ThresholdSentryKill {
+                kills: u32,
+                power_cell_granted: bool,
+            },
+        }
+
+        /// Interim Threshold Sentry drop cadence in Heartwood: every 4th kill grants 1 Power Cell.
+        pub const THRESHOLD_SENTRY_KILLS_PER_POWER_CELL: u32 = 4;
+
+        fn base_apply_threshold_sentry_kill(state: &EconomyState) -> Result<IntentApplied, IntentReject> {
+            let next_kills = state.threshold_sentry_kills.saturating_add(1);
+            let due = next_kills.is_multiple_of(THRESHOLD_SENTRY_KILLS_PER_POWER_CELL);
+            if due && state.materials.cells.saturating_add(1) > MATERIAL_CAP {
+                return Err(IntentReject::InventoryFull);
+            }
+            let mut next = state.clone();
+            next.threshold_sentry_kills = next_kills;
+            if due {
+                next.materials.cells += 1;
+            }
+            Ok(IntentApplied {
+                state: next,
+                effect: IntentEffect::ThresholdSentryKill {
+                    kills: next_kills,
+                    power_cell_granted: due,
+                },
+            })
+        }
+
+        #[test]
+        fn power_cell_2_pre_post_golden_vs_verbatim_base_every_4th() {
+            use super::{apply_intent, EconomyIntent, IntentEffect as PostEffect, PowerCellRollOutcome, PowerCellSource};
+
+            // BASE pre-side, kills 1..=8 from a fresh state: exact (kills, cells, granted).
+            let mut base_st = EconomyState::default();
+            let mut base_rows = Vec::new();
+            for _ in 1..=8u32 {
+                let IntentApplied { state, effect } =
+                    base_apply_threshold_sentry_kill(&base_st).expect("base kill");
+                let IntentEffect::ThresholdSentryKill { kills, power_cell_granted } = effect;
+                base_rows.push((kills, state.materials.cells, power_cell_granted));
+                base_st = state;
+            }
+            assert_eq!(
+                base_rows,
+                vec![
+                    (1, 0, false),
+                    (2, 0, false),
+                    (3, 0, false),
+                    (4, 1, true),
+                    (5, 1, false),
+                    (6, 1, false),
+                    (7, 1, false),
+                    (8, 2, true),
+                ]
+            );
+            // BASE cap at 50 on the 4th kill: Err(InventoryFull), state unchanged at (3, 50).
+            let mut base_full = EconomyState::default();
+            base_full.threshold_sentry_kills = 3;
+            base_full.materials.cells = MATERIAL_CAP;
+            assert_eq!(
+                base_apply_threshold_sentry_kill(&base_full),
+                Err(IntentReject::InventoryFull)
+            );
+            assert_eq!((base_full.threshold_sentry_kills, base_full.materials.cells), (3, MATERIAL_CAP));
+
+            // POST: Threshold Sentry rolls on DEFAULT_WORLD_SEED, kills 1..=8: exact
+            // (ordinal, dry_kills, cells, outcome). Every-4th is retired: kill 4 misses, kill 8 drops.
+            let intent = EconomyIntent::RollPowerCellDrop {
+                source: PowerCellSource::ThresholdSentry,
+                world_seed: crate::sim_tick::DEFAULT_WORLD_SEED,
+            };
+            let mut post_st = EconomyState::default();
+            let mut post_rows = Vec::new();
+            for _ in 1..=8u64 {
+                let applied = apply_intent(&post_st, &intent).expect("post roll");
+                let PostEffect::PowerCellRolled { ordinal, dry_kills, outcome, .. } = applied.effect
+                else {
+                    unreachable!("expected PowerCellRolled");
+                };
+                post_rows.push((ordinal, dry_kills, applied.state.materials.cells, outcome));
+                post_st = applied.state;
+            }
+            use PowerCellRollOutcome::{Dropped, Missed};
+            assert_eq!(
+                post_rows,
+                vec![
+                    (1, 1, 0, Missed),
+                    (2, 2, 0, Missed),
+                    (3, 3, 0, Missed),
+                    (4, 4, 0, Missed),
+                    (5, 5, 0, Missed),
+                    (6, 6, 0, Missed),
+                    (7, 7, 0, Missed),
+                    (8, 0, 1, Dropped),
+                ]
+            );
+
+            // POST cap at 50 on the hitting roll at ordinal 7: CapRefused, cells stay 50,
+            // ordinal advances to 8 (BASE refused and froze its counter at 3).
+            let mut post_full = EconomyState::default();
+            post_full.power_cell_roll_ordinal = 7;
+            post_full.power_cell_dry_kills = 7;
+            post_full.materials.cells = MATERIAL_CAP;
+            let refused = apply_intent(&post_full, &intent).expect("post cap refusal");
+            assert_eq!(
+                refused.effect,
+                PostEffect::PowerCellRolled {
+                    source: PowerCellSource::ThresholdSentry,
+                    ordinal: 8,
+                    dry_kills: 7,
+                    outcome: PowerCellRollOutcome::CapRefused,
+                    pity_triggered: false,
+                }
+            );
+            assert_eq!((refused.state.power_cell_roll_ordinal, refused.state.materials.cells), (8, MATERIAL_CAP));
+        }
+
+    }
+
+    #[test]
+    fn power_cell_2_no_arbitrage_covers_dropped_cells() {
+        // A dropped Power Cell has no salvage or reverse-barter path back to Scrap.
+        let mut st = EconomyState::default();
+        st.power_cell_roll_ordinal = 7; // guaranteed natural hit on DEFAULT_WORLD_SEED
+        let dropped = apply_intent(
+            &st,
+            &EconomyIntent::RollPowerCellDrop {
+                source: PowerCellSource::ThresholdSentry,
+                world_seed: crate::sim_tick::DEFAULT_WORLD_SEED,
+            },
+        )
+        .expect("drop cell");
+        assert_eq!(dropped.state.materials.cells, 1);
+        assert_eq!(dropped.state.materials.scrap, 0);
+
+        // Salvage is refused atomically.
+        assert_eq!(
+            apply_intent(
+                &dropped.state,
+                &EconomyIntent::SalvageItem {
+                    item_id: ItemId::power_cell(),
+                },
+            ),
+            Err(IntentReject::ItemNotSalvageable(ItemId::power_cell()))
+        );
+        // Rustgate barter is strictly one-way (6 Scrap -> 1 Cell) and cannot spend Cells.
+        assert_eq!(
+            apply_intent(
+                &dropped.state,
+                &EconomyIntent::BarterDeal {
+                    deal_id: DealId::rustgate_scrap_for_power_cell(),
+                },
+            ),
+            Err(IntentReject::InsufficientMaterial {
+                material: MaterialId::Scrap,
+                required: RUSTGATE_SCRAP_PER_POWER_CELL,
+                available: 0,
+            })
+        );
     }
 
     #[test]
