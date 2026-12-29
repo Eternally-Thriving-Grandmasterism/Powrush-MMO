@@ -113,21 +113,22 @@ pub const DUEL_WIN_CAP_PULSE: &str = "Honor duel won - honor proven";
 pub const DUEL_WIN_INV_FULL_PULSE: &str =
     "Inventory full - free a gear slot for Korrath Oathbreaker Blade";
 
-/// Bladehold palette: canon Korrath tarnished gold and purple, with deep crimson as the accent.
+/// Bladehold palette: canon Korrath tarnished gold and purple.
+/// Deep crimson is kept from main as the accent and remains open to Sherif's veto.
 /// Sherif chose tarnished gold and purple on 2026-12-29 (t3740u, 1b), replacing cool steel and slate.
 /// Tarnished gold is aged metallic gold (red > green > blue, wide red-blue gap), never tan or brown.
 /// Every colour passes !climate_plane::is_brown_beige_family and ART_BIBLE rig rules.
 /// Darker, slightly greener aged brass for recessed trim and lower accents.
-pub const GOLD_DEEP: [f32; 3] = [0.680, 0.545, 0.220];
+pub const GOLD_DEEP: [f32; 3] = [0.725, 0.615, 0.215];
 pub const PURPLE_DEEP: [f32; 3] = [0.235, 0.157, 0.314];
-pub const GOLD_TARNISHED: [f32; 3] = [0.725, 0.590, 0.270];
+pub const GOLD_TARNISHED: [f32; 3] = [0.770, 0.655, 0.255];
 pub const CRIMSON_DEEP: [f32; 3] = [0.58, 0.05, 0.12];
 pub const EMBER_RED: [f32; 3] = [0.78, 0.08, 0.16];
-pub const GOLD_PALE: [f32; 3] = [0.730, 0.600, 0.275];
+pub const GOLD_PALE: [f32; 3] = [0.775, 0.665, 0.260];
 /// Brighter tarnished gold for the lower pair of Korrath arms so all four arms separate visually.
-const ARM_LIGHT: [f32; 3] = [0.705, 0.570, 0.250];
+const ARM_LIGHT: [f32; 3] = [0.750, 0.638, 0.235];
 /// Bright gold hit flash for the Korrath Champion.
-const CHAMPION_FLASH: [f32; 3] = [0.80, 0.64, 0.30];
+const CHAMPION_FLASH: [f32; 3] = [0.830, 0.715, 0.300];
 /// Sickly purple trim for the Korrath figures, clearly purple rather than grey.
 pub const PURPLE_TRIM: [f32; 3] = [0.39, 0.255, 0.49];
 /// Darkest purple for the bastion base, parapet and figure underlayers.
@@ -142,6 +143,24 @@ pub const PALETTE: [[f32; 3]; 7] = [
     EMBER_RED,
     GOLD_PALE,
     PURPLE_TRIM,
+];
+
+/// Text colours used by the Duel Warden prompt and card.
+const UI_PROMPT_TEXT: [f32; 3] = [0.92, 0.36, 0.38];
+const UI_CARD_CRIMSON: [f32; 3] = [0.78, 0.20, 0.24];
+/// Light gold for the Warden's name and buttons, readable on the dark card.
+const UI_GOLD_TEXT: [f32; 3] = [0.96, 0.87, 0.44];
+const UI_DIM_TEXT: [f32; 3] = [0.76, 0.68, 0.84];
+const UI_BODY_TEXT: [f32; 3] = [0.92, 0.94, 0.97];
+const UI_STATUS_TEXT: [f32; 3] = [0.96, 0.72, 0.72];
+#[cfg(test)]
+const UI_TEXT_COLOURS: [(&str, [f32; 3]); 6] = [
+    ("UI_PROMPT_TEXT", UI_PROMPT_TEXT),
+    ("UI_CARD_CRIMSON", UI_CARD_CRIMSON),
+    ("UI_GOLD_TEXT", UI_GOLD_TEXT),
+    ("UI_DIM_TEXT", UI_DIM_TEXT),
+    ("UI_BODY_TEXT", UI_BODY_TEXT),
+    ("UI_STATUS_TEXT", UI_STATUS_TEXT),
 ];
 
 /// Prompt shown when standing within talk reach of the Duel Warden.
@@ -450,7 +469,7 @@ fn bladehold_wear_images() -> Image {
             let band = (-((diagonal - 0.38) / 0.13).powi(2)).exp();
             let secondary = (-((diagonal - 0.78) / 0.08).powi(2)).exp();
             let wear = ((x * 17 + y * 31 + (x * y) % 13) % 23) as f32 / 22.0;
-            let lift = ((0.70 + 0.20 * band + 0.10 * secondary) * (0.78 + 0.22 * bevel)
+            let lift = ((0.76 + 0.16 * band + 0.08 * secondary) * (0.86 + 0.14 * bevel)
                 * (0.94 + 0.06 * wear)).clamp(0.0, 1.0);
             // Reflected bands are slightly paler, like light on aged brass.
             shine.extend_from_slice(&[
@@ -771,7 +790,7 @@ fn spawn_keep(
         p.spawn((
             Name::new("BladeholdWarmFillLight"),
             PointLight {
-                color: Color::srgb(1.0, 0.94, 0.86),
+                color: Color::srgb(1.0, 0.98, 0.89),
                 intensity: 180_000.0,
                 range: 14.0,
                 shadow_maps_enabled: false,
@@ -783,7 +802,7 @@ fn spawn_keep(
         p.spawn((
             Name::new("BladeholdWarmFillLight"),
             PointLight {
-                color: Color::srgb(1.0, 0.94, 0.86),
+                color: Color::srgb(1.0, 0.98, 0.89),
                 intensity: 150_000.0,
                 radius: 0.5,
                 range: 12.0,
@@ -1369,7 +1388,7 @@ fn bladehold_warden_ui(
     >,
 ) {
     let Ok(cam) = cams.single() else { return };
-    let crimson_hi = Color::srgb(0.92, 0.36, 0.38);
+    let crimson_hi = col(UI_PROMPT_TEXT);
 
     let want_prompt = state.near && !state.open;
     match (want_prompt, prompt_roots.iter().next()) {
@@ -1446,9 +1465,9 @@ fn bladehold_warden_ui(
 }
 
 fn spawn_warden_card(cmd: &mut Commands, cam: Entity, status: &str, btn_label: &str) {
-    let trim = Color::srgb(0.78, 0.20, 0.24);
-    let bone = Color::srgb(0.80, 0.70, 0.46);
-    let text_dim = Color::srgb(0.76, 0.68, 0.84);
+    let trim = col(UI_CARD_CRIMSON);
+    let bone = col(UI_GOLD_TEXT);
+    let text_dim = col(UI_DIM_TEXT);
     cmd.spawn((
         WardenCardRoot,
         Node {
@@ -1489,7 +1508,7 @@ fn spawn_warden_card(cmd: &mut Commands, cam: Entity, status: &str, btn_label: &
             c.spawn((
                 Text::new(WARDEN_IDLE_LINE),
                 TextFont { font_size: FontSize::Px(15.0), ..default() },
-                TextColor(Color::srgb(0.92, 0.94, 0.97)),
+                TextColor(col(UI_BODY_TEXT)),
             ));
             c.spawn((
                 Text::new(WARDEN_REDEMPTION_LINE),
@@ -1500,7 +1519,7 @@ fn spawn_warden_card(cmd: &mut Commands, cam: Entity, status: &str, btn_label: &
                 WardenStatusText,
                 Text::new(status),
                 TextFont { font_size: FontSize::Px(14.0), ..default() },
-                TextColor(Color::srgb(0.96, 0.72, 0.72)),
+                TextColor(col(UI_STATUS_TEXT)),
             ));
             c.spawn((
                 Node {
@@ -1788,10 +1807,10 @@ mod tests {
                     assert!(gold || purple, "{name}: not a canon gold or purple {base:?}");
                     if gold {
                         assert!(base.red > base.green && base.green > base.blue, "{name}: gold order {base:?}");
-                        assert!(base.red - base.blue >= 0.45, "{name}: gold must not drift tan {base:?}");
+                        assert!(base.red - base.blue >= 0.50, "{name}: gold must clear the brown/beige threshold by 0.05 {base:?}");
                         assert!((0.85..=1.0).contains(&m.metallic), "{name}: tarnished gold must be metallic");
                         assert!((0.40..=0.55).contains(&m.perceptual_roughness), "{name}: gold roughness");
-                        assert!(base.red <= 0.74, "{name}: gold base must stay below full brightness");
+                        assert!(base.red <= 0.78, "{name}: gold base must stay below full brightness");
                         assert!(m.emissive.red <= LinearRgba::from(m.base_color).red * 1.20 + 1e-5, "{name}: gold must not glow flat yellow");
                     } else {
                         assert!(base.blue > base.red && base.blue > base.green, "{name}: purple order {base:?}");
@@ -2054,10 +2073,10 @@ mod tests {
 
     #[test]
     fn kp1_palette_constants_are_canon_tarnished_gold_and_purple() {
-        assert_eq!(GOLD_DEEP, [0.680, 0.545, 0.220]);
+        assert_eq!(GOLD_DEEP, [0.725, 0.615, 0.215]);
         assert_eq!(PURPLE_DEEP, [0.235, 0.157, 0.314]);
-        assert_eq!(GOLD_TARNISHED, [0.725, 0.590, 0.270]);
-        assert_eq!(GOLD_PALE, [0.730, 0.600, 0.275]);
+        assert_eq!(GOLD_TARNISHED, [0.770, 0.655, 0.255]);
+        assert_eq!(GOLD_PALE, [0.775, 0.665, 0.260]);
         assert_eq!(PURPLE_TRIM, [0.39, 0.255, 0.49]);
         assert_eq!(PURPLE_SHADOW, [0.216, 0.137, 0.286]);
         assert_eq!(PURPLE_MAT, [0.267, 0.176, 0.353]);
@@ -2065,6 +2084,95 @@ mod tests {
         for c in PALETTE.into_iter().chain([PURPLE_SHADOW, PURPLE_MAT, ARM_LIGHT, CHAMPION_FLASH]) {
             assert!(!crate::climate_plane::is_brown_beige_family(col(c)), "brown/beige {c:?}");
         }
+
+        // Exercise both states of the real Warden UI, so a colour used by any
+        // spawned text cannot escape the palette check.
+        let mut ui = App::new();
+        ui.init_resource::<BladeholdState>()
+            .add_systems(Update, bladehold_warden_ui);
+        ui.world_mut().spawn(LivedUiCamera);
+        let mut seen_text = 0;
+        for open in [false, true] {
+            {
+                let mut state = ui.world_mut().resource_mut::<BladeholdState>();
+                state.near = true;
+                state.open = open;
+            }
+            ui.update();
+            for text in ui.world_mut().query::<&TextColor>().iter(ui.world()) {
+                let c = text.0.to_srgba();
+                assert!(!crate::climate_plane::is_brown_beige_family(text.0), "brown/beige UI text {c:?}");
+                assert!(
+                    UI_TEXT_COLOURS.iter().any(|(_, v)| col(*v) == text.0),
+                    "UI text colour missing from the checked list {c:?}"
+                );
+                seen_text += 1;
+            }
+        }
+        assert_eq!(seen_text, 8, "one prompt text and seven card texts");
+
+        // Every authored palette and inline sRGB colour in production code.
+        let production = include_str!("bladehold.rs")
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap();
+        let mut authored = 0;
+        for line in production.lines() {
+            let t = line.trim();
+            if t.contains("const ") && t.contains(": [f32; 3] = [") {
+                let values = t.split_once("= [").unwrap().1.split(']').next().unwrap();
+                let rgb: Vec<f32> = values.split(',').map(|v| v.trim().parse::<f32>().unwrap()).collect();
+                assert_eq!(rgb.len(), 3, "{t}");
+                assert!(
+                    !crate::climate_plane::is_brown_beige_family(col([rgb[0], rgb[1], rgb[2]])),
+                    "brown/beige palette or text colour: {t}"
+                );
+                authored += 1;
+            }
+        }
+        assert_eq!(authored, 17, "11 palette colours and 6 UI text colours");
+        for (prefix, expected) in [("Color::srgb(", 6), ("Color::srgba(", 1)] {
+            let mut checked = 0;
+            for rest in production.split(prefix).skip(1) {
+                let args = rest.split(')').next().unwrap();
+                let values: Vec<f32> = args.trim().split(',').filter_map(|v| v.trim().parse::<f32>().ok()).collect();
+                if values.len() >= 3 {
+                    assert!(
+                        !crate::climate_plane::is_brown_beige_family(col([values[0], values[1], values[2]])),
+                        "brown/beige inline colour {args}"
+                    );
+                    checked += 1;
+                } else {
+                    assert!(
+                        args.starts_with("rgb[0]") || (rest.trim_start().starts_with("base.red +")),
+                        "unchecked dynamic colour: {rest:.80}"
+                    );
+                }
+            }
+            assert_eq!(checked, expected, "{prefix}");
+        }
+
+        // Gold must clear the R-B < 0.45 brown/beige threshold with a clear margin.
+        for (c, old_lightness) in [
+            (GOLD_DEEP, (0.680 + 0.220) / 2.0),
+            (GOLD_TARNISHED, (0.725 + 0.270) / 2.0),
+            (GOLD_PALE, (0.730 + 0.275) / 2.0),
+            (ARM_LIGHT, (0.705 + 0.250) / 2.0),
+            (CHAMPION_FLASH, (0.80 + 0.30) / 2.0),
+        ] {
+            let [r, g, b] = c;
+            assert!(r > g && g > b, "gold order {c:?}");
+            assert!(r - b - 0.45 >= 0.05, "gold needs at least 0.05 margin above the brown/beige threshold: {c:?}");
+            let lightness = (r + b) / 2.0;
+            assert!(lightness > old_lightness, "gold must be slightly lighter: {c:?}");
+            assert!((r - g) / (r - b) <= 0.25, "gold must be less red: {c:?}");
+            assert!(r <= 0.84, "gold must stay aged, not bright yellow: {c:?}");
+        }
+        for (name, c) in UI_TEXT_COLOURS {
+            assert!(!crate::climate_plane::is_brown_beige_family(col(c)), "brown/beige {name}: {c:?}");
+        }
+        assert!(UI_GOLD_TEXT[0] - UI_GOLD_TEXT[2] - 0.45 >= 0.05);
+
     }
 
     fn real_combat_app(combat_first: bool) -> App {
