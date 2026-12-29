@@ -4890,37 +4890,32 @@ mod tests {").next().unwrap();
     /// 0 XP for hits on players (t3236u), death + reseat, and STRIKE_OVER_PROMPT.
     #[test]
     fn sim_shared_1_golden_combat_hit_miss_cooldown_kill_pvp_zero_xp_death_matches_base() {
+        // SIM-SHARED-1 r2: verbatim BASE land_hit_geared (1326d6ac:420-445), gear argument included.
         fn base_land_hit_geared(
             combat: &mut CombatState,
             skills: &mut SkillXp,
             reach: bool,
             tier: DifficultyTier,
+            row: Option<RunRow>,
+            gear: (Option<&FoundFinds>, Option<&crate::forge::CraftedGear>, Option<&crate::loot_plus::LootPlusState>),
         ) -> (bool, Option<u32>) {
             if !reach || combat.predator_taken >= HEALTH {
                 return (false, None);
             }
-            if combat.predator_taken == 0 {
-                combat.hit_xp.new_foe();
-            }
-            let swing = HIT * combat.div();
+            let before = combat.predator_taken;
+            if before == 0 { combat.hit_xp.new_foe(); } // HIT-XP-1: an untouched Prowler is a new foe life
+            let swing = (HIT + crate::gear_power::active_strike_bonus_with_plus(gear.0, gear.1, gear.2)) * combat.div();
             combat.predator_taken = combat.predator_taken.saturating_add(swing).min(HEALTH);
             if skills.combat_day_hits < crate::skill_xp::COMBAT_PAYING_HITS_PER_DAY {
-                let hit = crate::hit_xp::FoeHit {
-                    kind: crate::hit_xp::FoeKind::Hostile,
-                    dealt: swing,
-                    max: HEALTH,
-                    worth: crate::hit_xp::foe_worth(HEALTH / combat.div()),
-                    full_regen: false,
-                    leashing: false,
-                };
+                // HIT-XP-1: the Prowler is hostile and has no regen or leash, so those guards read false here. The hit counts its whole swing
+                // (the killing blow too, so a kill by hits pays what it did before); the per-foe cap bounds the total.
+                let hit = crate::hit_xp::FoeHit { kind: crate::hit_xp::FoeKind::Hostile, dealt: swing, max: HEALTH, worth: crate::hit_xp::foe_worth(HEALTH / combat.div()), full_regen: false, leashing: false };
                 let base = combat.hit_xp.pay(hit, combat.hit_clock);
-                if base == 0 {
-                    return (true, None);
-                }
+                if base == 0 { return (true, None); }
                 skills.combat_day_hits += 1;
-                (true, skills.gain(COMBAT, premium_paid(tier, base, None, SKILL_PREMIUM_LIVE)))
+                (true, skills.gain(COMBAT, premium_paid(tier, base, row, SKILL_PREMIUM_LIVE)))
             } else {
-                (true, None)
+                (true, None) // COMBAT-XP-PACE-1: past the daily cap `gain` never runs
             }
         }
 
@@ -4954,14 +4949,14 @@ mod tests {").next().unwrap();
         assert!(!far_reach);
         assert_eq!(
             land_hit_geared(&mut c_new, &mut s_new, far_reach, DifficultyTier::Sheltered, None, (None, None, None)),
-            base_land_hit_geared(&mut c_base, &mut s_base, far_reach, DifficultyTier::Sheltered)
+            base_land_hit_geared(&mut c_base, &mut s_base, far_reach, DifficultyTier::Sheltered, None, (None, None, None))
         );
         assert_eq!((c_new.predator_taken, s_new.xp[COMBAT], s_new.combat_day_hits), (0, 0, 0));
 
         // 2. Landed hit (Sheltered pool_div = 2 -> swing 16, hit XP 10).
         let near_reach = in_reach(PlaceId::Heartwood, &c_new, PREDATOR_HOME[0], PREDATOR_HOME[1]);
         assert!(near_reach);
-        let r_base = base_land_hit_geared(&mut c_base, &mut s_base, near_reach, DifficultyTier::Sheltered);
+        let r_base = base_land_hit_geared(&mut c_base, &mut s_base, near_reach, DifficultyTier::Sheltered, None, (None, None, None));
         let r_new = land_hit_geared(&mut c_new, &mut s_new, near_reach, DifficultyTier::Sheltered, None, (None, None, None));
         assert_eq!(r_new, r_base);
         assert_eq!((c_new.predator_taken, s_new.xp[COMBAT], s_new.combat_day_hits), (16, 10, 1));
@@ -4992,7 +4987,7 @@ mod tests {").next().unwrap();
 
         // 4. Kill + BASE kill-XP bonus (12 more hits on Sheltered down the 200-space pool; bonus = 12).
         for _ in 0..12 {
-            let rb = base_land_hit_geared(&mut c_base, &mut s_base, true, DifficultyTier::Sheltered);
+            let rb = base_land_hit_geared(&mut c_base, &mut s_base, true, DifficultyTier::Sheltered, None, (None, None, None));
             let rn = land_hit_geared(&mut c_new, &mut s_new, true, DifficultyTier::Sheltered, None, (None, None, None));
             assert_eq!(rn, rb);
         }
@@ -5039,6 +5034,38 @@ mod tests {").next().unwrap();
         reseat_at(PlaceId::Heartwood, &mut d_new, &mut p_reseat);
         assert_eq!(d_new.player_taken, 0);
         assert_eq!(p_reseat.position, Vec3::new(HEARTWOOD_ENTRANCE[0], STAND_HEIGHT, HEARTWOOD_ENTRANCE[1]));
+
+        // 8. Geared strikes vs the verbatim BASE body (gear strike bonus included).
+        let blade = crate::forge::CraftedGear { items: vec![crate::forge::FORGED_BLADE.to_string()], equipped: Some(crate::forge::FORGED_BLADE.to_string()) };
+        let mut plus3 = crate::loot_plus::LootPlusState::default();
+        plus3.gear_temper.insert(crate::forge::FORGED_BLADE.to_string(), 3);
+        let pick = shared::temper::NAMED_FINDS[1].name;
+        let pick_find = FoundFinds { names: vec![pick], equipped: Some(pick), ..Default::default() };
+        let geared_cases: [(&str, (Option<&FoundFinds>, Option<&crate::forge::CraftedGear>, Option<&crate::loot_plus::LootPlusState>), u32, u32, u32, u32); 3] = [
+            // (label, gear, bonus, Sheltered div 2 taken, Sworn div 1 taken, hit XP)
+            ("Forged Blade", (None, Some(&blade), None), 4, 24, 12, 15),
+            ("Forged Blade Temper +3", (None, Some(&blade), Some(&plus3)), 7, 30, 15, 19),
+            ("Steady Climate Pick (Kept)", (Some(&pick_find), None, None), 1, 18, 9, 12),
+        ];
+        for (label, gear, bonus, taken2, taken1, xp) in geared_cases {
+            assert_eq!(crate::gear_power::active_strike_bonus_with_plus(gear.0, gear.1, gear.2), bonus, "{label} bonus");
+            for (div, taken) in [(2u32, taken2), (1u32, taken1)] {
+                let (mut cb, mut sb) = (CombatState { pool_div: div, ..Default::default() }, SkillXp::default());
+                let (mut cn, mut sn) = (CombatState { pool_div: div, ..Default::default() }, SkillXp::default());
+                let rb = base_land_hit_geared(&mut cb, &mut sb, true, DifficultyTier::Sheltered, None, gear);
+                let rn = land_hit_geared(&mut cn, &mut sn, true, DifficultyTier::Sheltered, None, gear);
+                assert_eq!(rn, rb, "{label} div {div}");
+                assert_eq!((cb.predator_taken, sb.xp[COMBAT], sb.combat_day_hits), (cn.predator_taken, sn.xp[COMBAT], sn.combat_day_hits), "{label} div {div}");
+                assert_eq!((cn.predator_taken, sn.xp[COMBAT], sn.combat_day_hits), (taken, xp, 1), "{label} div {div} pinned");
+                assert_eq!(cn.predator_taken, (HIT + bonus) * div, "{label} swing = (HIT + bonus) * div");
+            }
+        }
+        // Geared out-of-range refusal stays atomic.
+        let (mut cb, mut sb) = (CombatState { pool_div: 2, ..Default::default() }, SkillXp::default());
+        let (mut cn, mut sn) = (CombatState { pool_div: 2, ..Default::default() }, SkillXp::default());
+        let gear = (None, Some(&blade), Some(&plus3));
+        assert_eq!(base_land_hit_geared(&mut cb, &mut sb, false, DifficultyTier::Sheltered, None, gear), land_hit_geared(&mut cn, &mut sn, false, DifficultyTier::Sheltered, None, gear));
+        assert_eq!((cn.predator_taken, sn.xp[COMBAT], sn.combat_day_hits), (0, 0, 0));
 
         // 7. STRIKE_OVER_PROMPT unchanged.
         assert!(STRIKE_OVER_PROMPT && !prompts_block(true, true) && prompts_block(true, false));
