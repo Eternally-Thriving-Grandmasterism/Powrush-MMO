@@ -18,7 +18,7 @@ use crate::find_label::{MarkVerb, WorldMark};
 use crate::first_harvest_epiphany::FirstHarvestEpiphany;
 use crate::hex_travel::HexTravelState;
 use crate::human_presence::SoftPresence;
-use crate::hunt_skin::{added_line, Materials, INVENTORY_FULL, MATERIAL_CAP, POWER_CELL};
+use crate::hunt_skin::{added_line, Materials, INVENTORY_FULL, POWER_CELL};
 use crate::input::PlayerInput;
 use shared::hex_travel::PlaceId;
 
@@ -114,17 +114,35 @@ pub enum DrainOutcome {
     Nothing,
 }
 
-/// Moves exactly one cell from the rack into Materials, or nothing. Never uses add_capped.
+/// Moves exactly one cell from the rack into Materials, or nothing, through the shared DrainCellRack intent.
+/// Never uses add_capped. Both resources are written only after the intent applies.
 pub fn drain_one(rack: &mut CellRackState, materials: &mut Materials) -> DrainOutcome {
-    if !rack.unlocked || rack.cells == 0 {
-        return DrainOutcome::Nothing;
+    use shared::economy_intent::{
+        apply_intent, CellRackInventory, EconomyIntent, EconomyState, IntentEffect, IntentReject, MaterialBag,
+    };
+    let state = EconomyState {
+        materials: MaterialBag {
+            hide: materials.hide,
+            scrap: materials.scrap,
+            ore: materials.ore,
+            bandages: materials.bandages,
+            cells: materials.cells,
+        },
+        cell_rack: CellRackInventory { unlocked: rack.unlocked, cells: rack.cells },
+        ..EconomyState::default()
+    };
+    match apply_intent(&state, &EconomyIntent::DrainCellRack) {
+        Ok(applied) => match applied.effect {
+            IntentEffect::CellRackDrained { rack_cells, held_cells } => {
+                rack.cells = rack_cells;
+                materials.cells = held_cells;
+                DrainOutcome::Drained
+            }
+            _ => DrainOutcome::Nothing,
+        },
+        Err(IntentReject::InventoryFull) => DrainOutcome::InventoryFull,
+        Err(_) => DrainOutcome::Nothing,
     }
-    if materials.cells >= MATERIAL_CAP {
-        return DrainOutcome::InventoryFull;
-    }
-    rack.cells -= 1;
-    materials.cells += 1;
-    DrainOutcome::Drained
 }
 
 /// One frame of the drain hold: new progress and whether this hold completed. Letting go starts over;
@@ -170,12 +188,25 @@ fn mat(mats: &mut Assets<StandardMaterial>, c: [f32; 3], metallic: f32) -> Handl
     mats.add(StandardMaterial { base_color: Color::srgb(c[0], c[1], c[2]), metallic, perceptual_roughness: 0.45, ..default() })
 }
 
+/// A cell is shown only while the rack is unlocked and holds more cells than its index.
+fn cell_visibility(rack: &CellRackState, i: u32) -> Visibility {
+    if rack.unlocked && i < rack.cells { Visibility::Inherited } else { Visibility::Hidden }
+}
+
+/// Sets the glow strip from the current rack state: cyan only while usable.
+fn paint_glow(mm: &mut StandardMaterial, usable: bool) {
+    let [r, g, b] = if usable { GLOW } else { FRAME_COLOR };
+    mm.base_color = Color::srgb(r, g, b);
+    mm.emissive = if usable { LinearRgba::rgb(GLOW[0] * 2.2, GLOW[1] * 2.2, GLOW[2] * 2.2) } else { LinearRgba::BLACK };
+}
+
 fn spawn_rack(
     mut cmd: Commands,
     travel: Option<Res<HexTravelState>>,
     roots: Query<Entity, With<CellRackRoot>>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     mats: Option<ResMut<Assets<StandardMaterial>>>,
+    rack: Res<CellRackState>,
 ) {
     let here = travel.is_some_and(|t| t.current == PlaceId::Heartwood);
     if !here {
@@ -194,6 +225,10 @@ fn spawn_rack(
     let frame_m = mat(&mut mats, FRAME_COLOR, 0.8);
     let cell_m = mat(&mut mats, CELL_COLOR, 0.5);
     let glow_m = mat(&mut mats, FRAME_COLOR, 0.6);
+    // A rack spawned on first entry or on return to Heartwood takes its look from the current saved state.
+    if let Some(mut mm) = mats.get_mut(&glow_m) {
+        paint_glow(&mut mm, rack_glows(&rack));
+    }
     let d = DECK_TOP_Y;
     let root = cmd.spawn((
         Name::new("PowerCellRack"),
@@ -220,7 +255,7 @@ fn spawn_rack(
             let col = i % 5;
             let x = -0.60 + col as f32 * 0.30;
             let y = d + if row == 0 { 0.16 } else { 0.72 } + 0.21;
-            p.spawn((Name::new("PowerCellRackCell"), CellRackCell(i), Mesh3d(cell.clone()), MeshMaterial3d(cell_m.clone()), Transform::from_xyz(x, y, 0.0)));
+            p.spawn((Name::new("PowerCellRackCell"), CellRackCell(i), Mesh3d(cell.clone()), MeshMaterial3d(cell_m.clone()), Transform::from_xyz(x, y, 0.0), cell_visibility(&rack, i)));
         }
     });
 }
@@ -237,14 +272,12 @@ fn update_rack_look(rack: Res<CellRackState>, (glow, mut cells, mats): Look) {
     if let Some(mut mats) = mats {
         for m in &glow {
             if let Some(mut mm) = mats.get_mut(&m.0) {
-                let [r, g, b] = if usable { GLOW } else { FRAME_COLOR };
-                mm.base_color = Color::srgb(r, g, b);
-                mm.emissive = if usable { LinearRgba::rgb(GLOW[0] * 2.2, GLOW[1] * 2.2, GLOW[2] * 2.2) } else { LinearRgba::BLACK };
+                paint_glow(&mut mm, usable);
             }
         }
     }
     for (c, mut v) in &mut cells {
-        let want = if rack.unlocked && c.0 < rack.cells { Visibility::Inherited } else { Visibility::Hidden };
+        let want = cell_visibility(&rack, c.0);
         v.set_if_neq(want);
     }
 }
@@ -327,7 +360,7 @@ impl Plugin for CellRackPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::endgame_loop::EndgameState;
+    use crate::endgame_loop::EndgameState; use crate::hunt_skin::MATERIAL_CAP;
     use crate::guild_group::GroupState;
 
     fn vault(eg: &EndgameState) -> (u32, bool) { vault_progress(eg) }
@@ -388,6 +421,38 @@ mod tests {
         assert_eq!(vault(&eg), (2, true));
         assert_eq!(synced(&mut rack, &eg), RackSync::Unchanged);
         assert_eq!((rack.cells, m.cells), (7, 3));
+    }
+
+    #[test]
+    fn cr1_live_first_clear_fills_once_and_later_clears_without_reset_do_not_refill() {
+        let mut eg = EndgameState::default();
+        let mut g = GroupState::default();
+        let mut rack = CellRackState::default();
+        let mut m = Materials::default();
+        clear_vault(&mut eg, &mut g);
+        // Fixed 10 cells; rack contents are not scaled by combat aids.
+        assert_eq!(synced(&mut rack, &eg), RackSync::Unlocked);
+        assert_eq!((rack.unlocked, rack.cells, rack.refill_credited), (true, 10, true));
+        for _ in 0..3 { assert_eq!(drain(&mut rack, &mut m), DrainOutcome::Drained); }
+
+        // Later clears, including one a week later in time, never reset weekly_cleared.
+        for (i, at) in [1_700_000_001_u64, 1_700_604_800, 1_702_419_200].into_iter().enumerate() {
+            assert!(eg.complete_expedition(ExpeditionId::ThresholdSentryVault, &mut g, at));
+            assert_eq!(vault(&eg), (2 + i as u32, true));
+            assert_eq!(synced(&mut rack, &eg), RackSync::Unchanged);
+            assert_eq!((rack.cells, m.cells), (7, 3));
+        }
+        for _ in 0..7 { assert_eq!(drain(&mut rack, &mut m), DrainOutcome::Drained); }
+        assert_eq!((rack.cells, m.cells), (0, 10));
+
+        let (u, cells, f) = loaded_rack(Some(rack.unlocked), Some(rack.cells), Some(rack.refill_credited));
+        let mut reloaded = CellRackState { unlocked: u, cells, refill_credited: f, ..default() };
+        assert!(eg.complete_expedition(ExpeditionId::ThresholdSentryVault, &mut g, 1_703_024_000));
+        assert_eq!(vault(&eg), (5, true));
+        assert_eq!(synced(&mut reloaded, &eg), RackSync::Unchanged);
+        assert_eq!((reloaded.unlocked, reloaded.cells, m.cells), (true, 0, 10));
+        assert_eq!(drain_one(&mut reloaded, &mut m), DrainOutcome::Nothing);
+        assert!(!rack_glows(&reloaded));
     }
 
     #[test]
@@ -506,5 +571,230 @@ mod spawn_tests {
         println!("roots {roots} meshes {meshes}");
         assert_eq!(roots, 1);
         assert!(meshes >= 6);
+    }
+    /// Reads the rack look straight from the spawned entities.
+    fn look(app: &mut App) -> (Entity, Vec<u32>, Color, LinearRgba) {
+        let world = app.world_mut();
+        let roots: Vec<Entity> = world.query_filtered::<Entity, With<CellRackRoot>>().iter(world).collect();
+        assert_eq!(roots.len(), 1, "one rack in Heartwood");
+        let mut shown = Vec::new();
+        let mut total = 0;
+        for (c, v) in world.query::<(&CellRackCell, &Visibility)>().iter(world) {
+            total += 1;
+            if *v != Visibility::Hidden {
+                shown.push(c.0);
+            }
+        }
+        assert_eq!(total, RACK_CAP as usize, "all ten cell parts exist");
+        shown.sort_unstable();
+        let glows: Vec<Handle<StandardMaterial>> = world
+            .query_filtered::<&MeshMaterial3d<StandardMaterial>, With<CellRackGlowPart>>()
+            .iter(world)
+            .map(|m| m.0.clone())
+            .collect();
+        assert_eq!(glows.len(), 1);
+        let mm = world.resource::<Assets<StandardMaterial>>().get(&glows[0]).expect("glow material");
+        (roots[0], shown, mm.base_color, mm.emissive)
+    }
+
+    fn travel_app(rack: CellRackState) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(HexTravelState { current: PlaceId::Heartwood })
+            .insert_resource(SoftPresence {
+                position: Vec3::new(RACK_POS[0], 0.0, RACK_POS[1]),
+                velocity: Vec3::ZERO,
+                grounded: true,
+                prev_tick: None,
+                curr_tick: None,
+            })
+            .add_plugins(CellRackPlugin)
+            .insert_resource(rack);
+        // The player stands at the rack and has already seen the flavour, so no runtime change refreshes the look.
+        app.update();
+        app.update();
+        app
+    }
+
+    #[test]
+    fn cr1_respawn_after_leaving_and_returning_to_heartwood_keeps_the_look() {
+        let away = PlaceId::Sanctuary;
+        assert_ne!(away, PlaceId::Heartwood);
+        // (unlocked, cells, visible cells, glowing): locked, usable full, usable partial, empty.
+        for (unlocked, cells, want_shown, want_glow) in [
+            (false, 0, 0, false),
+            (true, 10, 10, true),
+            (true, 7, 7, true),
+            (true, 0, 0, false),
+        ] {
+            let (u, c, f) = loaded_rack(Some(unlocked), Some(cells), Some(unlocked));
+            let saved = CellRackState { unlocked: u, cells: c, refill_credited: f, flavour_shown: true, ..default() };
+            let mut app = travel_app(saved);
+            let check = |app: &mut App, when: &str| -> Entity {
+                let (root, shown, base, emissive) = look(app);
+                let expect: Vec<u32> = (0..want_shown).collect();
+                assert_eq!(shown, expect, "{when}: unlocked={unlocked} cells={cells}");
+                let [r, g, b] = if want_glow { GLOW } else { FRAME_COLOR };
+                assert_eq!(base, Color::srgb(r, g, b), "{when}: glow base, unlocked={unlocked} cells={cells}");
+                let want_e = if want_glow { LinearRgba::rgb(GLOW[0] * 2.2, GLOW[1] * 2.2, GLOW[2] * 2.2) } else { LinearRgba::BLACK };
+                assert_eq!(emissive, want_e, "{when}: emissive, unlocked={unlocked} cells={cells}");
+                root
+            };
+            let mut before = check(&mut app, "first spawn");
+            for _ in 0..2 {
+                app.world_mut().resource_mut::<HexTravelState>().current = away;
+                app.update();
+                let world = app.world_mut();
+                assert_eq!(world.query_filtered::<Entity, With<CellRackRoot>>().iter(world).count(), 0, "leaving removes the rack");
+                assert_eq!(world.query::<&CellRackCell>().iter(world).count(), 0);
+                assert_eq!(world.query::<&CellRackGlowPart>().iter(world).count(), 0);
+
+                // Keep the saved rack exactly as it was, and do not rely on a runtime change to refresh the look.
+                app.world_mut().resource_mut::<HexTravelState>().current = PlaceId::Heartwood;
+                app.update();
+                let after = check(&mut app, "first frame back in Heartwood");
+                assert_ne!(after, before, "the return spawns a new rack");
+                assert_eq!(*app.world().resource::<CellRackState>(), saved, "travel leaves the rack state unchanged");
+                app.update();
+                check(&mut app, "later frame back in Heartwood");
+                before = after;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod r1_drain_golden_tests {
+    use super::*;
+
+    /// Verbatim copy of the r1 client-side drain (3a14e710, client/src/cell_rack.rs:109-115,117-128).
+    mod r1 {
+        use crate::cell_rack::CellRackState;
+        use crate::hunt_skin::{Materials, MATERIAL_CAP};
+
+        /// Outcome of one completed Hold E on the rack.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum DrainOutcome {
+            Drained,
+            InventoryFull,
+            Nothing,
+        }
+
+        /// Moves exactly one cell from the rack into Materials, or nothing. Never uses add_capped.
+        pub fn drain_one(rack: &mut CellRackState, materials: &mut Materials) -> DrainOutcome {
+            if !rack.unlocked || rack.cells == 0 {
+                return DrainOutcome::Nothing;
+            }
+            if materials.cells >= MATERIAL_CAP {
+                return DrainOutcome::InventoryFull;
+            }
+            rack.cells -= 1;
+            materials.cells += 1;
+            DrainOutcome::Drained
+        }
+    }
+
+    #[test]
+    fn cr1_drain_intent_matches_verbatim_r1_drain_exact_values() {
+        // (unlocked, rack before, held before) -> (outcome, rack after, held after)
+        let cases = [
+            (true, 10, 0, DrainOutcome::Drained, 9, 1),
+            (true, 7, 3, DrainOutcome::Drained, 6, 4),
+            (true, 1, 9, DrainOutcome::Drained, 0, 10),
+            (true, 6, 49, DrainOutcome::Drained, 5, 50),
+            (true, 6, 50, DrainOutcome::InventoryFull, 6, 50),
+            (true, 6, 51, DrainOutcome::InventoryFull, 6, 51),
+            (true, 0, 10, DrainOutcome::Nothing, 0, 10),
+            (true, 0, 50, DrainOutcome::Nothing, 0, 50),
+            (false, 0, 0, DrainOutcome::Nothing, 0, 0),
+            (false, 10, 0, DrainOutcome::Nothing, 10, 0),
+            (false, 10, 50, DrainOutcome::Nothing, 10, 50),
+        ];
+        let name_pre = |o: r1::DrainOutcome| match o {
+            r1::DrainOutcome::Drained => "Drained",
+            r1::DrainOutcome::InventoryFull => "InventoryFull",
+            r1::DrainOutcome::Nothing => "Nothing",
+        };
+        let name_post = |o: DrainOutcome| match o {
+            DrainOutcome::Drained => "Drained",
+            DrainOutcome::InventoryFull => "InventoryFull",
+            DrainOutcome::Nothing => "Nothing",
+        };
+        for (unlocked, before_rack, before_held, want, want_rack, want_held) in cases {
+            let start = CellRackState { unlocked, cells: before_rack, refill_credited: unlocked, ..default() };
+            let held = Materials { hide: 2, scrap: 6, ore: 3, bandages: 1, cells: before_held };
+            let (mut pre_rack, mut pre_held) = (start, held);
+            let (mut post_rack, mut post_held) = (start, held);
+            let pre = r1::drain_one(&mut pre_rack, &mut pre_held);
+            let post = drain_one(&mut post_rack, &mut post_held);
+            assert_eq!(post, want, "unlocked={unlocked} rack={before_rack} held={before_held}");
+            assert_eq!((post_rack.cells, post_held.cells), (want_rack, want_held));
+            assert_eq!(name_pre(pre), name_post(post));
+            assert_eq!(pre_rack, post_rack);
+            assert_eq!(pre_held, post_held);
+        }
+
+        // A full drain sequence: 10 cells into a stack of 45 stops at the 50 cap, 5 left in the rack.
+        let mut pre_rack = CellRackState { unlocked: true, cells: 10, refill_credited: true, ..default() };
+        let mut post_rack = pre_rack;
+        let mut pre_held = Materials { cells: 45, ..Materials::default() };
+        let mut post_held = pre_held;
+        let mut trace = Vec::new();
+        for _ in 0..10 {
+            let pre = r1::drain_one(&mut pre_rack, &mut pre_held);
+            let post = drain_one(&mut post_rack, &mut post_held);
+            assert_eq!(name_pre(pre), name_post(post));
+            assert_eq!((pre_rack, pre_held), (post_rack, post_held));
+            trace.push((post_rack.cells, post_held.cells));
+        }
+        assert_eq!(
+            trace,
+            vec![(9, 46), (8, 47), (7, 48), (6, 49), (5, 50), (5, 50), (5, 50), (5, 50), (5, 50), (5, 50)]
+        );
+    }
+}
+
+#[cfg(test)]
+mod drain_dirty_tests {
+    use super::*;
+    use crate::local_session_persist::LocalSessionPersist;
+
+    #[test]
+    fn cr1_completed_hold_drains_through_intent_and_marks_save_dirty_cap_refusal_does_not() {
+        for (held, want_rack, want_held, want_dirty) in [(49, 5, 50, true), (50, 6, 50, false)] {
+            let mut world = World::new();
+            world.spawn(CellRackRoot);
+            world.insert_resource(CellRackState {
+                unlocked: true, cells: 6, refill_credited: true, flavour_shown: true, ..default()
+            });
+            world.insert_resource(Materials { cells: held, ..Materials::default() });
+            world.insert_resource(HexTravelState { current: PlaceId::Heartwood });
+            world.insert_resource(SoftPresence {
+                position: Vec3::new(RACK_POS[0], 0.0, RACK_POS[1]),
+                velocity: Vec3::ZERO,
+                grounded: true,
+                prev_tick: None,
+                curr_tick: None,
+            });
+            world.init_resource::<PlayerInput>();
+            world.init_resource::<LocalSessionPersist>();
+            let mut time = Time::<()>::default();
+            time.advance_by(std::time::Duration::from_millis(1300));
+            world.insert_resource(time);
+
+            let mut schedule = Schedule::default();
+            schedule.add_systems((drain_hold, mark_rack_dirty).chain());
+            // First run records the starting saved fields without draining.
+            schedule.run(&mut world);
+            assert!(!world.resource::<LocalSessionPersist>().dirty);
+
+            world.resource_mut::<PlayerInput>().interact_held = true;
+            schedule.run(&mut world);
+            assert_eq!(world.resource::<CellRackState>().cells, want_rack);
+            assert_eq!(world.resource::<Materials>().cells, want_held);
+            assert_eq!(world.resource::<LocalSessionPersist>().dirty, want_dirty);
+        }
     }
 }
