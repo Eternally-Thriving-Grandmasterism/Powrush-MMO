@@ -12,8 +12,13 @@
 
 use bevy::prelude::*;
 
+use shared::economy_intent::{
+    apply_intent, salvage_refusal_with_capacity, salvage_yield_for_gear, salvage_yield_for_plus, EconomyIntent, EconomyState,
+    GearEntry, IntentEffect, IntentReject, InventoryOp, ItemId, MaterialBag, MaterialId,
+};
+
 use crate::forge::CraftedGear;
-use crate::hunt_skin::{add_capped, Materials, BANDAGE, MATERIAL_CAP, SCRAP};
+use crate::hunt_skin::{Materials, BANDAGE, SCRAP};
 use crate::loot_plus::{drop_label, gear_display_name, LootPlusState};
 use crate::ui_kit;
 
@@ -130,20 +135,14 @@ impl SalvageYield {
 /// Deterministic salvage yield table. Crafting Forged Blade costs 2 Ore + 1 Hide; salvage returns
 /// Scrap and Bandages (never Ore/Hide) so no material-printing loop is possible.
 pub fn salvage_yield(target: &SalvageTarget) -> SalvageYield {
-    match target {
-        SalvageTarget::PlusDrop(1) => SalvageYield { scrap: 1, bandages: 0 },
-        SalvageTarget::PlusDrop(_) => SalvageYield { scrap: 2, bandages: 1 },
-        SalvageTarget::Crafted { temper, .. } => SalvageYield {
-            scrap: 1 + (u32::from(*temper) / 3).min(2),
-            bandages: 1,
-        },
-        // Same Scrap + Bandage table as crafted gear. Named finds are not crafted
-        // from Ore or Hide, and salvage never returns Ore or Hide.
-        SalvageTarget::NamedFind { temper, .. } => SalvageYield {
-            scrap: 1 + (u32::from(*temper) / 3).min(2),
-            bandages: 1,
-        },
-    }
+    let (scrap, bandages) = match target {
+        SalvageTarget::PlusDrop(1) => salvage_yield_for_plus(1),
+        SalvageTarget::PlusDrop(_) => salvage_yield_for_plus(2),
+        SalvageTarget::Crafted { temper, .. } | SalvageTarget::NamedFind { temper, .. } => {
+            salvage_yield_for_gear(*temper)
+        }
+    };
+    SalvageYield { scrap, bandages }
 }
 
 /// Crisp salvage toast ("Salvaged · Scrap 1" or "Salvaged · Scrap 2, Bandage 1", <=6 words, <=44 chars).
@@ -277,8 +276,8 @@ pub enum SalvageOutcome {
     NothingToSalvage,
 }
 
-/// Consumes `target` and awards its supplies into `materials`.
-/// If every yielded supply is already at MATERIAL_CAP, returns InventoryFull without consuming the item.
+/// Consumes `target` and awards its supplies into `materials` via shared::economy_intent.
+/// If any yielded supply would exceed MATERIAL_CAP, returns InventoryFull without consuming the item.
 pub fn execute_salvage(
     target: &SalvageTarget,
     crafted: Option<&mut CraftedGear>,
@@ -286,66 +285,145 @@ pub fn execute_salvage(
     finds: Option<&mut crate::loot_drops::FoundFinds>,
     materials: &mut Materials,
 ) -> SalvageOutcome {
-    let y = salvage_yield(target);
-    let scrap_overflows = y.scrap > 0 && materials.scrap.saturating_add(y.scrap) > MATERIAL_CAP;
-    let bandage_overflows = y.bandages > 0 && materials.bandages.saturating_add(y.bandages) > MATERIAL_CAP;
-    if scrap_overflows || bandage_overflows {
-        return SalvageOutcome::InventoryFull;
-    }
+    let mut state = EconomyState {
+        materials: MaterialBag {
+            hide: materials.hide,
+            scrap: materials.scrap,
+            ore: materials.ore,
+            bandages: materials.bandages,
+            cells: materials.cells,
+        },
+        plus1_drops: plus.as_deref().map_or(0, |p| p.plus1_drops),
+        plus2_drops: plus.as_deref().map_or(0, |p| p.plus2_drops),
+        ..EconomyState::default()
+    };
 
-    match target {
-        SalvageTarget::PlusDrop(1) => {
-            let Some(p) = plus else { return SalvageOutcome::NothingToSalvage };
-            if p.plus1_drops == 0 {
-                return SalvageOutcome::NothingToSalvage;
-            }
-            p.plus1_drops -= 1;
-        }
-        SalvageTarget::PlusDrop(2) => {
-            let Some(p) = plus else { return SalvageOutcome::NothingToSalvage };
-            if p.plus2_drops == 0 {
-                return SalvageOutcome::NothingToSalvage;
-            }
-            p.plus2_drops -= 1;
-        }
-        SalvageTarget::PlusDrop(_) => return SalvageOutcome::NothingToSalvage,
-        SalvageTarget::Crafted { name, .. } => {
-            let Some(c) = crafted else { return SalvageOutcome::NothingToSalvage };
-            if !c.remove_one(name) {
-                return SalvageOutcome::NothingToSalvage;
-            }
-            // If no copies of this crafted item remain, clear its Temper entry.
-            if c.count(name) == 0 {
-                if let Some(p) = plus {
-                    p.gear_temper.remove(name);
+    let item_id = match target {
+        SalvageTarget::PlusDrop(1) => ItemId::plus_drop(1),
+        SalvageTarget::PlusDrop(2) => ItemId::plus_drop(2),
+        SalvageTarget::PlusDrop(tier) => ItemId::from_gear_name(&format!("Plain Blade +{tier}")),
+        SalvageTarget::Crafted { name, temper, .. } => {
+            let id = ItemId::from_gear_name(name);
+            if let Some(c) = crafted.as_deref() {
+                let count = c.count(name) as u32;
+                if count > 0 {
+                    state.crafted_gear.insert(
+                        id.clone(),
+                        GearEntry {
+                            id: id.clone(),
+                            name: name.clone(),
+                            count,
+                        },
+                    );
+                }
+                if let Some(eq) = c.equipped.as_deref() {
+                    state.equipped_gear = Some(ItemId::from_gear_name(eq));
                 }
             }
-        }
-        SalvageTarget::NamedFind { name, .. } => {
-            let Some(f) = finds else {
-                return SalvageOutcome::NothingToSalvage;
-            };
-            let Some(pos) = f.names.iter().position(|n| *n == name) else {
-                return SalvageOutcome::NothingToSalvage;
-            };
-            f.names.remove(pos);
-            f.lift.retain(|k, _| *k != name.as_str());
-            if f.equipped == Some(name.as_str()) {
-                f.equipped = None;
+            if *temper > 0 {
+                state.gear_temper.insert(id.clone(), *temper);
             }
-            if let Some(p) = plus {
-                p.gear_temper.remove(name);
-            }
+            id
         }
-    }
+        SalvageTarget::NamedFind { name, temper, .. } => {
+            let id = ItemId::from_gear_name(name);
+            if let Some(f) = finds.as_deref() {
+                let count = f.names.iter().filter(|n| **n == name).count() as u32;
+                if count > 0 {
+                    state.named_finds.insert(
+                        id.clone(),
+                        GearEntry {
+                            id: id.clone(),
+                            name: name.clone(),
+                            count,
+                        },
+                    );
+                }
+                if let Some(eq) = f.equipped {
+                    state.equipped_gear = Some(ItemId::from_gear_name(eq));
+                }
+            }
+            if *temper > 0 {
+                state.gear_temper.insert(id.clone(), *temper);
+            }
+            id
+        }
+    };
 
-    if y.scrap > 0 {
-        let _ = add_capped(&mut materials.scrap, y.scrap);
+    let intent = EconomyIntent::SalvageItem {
+        item_id: item_id.clone(),
+    };
+    match apply_intent(&state, &intent) {
+        Ok(applied) => {
+            let y = match applied.effect {
+                IntentEffect::Salvaged {
+                    scrap_yield,
+                    bandage_yield,
+                    ..
+                } => SalvageYield {
+                    scrap: scrap_yield,
+                    bandages: bandage_yield,
+                },
+                _ => salvage_yield(target),
+            };
+            match target {
+                SalvageTarget::PlusDrop(1) => {
+                    if let Some(p) = plus {
+                        p.plus1_drops = applied.state.plus1_drops;
+                    }
+                }
+                SalvageTarget::PlusDrop(2) => {
+                    if let Some(p) = plus {
+                        p.plus2_drops = applied.state.plus2_drops;
+                    }
+                }
+                SalvageTarget::PlusDrop(_) => {}
+                SalvageTarget::Crafted { name, .. } => {
+                    if let Some(c) = crafted {
+                        if let Some(pos) = c.items.iter().position(|i| i == name) {
+                            c.items.remove(pos);
+                        }
+                        if applied.state.equipped_gear.is_none()
+                            && c.equipped.as_deref() == Some(name.as_str())
+                        {
+                            c.equipped = None;
+                        }
+                        if !applied.state.owns_crafted(&item_id) {
+                            if let Some(p) = plus {
+                                p.gear_temper.remove(name);
+                            }
+                        }
+                    }
+                }
+                SalvageTarget::NamedFind { name, .. } => {
+                    if let Some(f) = finds {
+                        if let Some(pos) = f.names.iter().position(|n| *n == name) {
+                            f.names.remove(pos);
+                        }
+                        f.lift.retain(|k, _| *k != name.as_str());
+                        if applied.state.equipped_gear.is_none()
+                            && f.equipped == Some(name.as_str())
+                        {
+                            f.equipped = None;
+                        }
+                        if let Some(p) = plus {
+                            p.gear_temper.remove(name);
+                        }
+                    }
+                }
+            }
+            materials.scrap = applied.state.materials.scrap;
+            materials.bandages = applied.state.materials.bandages;
+            SalvageOutcome::Salvaged(y)
+        }
+        Err(reject) => {
+            let y = salvage_yield(target);
+            match salvage_refusal_with_capacity(&state.materials, (y.scrap, y.bandages), reject) {
+                IntentReject::InventoryFull => SalvageOutcome::InventoryFull,
+                _ => SalvageOutcome::NothingToSalvage,
+            }
+        }
     }
-    if y.bandages > 0 {
-        let _ = add_capped(&mut materials.bandages, y.bandages);
-    }
-    SalvageOutcome::Salvaged(y)
 }
 
 /// Two-step confirmation stage for salvaging high-quality items.
@@ -470,20 +548,37 @@ pub fn can_use_bandage(
         && combat.is_some_and(|c| c.player_taken > 0)
 }
 
-/// Consumes 1 Bandage and restores up to BANDAGE_HEAL HP (clamped to max HP).
+/// Consumes 1 Bandage via shared::economy_intent and restores up to BANDAGE_HEAL HP (clamped to max HP).
 pub fn use_bandage(
     materials: &mut Materials,
     combat: &mut crate::combat_core::CombatState,
 ) -> BandageOutcome {
-    if materials.bandages == 0 {
-        return BandageOutcome::NoBandages;
-    }
+    let state = EconomyState {
+        materials: MaterialBag {
+            hide: materials.hide,
+            scrap: materials.scrap,
+            ore: materials.ore,
+            bandages: materials.bandages,
+            cells: materials.cells,
+        },
+        ..EconomyState::default()
+    };
+    let intent = EconomyIntent::InventoryMove(InventoryOp::ConsumeMaterial {
+        material: MaterialId::Bandage,
+        amount: 1,
+    });
+    let applied = match apply_intent(&state, &intent) {
+        Ok(applied) => applied,
+        Err(IntentReject::InsufficientMaterial { .. }) | Err(_) => {
+            return BandageOutcome::NoBandages;
+        }
+    };
     if combat.player_taken == 0 {
         return BandageOutcome::FullHealth;
     }
     let actual = BANDAGE_HEAL.min(combat.player_taken);
     combat.player_taken -= actual;
-    materials.bandages -= 1;
+    materials.bandages = applied.state.materials.bandages;
     let hp_after = crate::combat_core::HEALTH.saturating_sub(combat.player_taken);
     BandageOutcome::Healed { actual, hp_after }
 }
@@ -505,6 +600,7 @@ pub fn pulse_line_is_bandage(line: &str) -> bool {
 mod tests {
     use super::*;
     use crate::forge::FORGED_BLADE;
+    use crate::hunt_skin::{add_capped, MATERIAL_CAP};
 
     #[test]
     fn sv1_ordinary_plus1_salvages_in_one_click_and_awards_scrap() {
@@ -842,5 +938,392 @@ mod tests {
         );
         assert!(finds.names.is_empty());
         assert!(finds.equipped.is_none());
+    }
+
+    fn base_execute_salvage(
+        target: &SalvageTarget,
+        crafted: Option<&mut CraftedGear>,
+        plus: Option<&mut LootPlusState>,
+        finds: Option<&mut crate::loot_drops::FoundFinds>,
+        materials: &mut Materials,
+    ) -> SalvageOutcome {
+        let y = salvage_yield(target);
+        let scrap_overflows = y.scrap > 0 && materials.scrap.saturating_add(y.scrap) > MATERIAL_CAP;
+        let bandage_overflows =
+            y.bandages > 0 && materials.bandages.saturating_add(y.bandages) > MATERIAL_CAP;
+        if scrap_overflows || bandage_overflows {
+            return SalvageOutcome::InventoryFull;
+        }
+
+        match target {
+            SalvageTarget::PlusDrop(1) => {
+                let Some(p) = plus else { return SalvageOutcome::NothingToSalvage };
+                if p.plus1_drops == 0 {
+                    return SalvageOutcome::NothingToSalvage;
+                }
+                p.plus1_drops -= 1;
+            }
+            SalvageTarget::PlusDrop(2) => {
+                let Some(p) = plus else { return SalvageOutcome::NothingToSalvage };
+                if p.plus2_drops == 0 {
+                    return SalvageOutcome::NothingToSalvage;
+                }
+                p.plus2_drops -= 1;
+            }
+            SalvageTarget::PlusDrop(_) => return SalvageOutcome::NothingToSalvage,
+            SalvageTarget::Crafted { name, .. } => {
+                let Some(c) = crafted else { return SalvageOutcome::NothingToSalvage };
+                if !c.remove_one(name) {
+                    return SalvageOutcome::NothingToSalvage;
+                }
+                if c.count(name) == 0 {
+                    if let Some(p) = plus {
+                        p.gear_temper.remove(name);
+                    }
+                }
+            }
+            SalvageTarget::NamedFind { name, .. } => {
+                let Some(f) = finds else {
+                    return SalvageOutcome::NothingToSalvage;
+                };
+                let Some(pos) = f.names.iter().position(|n| *n == name) else {
+                    return SalvageOutcome::NothingToSalvage;
+                };
+                f.names.remove(pos);
+                f.lift.retain(|k, _| *k != name.as_str());
+                if f.equipped == Some(name.as_str()) {
+                    f.equipped = None;
+                }
+                if let Some(p) = plus {
+                    p.gear_temper.remove(name);
+                }
+            }
+        }
+
+        if y.scrap > 0 {
+            let _ = add_capped(&mut materials.scrap, y.scrap);
+        }
+        if y.bandages > 0 {
+            let _ = add_capped(&mut materials.bandages, y.bandages);
+        }
+        SalvageOutcome::Salvaged(y)
+    }
+
+    fn base_use_bandage(
+        materials: &mut Materials,
+        combat: &mut crate::combat_core::CombatState,
+    ) -> BandageOutcome {
+        if materials.bandages == 0 {
+            return BandageOutcome::NoBandages;
+        }
+        if combat.player_taken == 0 {
+            return BandageOutcome::FullHealth;
+        }
+        let actual = BANDAGE_HEAL.min(combat.player_taken);
+        combat.player_taken -= actual;
+        materials.bandages -= 1;
+        let hp_after = crate::combat_core::HEALTH.saturating_sub(combat.player_taken);
+        BandageOutcome::Healed { actual, hp_after }
+    }
+
+    #[test]
+    fn intent_seam_2_golden_execute_salvage_matches_base_and_refuses_power_cell() {
+        // 1. PlusDrop(1): 1 Scrap, 0 Bandages.
+        {
+            let target = SalvageTarget::PlusDrop(1);
+            let mut p_old = LootPlusState { plus1_drops: 2, ..Default::default() };
+            let mut p_new = p_old.clone();
+            let mut m_old = Materials { scrap: 3, bandages: 1, ..Default::default() };
+            let mut m_new = m_old;
+            let o_old = base_execute_salvage(&target, None, Some(&mut p_old), None, &mut m_old);
+            let o_new = execute_salvage(&target, None, Some(&mut p_new), None, &mut m_new);
+            assert_eq!(o_new, SalvageOutcome::Salvaged(SalvageYield { scrap: 1, bandages: 0 }));
+            assert_eq!(o_new, o_old);
+            assert_eq!(p_new, p_old);
+            assert_eq!(m_new, m_old);
+            assert_eq!((p_new.plus1_drops, m_new.scrap, m_new.bandages), (1, 4, 1));
+        }
+
+        // 2. PlusDrop(2): 2 Scrap, 1 Bandage.
+        {
+            let target = SalvageTarget::PlusDrop(2);
+            let mut p_old = LootPlusState { plus2_drops: 1, ..Default::default() };
+            let mut p_new = p_old.clone();
+            let mut m_old = Materials { scrap: 0, bandages: 0, ..Default::default() };
+            let mut m_new = m_old;
+            let o_old = base_execute_salvage(&target, None, Some(&mut p_old), None, &mut m_old);
+            let o_new = execute_salvage(&target, None, Some(&mut p_new), None, &mut m_new);
+            assert_eq!(o_new, SalvageOutcome::Salvaged(SalvageYield { scrap: 2, bandages: 1 }));
+            assert_eq!(o_new, o_old);
+            assert_eq!(p_new, p_old);
+            assert_eq!(m_new, m_old);
+            assert_eq!((p_new.plus2_drops, m_new.scrap, m_new.bandages), (0, 2, 1));
+        }
+
+        // 3. Surplus Crafted +3 keeps equipped and temper; last Crafted +6 clears both.
+        {
+            let mut c_old = CraftedGear::default();
+            c_old.add(FORGED_BLADE);
+            c_old.add(FORGED_BLADE);
+            c_old.equip(FORGED_BLADE);
+            let mut p_old = LootPlusState::default();
+            p_old.gear_temper.insert(FORGED_BLADE.into(), 3);
+            let mut m_old = Materials::default();
+            let (mut c_new, mut p_new, mut m_new) = (c_old.clone(), p_old.clone(), m_old);
+
+            let t1 = SalvageTarget::Crafted { name: FORGED_BLADE.into(), temper: 3, equipped: false };
+            let o_old = base_execute_salvage(&t1, Some(&mut c_old), Some(&mut p_old), None, &mut m_old);
+            let o_new = execute_salvage(&t1, Some(&mut c_new), Some(&mut p_new), None, &mut m_new);
+            assert_eq!(o_new, SalvageOutcome::Salvaged(SalvageYield { scrap: 2, bandages: 1 }));
+            assert_eq!(o_new, o_old);
+            assert_eq!((&c_new, &p_new, m_new), (&c_old, &p_old, m_old));
+            assert_eq!(c_new.count(FORGED_BLADE), 1);
+            assert_eq!(c_new.equipped_name(), Some(FORGED_BLADE));
+            assert_eq!(p_new.temper_of(FORGED_BLADE), 3);
+
+            p_old.gear_temper.insert(FORGED_BLADE.into(), 6);
+            p_new.gear_temper.insert(FORGED_BLADE.into(), 6);
+            let t2 = SalvageTarget::Crafted { name: FORGED_BLADE.into(), temper: 6, equipped: true };
+            let o_old2 = base_execute_salvage(&t2, Some(&mut c_old), Some(&mut p_old), None, &mut m_old);
+            let o_new2 = execute_salvage(&t2, Some(&mut c_new), Some(&mut p_new), None, &mut m_new);
+            assert_eq!(o_new2, SalvageOutcome::Salvaged(SalvageYield { scrap: 3, bandages: 1 }));
+            assert_eq!(o_new2, o_old2);
+            assert_eq!((&c_new, &p_new, m_new), (&c_old, &p_old, m_old));
+            assert_eq!(c_new.count(FORGED_BLADE), 0);
+            assert_eq!(c_new.equipped_name(), None);
+            assert_eq!(p_new.temper_of(FORGED_BLADE), 0);
+            assert_eq!((m_new.scrap, m_new.bandages), (5, 2));
+        }
+
+        // 4. NamedFind with lift + equipped clears names, lift, equipped, and gear_temper.
+        {
+            let name = shared::temper::NAMED_FINDS[0].name;
+            let mut f_old = finds_with(&[name], Some(name));
+            f_old.lift.insert(name, 3);
+            let mut p_old = LootPlusState::default();
+            p_old.gear_temper.insert(name.into(), 2);
+            let mut m_old = Materials::default();
+            let (mut f_new, mut p_new, mut m_new) = (f_old.clone(), p_old.clone(), m_old);
+
+            let t = SalvageTarget::NamedFind {
+                name: name.into(),
+                temper: 4,
+                shown_temper: 2,
+                equipped: true,
+            };
+            let o_old = base_execute_salvage(&t, None, Some(&mut p_old), Some(&mut f_old), &mut m_old);
+            let o_new = execute_salvage(&t, None, Some(&mut p_new), Some(&mut f_new), &mut m_new);
+            assert_eq!(o_new, SalvageOutcome::Salvaged(SalvageYield { scrap: 2, bandages: 1 }));
+            assert_eq!(o_new, o_old);
+            assert_eq!((&f_new, &p_new, m_new), (&f_old, &p_old, m_old));
+            assert!(f_new.names.is_empty());
+            assert!(f_new.lift.is_empty());
+            assert_eq!(f_new.equipped, None);
+            assert_eq!(p_new.temper_of(name), 0);
+        }
+
+        // 5. Refusals: InventoryFull (Scrap cap and Bandage cap), NothingToSalvage (missing item, invalid tier), Power Cell.
+        {
+            let mut p_old = LootPlusState { plus2_drops: 1, ..Default::default() };
+            let mut p_new = p_old.clone();
+            let mut m_old = Materials { scrap: MATERIAL_CAP - 1, bandages: 0, ..Default::default() };
+            let mut m_new = m_old;
+            let t = SalvageTarget::PlusDrop(2);
+            let o_old = base_execute_salvage(&t, None, Some(&mut p_old), None, &mut m_old);
+            let o_new = execute_salvage(&t, None, Some(&mut p_new), None, &mut m_new);
+            assert_eq!(o_new, SalvageOutcome::InventoryFull);
+            assert_eq!(o_new, o_old);
+            assert_eq!((&p_new, m_new), (&p_old, m_old));
+            assert_eq!(p_new.plus2_drops, 1);
+
+            let mut m_band_old = Materials { scrap: 0, bandages: MATERIAL_CAP, ..Default::default() };
+            let mut m_band_new = m_band_old;
+            let o_old_b = base_execute_salvage(&t, None, Some(&mut p_old), None, &mut m_band_old);
+            let o_new_b = execute_salvage(&t, None, Some(&mut p_new), None, &mut m_band_new);
+            assert_eq!(o_new_b, SalvageOutcome::InventoryFull);
+            assert_eq!(o_new_b, o_old_b);
+            assert_eq!((&p_new, m_band_new), (&p_old, m_band_old));
+
+            let mut empty_plus_old = LootPlusState::default();
+            let mut empty_plus_new = empty_plus_old.clone();
+            let mut m_zero_old = Materials::default();
+            let mut m_zero_new = m_zero_old;
+            let o_old_miss = base_execute_salvage(&SalvageTarget::PlusDrop(1), None, Some(&mut empty_plus_old), None, &mut m_zero_old);
+            let o_new_miss = execute_salvage(&SalvageTarget::PlusDrop(1), None, Some(&mut empty_plus_new), None, &mut m_zero_new);
+            assert_eq!(o_new_miss, SalvageOutcome::NothingToSalvage);
+            assert_eq!(o_new_miss, o_old_miss);
+            assert_eq!((&empty_plus_new, m_zero_new), (&empty_plus_old, m_zero_old));
+
+            let o_old_bad = base_execute_salvage(&SalvageTarget::PlusDrop(3), None, Some(&mut p_old), None, &mut m_zero_old);
+            let o_new_bad = execute_salvage(&SalvageTarget::PlusDrop(3), None, Some(&mut p_new), None, &mut m_zero_new);
+            assert_eq!(o_new_bad, SalvageOutcome::NothingToSalvage);
+            assert_eq!(o_new_bad, o_old_bad);
+            assert_eq!((&p_new, m_zero_new), (&p_old, m_zero_old));
+
+            // Power Cell stays unsalvageable even if passed as a Crafted target.
+            let mut cell_gear = CraftedGear::default();
+            cell_gear.add("Power Cell");
+            let mut m_cell = Materials { cells: 2, scrap: 3, ..Default::default() };
+            let m_before = m_cell;
+            let g_before = cell_gear.clone();
+            let out_cell = execute_salvage(
+                &SalvageTarget::Crafted { name: "Power Cell".into(), temper: 0, equipped: false },
+                Some(&mut cell_gear),
+                None,
+                None,
+                &mut m_cell,
+            );
+            assert_eq!(out_cell, SalvageOutcome::NothingToSalvage);
+            assert_eq!(cell_gear, g_before);
+            assert_eq!(m_cell, m_before);
+        }
+
+        // 6. Remaining refusals, plus capacity taking precedence over every refusal.
+        let find0 = shared::temper::NAMED_FINDS[0].name;
+        let find1 = shared::temper::NAMED_FINDS[1].name;
+        let crafted_target = |name: &str| SalvageTarget::Crafted {
+            name: name.into(), temper: 0, equipped: false,
+        };
+        let find_target = |name: &str| SalvageTarget::NamedFind {
+            name: name.into(), temper: 0, shown_temper: 0, equipped: false,
+        };
+        // (case name, target, has crafted, has plus, has finds)
+        let refusals: Vec<(&str, SalvageTarget, bool, bool, bool)> = vec![
+            ("crafted resource absent", crafted_target(FORGED_BLADE), false, true, true),
+            ("crafted item not owned", crafted_target("Unbound Salvage Blade"), true, true, true),
+            ("named finds resource absent", find_target(find0), true, true, false),
+            ("named find not owned", find_target(find1), true, true, true),
+            ("plus resource absent for +1", SalvageTarget::PlusDrop(1), true, false, true),
+            ("plus resource absent for +2", SalvageTarget::PlusDrop(2), true, false, true),
+            ("missing +2 drop", SalvageTarget::PlusDrop(2), true, true, true),
+            ("invalid +3 drop", SalvageTarget::PlusDrop(3), true, true, true),
+            ("invalid +0 drop", SalvageTarget::PlusDrop(0), true, true, true),
+        ];
+        for (case, target, has_c, has_p, has_f) in refusals {
+            for material_case in 0..4 {
+                let mut c = CraftedGear::default();
+                c.add(FORGED_BLADE);
+                c.add("Power Cell");
+                c.equipped = Some(FORGED_BLADE.to_string());
+                let mut p = LootPlusState { plus1_drops: 2, plus2_drops: 0, ..Default::default() };
+                p.gear_temper.insert(FORGED_BLADE.to_string(), 3);
+                let mut f = finds_with(&[find0], Some(find0));
+                f.lift.insert(find0, 2);
+                let m = match material_case {
+                    0 => Materials { hide: 1, scrap: 7, ore: 2, bandages: 3, cells: 2 },
+                    1 => Materials { hide: 1, scrap: MATERIAL_CAP, ore: 2, bandages: 3, cells: 2 },
+                    // A bandage-only overflow refuses targets that yield a Bandage.
+                    2 => Materials { hide: 1, scrap: 7, ore: 2, bandages: MATERIAL_CAP, cells: 2 },
+                    _ => Materials {
+                        hide: 1, scrap: MATERIAL_CAP, ore: 2, bandages: MATERIAL_CAP, cells: 2,
+                    },
+                };
+                let initial = (c.clone(), p.clone(), f.clone(), m);
+                let mut old = (
+                    has_c.then(|| c.clone()),
+                    has_p.then(|| p.clone()),
+                    has_f.then(|| f.clone()),
+                    m,
+                );
+                let mut new = old.clone();
+                let before_old = format!("{:?}", old).into_bytes();
+                let before_new = format!("{:?}", new).into_bytes();
+                let o_old = base_execute_salvage(
+                    &target, old.0.as_mut(), old.1.as_mut(), old.2.as_mut(), &mut old.3,
+                );
+                let o_new = execute_salvage(
+                    &target, new.0.as_mut(), new.1.as_mut(), new.2.as_mut(), &mut new.3,
+                );
+                let plus1 = matches!(target, SalvageTarget::PlusDrop(1));
+                let want = match material_case {
+                    1 | 3 => SalvageOutcome::InventoryFull,
+                    2 if !plus1 => SalvageOutcome::InventoryFull,
+                    _ => SalvageOutcome::NothingToSalvage,
+                };
+                assert_eq!(o_old, want, "BASE {case}, materials {material_case}");
+                assert_eq!(o_new, want, "new {case}, materials {material_case}");
+                assert_eq!(o_new, o_old, "{case}, materials {material_case}");
+                assert_eq!(format!("{:?}", old).into_bytes(), before_old, "BASE {case}");
+                assert_eq!(format!("{:?}", new).into_bytes(), before_new, "new {case}");
+                assert_eq!(new, old, "{case}, materials {material_case}");
+                assert_eq!(new.0.as_ref(), has_c.then_some(&initial.0), "{case}");
+                assert_eq!(new.1.as_ref(), has_p.then_some(&initial.1), "{case}");
+                assert_eq!(new.2.as_ref(), has_f.then_some(&initial.2), "{case}");
+                let want_materials = match material_case {
+                    0 => (1, 7, 2, 3, 2),
+                    1 => (1, 50, 2, 3, 2),
+                    2 => (1, 7, 2, 50, 2),
+                    _ => (1, 50, 2, 50, 2),
+                };
+                assert_eq!(
+                    (new.3.hide, new.3.scrap, new.3.ore, new.3.bandages, new.3.cells),
+                    want_materials,
+                    "{case}, materials {material_case}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn intent_seam_2_golden_use_bandage_matches_base() {
+        // 1. Injured heal (+60 HP).
+        {
+            let mut m_old = Materials { bandages: 2, ..Default::default() };
+            let mut m_new = m_old;
+            let mut c_old = crate::combat_core::CombatState { player_taken: 85, ..Default::default() };
+            let mut c_new = crate::combat_core::CombatState { player_taken: 85, ..Default::default() };
+            let o_old = base_use_bandage(&mut m_old, &mut c_old);
+            let o_new = use_bandage(&mut m_new, &mut c_new);
+            assert_eq!(o_new, BandageOutcome::Healed { actual: 60, hp_after: 175 });
+            assert_eq!(o_new, o_old);
+            assert_eq!(m_new, m_old);
+            assert_eq!(c_new.player_taken, c_old.player_taken);
+            assert_eq!((m_new.bandages, c_new.player_taken), (1, 25));
+        }
+
+        // 2. Clamped heal (+25 HP -> 200 HP).
+        {
+            let mut m_old = Materials { bandages: 1, ..Default::default() };
+            let mut m_new = m_old;
+            let mut c_old = crate::combat_core::CombatState { player_taken: 25, ..Default::default() };
+            let mut c_new = crate::combat_core::CombatState { player_taken: 25, ..Default::default() };
+            let o_old = base_use_bandage(&mut m_old, &mut c_old);
+            let o_new = use_bandage(&mut m_new, &mut c_new);
+            assert_eq!(o_new, BandageOutcome::Healed { actual: 25, hp_after: 200 });
+            assert_eq!(o_new, o_old);
+            assert_eq!(m_new, m_old);
+            assert_eq!((m_new.bandages, c_new.player_taken), (0, 0));
+        }
+
+        // 3. Refusals: FullHealth, NoBandages, and NoBandages+FullHealth precedence.
+        {
+            let mut m_old = Materials { bandages: 3, ..Default::default() };
+            let mut m_new = m_old;
+            let mut c_old = crate::combat_core::CombatState { player_taken: 0, ..Default::default() };
+            let mut c_new = crate::combat_core::CombatState { player_taken: 0, ..Default::default() };
+            let o_old = base_use_bandage(&mut m_old, &mut c_old);
+            let o_new = use_bandage(&mut m_new, &mut c_new);
+            assert_eq!(o_new, BandageOutcome::FullHealth);
+            assert_eq!(o_new, o_old);
+            assert_eq!((m_new.bandages, c_new.player_taken), (3, 0));
+
+            let mut m0_old = Materials { bandages: 0, ..Default::default() };
+            let mut m0_new = m0_old;
+            let mut ci_old = crate::combat_core::CombatState { player_taken: 40, ..Default::default() };
+            let mut ci_new = crate::combat_core::CombatState { player_taken: 40, ..Default::default() };
+            let o0_old = base_use_bandage(&mut m0_old, &mut ci_old);
+            let o0_new = use_bandage(&mut m0_new, &mut ci_new);
+            assert_eq!(o0_new, BandageOutcome::NoBandages);
+            assert_eq!(o0_new, o0_old);
+            assert_eq!((m0_new.bandages, ci_new.player_taken), (0, 40));
+
+            let mut cf_old = crate::combat_core::CombatState { player_taken: 0, ..Default::default() };
+            let mut cf_new = crate::combat_core::CombatState { player_taken: 0, ..Default::default() };
+            let of_old = base_use_bandage(&mut m0_old, &mut cf_old);
+            let of_new = use_bandage(&mut m0_new, &mut cf_new);
+            assert_eq!(of_new, BandageOutcome::NoBandages);
+            assert_eq!(of_new, of_old);
+            assert_eq!((m0_new.bandages, cf_new.player_taken), (0, 0));
+        }
     }
 }

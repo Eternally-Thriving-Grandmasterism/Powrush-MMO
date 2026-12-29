@@ -2202,4 +2202,63 @@ mod tests {
             app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
         }
     }
+
+    #[test]
+    fn intent_seam_2_salvage_and_equip_moves_mark_save_dirty() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SoftRbePool::default())
+            .insert_resource(SoftPlayerRealm::default())
+            .insert_resource(FirstHarvestEpiphany::default())
+            .insert_resource(PersistentWeb::default())
+            .insert_resource(CompanionBond::default())
+            .insert_resource(crate::hunt_skin::Materials::default())
+            .insert_resource(crate::forge::CraftedGear::default())
+            .insert_resource(crate::loot_plus::LootPlusState::default())
+            .insert_resource(LocalSessionPersist {
+                loaded: true,
+                dirty: false,
+                ..LocalSessionPersist::default()
+            })
+            .add_systems(Update, mark_dirty);
+
+        {
+            let mut g = app.world_mut().resource_mut::<crate::forge::CraftedGear>();
+            g.add(crate::forge::FORGED_BLADE);
+        }
+        app.update();
+        app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+
+        // Equip move via cycle_all_equipped marks save dirty.
+        {
+            let mut g = app.world_mut().resource_mut::<crate::forge::CraftedGear>();
+            assert!(crate::human_inventory::cycle_all_equipped(None, Some(&mut g)));
+        }
+        app.update();
+        assert!(app.world().resource::<LocalSessionPersist>().dirty);
+        app.world_mut().resource_mut::<LocalSessionPersist>().dirty = false;
+
+        // Salvage via execute_salvage marks save dirty.
+        {
+            let mut g = app.world_mut().resource_mut::<crate::forge::CraftedGear>().clone();
+            let mut m = *app.world().resource::<crate::hunt_skin::Materials>();
+            let target = crate::salvage::SalvageTarget::Crafted {
+                name: crate::forge::FORGED_BLADE.into(),
+                temper: 0,
+                equipped: true,
+            };
+            let out = crate::salvage::execute_salvage(&target, Some(&mut g), None, None, &mut m);
+            assert_eq!(
+                out,
+                crate::salvage::SalvageOutcome::Salvaged(crate::salvage::SalvageYield {
+                    scrap: 1,
+                    bandages: 1
+                })
+            );
+            *app.world_mut().resource_mut::<crate::forge::CraftedGear>() = g;
+            *app.world_mut().resource_mut::<crate::hunt_skin::Materials>() = m;
+        }
+        app.update();
+        assert!(app.world().resource::<LocalSessionPersist>().dirty);
+    }
 }

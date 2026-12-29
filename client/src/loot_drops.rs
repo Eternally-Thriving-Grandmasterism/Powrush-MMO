@@ -73,13 +73,63 @@ impl FoundFinds {
     /// LOOT-FIND-TEMPER-1 — the find's standing with its saved lift; `f.standing()` when it has none. Read by the strike bonus only:
     /// the roll weights, the glow, the pending line and the satchel stay on the base standing.
     pub fn standing_of(&self, f: &NamedFind) -> Standing { f.standing_at(self.lift_of(f.name)) }
-    /// GEAR-SLOT-1 — one slot: equip an owned named find by name; a second equip replaces the first. True only when it set the slot.
+    /// GEAR-SLOT-1 - one slot: equip an owned named find by name via shared::economy_intent; a second equip replaces the first. True only when it set the slot.
     pub fn equip_named(&mut self, name: &str) -> bool {
-        let Some(f) = NAMED_FINDS.iter().find(|f| f.name == name).filter(|f| self.names.contains(&f.name)) else { return false };
-        self.equipped = Some(f.name); true
+        use shared::economy_intent::{
+            apply_intent, EconomyIntent, EconomyState, GearEntry, InventoryOp, ItemId,
+        };
+        let mut state = EconomyState::default();
+        for &owned in &self.names {
+            if NAMED_FINDS.iter().any(|f| f.name == owned) {
+                let id = ItemId::from_gear_name(owned);
+                state.named_finds.insert(
+                    id.clone(),
+                    GearEntry {
+                        id,
+                        name: owned.to_string(),
+                        count: 1,
+                    },
+                );
+            }
+        }
+        if let Some(eq) = self.equipped {
+            state.equipped_gear = Some(ItemId::from_gear_name(eq));
+        }
+        let target_id = ItemId::from_gear_name(name);
+        let Ok(applied) = apply_intent(
+            &state,
+            &EconomyIntent::InventoryMove(InventoryOp::EquipGear { item_id: target_id }),
+        ) else {
+            return false;
+        };
+        let Some(eq_id) = applied.state.equipped_gear else {
+            return false;
+        };
+        let Some(f) = NAMED_FINDS
+            .iter()
+            .find(|f| ItemId::from_gear_name(f.name) == eq_id && self.names.contains(&f.name))
+        else {
+            return false;
+        };
+        self.equipped = Some(f.name);
+        true
     }
-    /// GEAR-SLOT-1 — empty the one slot.
-    pub fn clear_equipped(&mut self) { self.equipped = None; }
+    /// GEAR-SLOT-1 - empty the one slot via shared::economy_intent.
+    pub fn clear_equipped(&mut self) {
+        use shared::economy_intent::{apply_intent, EconomyIntent, EconomyState, InventoryOp, ItemId};
+        let mut state = EconomyState::default();
+        if let Some(eq) = self.equipped {
+            state.equipped_gear = Some(ItemId::from_gear_name(eq));
+        }
+        if let Ok(applied) = apply_intent(
+            &state,
+            &EconomyIntent::InventoryMove(InventoryOp::UnequipGear),
+        ) {
+            if applied.state.equipped_gear.is_none() {
+                self.equipped = None;
+            }
+        }
+    }
     /// GEAR-SLOT-1 — the equipped owned find, or None when the slot is empty, unowned or unknown. Reads `temper`/`seated` only.
     pub fn equipped_find(&self) -> Option<&'static NamedFind> {
         let name = self.equipped?;
@@ -1205,5 +1255,52 @@ pub(crate) mod tests {
     #[test]
     fn lt2_save_finds_warns_once_on_failure_and_never_on_success() {
         crate::test_env::failure_logs_once("lt2-finds", "powrush::finds", true, false, || save_finds(&two()));
+    }
+
+    fn base_equip_named(f: &mut FoundFinds, name: &str) -> bool {
+        let Some(found) = NAMED_FINDS.iter().find(|n| n.name == name).filter(|n| f.names.contains(&n.name)) else {
+            return false;
+        };
+        f.equipped = Some(found.name);
+        true
+    }
+
+    fn base_clear_equipped(f: &mut FoundFinds) {
+        f.equipped = None;
+    }
+
+    #[test]
+    fn intent_seam_2_golden_found_finds_equip_clear_cycle_matches_base() {
+        let mut old = two();
+        let mut new = old.clone();
+
+        // Owned equip.
+        assert_eq!(new.equip_named(NAMED_FINDS[1].name), base_equip_named(&mut old, NAMED_FINDS[1].name));
+        assert_eq!(new, old);
+        assert_eq!(new.equipped, Some(NAMED_FINDS[1].name));
+
+        // Replace equip.
+        assert_eq!(new.equip_named(NAMED_FINDS[4].name), base_equip_named(&mut old, NAMED_FINDS[4].name));
+        assert_eq!(new, old);
+        assert_eq!(new.equipped, Some(NAMED_FINDS[4].name));
+
+        // Refusals: unowned, unknown, empty.
+        for bad in [NAMED_FINDS[0].name, "Unknown Relic", ""] {
+            let before = new.clone();
+            assert_eq!(new.equip_named(bad), base_equip_named(&mut old, bad));
+            assert_eq!(new, before);
+            assert_eq!(new, old);
+        }
+
+        // Clear equipped.
+        new.clear_equipped();
+        base_clear_equipped(&mut old);
+        assert_eq!(new, old);
+        assert_eq!(new.equipped, None);
+
+        // Cycle equipped on empty refuses cleanly.
+        let mut empty = FoundFinds::default();
+        assert!(!empty.cycle_equipped());
+        assert_eq!(empty, FoundFinds::default());
     }
 }
