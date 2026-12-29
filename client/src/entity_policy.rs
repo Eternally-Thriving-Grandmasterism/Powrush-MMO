@@ -505,6 +505,7 @@ fn mesh3d_site_count_guard() {
         site!("hub_liaisons.rs", 1), // HUB-LIAISONS-1: canon capital hub Liaison / Steward figures
         site!("unbound_camp.rs", 1), // UNBOUND-CAMP-1: Unbound camp landmark and Camp Keeper in Depths
         site!("salvage_compact.rs", 1), // SALVAGE-COMPACT-1: Rustgate salvage-yard outpost and Salvage Broker on Heartwood
+        site!("bladehold.rs", 3), // BLADEHOLD-1: Bladehold Korrath warband keep, Duel Warden, Champion and duel ring tells in Depths
         site!("quest_unbound.rs", 7), // UNBOUND-QUEST-1: three Dominion salvage caches (4 parts each via one spawn site) and the Camp Keeper quest marker
     ];
     for (name, got, want) in rows { assert_eq!(got, want, "{name}"); }

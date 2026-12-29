@@ -122,6 +122,9 @@ struct SessionBlob {
     #[serde(default)] unbound_quest_phase: Option<u8>,
     #[serde(default)] unbound_quest_progress: Option<u32>,
     #[serde(default)] unbound_quest_caches: Option<u8>,
+    /// BLADEHOLD-1. Korrath Honor Fragments and unique blade claim; None (older save) loads 0 / false.
+    #[serde(default)] korrath_honor_fragments: Option<u32>,
+    #[serde(default)] bladehold_blade_claimed: Option<bool>,
     /// TIPS-OPT-IN-1. Gameplay tips preference; None (an older save) loads tips off.
     #[serde(default)] gameplay_tips_enabled: Option<bool>,
     /// TIPS-OPT-IN-1. Whether the first-launch Gameplay Tips card was answered.
@@ -183,6 +186,8 @@ impl Default for SessionBlob {
             unbound_quest_phase: None,
             unbound_quest_progress: None,
             unbound_quest_caches: None,
+            korrath_honor_fragments: None,
+            bladehold_blade_claimed: None,
             gameplay_tips_enabled: None,
             gameplay_tips_prompt_seen: None,
         }
@@ -330,6 +335,7 @@ type GearMatsMut<'w> = (
     Option<ResMut<'w, crate::loot_plus::LootPlusState>>,
     Option<ResMut<'w, crate::starting_quests::StartingQuestState>>,
     Option<ResMut<'w, crate::worker_droid::WorkerDroidState>>,
+    Option<ResMut<'w, crate::bladehold::BladeholdState>>,
 );
 type GearMatsRef<'w> = (
     Option<Res<'w, crate::hunt_skin::Materials>>,
@@ -337,6 +343,7 @@ type GearMatsRef<'w> = (
     Option<Res<'w, crate::loot_plus::LootPlusState>>,
     Option<Res<'w, crate::starting_quests::StartingQuestState>>,
     Option<Res<'w, crate::worker_droid::WorkerDroidState>>,
+    Option<Res<'w, crate::bladehold::BladeholdState>>,
 );
 
 /// TIPS-OPT-IN-1. Apply the saved Gameplay Tips choice from the session file.
@@ -373,7 +380,7 @@ fn load_local_session(
     diff: Option<ResMut<AreaDifficulty>>,
     ledger: Option<ResMut<RunLedger>>,
     kit: Option<ResMut<crate::class_kits::KitState>>,
-    (mut materials, mut crafted, loot_plus, quests, worker_droid): GearMatsMut,
+    (mut materials, mut crafted, loot_plus, quests, worker_droid, bladehold): GearMatsMut,
 ) {
     if persist.loaded {
         return;
@@ -479,6 +486,9 @@ fn load_local_session(
         wd.panel_open = false;
         wd.job = crate::worker_droid::DroidJob::IdleAtForge;
     }
+    if let Some(mut bh) = bladehold {
+        bh.restore(blob.korrath_honor_fragments, blob.bladehold_blade_claimed);
+    }
     info!(
         target: "powrush::session",
         v = pool.vitality,
@@ -497,7 +507,7 @@ fn mark_dirty(
     mut persist: ResMut<LocalSessionPersist>,
     ledger: Option<Res<RunLedger>>,
     tips_settings: Option<Res<crate::local_settings::LocalSettingsState>>,
-    (materials, crafted, loot_plus, quests, worker_droid): GearMatsRef,
+    (materials, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
 ) {
     if pool.is_changed()
         || realm.is_changed()
@@ -510,6 +520,7 @@ fn mark_dirty(
         || loot_plus.as_ref().is_some_and(|p| p.is_changed())
         || quests.as_ref().is_some_and(|q| q.is_changed())
         || worker_droid.as_ref().is_some_and(|d| d.is_changed())
+        || bladehold.as_ref().is_some_and(|b| b.is_changed())
         || tips_settings.as_ref().is_some_and(|s| {
             persist.tips_saved != Some((s.inner.gameplay_tips_enabled(), !s.inner.gameplay_tips_choice_pending()))
         })
@@ -530,7 +541,7 @@ fn save_local_session(
     diff: Option<Res<AreaDifficulty>>,
     ledger: Option<Res<RunLedger>>,
     kit: Option<Res<crate::class_kits::KitState>>,
-    (materials, crafted, loot_plus, quests, worker_droid): GearMatsRef,
+    (materials, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
 ) {
     if !persist.dirty {
         return;
@@ -597,6 +608,8 @@ fn save_local_session(
         unbound_quest_phase: quests.as_ref().and_then(|q| q.unbound_to_save().0),
         unbound_quest_progress: quests.as_ref().and_then(|q| q.unbound_to_save().1),
         unbound_quest_caches: quests.as_ref().and_then(|q| q.unbound_to_save().2),
+        korrath_honor_fragments: bladehold.as_ref().and_then(|b| b.to_save().0),
+        bladehold_blade_claimed: bladehold.as_ref().and_then(|b| b.to_save().1),
         skinning_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SKINNING]),
         mining_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::MINING]),
         smithing_xp: skills.as_ref().map(|s| s.xp[crate::skill_xp::SMITHING]),
