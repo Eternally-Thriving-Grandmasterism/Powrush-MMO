@@ -113,13 +113,14 @@ Earlier docs keep their history. Where this file settles a point, this file gove
 - The final transport and protocol: WebSocket JSON (the council's lean and the current loopback lab transport), a binary envelope later, or another choice; and which of `powrush.hex.v1` and `powrush.sim.v1` the co-op lab uses.
 - Replication model: commands and digests, or synchronized server-checked positions (section 7).
 - Tick rates: the 60 Hz hand (`client/src/feel_move.rs:15`) and the 20 Hz shared simulation (`shared/net_predict_persist.rs:38`).
-  - Proposed in SIM-TICK-1 (pending seat ruling): 20 Hz shared simulation tick (`SIM_TICK_HZ = 20`, 50 ms step, 5-tick / 250 ms clamp in `shared/sim_tick.rs`), matching `shared/net_predict_persist.rs:38`; 60 Hz hand unchanged.
+  - Settled (SIM-TICK-1, Core CUT `#1169` comment `8177156015`): 20 Hz shared simulation tick (`SIM_TICK_HZ = 20`, 50 ms step, 5-tick / 250 ms clamp in `shared/sim_tick.rs`), matching `shared/net_predict_persist.rs:38`; 60 Hz hand unchanged.
 - Binding beyond loopback, including any LAN design, which needs Sherif's "online yes".
 - How a later hosted server fits the NEVER line on `0.0.0.0`.
 - The save schema version style and migration for SAVE-SCHEMA-1 (`docs/SYSTEMS_SPINE.md:395`).
+  - Resolved by SAVE-SCHEMA-1 (`shared/save_schema.rs`): canonical `SaveEnvelope<T>` (`"format": "powrush.save"`, monotonic `schema_version: u32` starting at `1`, `kind`, `sim_clock`, `sim_rng`, `payload`), `vN -> vN+1` migration chain, lossless v0 -> v1 migration of all four legacy formats (`schema` string, `v` integer, `schema` integer, unversioned JSON), `<name>.v0.bak` backup written before first migration overwrite, and refusal of newer-than-known `schema_version` leaving the file untouched.
 - Stable id formats for entities and items.
 - The seeded RNG algorithm and seed source.
-  - Proposed in SIM-TICK-1 (pending seat ruling): dependency-free SplitMix64 with FNV-1a 64-bit named stream forking (`BTreeMap` state) and deterministic offline default seed `0x504F_5752_5553_4831` (`"POWRUSH1"`); future server supplies world seed.
+  - Settled (SIM-TICK-1, Core CUT `#1169` comment `8177156015`): dependency-free SplitMix64 with FNV-1a 64-bit named stream forking (`BTreeMap` state) and deterministic offline default seed `0x504F_5752_5553_4831` (`"POWRUSH1"`); future server supplies world seed.
 - How CI covers the shard or any future server shell, and whether the shard joins the workspace (a workspace change is on the deny-list, `AGENTS.md:68`).
 - The preset chat phrases, if chat uses them.
 - Disconnect, reconnect and save-copy rules for the co-op lab beyond the existing join law (`docs/SHARD_JOIN.md:11`).

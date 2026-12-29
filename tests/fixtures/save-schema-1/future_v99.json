@@ -1,0 +1,16 @@
+{
+  "format": "powrush.save",
+  "schema_version": 99,
+  "kind": "local_session",
+  "payload": {
+    "schema": "powrush_local_session_v1",
+    "vitality": 10.0,
+    "harmony": 10.0,
+    "joy": 10.0,
+    "harvests": 50,
+    "tends": 25,
+    "realm": 2,
+    "first_harvest_lived": true,
+    "whisper_lived": true
+  }
+}

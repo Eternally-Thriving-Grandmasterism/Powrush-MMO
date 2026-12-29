@@ -21,11 +21,19 @@ use crate::skill_xp::SkillXp;
 #[cfg(test)] use crate::skill_xp::skills_on_load;
 use crate::skill_xp::{skills_with_combat_on_load, COMBAT};
 use crate::run_ledger::RunLedger;
+use shared::save_schema::{self, LoadOrigin, SaveEnvelope, SaveLoadError, SaveWriteError};
+use shared::sim_tick::{SimClock, SimRngBank};
 
 const PERSIST_PATH: &str = "data/powrush_local_session.json";
+const SESSION_SAVE_KIND: &str = "local_session";
+
+fn default_session_schema() -> String {
+    "powrush_local_session_v1".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SessionBlob {
+    #[serde(default = "default_session_schema")]
     schema: String,
     vitality: f32,
     harmony: f32,
@@ -204,6 +212,8 @@ pub struct LocalSessionPersist {
     last_saved: Option<String>,
     /// TIPS-OPT-IN-1. Last tips pair written to the session file.
     tips_saved: Option<(bool, bool)>,
+    /// SAVE-SCHEMA-1. True when on-disk save has a newer schema_version than supported.
+    refused_newer_version: bool,
 }
 
 impl Default for LocalSessionPersist {
@@ -214,6 +224,7 @@ impl Default for LocalSessionPersist {
             whisper_lived: false,
             last_saved: None,
             tips_saved: None,
+            refused_newer_version: false,
         }
     }
 }
@@ -222,17 +233,31 @@ fn persist_path() -> PathBuf {
     shared::user_persist::persist_path(PERSIST_PATH)
 }
 
-fn load_blob() -> Option<SessionBlob> {
-    load_blob_at(&persist_path())
+enum SessionLoadOutcome {
+    Loaded(Box<SaveEnvelope<SessionBlob>>, LoadOrigin, usize),
+    RefusedNewerVersion { found: u32, max_supported: u32 },
+    Failed,
 }
 
-fn load_blob_at(path: &Path) -> Option<SessionBlob> {
-    if let Some(blob) = read_session_blob(path) {
-        return Some(blob);
+fn load_envelope_at(path: &Path) -> SessionLoadOutcome {
+    match read_session_envelope_report(path) {
+        out @ SessionLoadOutcome::Loaded(..) => out,
+        out @ SessionLoadOutcome::RefusedNewerVersion { .. } => out,
+        SessionLoadOutcome::Failed => {
+            read_session_envelope_report(&path.with_extension("json.bak"))
+        }
     }
-    read_session_blob(&path.with_extension("json.bak"))
 }
 
+#[cfg(test)]
+fn load_blob_at(path: &Path) -> Option<SessionBlob> {
+    match load_envelope_at(path) {
+        SessionLoadOutcome::Loaded(env, _, _) => Some(env.payload),
+        SessionLoadOutcome::RefusedNewerVersion { .. } | SessionLoadOutcome::Failed => None,
+    }
+}
+
+#[cfg(test)]
 fn read_session_blob(path: &Path) -> Option<SessionBlob> {
     read_session_blob_report(path).map(|(blob, _)| blob)
 }
@@ -264,23 +289,62 @@ const LENIENT_KEYS: [&str; 61] = [
 /// LEVEL-3-GOAL-1 grandfather rule: a save that does not say (written before the card) had keys 2 and 3, so it keeps them.
 pub fn kit_keys_kept_on_load(saved: Option<bool>) -> bool { saved.unwrap_or(true) }
 
-/// The blob and how many optional fields were reset (0 for a file that parses strictly).
-fn read_session_blob_report(path: &Path) -> Option<(SessionBlob, usize)> {
-    let bytes = fs::read(path).ok()?;
-    match serde_json::from_slice::<SessionBlob>(&bytes) {
-        Ok(blob) => Some((blob, 0)),
-        Err(_) => session_keeping_good_fields(&bytes),
+/// Reads a versioned SaveEnvelope (or migrates a legacy v0 save) with SESSION-LENIENT-1 recovery.
+fn read_session_envelope_report(path: &Path) -> SessionLoadOutcome {
+    let Ok(bytes) = fs::read(path) else {
+        return SessionLoadOutcome::Failed;
+    };
+    match save_schema::load_envelope_from_bytes::<SessionBlob>(&bytes, SESSION_SAVE_KIND) {
+        Ok(loaded) => SessionLoadOutcome::Loaded(Box::new(loaded.envelope), loaded.origin, 0),
+        Err(SaveLoadError::NewerVersion {
+            found,
+            max_supported,
+        }) => SessionLoadOutcome::RefusedNewerVersion {
+            found,
+            max_supported,
+        },
+        Err(SaveLoadError::PayloadDeserialize(_)) => {
+            match session_envelope_keeping_good_fields(&bytes) {
+                Some((env, origin, reset)) => SessionLoadOutcome::Loaded(Box::new(env), origin, reset),
+                None => SessionLoadOutcome::Failed,
+            }
+        }
+        Err(_) => SessionLoadOutcome::Failed,
     }
 }
 
-/// Strict parse failed: keep every field whose own value parses, load each bad optional field as
-/// absent. Not valid JSON, not an object, or a bad core field: `None`, as before.
-fn session_keeping_good_fields(bytes: &[u8]) -> Option<(SessionBlob, usize)> {
+/// The blob and how many optional fields were reset (0 for a file that parses strictly).
+fn read_session_blob_report(path: &Path) -> Option<(SessionBlob, usize)> {
+    match read_session_envelope_report(path) {
+        SessionLoadOutcome::Loaded(env, _, reset) => Some((env.payload, reset)),
+        SessionLoadOutcome::RefusedNewerVersion { .. } | SessionLoadOutcome::Failed => None,
+    }
+}
+
+/// Strict parse failed: keep every optional payload field whose own value parses, load each bad
+/// optional field as absent. Not valid JSON, not an object, or a bad core field: None.
+fn session_envelope_keeping_good_fields(
+    bytes: &[u8],
+) -> Option<(SaveEnvelope<SessionBlob>, LoadOrigin, usize)> {
     use serde_json::{Map, Value};
-    let Value::Object(mut fields) = serde_json::from_slice::<Value>(bytes).ok()? else {
+    let raw: Value = serde_json::from_slice(bytes).ok()?;
+    let (mut migrated, origin) = save_schema::migrate_value(
+        raw,
+        SESSION_SAVE_KIND,
+        save_schema::SAVE_SCHEMA_VERSION,
+        save_schema::DEFAULT_MIGRATIONS,
+    )
+    .ok()?;
+    let Value::Object(ref mut env_obj) = migrated else {
         return None;
     };
-    let tried: Vec<(&str, Value)> = LENIENT_KEYS.iter().filter_map(|k| fields.remove(*k).map(|v| (*k, v))).collect();
+    let Some(Value::Object(mut fields)) = env_obj.remove("payload") else {
+        return None;
+    };
+    let tried: Vec<(&str, Value)> = LENIENT_KEYS
+        .iter()
+        .filter_map(|k| fields.remove(*k).map(|v| (*k, v)))
+        .collect();
     let mut reset = 0;
     for (key, value) in tried {
         let mut one: Map<String, Value> = fields.clone();
@@ -291,7 +355,10 @@ fn session_keeping_good_fields(bytes: &[u8]) -> Option<(SessionBlob, usize)> {
             reset += 1;
         }
     }
-    serde_json::from_value(Value::Object(fields)).ok().map(|blob| (blob, reset))
+    env_obj.insert("payload".to_string(), Value::Object(fields));
+    serde_json::from_value::<SaveEnvelope<SessionBlob>>(migrated)
+        .ok()
+        .map(|env| (env, origin, reset))
 }
 
 /// True when the file parses with no field reset.
@@ -299,15 +366,41 @@ fn session_is_clean(path: &Path) -> bool {
     read_session_blob_report(path).is_some_and(|(_, reset)| reset == 0)
 }
 
-fn save_blob(blob: &SessionBlob) -> bool {
-    save_blob_at(&persist_path(), blob)
+#[cfg(test)]
+fn save_blob_at(path: &Path, blob: &SessionBlob) -> bool {
+    let env = SaveEnvelope::new(
+        SESSION_SAVE_KIND,
+        SimClock::default(),
+        SimRngBank::default(),
+        blob.clone(),
+    );
+    save_envelope_at(path, &env)
 }
 
-fn save_blob_at(path: &Path, blob: &SessionBlob) -> bool {
-    let Ok(json) = serde_json::to_string_pretty(blob) else {
+fn save_envelope_at(path: &Path, envelope: &SaveEnvelope<SessionBlob>) -> bool {
+    let Ok(json) = serde_json::to_string_pretty(envelope) else {
         return false;
     };
-    // A bad live file, or one that needed a field reset, must not replace the last good `.bak`.
+    match save_schema::guard_and_backup_before_write(path) {
+        Ok(_) => {}
+        Err(SaveWriteError::RefusedNewerVersion {
+            found,
+            max_supported,
+        }) => {
+            warn!(
+                target: "powrush::session",
+                found,
+                max_supported,
+                "refusing to overwrite newer local session schema version"
+            );
+            return false;
+        }
+        Err(e) => {
+            warn!(target: "powrush::session", "local session pre-migration backup failed: {e}");
+            return false;
+        }
+    }
+    // A bad live file, or one that needed a field reset, must not replace the last good .bak.
     if session_is_clean(path) {
         let bak = path.with_extension("json.bak");
         if let Err(e) = fs::read(path).and_then(|b| shared::user_persist::replace_synced(&bak, &b)) {
@@ -347,6 +440,14 @@ type GearMatsRef<'w> = (
     Option<Res<'w, crate::worker_droid::WorkerDroidState>>,
     Option<Res<'w, crate::bladehold::BladeholdState>>,
 );
+type SimTickMut<'w> = (
+    Option<ResMut<'w, crate::sim_tick::SimClockRes>>,
+    Option<ResMut<'w, crate::sim_tick::SimRngRes>>,
+);
+type SimTickRef<'w> = (
+    Option<Res<'w, crate::sim_tick::SimClockRes>>,
+    Option<Res<'w, crate::sim_tick::SimRngRes>>,
+);
 
 /// TIPS-OPT-IN-1. Apply the saved Gameplay Tips choice from the session file.
 /// A session written before these fields existed leaves an explicit settings
@@ -383,16 +484,38 @@ fn load_local_session(
     ledger: Option<ResMut<RunLedger>>,
     kit: Option<ResMut<crate::class_kits::KitState>>,
     (mut materials, mut crafted, loot_plus, quests, worker_droid, bladehold): GearMatsMut,
+    (sim_clock, sim_rng): SimTickMut,
 ) {
     if persist.loaded {
         return;
     }
     persist.loaded = true;
-    let Some(blob) = load_blob() else {
-        return;
+    let (envelope, origin) = match load_envelope_at(&persist_path()) {
+        SessionLoadOutcome::Loaded(env, origin, _) => (*env, origin),
+        SessionLoadOutcome::RefusedNewerVersion {
+            found,
+            max_supported,
+        } => {
+            warn!(
+                target: "powrush::session",
+                found,
+                max_supported,
+                "refusing local session save with newer schema_version; leaving file untouched"
+            );
+            persist.refused_newer_version = true;
+            return;
+        }
+        SessionLoadOutcome::Failed => return,
     };
+    let blob = envelope.payload;
     if !blob.schema.starts_with("powrush_local_session") {
         return;
+    }
+    if let Some(mut sc) = sim_clock {
+        sc.clock = envelope.sim_clock;
+    }
+    if let Some(mut sr) = sim_rng {
+        sr.bank = envelope.sim_rng;
     }
     pool.vitality = blob.vitality;
     pool.harmony = blob.harmony;
@@ -497,6 +620,7 @@ fn load_local_session(
         v = pool.vitality,
         trust = bond.trust,
         thread = web.thread_strength,
+        migrated = origin.was_migrated(),
         "local session restored"
     );
 }
@@ -545,8 +669,9 @@ fn save_local_session(
     ledger: Option<Res<RunLedger>>,
     kit: Option<Res<crate::class_kits::KitState>>,
     (materials, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
+    (sim_clock, sim_rng): SimTickRef,
 ) {
-    if !persist.dirty {
+    if !persist.dirty || persist.refused_newer_version {
         return;
     }
     let saved = diff.map(|d| d.to_save());
@@ -626,14 +751,21 @@ fn save_local_session(
         gameplay_tips_prompt_seen: tips_settings.as_ref().map(|s| !s.inner.gameplay_tips_choice_pending()),
     };
     persist.dirty = false;
-    let Ok(json) = serde_json::to_string_pretty(&blob) else { return };
+    let tips_pair = (
+        blob.gameplay_tips_enabled.unwrap_or(false),
+        blob.gameplay_tips_prompt_seen.unwrap_or(false),
+    );
+    let envelope = SaveEnvelope::new(
+        SESSION_SAVE_KIND,
+        sim_clock.as_ref().map_or_else(SimClock::default, |s| s.clock.clone()),
+        sim_rng.as_ref().map_or_else(SimRngBank::default, |r| r.bank.clone()),
+        blob,
+    );
+    let Ok(json) = serde_json::to_string_pretty(&envelope) else { return };
     if persist.last_saved.as_deref() == Some(json.as_str()) { return; }
-    if save_blob(&blob) {
+    if save_envelope_at(&persist_path(), &envelope) {
         persist.last_saved = Some(json);
-        persist.tips_saved = Some((
-            blob.gameplay_tips_enabled.unwrap_or(false),
-            blob.gameplay_tips_prompt_seen.unwrap_or(false),
-        ));
+        persist.tips_saved = Some(tips_pair);
     }
 }
 
@@ -852,8 +984,7 @@ mod tests {
         fs::write(&temp.path, b"not-a-session").unwrap();
         let loaded = load_blob_at(&temp.path).expect("last good bak");
         assert!(trust_near(&loaded, 0.62));
-        let bak_blob: SessionBlob =
-            serde_json::from_slice(&fs::read(&bak).unwrap()).unwrap();
+        let bak_blob = read_session_blob(&bak).expect("bak envelope");
         assert!(trust_near(&bak_blob, loaded.companion_trust));
     }
 
@@ -881,7 +1012,11 @@ mod tests {
         let bak_after = fs::read(&bak).unwrap();
         assert_eq!(bak_before, bak_after);
         assert!(!bak_after.windows(b"CORRUPT-MAIN".len()).any(|w| w == b"CORRUPT-MAIN"));
-        let bak_blob: SessionBlob = serde_json::from_slice(&bak_after).unwrap();
+        let bak_blob: SessionBlob =
+            save_schema::load_envelope_from_bytes(&bak_after, SESSION_SAVE_KIND)
+                .expect("bak envelope")
+                .envelope
+                .payload;
         assert!(trust_near(&bak_blob, 0.62));
         let main_blob = load_blob_at(&kept.path).unwrap();
         assert!(trust_near(&main_blob, 0.41));
@@ -1091,7 +1226,7 @@ mod tests {
             app.world_mut().resource_mut::<CompanionBond>().trust = 0.5;
             app.update();
             let saved: serde_json::Value = serde_json::from_slice(&fs::read(&live).unwrap()).unwrap();
-            assert_eq!(saved["kit_keys_kept"], serde_json::Value::Bool(kept), "{field}");
+            assert_eq!(saved["payload"]["kit_keys_kept"], serde_json::Value::Bool(kept), "{field}");
         }
         drop(env);
     }
@@ -1132,7 +1267,7 @@ mod tests {
             app.update();
             app.update();
             let saved: serde_json::Value = serde_json::from_slice(&fs::read(&live).unwrap()).unwrap();
-            assert_eq!((saved["hide"].as_u64(), saved["scrap"].as_u64(), saved["skinning_xp"].as_u64()), (Some(9), Some(u64::from(want.1)), Some(u64::from(want.2))), "{field}");
+            assert_eq!((saved["payload"]["hide"].as_u64(), saved["payload"]["scrap"].as_u64(), saved["payload"]["skinning_xp"].as_u64()), (Some(9), Some(u64::from(want.1)), Some(u64::from(want.2))), "{field}");
         }
         drop(env);
     }
@@ -1512,5 +1647,363 @@ mod tests {
         r3b.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&up), Some(&sd));
         r3b.sync_progress(3, Some(&m2), Some(&g2), Some(&s2), Some(&down), Some(&sd));
         assert_eq!((r3b.progress, r3b.phase), (1, QuestPhase::ReadyToTurnIn), "a freshly downed predator after reload completes Quest 3");
+    }
+
+    /// SAVE-SCHEMA-1 pre/post golden: the exact same player state saved by old code
+    /// (flat legacy SessionBlob JSON) and by new code (versioned SaveEnvelope) loads
+    /// to identical in-game resource state.
+    #[test]
+    fn save_schema_1_pre_post_golden_legacy_vs_envelope_identical_state() {
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-ss1-golden-{}", std::process::id()));
+        let env = Env(
+            std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV),
+            dir.clone(),
+        );
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+
+        let blob = SessionBlob {
+            vitality: 7.5,
+            harmony: 4.25,
+            joy: 2.5,
+            harvests: 14,
+            tends: 6,
+            realm: Some(2),
+            first_harvest_lived: true,
+            whisper_lived: true,
+            thread_strength: 0.72,
+            companion_trust: 0.85,
+            skills: Some([120, 80, 40, 20]),
+            combat_xp: Some(55),
+            combat_day: Some(20450),
+            combat_day_hits: Some(3),
+            hide: Some(8),
+            scrap: Some(12),
+            ore: Some(9),
+            bandages: Some(4),
+            skinning_xp: Some(35),
+            mining_xp: Some(45),
+            smithing_xp: Some(25),
+            korrath_honor_fragments: Some(2),
+            bladehold_blade_claimed: Some(true),
+            ..Default::default()
+        };
+
+        let boot_and_snapshot = |raw_bytes: &[u8]| {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let live = dir.join("powrush_local_session.json");
+            fs::write(&live, raw_bytes).unwrap();
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                crate::sim_tick::SimTickPlugin,
+                LocalSessionPersistPlugin,
+            ))
+            .init_resource::<SoftRbePool>()
+            .init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<HumanInventory>()
+            .init_resource::<PersistentWeb>()
+            .init_resource::<CompanionBond>()
+            .init_resource::<SkillXp>()
+            .init_resource::<crate::hunt_skin::Materials>()
+            .init_resource::<crate::bladehold::BladeholdState>();
+            crate::test_env::single_thread(&mut app);
+            app.update();
+            let w = app.world();
+            let pool = w.resource::<SoftRbePool>();
+            let realm = w.resource::<SoftPlayerRealm>();
+            let harv = w.resource::<FirstHarvestEpiphany>();
+            let web = w.resource::<PersistentWeb>();
+            let bond = w.resource::<CompanionBond>();
+            let skills = w.resource::<SkillXp>();
+            let mats = *w.resource::<crate::hunt_skin::Materials>();
+            let bh = w.resource::<crate::bladehold::BladeholdState>();
+            let persist = w.resource::<LocalSessionPersist>();
+            (
+                (pool.vitality, pool.harmony, pool.joy, pool.harvests, pool.tends),
+                realm.current,
+                (harv.first_harvest_lived, persist.whisper_lived),
+                (web.thread_strength, bond.trust),
+                (skills.xp, skills.combat_day, skills.combat_day_hits),
+                (mats.hide, mats.scrap, mats.ore, mats.bandages),
+                (bh.honor_fragments, bh.blade_claimed),
+            )
+        };
+
+        // Pre: flat legacy SessionBlob JSON (old code format).
+        let legacy_json = serde_json::to_vec_pretty(&blob).unwrap();
+        let pre_state = boot_and_snapshot(&legacy_json);
+
+        // Post: versioned SaveEnvelope JSON (new code format).
+        let envelope = SaveEnvelope::new(
+            SESSION_SAVE_KIND,
+            SimClock::default(),
+            SimRngBank::default(),
+            blob,
+        );
+        let envelope_json = serde_json::to_vec_pretty(&envelope).unwrap();
+        let post_state = boot_and_snapshot(&envelope_json);
+
+        assert_eq!(pre_state, post_state, "legacy and envelope saves must load to identical in-game state");
+        drop(env);
+    }
+
+    /// SAVE-SCHEMA-1 golden fixtures load losslessly through the real session loader.
+    #[test]
+    fn save_schema_1_golden_fixtures_load_via_session_loader() {
+        let temp = TempSession::new("ss1-fixtures");
+
+        fs::write(
+            &temp.path,
+            include_bytes!("../../tests/fixtures/save-schema-1/legacy_schema_string.json"),
+        )
+        .unwrap();
+        let a = load_blob_at(&temp.path).expect("legacy schema string fixture");
+        assert_eq!(a.schema, "powrush_local_session_v1");
+        assert!((a.vitality - 6.5).abs() < 1e-6);
+        assert_eq!((a.harvests, a.tends, a.realm), (11, 4, Some(1)));
+        assert_eq!((a.hide, a.scrap, a.ore, a.bandages), (Some(5), Some(9), Some(7), Some(3)));
+
+        fs::write(
+            &temp.path,
+            include_bytes!("../../tests/fixtures/save-schema-1/legacy_unversioned.json"),
+        )
+        .unwrap();
+        let b = load_blob_at(&temp.path).expect("legacy unversioned fixture");
+        assert_eq!(b.schema, "powrush_local_session_v1");
+        assert!((b.vitality - 3.25).abs() < 1e-6);
+        assert_eq!((b.harvests, b.tends, b.realm), (5, 2, Some(0)));
+    }
+
+    /// SAVE-SCHEMA-1: save -> load -> save yields identical bytes and preserves SimClock + SimRngBank.
+    #[test]
+    fn save_schema_1_envelope_roundtrip_and_sim_tick_continuity() {
+        let temp = TempSession::new("ss1-roundtrip");
+        let mut clock = SimClock::default();
+        clock.step_micros(225_000); // 4 ticks + 25_000 us
+        let mut rng = SimRngBank::new(0x0102_0304_0506_0708);
+        let _ = rng.stream("loot").next_u64();
+        let _ = rng.stream("combat").next_u64();
+
+        let mut expected_rng = rng.clone();
+        let want_loot = expected_rng.stream("loot").next_u64();
+        let want_combat = expected_rng.stream("combat").next_u64();
+
+        let env = SaveEnvelope::new(SESSION_SAVE_KIND, clock, rng, blob_with_trust(0.77));
+        assert!(save_envelope_at(&temp.path, &env));
+        let bytes_first = fs::read(&temp.path).unwrap();
+
+        let loaded = match load_envelope_at(&temp.path) {
+            SessionLoadOutcome::Loaded(e, origin, 0) => {
+                assert_eq!(origin, LoadOrigin::CurrentEnvelope);
+                *e
+            }
+            _ => panic!("expected clean Loaded envelope"),
+        };
+        assert_eq!(loaded.sim_clock.tick(), 4);
+        assert_eq!(loaded.sim_clock.accumulator_micros(), 25_000);
+
+        assert!(save_envelope_at(&temp.path, &loaded));
+        let bytes_second = fs::read(&temp.path).unwrap();
+        assert_eq!(bytes_first, bytes_second, "save -> load -> save must produce identical bytes");
+
+        let mut resumed_rng = loaded.sim_rng;
+        assert_eq!(resumed_rng.stream("loot").next_u64(), want_loot);
+        assert_eq!(resumed_rng.stream("combat").next_u64(), want_combat);
+    }
+
+    /// SAVE-SCHEMA-1: SimClockRes and SimRngRes round-trip through real Bevy App save and reload.
+    #[test]
+    fn save_schema_1_sim_clock_and_rng_survive_app_save_load() {
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-ss1-sim-app-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let env = Env(
+            std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV),
+            dir.clone(),
+        );
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+
+        let (saved_tick, saved_accum, want_loot, want_combat) = {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                crate::sim_tick::SimTickPlugin,
+                LocalSessionPersistPlugin,
+            ))
+            .init_resource::<SoftRbePool>()
+            .init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<HumanInventory>()
+            .init_resource::<PersistentWeb>()
+            .init_resource::<CompanionBond>();
+            crate::test_env::single_thread(&mut app);
+            app.update();
+            app.world_mut()
+                .resource_mut::<crate::sim_tick::SimClockRes>()
+                .clock
+                .step_micros(325_000); // 6 ticks + 25_000 us
+            let mut rng_clone = {
+                let mut r = app
+                    .world_mut()
+                    .resource_mut::<crate::sim_tick::SimRngRes>();
+                let _ = r.bank.stream("loot").next_u64();
+                let _ = r.bank.stream("combat").next_u64();
+                r.bank.clone()
+            };
+            let wl = rng_clone.stream("loot").next_u64();
+            let wc = rng_clone.stream("combat").next_u64();
+            app.world_mut().resource_mut::<SoftRbePool>().harvests = 9;
+            app.update();
+            app.update();
+            let sc = &app.world().resource::<crate::sim_tick::SimClockRes>().clock;
+            (sc.tick(), sc.accumulator_micros(), wl, wc)
+        };
+
+        let mut app2 = App::new();
+        app2.add_plugins((
+            MinimalPlugins,
+            crate::sim_tick::SimTickPlugin,
+            LocalSessionPersistPlugin,
+        ))
+        .init_resource::<SoftRbePool>()
+        .init_resource::<SoftPlayerRealm>()
+        .init_resource::<FirstHarvestEpiphany>()
+        .init_resource::<HumanInventory>()
+        .init_resource::<PersistentWeb>()
+        .init_resource::<CompanionBond>();
+        crate::test_env::single_thread(&mut app2);
+        app2.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::ZERO,
+        ));
+        app2.update();
+
+        let sc2 = &app2.world().resource::<crate::sim_tick::SimClockRes>().clock;
+        assert_eq!(sc2.tick(), saved_tick);
+        assert_eq!(sc2.accumulator_micros(), saved_accum);
+        let mut sr2 = app2
+            .world_mut()
+            .resource_mut::<crate::sim_tick::SimRngRes>();
+        assert_eq!(sr2.bank.stream("loot").next_u64(), want_loot);
+        assert_eq!(sr2.bank.stream("combat").next_u64(), want_combat);
+        drop(env);
+    }
+
+    /// SAVE-SCHEMA-1: future-version save is refused on load and never overwritten on save.
+    #[test]
+    fn save_schema_1_future_version_refused_and_file_untouched() {
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-ss1-future-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let env = Env(
+            std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV),
+            dir.clone(),
+        );
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+
+        let live = dir.join("powrush_local_session.json");
+        let future_bytes = include_bytes!("../../tests/fixtures/save-schema-1/future_v99.json");
+        fs::write(&live, future_bytes).unwrap();
+
+        assert!(matches!(
+            load_envelope_at(&live),
+            SessionLoadOutcome::RefusedNewerVersion {
+                found: 99,
+                max_supported: 1
+            }
+        ));
+        assert!(!save_blob_at(&live, &blob_with_trust(0.5)));
+        assert_eq!(fs::read(&live).unwrap(), future_bytes);
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, LocalSessionPersistPlugin))
+            .init_resource::<SoftRbePool>()
+            .init_resource::<SoftPlayerRealm>()
+            .init_resource::<FirstHarvestEpiphany>()
+            .init_resource::<HumanInventory>()
+            .init_resource::<PersistentWeb>()
+            .init_resource::<CompanionBond>();
+        crate::test_env::single_thread(&mut app);
+        app.update();
+        assert!(app.world().resource::<LocalSessionPersist>().refused_newer_version);
+        app.world_mut().resource_mut::<SoftRbePool>().harvests = 123;
+        app.update();
+        app.update();
+        assert_eq!(
+            fs::read(&live).unwrap(),
+            future_bytes,
+            "future-version save must remain byte-for-byte untouched after app updates"
+        );
+        drop(env);
+    }
+
+    /// SAVE-SCHEMA-1: legacy v0 backup (<name>.v0.bak) is written before first migration overwrite.
+    #[test]
+    fn save_schema_1_legacy_v0_backup_written_before_migration_overwrite() {
+        let temp = TempSession::new("ss1-v0-bak");
+        let legacy_bytes =
+            include_bytes!("../../tests/fixtures/save-schema-1/legacy_schema_string.json");
+        fs::write(&temp.path, legacy_bytes).unwrap();
+
+        let v0_bak = save_schema::legacy_backup_path(&temp.path, 0);
+        assert!(!v0_bak.exists(), "no v0 backup before migration save");
+
+        let mut blob = load_blob_at(&temp.path).expect("load legacy");
+        blob.harvests = 42;
+        assert!(save_blob_at(&temp.path, &blob));
+
+        assert!(v0_bak.is_file(), "v0 backup must be written before first migration overwrite");
+        assert_eq!(
+            fs::read(&v0_bak).unwrap(),
+            legacy_bytes,
+            "v0 backup must match original legacy file bytes"
+        );
+        let live_json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&temp.path).unwrap()).unwrap();
+        assert_eq!(live_json["format"], save_schema::SAVE_ENVELOPE_FORMAT);
+        assert_eq!(live_json["schema_version"], save_schema::SAVE_SCHEMA_VERSION);
+        assert_eq!(live_json["payload"]["harvests"], 42);
+
+        // Subsequent save must not overwrite the original v0 backup.
+        blob.harvests = 77;
+        assert!(save_blob_at(&temp.path, &blob));
+        assert_eq!(fs::read(&v0_bak).unwrap(), legacy_bytes);
     }
 }

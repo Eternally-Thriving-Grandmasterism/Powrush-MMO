@@ -1,0 +1,17 @@
+{
+  "schema": "powrush_local_session_v1",
+  "vitality": 6.5,
+  "harmony": 3.25,
+  "joy": 2.0,
+  "harvests": 11,
+  "tends": 4,
+  "realm": 1,
+  "first_harvest_lived": true,
+  "whisper_lived": true,
+  "thread_strength": 0.64,
+  "companion_trust": 0.82,
+  "hide": 5,
+  "scrap": 9,
+  "ore": 7,
+  "bandages": 3
+}
