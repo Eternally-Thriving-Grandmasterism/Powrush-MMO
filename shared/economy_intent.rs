@@ -1385,15 +1385,33 @@ mod tests {
         assert_eq!(migrate_legacy_power_cell_state(3, Some(0), Some(0)), (0, 0));
     }
 
-    #[test]
-    fn power_cell_2_pre_post_golden_vs_verbatim_base_every_4th() {
-        // Verbatim BASE copy of POWER-CELL-1 apply_threshold_sentry_kill (main 5de325ec).
-        const BASE_THRESHOLD_SENTRY_KILLS_PER_POWER_CELL: u32 = 4;
-        fn base_apply_threshold_sentry_kill(
-            state: &EconomyState,
-        ) -> Result<(EconomyState, bool), IntentReject> {
+    /// Verbatim BASE copies for POWER-CELL-2 pre/post goldens (main 5de325ec).
+    /// Only change: apply_threshold_sentry_kill renamed base_apply_threshold_sentry_kill.
+    mod base_pc1 {
+        use super::{EconomyState, IntentReject, MATERIAL_CAP};
+
+        /// BASE IntentApplied.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub struct IntentApplied {
+            pub state: EconomyState,
+            pub effect: IntentEffect,
+        }
+
+        /// BASE IntentEffect::ThresholdSentryKill.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum IntentEffect {
+            ThresholdSentryKill {
+                kills: u32,
+                power_cell_granted: bool,
+            },
+        }
+
+        /// Interim Threshold Sentry drop cadence in Heartwood: every 4th kill grants 1 Power Cell.
+        pub const THRESHOLD_SENTRY_KILLS_PER_POWER_CELL: u32 = 4;
+
+        fn base_apply_threshold_sentry_kill(state: &EconomyState) -> Result<IntentApplied, IntentReject> {
             let next_kills = state.threshold_sentry_kills.saturating_add(1);
-            let due = next_kills.is_multiple_of(BASE_THRESHOLD_SENTRY_KILLS_PER_POWER_CELL);
+            let due = next_kills.is_multiple_of(THRESHOLD_SENTRY_KILLS_PER_POWER_CELL);
             if due && state.materials.cells.saturating_add(1) > MATERIAL_CAP {
                 return Err(IntentReject::InventoryFull);
             }
@@ -1402,41 +1420,104 @@ mod tests {
             if due {
                 next.materials.cells += 1;
             }
-            Ok((next, due))
+            Ok(IntentApplied {
+                state: next,
+                effect: IntentEffect::ThresholdSentryKill {
+                    kills: next_kills,
+                    power_cell_granted: due,
+                },
+            })
         }
 
-        // BASE: kill 4 drops; cap at 50 rejects and freezes counter at 3.
-        let mut base_st = EconomyState::default();
-        for k in 1..=4u32 {
-            let (next, due) = base_apply_threshold_sentry_kill(&base_st).expect("base kill");
-            assert_eq!(due, k == 4);
-            base_st = next;
-        }
-        assert_eq!((base_st.threshold_sentry_kills, base_st.materials.cells), (4, 1));
-        let mut base_full = EconomyState::default();
-        base_full.threshold_sentry_kills = 3;
-        base_full.materials.cells = MATERIAL_CAP;
-        assert_eq!(base_apply_threshold_sentry_kill(&base_full), Err(IntentReject::InventoryFull));
-        assert_eq!(base_full.threshold_sentry_kills, 3);
+        #[test]
+        fn power_cell_2_pre_post_golden_vs_verbatim_base_every_4th() {
+            use super::{apply_intent, EconomyIntent, IntentEffect as PostEffect, PowerCellRollOutcome, PowerCellSource};
 
-        // POST: every-4th is retired; kill 4 on DEFAULT_WORLD_SEED misses, kill 8 drops,
-        // and cap refusal still advances the ordinal from 7 to 8 while keeping cells at 50.
-        let intent = EconomyIntent::RollPowerCellDrop {
-            source: PowerCellSource::ThresholdSentry,
-            world_seed: crate::sim_tick::DEFAULT_WORLD_SEED,
-        };
-        let mut post_st = EconomyState::default();
-        for _ in 0..4 {
-            post_st = apply_intent(&post_st, &intent).expect("post kill").state;
-        }
-        assert_eq!((post_st.power_cell_roll_ordinal, post_st.materials.cells), (4, 0));
+            // BASE pre-side, kills 1..=8 from a fresh state: exact (kills, cells, granted).
+            let mut base_st = EconomyState::default();
+            let mut base_rows = Vec::new();
+            for _ in 1..=8u32 {
+                let IntentApplied { state, effect } =
+                    base_apply_threshold_sentry_kill(&base_st).expect("base kill");
+                let IntentEffect::ThresholdSentryKill { kills, power_cell_granted } = effect;
+                base_rows.push((kills, state.materials.cells, power_cell_granted));
+                base_st = state;
+            }
+            assert_eq!(
+                base_rows,
+                vec![
+                    (1, 0, false),
+                    (2, 0, false),
+                    (3, 0, false),
+                    (4, 1, true),
+                    (5, 1, false),
+                    (6, 1, false),
+                    (7, 1, false),
+                    (8, 2, true),
+                ]
+            );
+            // BASE cap at 50 on the 4th kill: Err(InventoryFull), state unchanged at (3, 50).
+            let mut base_full = EconomyState::default();
+            base_full.threshold_sentry_kills = 3;
+            base_full.materials.cells = MATERIAL_CAP;
+            assert_eq!(
+                base_apply_threshold_sentry_kill(&base_full),
+                Err(IntentReject::InventoryFull)
+            );
+            assert_eq!((base_full.threshold_sentry_kills, base_full.materials.cells), (3, MATERIAL_CAP));
 
-        let mut post_full = EconomyState::default();
-        post_full.power_cell_roll_ordinal = 7;
-        post_full.materials.cells = MATERIAL_CAP;
-        let refused = apply_intent(&post_full, &intent).expect("post cap refusal");
-        assert_eq!(refused.state.power_cell_roll_ordinal, 8);
-        assert_eq!(refused.state.materials.cells, MATERIAL_CAP);
+            // POST: Threshold Sentry rolls on DEFAULT_WORLD_SEED, kills 1..=8: exact
+            // (ordinal, dry_kills, cells, outcome). Every-4th is retired: kill 4 misses, kill 8 drops.
+            let intent = EconomyIntent::RollPowerCellDrop {
+                source: PowerCellSource::ThresholdSentry,
+                world_seed: crate::sim_tick::DEFAULT_WORLD_SEED,
+            };
+            let mut post_st = EconomyState::default();
+            let mut post_rows = Vec::new();
+            for _ in 1..=8u64 {
+                let applied = apply_intent(&post_st, &intent).expect("post roll");
+                let PostEffect::PowerCellRolled { ordinal, dry_kills, outcome, .. } = applied.effect
+                else {
+                    unreachable!("expected PowerCellRolled");
+                };
+                post_rows.push((ordinal, dry_kills, applied.state.materials.cells, outcome));
+                post_st = applied.state;
+            }
+            use PowerCellRollOutcome::{Dropped, Missed};
+            assert_eq!(
+                post_rows,
+                vec![
+                    (1, 1, 0, Missed),
+                    (2, 2, 0, Missed),
+                    (3, 3, 0, Missed),
+                    (4, 4, 0, Missed),
+                    (5, 5, 0, Missed),
+                    (6, 6, 0, Missed),
+                    (7, 7, 0, Missed),
+                    (8, 0, 1, Dropped),
+                ]
+            );
+
+            // POST cap at 50 on the hitting roll at ordinal 7: CapRefused, cells stay 50,
+            // ordinal advances to 8 (BASE refused and froze its counter at 3).
+            let mut post_full = EconomyState::default();
+            post_full.power_cell_roll_ordinal = 7;
+            post_full.power_cell_dry_kills = 7;
+            post_full.materials.cells = MATERIAL_CAP;
+            let refused = apply_intent(&post_full, &intent).expect("post cap refusal");
+            assert_eq!(
+                refused.effect,
+                PostEffect::PowerCellRolled {
+                    source: PowerCellSource::ThresholdSentry,
+                    ordinal: 8,
+                    dry_kills: 7,
+                    outcome: PowerCellRollOutcome::CapRefused,
+                    pity_triggered: false,
+                }
+            );
+            assert_eq!((refused.state.power_cell_roll_ordinal, refused.state.materials.cells), (8, MATERIAL_CAP));
+        }
+
     }
 
     #[test]

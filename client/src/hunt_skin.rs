@@ -766,49 +766,162 @@ mod tests {
         assert_eq!(app.world().resource::<PowerCellRollState>().ordinal, 8);
     }
 
-    #[test]
-    fn pc2_pre_post_golden_against_verbatim_base_sentry_drop() {
-        // Verbatim BASE copy of POWER-CELL-1 record_threshold_sentry_kill (main 5de325ec).
-        fn base_record_threshold_sentry_kill(
+    /// Verbatim BASE copies for the POWER-CELL-2 pre/post golden (main 5de325ec):
+    /// client/src/hunt_skin.rs:72-99 and the shared helper it calls,
+    /// shared/economy_intent.rs:449-467, plus the BASE intent and effect shapes.
+    /// Only change: record_threshold_sentry_kill renamed base_record_threshold_sentry_kill.
+    mod base_pc1 {
+        use super::{Materials, ThresholdSentryKills};
+        use shared::economy_intent::{EconomyState, IntentReject, MaterialBag, MATERIAL_CAP};
+
+        /// Interim Threshold Sentry drop cadence in Heartwood: every 4th kill grants 1 Power Cell.
+        pub const THRESHOLD_SENTRY_KILLS_PER_POWER_CELL: u32 = 4;
+
+        /// BASE intent EconomyIntent::RecordThresholdSentryKill.
+        pub enum EconomyIntent {
+            RecordThresholdSentryKill,
+        }
+
+        /// BASE effect IntentEffect::ThresholdSentryKill.
+        pub enum IntentEffect {
+            ThresholdSentryKill {
+                kills: u32,
+                power_cell_granted: bool,
+            },
+        }
+
+        /// BASE IntentApplied.
+        pub struct IntentApplied {
+            pub state: EconomyState,
+            pub effect: IntentEffect,
+        }
+
+        /// BASE dispatch arm: EconomyIntent::RecordThresholdSentryKill => apply_threshold_sentry_kill(state)
+        fn apply_threshold_sentry_kill(state: &EconomyState) -> Result<IntentApplied, IntentReject> {
+            let next_kills = state.threshold_sentry_kills.saturating_add(1);
+            let due = next_kills.is_multiple_of(THRESHOLD_SENTRY_KILLS_PER_POWER_CELL);
+            if due && state.materials.cells.saturating_add(1) > MATERIAL_CAP {
+                return Err(IntentReject::InventoryFull);
+            }
+            let mut next = state.clone();
+            next.threshold_sentry_kills = next_kills;
+            if due {
+                next.materials.cells += 1;
+            }
+            Ok(IntentApplied {
+                state: next,
+                effect: IntentEffect::ThresholdSentryKill {
+                    kills: next_kills,
+                    power_cell_granted: due,
+                },
+            })
+        }
+
+        pub fn apply_intent(
+            state: &EconomyState,
+            intent: &EconomyIntent,
+        ) -> Result<IntentApplied, IntentReject> {
+            match intent {
+                EconomyIntent::RecordThresholdSentryKill => apply_threshold_sentry_kill(state),
+            }
+        }
+
+        /// POWER-CELL-1: apply one Heartwood Threshold Sentry kill through shared economy intents.
+        /// Returns Ok(true) when a Power Cell was granted, Ok(false) on non-drop kills, or Err(InventoryFull)
+        /// when cells are already at MATERIAL_CAP (leaving state unchanged).
+        pub fn base_record_threshold_sentry_kill(
             materials: &mut Materials,
             kills: &mut ThresholdSentryKills,
-        ) -> Result<bool, shared::economy_intent::IntentReject> {
-            let next_kills = kills.count.saturating_add(1);
-            let due = next_kills.is_multiple_of(4);
-            if due && materials.cells.saturating_add(1) > MATERIAL_CAP {
-                return Err(shared::economy_intent::IntentReject::InventoryFull);
-            }
-            kills.count = next_kills;
-            if due {
-                materials.cells += 1;
-            }
-            Ok(due)
+        ) -> Result<bool, IntentReject> {
+            let state = EconomyState {
+                materials: MaterialBag {
+                    hide: materials.hide,
+                    scrap: materials.scrap,
+                    ore: materials.ore,
+                    bandages: materials.bandages,
+                    cells: materials.cells,
+                },
+                threshold_sentry_kills: kills.count,
+                ..EconomyState::default()
+            };
+            let applied = apply_intent(&state, &EconomyIntent::RecordThresholdSentryKill)?;
+            kills.count = applied.state.threshold_sentry_kills;
+            materials.cells = applied.state.materials.cells;
+            let granted = matches!(
+                applied.effect,
+                IntentEffect::ThresholdSentryKill { power_cell_granted: true, .. }
+            );
+            Ok(granted)
         }
+    }
 
+    #[test]
+    fn pc2_pre_post_golden_against_verbatim_base_sentry_drop() {
+        // BASE pre-side, kills 1..=8: exact (kills, cells, granted).
         let mut base_m = Materials::default();
         let mut base_k = ThresholdSentryKills::default();
-        for _ in 0..4 {
-            let _ = base_record_threshold_sentry_kill(&mut base_m, &mut base_k);
+        let mut base_rows = Vec::new();
+        for _ in 1..=8u32 {
+            let granted =
+                base_pc1::base_record_threshold_sentry_kill(&mut base_m, &mut base_k).expect("base kill");
+            base_rows.push((base_k.count, base_m.cells, granted));
         }
-        assert_eq!((base_k.count, base_m.cells), (4, 1));
+        assert_eq!(
+            base_rows,
+            vec![
+                (1, 0, false),
+                (2, 0, false),
+                (3, 0, false),
+                (4, 1, true),
+                (5, 1, false),
+                (6, 1, false),
+                (7, 1, false),
+                (8, 2, true),
+            ]
+        );
+        // BASE cap at 50 on the 4th kill: Err(InventoryFull), counter frozen at 3, cells 50.
+        let mut full_m = Materials { cells: MATERIAL_CAP, ..Materials::default() };
+        let mut full_k = ThresholdSentryKills { count: 3 };
+        assert_eq!(
+            base_pc1::base_record_threshold_sentry_kill(&mut full_m, &mut full_k),
+            Err(shared::economy_intent::IntentReject::InventoryFull)
+        );
+        assert_eq!((full_k.count, full_m.cells), (3, MATERIAL_CAP));
 
-        // POST: counter-hash roll with fixed seed 0x2026_1229_0000_0002 misses 8 times then triggers pity on kill 9.
-        let mut post_m = Materials::default();
-        let mut post_r = PowerCellRollState::default();
-        for step in 1..=9u64 {
-            let out = roll_power_cell_drop(
-                &mut post_m,
-                &mut post_r,
-                PowerCellSource::ThresholdSentry,
-                0x2026_1229_0000_0002,
-            );
-            assert_eq!(post_r.ordinal, step);
-            if step < 9 {
-                assert_eq!(out, PowerCellRollOutcome::Missed);
-            } else {
-                assert_eq!(out, PowerCellRollOutcome::Dropped);
-            }
+        // POST through the live Heartwood Sentry kill hook on DEFAULT_WORLD_SEED, kills 1..=8:
+        // exact (ordinal, dry_kills, cells). Kill 4 no longer drops; kill 8 drops.
+        let mut app = hunt_app(PlaceId::Heartwood);
+        let mut post_rows = Vec::new();
+        for _ in 1..=8u64 {
+            app.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+            tick(&mut app, 0.05);
+            app.world_mut().resource_mut::<DroidState>().taken = 0;
+            tick(&mut app, 0.05);
+            let r = *app.world().resource::<PowerCellRollState>();
+            post_rows.push((r.ordinal, r.dry_kills, mats(&app).cells));
         }
-        assert_eq!((post_r.ordinal, post_r.dry_kills, post_m.cells), (9, 0, 1));
+        assert_eq!(
+            post_rows,
+            vec![
+                (1, 1, 0),
+                (2, 2, 0),
+                (3, 3, 0),
+                (4, 4, 0),
+                (5, 5, 0),
+                (6, 6, 0),
+                (7, 7, 0),
+                (8, 0, 1),
+            ]
+        );
+        assert_eq!(pulse(&app), added_line(POWER_CELL));
+
+        // POST cap at 50 on the hitting roll at ordinal 7: "Inventory full", cells 50, ordinal 8.
+        app.world_mut().resource_mut::<Materials>().cells = MATERIAL_CAP;
+        *app.world_mut().resource_mut::<PowerCellRollState>() = PowerCellRollState { ordinal: 7, dry_kills: 7 };
+        app.world_mut().resource_mut::<DroidState>().taken = HEALTH;
+        tick(&mut app, 0.05);
+        assert_eq!(pulse(&app), INVENTORY_FULL);
+        assert_eq!(mats(&app).cells, MATERIAL_CAP);
+        assert_eq!(app.world().resource::<PowerCellRollState>().ordinal, 8);
     }
 }
