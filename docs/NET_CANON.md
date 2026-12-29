@@ -60,7 +60,7 @@ Sherif, 2026-12-28, 11:04 PM ET (t3731u), verbatim:
 
 - This approves internal and simulated multiplayer testing: simulated players and private internal tests on loopback (`127.0.0.1`) (`docs/NET_OFFLINE_CONTRACT.md:56`, `docs/OFFLINE_SKU.md:31`).
 - It is **not** "online yes".
-- Public Online, a LAN or public bind (`0.0.0.0` stays in the NEVER bin, `docs/PHASE_LADDER.md:16`), and paid hosting all still need Sherif's own words "online yes" in his chat, recorded by a docs card (`docs/NET_OFFLINE_CONTRACT.md:15-17`, `docs/design/WORLD_BIOMES_INSTANCES_AND_WARS.md:102`). Where canon says the Steward, that means Sherif's own word as relayed (`docs/LAYERED_GAMES_AND_SERVER.md:56`).
+- Each of these needs Sherif's own words "online yes", typed by him in his own chat and recorded by a docs card (`docs/NET_OFFLINE_CONTRACT.md:15-17`, `docs/design/WORLD_BIOMES_INSTANCES_AND_WARS.md:102`): public Online; any LAN or other non-loopback bind; and any hosting, free or paid, including host accounts, keys or tokens, and deploys. Binding `0.0.0.0` is separate: it stays in the NEVER bin (`docs/PHASE_LADDER.md:16`), and "online yes" does not move it. Where canon says the Steward, it means Sherif's own words in his chat; no agent relay, summary or vote stands in for them (`docs/LAYERED_GAMES_AND_SERVER.md:56`).
 - Loopback never lights Title Online (`docs/OFFLINE_SKU.md:32`, `docs/F9_TWO_CLIENT_LOCALHOST.md:71`).
 
 ## 6. Before any real players
@@ -70,7 +70,7 @@ Before any real players join, all of these are required:
 - security hardening: `SECURITY-CACHE-SANDBOX-1` must pass before the steward writes "online yes" (`docs/PRE_RELEASE_LAW.md:50`, `docs/NET_OFFLINE_CONTRACT.md:110`). Code for it exists (`shared/cache_sandbox.rs:1`); its existence is not a recorded pass;
 - a Legal Mate privacy review;
 - chat off, or preset phrases only. Chat stays held until Title Online (`docs/PHASE_LADDER.md:29`);
-- Sherif's yes for any paid hosting (`docs/EA_BAR.md:85-90`).
+- Sherif's own words in his chat for any hosting, free or paid, and for any host account, key or token, and deploy (`docs/EA_BAR.md:85-90`).
 
 ## 7. Replication model
 
