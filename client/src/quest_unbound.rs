@@ -21,6 +21,10 @@
 //! Copy is ASCII, single-line on the HUD, and uses only canon names.
 
 use bevy::prelude::*;
+use shared::economy_intent::{
+    apply_intent, EconomyIntent, EconomyState, GearEntry, IntentEffect, IntentReject, ItemId,
+    QuestId, RewardId,
+};
 use shared::hex_travel::PlaceId;
 
 use crate::combat_core::{play_find, set_pulse};
@@ -294,22 +298,107 @@ impl StartingQuestState {
         let Some(gear) = crafted else {
             return UnboundTurnIn::InventoryFull;
         };
-        let already_owned = gear.count(REWARD_ITEM) > 0;
-        if !already_owned && gear_inventory_full(finds, Some(gear), plus) {
-            return UnboundTurnIn::InventoryFull;
+        let mut state = EconomyState::default();
+        if self.unbound_phase == QuestPhase::ReadyToTurnIn {
+            state.quest_ready.insert(QuestId::unbound_salvage());
         }
-        if !already_owned {
-            gear.add(REWARD_ITEM);
+        for id in &self.claimed_rewards {
+            state.claimed_rewards.insert(RewardId(id.clone()));
         }
-        let q = unbound_quest();
-        let reward = q.reward;
-        let leveled = skills
-            .and_then(|s| s.gain(reward.skill_index, reward.skill_xp))
-            .map(|lvl| (reward.skill_index, lvl));
-        self.unbound_phase = QuestPhase::AllCompleted;
-        self.unbound_progress = q.target;
-        self.unbound_mask = ALL_CACHES;
-        UnboundTurnIn::Completed { leveled }
+        if let Some(f) = finds {
+            for name in &f.names {
+                let id = ItemId::from_gear_name(name);
+                state.named_finds.insert(
+                    id.clone(),
+                    GearEntry {
+                        id,
+                        name: (*name).to_string(),
+                        count: 1,
+                    },
+                );
+            }
+        }
+        for name in gear.distinct_names() {
+            let id = ItemId::from_gear_name(name);
+            state.crafted_gear.insert(
+                id.clone(),
+                GearEntry {
+                    id,
+                    name: name.to_string(),
+                    count: gear.count(name) as u32,
+                },
+            );
+        }
+        if let Some(p) = plus {
+            state.plus1_drops = p.plus1_drops;
+            state.plus2_drops = p.plus2_drops;
+        }
+        if let Some(s) = skills.as_deref() {
+            state.skill_xp = s.xp;
+        }
+
+        let intent = EconomyIntent::ClaimQuestReward {
+            quest_id: QuestId::unbound_salvage(),
+            reward_id: RewardId::unbound_salvage(),
+        };
+        match apply_intent(&state, &intent) {
+            Ok(applied) => {
+                let (item_added, leveled) = match applied.effect {
+                    IntentEffect::QuestRewardClaimed {
+                        item_added,
+                        leveled,
+                        ..
+                    } => (item_added, leveled),
+                    _ => (false, None),
+                };
+                if item_added {
+                    gear.add(REWARD_ITEM);
+                }
+                let leveled = if let Some(s) = skills {
+                    s.xp = applied.state.skill_xp;
+                    leveled
+                } else {
+                    None
+                };
+                let q = unbound_quest();
+                self.unbound_phase = QuestPhase::AllCompleted;
+                self.unbound_progress = q.target;
+                self.unbound_mask = ALL_CACHES;
+                for id in applied.state.claimed_rewards {
+                    self.claimed_rewards.insert(id.0);
+                }
+                UnboundTurnIn::Completed { leveled }
+            }
+            Err(IntentReject::InventoryFull) => UnboundTurnIn::InventoryFull,
+            Err(IntentReject::QuestNotReady(_) | IntentReject::RewardAlreadyClaimed(_)) => {
+                UnboundTurnIn::NotReady
+            }
+            Err(_) => UnboundTurnIn::NotReady,
+        }
+    }
+
+    /// INTENT-SEAM-1: compact sorted list of claimed reward ids for SAVE-SCHEMA-1 persistence.
+    pub fn claimed_rewards_to_save(&self) -> Option<Vec<String>> {
+        if self.claimed_rewards.is_empty() {
+            None
+        } else {
+            Some(self.claimed_rewards.iter().cloned().collect())
+        }
+    }
+
+    /// INTENT-SEAM-1: restore persisted claimed reward ids alongside legacy completion state.
+    pub fn restore_claimed_rewards(&mut self, saved: Option<Vec<String>>) {
+        if let Some(ids) = saved {
+            for id in ids {
+                if !id.is_empty() {
+                    self.claimed_rewards.insert(id);
+                }
+            }
+        }
+        if self.unbound_phase == QuestPhase::AllCompleted {
+            self.claimed_rewards
+                .insert(RewardId::unbound_salvage().as_str().to_string());
+        }
     }
 
     pub fn unbound_to_save(&self) -> (Option<u8>, Option<u32>, Option<u8>) {
@@ -344,9 +433,15 @@ impl StartingQuestState {
                     self.unbound_phase = QuestPhase::ReadyToTurnIn;
                 }
             }
-            QuestPhase::ReadyToTurnIn | QuestPhase::AllCompleted => {
+            QuestPhase::ReadyToTurnIn => {
                 self.unbound_mask = ALL_CACHES;
                 self.unbound_progress = q.target;
+            }
+            QuestPhase::AllCompleted => {
+                self.unbound_mask = ALL_CACHES;
+                self.unbound_progress = q.target;
+                self.claimed_rewards
+                    .insert(RewardId::unbound_salvage().as_str().to_string());
             }
         }
     }
@@ -1367,5 +1462,118 @@ mod tests {
             assert!((gem.1 - lid.2).abs() < 1e-4, "gem sits flush on the lid: {} vs {}", gem.1, lid.2);
         }
     }
-}
 
+    /// INTENT-SEAM-1 pre/post golden reference for legacy Unbound reward turn-in.
+    fn legacy_turn_in_unbound(
+        st: &mut StartingQuestState,
+        crafted: Option<&mut CraftedGear>,
+        finds: Option<&FoundFinds>,
+        plus: Option<&LootPlusState>,
+        skills: Option<&mut crate::skill_xp::SkillXp>,
+    ) -> UnboundTurnIn {
+        if st.unbound_phase != QuestPhase::ReadyToTurnIn {
+            return UnboundTurnIn::NotReady;
+        }
+        let Some(gear) = crafted else {
+            return UnboundTurnIn::InventoryFull;
+        };
+        let already_owned = gear.count(REWARD_ITEM) > 0;
+        if !already_owned && gear_inventory_full(finds, Some(gear), plus) {
+            return UnboundTurnIn::InventoryFull;
+        }
+        if !already_owned {
+            gear.add(REWARD_ITEM);
+        }
+        let q = unbound_quest();
+        let reward = q.reward;
+        let leveled = skills
+            .and_then(|s| s.gain(reward.skill_index, reward.skill_xp))
+            .map(|lvl| (reward.skill_index, lvl));
+        st.unbound_phase = QuestPhase::AllCompleted;
+        st.unbound_progress = q.target;
+        st.unbound_mask = ALL_CACHES;
+        UnboundTurnIn::Completed { leveled }
+    }
+
+    #[test]
+    fn intent_seam_1_golden_turn_in_unbound_matches_legacy_and_is_idempotent() {
+        for (phase, has_gear, fill_slots, already_owned, start_smithing_xp) in [
+            (QuestPhase::Available, true, false, false, 0),
+            (QuestPhase::Active, true, false, false, 0),
+            (QuestPhase::AllCompleted, true, false, false, 0),
+            (QuestPhase::ReadyToTurnIn, false, false, false, 0),
+            (QuestPhase::ReadyToTurnIn, true, true, false, 0),
+            (QuestPhase::ReadyToTurnIn, true, true, true, 0),
+            (QuestPhase::ReadyToTurnIn, true, false, false, 0),
+            (QuestPhase::ReadyToTurnIn, true, false, false, 70),
+        ] {
+            let mut old_st = StartingQuestState::default();
+            let mut new_st = StartingQuestState::default();
+            old_st.unbound_phase = phase;
+            new_st.unbound_phase = phase;
+            if matches!(phase, QuestPhase::ReadyToTurnIn | QuestPhase::AllCompleted) {
+                old_st.unbound_progress = 3;
+                new_st.unbound_progress = 3;
+                old_st.unbound_mask = ALL_CACHES;
+                new_st.unbound_mask = ALL_CACHES;
+            }
+            let mut finds = FoundFinds::default();
+            if fill_slots {
+                const FILL_NAMES: [&str; GEAR_ICON_SLOTS] = [
+                    "Find 0", "Find 1", "Find 2", "Find 3", "Find 4", "Find 5",
+                ];
+                for name in FILL_NAMES {
+                    finds.names.push(name);
+                }
+            }
+            let mut old_gear = CraftedGear::default();
+            let mut new_gear = CraftedGear::default();
+            if already_owned {
+                old_gear.add(REWARD_ITEM);
+                new_gear.add(REWARD_ITEM);
+            }
+            let mut old_skills = crate::skill_xp::SkillXp::default();
+            let mut new_skills = crate::skill_xp::SkillXp::default();
+            old_skills.xp[SMITHING] = start_smithing_xp;
+            new_skills.xp[SMITHING] = start_smithing_xp;
+
+            let old_out = legacy_turn_in_unbound(
+                &mut old_st,
+                has_gear.then_some(&mut old_gear),
+                Some(&finds),
+                None,
+                Some(&mut old_skills),
+            );
+            let new_out = new_st.turn_in_unbound(
+                has_gear.then_some(&mut new_gear),
+                Some(&finds),
+                None,
+                Some(&mut new_skills),
+            );
+
+            assert_eq!(new_out, old_out);
+            assert_eq!(new_st.unbound_phase, old_st.unbound_phase);
+            assert_eq!(new_st.unbound_progress, old_st.unbound_progress);
+            assert_eq!(new_st.unbound_mask, old_st.unbound_mask);
+            assert_eq!(new_gear.items, old_gear.items);
+            assert_eq!(new_skills.xp, old_skills.xp);
+
+            // Second claim must always be a no-op (idempotent).
+            if matches!(new_out, UnboundTurnIn::Completed { .. }) {
+                let xp_after = new_skills.xp[SMITHING];
+                let items_after = new_gear.items.clone();
+                assert_eq!(
+                    new_st.turn_in_unbound(
+                        Some(&mut new_gear),
+                        Some(&finds),
+                        None,
+                        Some(&mut new_skills)
+                    ),
+                    UnboundTurnIn::NotReady
+                );
+                assert_eq!(new_skills.xp[SMITHING], xp_after);
+                assert_eq!(new_gear.items, items_after);
+            }
+        }
+    }
+}

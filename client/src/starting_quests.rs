@@ -475,6 +475,8 @@ pub struct StartingQuestState {
     pub unbound_mask: u8,
     /// Which giver opened the shared dialogue. True is the Camp Keeper at the Unbound Camp.
     pub unbound_dialogue: bool,
+    /// INTENT-SEAM-1: stable ids of claimed quest rewards for idempotent replay safety.
+    pub claimed_rewards: std::collections::BTreeSet<String>,
 }
 
 impl Default for StartingQuestState {
@@ -535,6 +537,7 @@ impl Default for StartingQuestState {
             unbound_progress: 0,
             unbound_mask: 0,
             unbound_dialogue: false,
+            claimed_rewards: std::collections::BTreeSet::new(),
         }
     }
 }
