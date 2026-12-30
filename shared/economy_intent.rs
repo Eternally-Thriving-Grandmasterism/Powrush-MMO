@@ -276,6 +276,24 @@ pub struct EconomyState {
     /// POWER-CELL-2: hidden dry eligible-kill count since last drop (pity at POWER_CELL_PITY_AFTER).
     #[serde(default)]
     pub power_cell_dry_kills: u32,
+    /// CELL-RACK-1: Power Cell Rack state used only by DrainCellRack.
+    #[serde(default, skip_serializing_if = "CellRackInventory::is_default")]
+    pub cell_rack: CellRackInventory,
+}
+
+/// CELL-RACK-1: the rack contents carried into an economy snapshot.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellRackInventory {
+    #[serde(default)]
+    pub unlocked: bool,
+    #[serde(default)]
+    pub cells: u32,
+}
+
+impl CellRackInventory {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// POWER-CELL-2: explicit allowlist of foes eligible to roll a Power Cell drop on kill.
@@ -429,6 +447,8 @@ pub enum EconomyIntent {
         source: PowerCellSource,
         world_seed: u64,
     },
+    /// CELL-RACK-1: one completed Hold E moves exactly one Power Cell from the rack to Inventory.
+    DrainCellRack,
 }
 
 /// Typed rejection returned by `apply_intent` without mutating state.
@@ -444,6 +464,8 @@ pub enum IntentReject {
     RewardAlreadyClaimed(RewardId),
     ItemNotFound(ItemId),
     ItemNotSalvageable(ItemId),
+    /// CELL-RACK-1: the rack is locked or holds no cells.
+    CellRackUnavailable,
 }
 
 /// Description of the state transition produced by a valid intent.
@@ -481,6 +503,10 @@ pub enum IntentEffect {
         dry_kills: u32,
         outcome: PowerCellRollOutcome,
         pity_triggered: bool,
+    },
+    CellRackDrained {
+        rack_cells: u32,
+        held_cells: u32,
     },
 }
 
@@ -550,7 +576,27 @@ pub fn apply_intent(
         EconomyIntent::RollPowerCellDrop { source, world_seed } => {
             apply_power_cell_roll(state, *source, *world_seed)
         }
+        EconomyIntent::DrainCellRack => apply_drain_cell_rack(state),
     }
+}
+
+/// CELL-RACK-1: move exactly one cell atomically. Locked or empty racks take precedence over a full
+/// Inventory, as in the r1 client. At MATERIAL_CAP the cell stays in the rack. Fixed counts: no aid scaling.
+fn apply_drain_cell_rack(state: &EconomyState) -> Result<IntentApplied, IntentReject> {
+    if !state.cell_rack.unlocked || state.cell_rack.cells == 0 {
+        return Err(IntentReject::CellRackUnavailable);
+    }
+    if state.materials.cells >= MATERIAL_CAP {
+        return Err(IntentReject::InventoryFull);
+    }
+    let mut next = state.clone();
+    next.cell_rack.cells -= 1;
+    next.materials.cells += 1;
+    let effect = IntentEffect::CellRackDrained {
+        rack_cells: next.cell_rack.cells,
+        held_cells: next.materials.cells,
+    };
+    Ok(IntentApplied { state: next, effect })
 }
 
 fn apply_power_cell_roll(
@@ -1655,5 +1701,44 @@ mod tests {
         );
         assert!(full.owns_crafted(&id));
         assert_eq!(full.materials.scrap, MATERIAL_CAP);
+    }
+}
+
+#[cfg(test)]
+mod cell_rack_intent_tests {
+    use super::*;
+
+    #[test]
+    fn cr1_drain_cell_rack_intent_moves_one_or_rejects_without_change() {
+        for (unlocked, rack, held, want) in [
+            (true, 10, 0, Ok((9, 1))),
+            (true, 1, 49, Ok((0, 50))),
+            (true, 6, 50, Err(IntentReject::InventoryFull)),
+            (true, 0, 10, Err(IntentReject::CellRackUnavailable)),
+            (true, 0, 50, Err(IntentReject::CellRackUnavailable)),
+            (false, 10, 0, Err(IntentReject::CellRackUnavailable)),
+            (false, 10, 50, Err(IntentReject::CellRackUnavailable)),
+        ] {
+            let mut st = EconomyState {
+                cell_rack: CellRackInventory { unlocked, cells: rack },
+                ..EconomyState::default()
+            };
+            st.materials.cells = held;
+            st.materials.scrap = 6;
+            let before = st.clone();
+            let got = apply_intent(&st, &EconomyIntent::DrainCellRack);
+            assert_eq!(st, before, "input state is never mutated");
+            match want {
+                Ok((r, h)) => {
+                    let applied = got.expect("drain applies");
+                    let mut expected = before.clone();
+                    expected.cell_rack.cells = r;
+                    expected.materials.cells = h;
+                    assert_eq!(applied.state, expected);
+                    assert_eq!(applied.effect, IntentEffect::CellRackDrained { rack_cells: r, held_cells: h });
+                }
+                Err(e) => assert_eq!(got, Err(e)),
+            }
+        }
     }
 }

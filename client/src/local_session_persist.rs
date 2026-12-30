@@ -92,6 +92,12 @@ struct SessionBlob {
     #[serde(default)] power_cell_roll_ordinal: Option<u64>,
     /// POWER-CELL-2. Hidden dry eligible-kill counter since last Power Cell drop (pity at 8).
     #[serde(default)] power_cell_dry_kills: Option<u32>,
+    /// CELL-RACK-1. Power Cell Rack unlocked by a saved Threshold Sentry Vault full clear; `None` loads locked.
+    #[serde(default)] cell_rack_unlocked: Option<bool>,
+    /// CELL-RACK-1. Cells left in the Power Cell Rack; `None` loads 0.
+    #[serde(default)] cell_rack_cells: Option<u32>,
+    /// CELL-RACK-1. The current saved weekly clear has been credited with its one refill.
+    #[serde(default)] cell_rack_refill_credited: Option<bool>,
     /// SANCTUARY-GUIDE-SYNC-1. Sanctuary questline progress and Mining Droid ownership; `None` loads fresh.
     #[serde(default)] sanctuary_quest_index: Option<usize>,
     #[serde(default)] sanctuary_quest_phase: Option<u8>,
@@ -177,6 +183,7 @@ impl Default for SessionBlob {
             plus1_drops: None, plus2_drops: None, gear_temper: None, bandages: None,
             cells: None, threshold_sentry_kills: 0,
             power_cell_roll_ordinal: None, power_cell_dry_kills: None,
+            cell_rack_unlocked: None, cell_rack_cells: None, cell_rack_refill_credited: None,
             sanctuary_quest_index: None, sanctuary_quest_phase: None, sanctuary_quest_progress: None,
             sanctuary_quest_completed: None, sanctuary_quest_mined: None, sanctuary_quest_forged: None,
             worker_droid_owned: None,
@@ -278,7 +285,7 @@ fn read_session_blob(path: &Path) -> Option<SessionBlob> {
 /// SESSION-LENIENT-1. The optional fields that load as absent when their saved value is the wrong
 /// shape or out of range. The core fields (`schema`, the pool counters, `realm`, the two lived
 /// flags) are not here: a bad one still fails the file, and the load falls back to `.bak`.
-const LENIENT_KEYS: [&str; 65] = [
+const LENIENT_KEYS: [&str; 68] = [
     "thread_strength", "companion_trust", "skills", "combat_xp", "combat_day", "combat_day_hits",
     "difficulty", "area_difficulty", "area_clears", "kit_keys_kept", "hide", "scrap", "skinning_xp", "ore", "mining_xp",
     "smithing_xp", "crafted_gear", "equipped_crafted", "plus1_drops", "plus2_drops", "gear_temper", "bandages",
@@ -297,6 +304,7 @@ const LENIENT_KEYS: [&str; 65] = [
     "stalactite_quest_phase", "stalactite_quest_progress", "stalactite_quest_stations",
     "unbound_quest_phase", "unbound_quest_progress", "unbound_quest_caches",
     "cells", "threshold_sentry_kills", "power_cell_roll_ordinal", "power_cell_dry_kills",
+    "cell_rack_unlocked", "cell_rack_cells", "cell_rack_refill_credited",
     "gameplay_tips_enabled", "gameplay_tips_prompt_seen",
 ];
 
@@ -434,7 +442,8 @@ impl Plugin for LocalSessionPersistPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LocalSessionPersist>()
             .add_systems(Startup, load_local_session)
-            .add_systems(Update, (mark_dirty, save_local_session));
+            .add_systems(Update, (mark_dirty, save_local_session))
+            .add_systems(Update, crate::cell_rack::mark_rack_dirty.before(save_local_session));
     }
 }
 
@@ -503,6 +512,7 @@ fn load_local_session(
     kit: Option<ResMut<crate::class_kits::KitState>>,
     (mut materials, mut sentry_kills, mut cell_rolls, mut crafted, loot_plus, quests, worker_droid, bladehold): GearMatsMut,
     (sim_clock, sim_rng): SimTickMut,
+    mut cell_rack: Option<ResMut<crate::cell_rack::CellRackState>>,
 ) {
     if persist.loaded {
         return;
@@ -562,6 +572,16 @@ fn load_local_session(
         );
         r.ordinal = ord;
         r.dry_kills = dry;
+    }
+    if let Some(k) = cell_rack.as_mut() {
+        let (unlocked, cells, credited) = crate::cell_rack::loaded_rack(
+            blob.cell_rack_unlocked,
+            blob.cell_rack_cells,
+            blob.cell_rack_refill_credited,
+        );
+        k.unlocked = unlocked;
+        k.cells = cells;
+        k.refill_credited = credited;
     }
     if let Some(g) = crafted.as_mut() { **g = crate::forge::CraftedGear::from_save(blob.crafted_gear, blob.equipped_crafted); }
     if let Some(mut p) = loot_plus { *p = crate::loot_plus::LootPlusState::from_save(blob.plus1_drops, blob.plus2_drops, blob.gear_temper); }
@@ -701,6 +721,7 @@ fn save_local_session(
     kit: Option<Res<crate::class_kits::KitState>>,
     (materials, sentry_kills, cell_rolls, crafted, loot_plus, quests, worker_droid, bladehold): GearMatsRef,
     (sim_clock, sim_rng): SimTickRef,
+    cell_rack: Option<Res<crate::cell_rack::CellRackState>>,
 ) {
     if !persist.dirty || persist.refused_newer_version {
         return;
@@ -734,6 +755,9 @@ fn save_local_session(
         threshold_sentry_kills: sentry_kills.as_ref().map_or(0, |k| k.count),
         power_cell_roll_ordinal: cell_rolls.as_ref().map(|r| r.ordinal),
         power_cell_dry_kills: cell_rolls.as_ref().map(|r| r.dry_kills),
+        cell_rack_unlocked: cell_rack.as_ref().map(|k| k.unlocked),
+        cell_rack_cells: cell_rack.as_ref().map(|k| k.cells),
+        cell_rack_refill_credited: cell_rack.as_ref().map(|k| k.refill_credited),
         sanctuary_quest_index: qsaved.as_ref().and_then(|q| q.quest_index),
         sanctuary_quest_phase: qsaved.as_ref().and_then(|q| q.phase),
         sanctuary_quest_progress: qsaved.as_ref().and_then(|q| q.progress),
@@ -2451,6 +2475,114 @@ mod tests {
                 "{source:?}"
             );
             assert_eq!(reloaded.world().resource::<Materials>().cells, want_cells);
+        }
+        drop(env);
+    }
+
+    #[test]
+    fn cr1_old_save_loads_locked_with_empty_rack_and_reload_mid_drain_does_not_dupe() {
+        use crate::cell_rack::{drain_one, sync_rack, CellRackState, DrainOutcome};
+        use crate::endgame_loop::{EndgameState, ExpeditionId};
+        use crate::hunt_skin::Materials;
+        use bevy::ecs::system::RunSystemOnce;
+
+        struct Env(Option<std::ffi::OsString>, PathBuf);
+        impl Drop for Env {
+            fn drop(&mut self) {
+                let key = shared::user_persist::USER_DIR_OVERRIDE_ENV;
+                match self.0.take() {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        fn session_app() -> App {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .init_resource::<LocalSessionPersist>()
+                .init_resource::<SoftRbePool>()
+                .init_resource::<SoftPlayerRealm>()
+                .init_resource::<FirstHarvestEpiphany>()
+                .init_resource::<HumanInventory>()
+                .init_resource::<PersistentWeb>()
+                .init_resource::<CompanionBond>()
+                .init_resource::<Materials>()
+                .init_resource::<CellRackState>()
+                .add_systems(Startup, load_local_session)
+                .add_systems(Update, (mark_dirty, crate::cell_rack::mark_rack_dirty).chain());
+            crate::test_env::single_thread(&mut app);
+            app
+        }
+        fn rack(app: &App) -> (bool, u32, bool) {
+            let r = app.world().resource::<CellRackState>();
+            (r.unlocked, r.cells, r.refill_credited)
+        }
+
+        let _lock = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("powrush-cr1-rack-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp session dir");
+        let env = Env(std::env::var_os(shared::user_persist::USER_DIR_OVERRIDE_ENV), dir.clone());
+        std::env::set_var(shared::user_persist::USER_DIR_OVERRIDE_ENV, &env.1);
+        let live = persist_path();
+
+        // Old save: written before CELL-RACK-1, with no rack keys, even after a Vault clear.
+        let old = SessionBlob { cells: Some(4), ..SessionBlob::default() };
+        assert!(save_blob_at(&live, &old));
+        // Strip the rack keys so the file is byte-for-byte an older save without them.
+        let mut v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&live).unwrap()).unwrap();
+        fn strip(v: &mut serde_json::Value) {
+            if let Some(o) = v.as_object_mut() {
+                o.retain(|k, _| !k.starts_with("cell_rack"));
+                for (_, c) in o.iter_mut() { strip(c); }
+            }
+        }
+        strip(&mut v);
+        fs::write(&live, serde_json::to_string(&v).unwrap()).unwrap();
+        assert!(!fs::read_to_string(&live).unwrap().contains("cell_rack"), "old save has no rack keys");
+        let mut app = session_app();
+        app.update();
+        assert_eq!(rack(&app), (false, 0, false), "old save loads locked with 0 in the rack");
+        assert_eq!(app.world().resource::<Materials>().cells, 4);
+        // The saved Vault full clear then unlocks it once, through the existing expedition state.
+        let mut eg = EndgameState::default();
+        let mut g = crate::guild_group::GroupState::default();
+        eg.complete_expedition(ExpeditionId::ThresholdSentryVault, &mut g, 1_700_000_000);
+        let p = eg.expeditions[ExpeditionId::ThresholdSentryVault.index()];
+        {
+            let mut r = app.world_mut().resource_mut::<CellRackState>();
+            sync_rack(&mut r, p.total_clears, p.weekly_cleared);
+        }
+        assert_eq!(rack(&app), (true, 10, true));
+        app.update();
+        assert!(app.world().resource::<LocalSessionPersist>().dirty, "unlock marks the save dirty");
+
+        // Mid-drain: 3 cells drained, saved, reloaded.
+        for _ in 0..3 {
+            let mut r = *app.world().resource::<CellRackState>();
+            let mut m = *app.world().resource::<Materials>();
+            assert_eq!(drain_one(&mut r, &mut m), DrainOutcome::Drained);
+            *app.world_mut().resource_mut::<CellRackState>() = r;
+            *app.world_mut().resource_mut::<Materials>() = m;
+        }
+        assert_eq!(rack(&app), (true, 7, true));
+        assert_eq!(app.world().resource::<Materials>().cells, 7);
+        app.world_mut().resource_mut::<LocalSessionPersist>().dirty = true;
+        app.world_mut().run_system_once(save_local_session).expect("save runs");
+        let saved = load_blob_at(&live).expect("read saved rack");
+        assert_eq!((saved.cell_rack_unlocked, saved.cell_rack_cells, saved.cell_rack_refill_credited), (Some(true), Some(7), Some(true)));
+        assert_eq!(saved.cells, Some(7));
+
+        for _ in 0..2 {
+            let mut reloaded = session_app();
+            reloaded.update();
+            assert_eq!(rack(&reloaded), (true, 7, true), "reload keeps the mid-drain rack");
+            assert_eq!(reloaded.world().resource::<Materials>().cells, 7, "reload does not replay or dupe");
+            // Syncing again with the same saved weekly clear changes nothing.
+            let mut r = *reloaded.world().resource::<CellRackState>();
+            sync_rack(&mut r, p.total_clears, p.weekly_cleared);
+            assert_eq!((r.unlocked, r.cells), (true, 7));
         }
         drop(env);
     }

@@ -114,6 +114,7 @@ pub mod hit_xp; // HIT-XP-1: damage-scaled hit XP with anti-farm caps
 pub mod level_up; // HIT-XP-1: the level-up chime, golden column and toast
 pub mod fight_end; // FIGHT-END-1: the defeat beat and the find gem on the ground
 pub mod find_label; // FIND-PICKUP-1: the find gems floating name and E Take
+pub mod cell_rack; // CELL-RACK-1: the Power Cell Rack on the Threshold shelf fringe, Heartwood
 pub mod hunt_skin; // HUNT-SKIN-1: a Prowler's body to skin for Hide, a Sentry's Scrap to take
 pub mod ore_vein; // ORE-VEIN-1: ore veins to mine for Ore, the Mining skill
 pub mod forge;
@@ -546,6 +547,7 @@ impl Plugin for PowrushClientBundle {
         app.add_plugins(fight_end::FightEndPlugin); // FIGHT-END-1
         app.add_plugins(find_label::FindLabelPlugin); // FIND-PICKUP-1
         app.add_plugins(hunt_skin::HuntSkinPlugin); // HUNT-SKIN-1
+        app.add_plugins(cell_rack::CellRackPlugin); // CELL-RACK-1
         app.add_plugins(ore_vein::OreVeinPlugin); // ORE-VEIN-1
         app.add_plugins(forge::ForgePlugin); // FORGE-1
         app.add_plugins(loot_plus::LootPlusPlugin); // LOOT-PLUS-1

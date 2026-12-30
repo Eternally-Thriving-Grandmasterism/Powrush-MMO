@@ -95,6 +95,8 @@ fn by_name(name: &str) -> Option<Result<Policy, String>> {
     if name.starts_with("LevelUp") { return Some(Ok(Policy::NoCollide)); }
     // CREATOR-HAIR-LOOK-1: cheek freckle spheres (Core's Merge 111 follow-up) and sculpted hair curl meshes are look-only NoCollide.
     if name.starts_with("HeroAppearanceFreckle") || name.starts_with("HeroAppearanceHair") { return Some(Ok(Policy::NoCollide)); }
+    // CELL-RACK-1: the Power Cell Rack and its parts are look-only NoCollide, so the player can stand at it to hold E.
+    if name.starts_with("PowerCellRack") { return Some(Ok(Policy::NoCollide)); }
     if name == "ThresholdPeaceNode" { return Some(Ok(Policy::Trigger(THRESHOLD_SHELF_USE_RADIUS))); }
     if name == "DepthsVein" { return Some(Ok(Policy::Trigger(crate::depths_landing::VEIN_USE_RADIUS))); }
     if matches!(name, "DepthsLantern" | "DepthsLanternBulb") { return Some(Ok(Policy::NoCollide)); }
@@ -505,6 +507,7 @@ fn mesh3d_site_count_guard() {
         site!("hub_liaisons.rs", 1), // HUB-LIAISONS-1: canon capital hub Liaison / Steward figures
         site!("unbound_camp.rs", 1), // UNBOUND-CAMP-1: Unbound camp landmark and Camp Keeper in Depths
         site!("salvage_compact.rs", 1), // SALVAGE-COMPACT-1: Rustgate salvage-yard outpost and Salvage Broker on Heartwood
+        site!("cell_rack.rs", 6), // CELL-RACK-1: Power Cell Rack deck, frame, glow strip and cells on the Threshold shelf fringe
         site!("bladehold.rs", 3), // BLADEHOLD-1: Bladehold Korrath warband keep, Duel Warden, Champion and duel ring tells in Depths
         site!("quest_unbound.rs", 7), // UNBOUND-QUEST-1: three Dominion salvage caches (4 parts each via one spawn site) and the Camp Keeper quest marker
     ];
