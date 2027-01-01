@@ -39,7 +39,7 @@ RBE oxygen demo (`simulation --bin rbe_oxygen_demo`) stays on disk. `simulation`
 | Surface | Repo | Role |
 |---|---|---|
 | **Game (this repo)** | [Powrush-MMO](https://github.com/Eternally-Thriving-Grandmasterism/Powrush-MMO) | Hands, feel, first hour |
-| Lattice | [Rathor.ai](https://github.com/Eternally-Thriving-Grandmasterism/Ra-Thor) | PATSAGi, TOLC 8, policy hints |
+| Lattice | [Rathor.ai](https://github.com/Eternally-Thriving-Grandmasterism/Rathorai) | PATSAGi, TOLC 8, policy hints |
 | Browser client | [Powrush-MMO-Simulator](https://github.com/Eternally-Thriving-Grandmasterism/Powrush-MMO-Simulator) | Web view, not the lived hour |
 
 Shared across repos: NEVC + telemetry JSON + policy hints only. Do not fold the player loop into Rathor.ai.
