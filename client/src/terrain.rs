@@ -246,6 +246,135 @@ pub fn ground_offset(x: f32, z: f32, plan: TerrainPlan, realm: Option<u8>) -> f3
     if terrace_shown(realm) { tread_offset(x, z, plan) } else { 0.0 }
 }
 
+// CARD LEDGE-ESCAPE-1 — stepped stone ramps through the court riser.
+//
+// Shelf 1 sits 1.38 m under the court, and the moat closes the ring outside
+// it, so a body that walks off the court is boxed in. Four ramps, at 15, 105,
+// 195 and 285 degrees, climb that riser in four equal steps of 0.345 m.
+// Each ramp is a straight stair: radial run from the rim out onto shelf 1, constant width.
+
+/// Ramp centre bearings, radians, `atan2(z, x)`. Off the diagonals, clear of the
+/// +X movement goldens, the diagonals the yard-edge goldens walk, the ore veins
+/// on the axes, the LEVEL-DRESS-1 groves on their bearings, and the back-arc falls.
+pub const COURT_RAMP_ANGLES: [f32; 4] = [
+    std::f32::consts::PI / 12.0,
+    7.0 * std::f32::consts::PI / 12.0,
+    -11.0 * std::f32::consts::PI / 12.0,
+    -5.0 * std::f32::consts::PI / 12.0,
+];
+/// Steps per ramp. 1.38 m / 4 = 0.345 m, under the 0.45 m step limit.
+pub const COURT_RAMP_STEPS: usize = 4;
+/// Radial depth of one tread, metres.
+pub const COURT_RAMP_TREAD: f32 = 0.9;
+/// Half width of a ramp, metres, measured across its centre line.
+pub const COURT_RAMP_HALF_WIDTH: f32 = 2.0;
+/// Tallest rise a ramp side lets a shelf-1 body step up, metres.
+pub const COURT_RAMP_SIDE_STEP: f32 = 0.45;
+/// How far past the rim, onto the court, the top tread reaches, metres.
+/// Mobile's 8-segment court rim chords sit 42 - 42*cos(22.5 deg) = 3.2 m inside
+/// the 42 m circle, so the top tread laps 3.4 m onto the court and meets the
+/// drawn court edge on every preset.
+pub const COURT_RAMP_COURT_LAP: f32 = 3.4;
+
+/// Court riser height, metres.
+pub fn court_riser_height() -> f32 {
+    SHELF_Y[0] - SHELF_Y[1]
+}
+
+/// Radial length of a ramp outside the rim, metres.
+pub fn court_ramp_length() -> f32 {
+    COURT_RAMP_STEPS as f32 * COURT_RAMP_TREAD
+}
+
+/// `(along, across)` of `(x, z)` in ramp `i`'s frame: along is the distance
+/// from the origin down the ramp centre line, across is signed sideways.
+pub fn court_ramp_frame(i: usize, x: f32, z: f32) -> (f32, f32) {
+    let a = COURT_RAMP_ANGLES[i];
+    let (c, s) = (a.cos(), a.sin());
+    (x * c + z * s, -x * s + z * c)
+}
+
+/// Ramp whose stair footprint (top tread lapped onto the court, out to the
+/// foot on shelf 1) holds `(x, z)`, if any.
+pub fn court_ramp_at(x: f32, z: f32) -> Option<usize> {
+    (0..COURT_RAMP_ANGLES.len()).find(|&i| {
+        let (along, across) = court_ramp_frame(i, x, z);
+        across.abs() <= COURT_RAMP_HALF_WIDTH
+            && along >= COURT_RADIUS - COURT_RAMP_COURT_LAP
+            && along <= COURT_RADIUS + court_ramp_length()
+    })
+}
+
+/// True when a plant of footprint radius margin at (x, z) would touch a ramp.
+pub fn court_ramp_near(x: f32, z: f32, margin: f32) -> bool {
+    (0..COURT_RAMP_ANGLES.len()).any(|i| {
+        let (along, across) = court_ramp_frame(i, x, z);
+        across.abs() <= COURT_RAMP_HALF_WIDTH + margin
+            && along >= COURT_RADIUS - COURT_RAMP_COURT_LAP - margin
+            && along <= COURT_RADIUS + court_ramp_length() + margin
+    })
+}
+
+/// Ramp whose centre line is closest in angle to (x, z).
+pub fn court_ramp_nearest(x: f32, z: f32) -> Option<usize> {
+    let a = z.atan2(x);
+    (0..COURT_RAMP_ANGLES.len()).min_by(|&i, &j| {
+        let di = (a - COURT_RAMP_ANGLES[i]).sin().atan2((a - COURT_RAMP_ANGLES[i]).cos()).abs();
+        let dj = (a - COURT_RAMP_ANGLES[j]).sin().atan2((a - COURT_RAMP_ANGLES[j]).cos()).abs();
+        di.total_cmp(&dj)
+    })
+}
+
+pub fn on_court_ramp(x: f32, z: f32) -> bool {
+    court_ramp_at(x, z).is_some()
+}
+
+/// True when the body's centre is inside a ramp stair with the whole trunk
+/// on it, so the court lip push-out is skipped there and nowhere else.
+pub fn in_court_ramp_mouth(x: f32, z: f32) -> bool {
+    (0..COURT_RAMP_ANGLES.len()).any(|i| {
+        let (along, across) = court_ramp_frame(i, x, z);
+        across.abs() <= COURT_RAMP_HALF_WIDTH - crate::collide::PLAYER_TRUNK_RADIUS
+            && along >= COURT_RADIUS - COURT_RAMP_COURT_LAP
+            && along <= COURT_RADIUS + court_ramp_length()
+    })
+}
+
+/// Step index under a point on ramp `i`: 0 is the lowest tread (outermost),
+/// `COURT_RAMP_STEPS - 1` the top tread. None outside the stair.
+pub fn court_ramp_step(i: usize, x: f32, z: f32) -> Option<usize> {
+    let (along, across) = court_ramp_frame(i, x, z);
+    if across.abs() > COURT_RAMP_HALF_WIDTH || along < COURT_RADIUS - COURT_RAMP_COURT_LAP {
+        return None;
+    }
+    let foot = COURT_RADIUS + court_ramp_length();
+    if along >= foot {
+        return None;
+    }
+    let from_foot = foot - along;
+    let k = (from_foot / COURT_RAMP_TREAD).floor().max(0.0) as usize;
+    Some(k.min(COURT_RAMP_STEPS - 1))
+}
+
+/// World Y of the tread under `(x, z)` on a ramp, else None.
+pub fn court_ramp_tread_y(x: f32, z: f32) -> Option<f32> {
+    let i = court_ramp_at(x, z)?;
+    let k = court_ramp_step(i, x, z)?;
+    let rise = court_riser_height() / COURT_RAMP_STEPS as f32;
+    Some(SHELF_Y[1] + rise * (k + 1) as f32)
+}
+
+/// Walk height for the player: the ramp tread where a stair stands, else the
+/// drawn terrace. Props and deer keep [`ground_offset`].
+pub fn walk_ground_offset(x: f32, z: f32, plan: TerrainPlan, realm: Option<u8>) -> f32 {
+    if terrace_shown(realm) {
+        if let Some(y) = court_ramp_tread_y(x, z) {
+            return y - PLAY_FLOOR_Y;
+        }
+    }
+    ground_offset(x, z, plan, realm)
+}
+
 /// CARD TREE-SEAT-1 — true when a prop of footprint radius `margin` at
 /// `(x, z)` misses the moat and every riser band [R·cos(π/12) − margin,
 /// R + margin] for R = 42 / 70 / 110. Outside those bands [`shelf_offset`]

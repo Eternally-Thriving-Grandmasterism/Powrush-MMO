@@ -950,6 +950,10 @@ impl Plugin for HumanPresencePlugin {
                 ),
             )
             .add_systems(FixedUpdate, apply_locomotion);
+        // LEDGE-ESCAPE-1 — backstop rescue, right after locomotion on the same fixed clock.
+        app.init_resource::<LedgeRescue>()
+            .add_systems(FixedUpdate, ledge_rescue.after(apply_locomotion));
+        app.add_plugins(crate::ledge_ramps::LedgeRampsPlugin);
     }
 }
 
@@ -1524,6 +1528,10 @@ fn apply_locomotion(
     if crate::water::water_shown(realm) { push_out_of_moat(&mut presence.position, &mut vel); }
     let plan = crate::terrain::live_plan(settings.as_deref());
     push_out_of_riser_lips(&mut presence.position, &mut vel, plan, realm, step_out.pre_y);
+    // LEDGE-ESCAPE-1 — a ramp side is solid where its tread stands more than one
+    // step above the shelf: a body on shelf 1 cannot walk in sideways and be lifted.
+    let ramp_prev = presence.prev_tick;
+    push_out_of_ramp_sides(&mut presence.position, &mut vel, ramp_prev, realm);
     body_state.position = [presence.position.x, presence.position.y, presence.position.z];
     body_state.velocity = [vel.x, vel.y, vel.z];
 
@@ -1538,7 +1546,7 @@ fn apply_locomotion(
         &step_out,
         plate_bound,
         circular_plate,
-        |x, z| crate::terrain::ground_offset(x, z, plan, realm),
+        |x, z| crate::terrain::walk_ground_offset(x, z, plan, realm),
         dt,
     );
 
@@ -1601,6 +1609,10 @@ fn push_out_of_riser_lips(pos: &mut Vec3, vel: &mut Vec3, plan: crate::terrain::
         if feet + 1e-4 >= clear {
             continue;
         }
+        // LEDGE-ESCAPE-1 — the court lip opens only inside a ramp stair.
+        if lip == 1 && crate::terrain::in_court_ramp_mouth(pos.x, pos.z) {
+            continue;
+        }
         if r + 1e-4 >= reach {
             continue;
         }
@@ -1613,6 +1625,172 @@ fn push_out_of_riser_lips(pos: &mut Vec3, vel: &mut Vec3, plan: crate::terrain::
             vel.z -= into * center.y;
         }
     }
+}
+
+/// LEDGE-ESCAPE-1 — keep a shelf-1 body from entering a ramp through its side
+/// where the tread there is more than [`crate::terrain::COURT_RAMP_SIDE_STEP`] above
+/// shelf 1. Entry from the foot, from the court, or along the stair stays open.
+fn push_out_of_ramp_sides(pos: &mut Vec3, vel: &mut Vec3, prev: Option<Vec3>, realm: Option<u8>) {
+    use crate::terrain::*;
+    if !terrace_shown(realm) {
+        return;
+    }
+    let Some(i) = court_ramp_at(pos.x, pos.z) else { return };
+    let Some(k) = court_ramp_step(i, pos.x, pos.z) else { return };
+    let rise = court_riser_height() / COURT_RAMP_STEPS as f32;
+    if rise * (k + 1) as f32 <= COURT_RAMP_SIDE_STEP {
+        return;
+    }
+    let Some(prev) = prev else { return };
+    let (_, prev_across) = court_ramp_frame(i, prev.x, prev.z);
+    if court_ramp_at(prev.x, prev.z) == Some(i) || prev_across.abs() <= COURT_RAMP_HALF_WIDTH {
+        return;
+    }
+    let (along, _) = court_ramp_frame(i, pos.x, pos.z);
+    let side = if prev_across < 0.0 { -1.0 } else { 1.0 };
+    let across = side * (COURT_RAMP_HALF_WIDTH + PLAYER_TRUNK_RADIUS);
+    let a = COURT_RAMP_ANGLES[i];
+    let (c, sn) = (a.cos(), a.sin());
+    let (nx, nz) = (along * c - across * sn, along * sn + across * c);
+    let n = Vec2::new(nx - pos.x, nz - pos.z).normalize_or_zero();
+    (pos.x, pos.z) = (nx, nz);
+    let into = vel.x * n.x + vel.z * n.y;
+    if into < 0.0 {
+        vel.x -= into * n.x;
+        vel.z -= into * n.y;
+    }
+}
+
+/// LEDGE-ESCAPE-1 — backstop rescue from the shelf-1 ring between the court
+/// riser and the moat. Fixed 60 Hz ticks only: no wall clock, no `sim_rng`,
+/// nothing saved.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct LedgeRescue {
+    /// Consecutive eligible ticks with held input and no progress.
+    pub stuck_ticks: u32,
+    /// Smallest radius reached since the count began.
+    pub best_r: f32,
+    /// Last angle, signed travel along the ring, and the extent of that travel.
+    pub ring_angle: f32,
+    pub ring_travel: f32,
+    pub ring_min: f32,
+    pub ring_max: f32,
+    /// Rescues so far this session (tests read it).
+    pub rescues: u32,
+}
+
+/// About 1.5 s at 60 Hz.
+pub const LEDGE_RESCUE_TICKS: u32 = 90;
+/// Inward radial progress that resets the stuck count, metres.
+pub const LEDGE_PROGRESS_M: f32 = 0.05;
+/// Where the rescue sets the body down: this far inside the court rim.
+pub const LEDGE_COURT_INSET: f32 = 1.0;
+/// A live foe this close means mid-fight (combat_bars NAME_RANGE).
+pub const LEDGE_FIGHT_RANGE: f32 = crate::foe_plate::NAME_RANGE;
+
+/// One rescue tick. Returns true when the body was moved onto the court.
+pub fn ledge_rescue_step(
+    rescue: &mut LedgeRescue,
+    presence: &mut SoftPresence,
+    facing_yaw: Option<&mut f32>,
+    held: bool,
+    realm: Option<u8>,
+    mid_fight: bool,
+    plan: crate::terrain::TerrainPlan,
+) -> bool {
+    use crate::terrain::{on_court_ramp, rim_radius, terrace_shown};
+    let (x, z) = (presence.position.x, presence.position.z);
+    let r = presence.position.xz().length();
+    let inner = crate::water::BATH_INNER - PLAYER_TRUNK_RADIUS;
+    // Outside the drawn court rim (its chords sit inside the 42 m circle on
+    // coarse presets) and short of the moat edge, standing on shelf 1.
+    let shelf_hip = STAND + crate::terrain::SHELF_Y[1] - crate::terrain::PLAY_FLOOR_Y;
+    let in_ring = r > rim_radius(x, z, 0, plan) && r < inner && (presence.position.y - shelf_hip).abs() < 0.05;
+    let eligible = terrace_shown(realm)
+        && in_ring
+        && presence.grounded
+        && held
+        && !mid_fight
+        && !on_court_ramp(presence.position.x, presence.position.z);
+    let angle = z.atan2(x);
+    if !eligible {
+        rescue.stuck_ticks = 0;
+        rescue.best_r = r;
+        return false;
+    }
+    if rescue.stuck_ticks == 0 {
+        rescue.best_r = r;
+        rescue.ring_angle = angle;
+        rescue.ring_travel = 0.0;
+        rescue.ring_min = 0.0;
+        rescue.ring_max = 0.0;
+        rescue.stuck_ticks = 1;
+        return false;
+    }
+    let delta = angle - rescue.ring_angle;
+    rescue.ring_angle = angle;
+    rescue.ring_travel += delta.sin().atan2(delta.cos()) * crate::terrain::COURT_RADIUS;
+    let inward = r < rescue.best_r - LEDGE_PROGRESS_M;
+    let mut along_ring = false;
+    if rescue.ring_travel > rescue.ring_max + LEDGE_PROGRESS_M {
+        rescue.ring_max = rescue.ring_travel;
+        along_ring = true;
+    }
+    if rescue.ring_travel < rescue.ring_min - LEDGE_PROGRESS_M {
+        rescue.ring_min = rescue.ring_travel;
+        along_ring = true;
+    }
+    if inward {
+        rescue.best_r = r;
+    }
+    if inward || along_ring {
+        rescue.stuck_ticks = 1;
+        return false;
+    }
+    rescue.stuck_ticks += 1;
+    if rescue.stuck_ticks < LEDGE_RESCUE_TICKS {
+        return false;
+    }
+    let dir = presence.position.xz() / r;
+    let at = dir * (rim_radius(x, z, 0, plan) - LEDGE_COURT_INSET);
+    presence.position.x = at.x;
+    presence.position.z = at.y;
+    presence.position.y = STAND;
+    presence.velocity = Vec3::ZERO;
+    presence.grounded = true;
+    presence.prev_tick = Some(presence.position);
+    presence.curr_tick = Some(presence.position);
+    if let Some(yaw) = facing_yaw {
+        // Face the court centre (inward).
+        *yaw = (-dir.x).atan2(-dir.y);
+    }
+    rescue.stuck_ticks = 0;
+    rescue.rescues += 1;
+    true
+}
+
+#[allow(clippy::too_many_arguments)] // LEDGE-ESCAPE-1: reads input, body, facing, realm, preset, combat and foes
+fn ledge_rescue(
+    input: Res<PlayerInput>,
+    mut rescue: ResMut<LedgeRescue>,
+    mut presence: ResMut<SoftPresence>,
+    mut facing: Option<ResMut<BodyFacing>>,
+    realm: Option<Res<crate::living_practice_loop::SoftPlayerRealm>>,
+    settings: Option<Res<LocalSettingsState>>,
+    combat: Option<Res<crate::combat_core::CombatState>>,
+    foes: Query<&GlobalTransform, With<crate::combat_core::Predator>>,
+) {
+    let realm = realm.as_ref().and_then(|r| r.current);
+    let p = presence.position;
+    let mid_fight = combat.as_ref().is_some_and(|c| c.predator_taken < crate::combat_core::HEALTH)
+        && foes.iter().any(|f| {
+            let t = f.translation();
+            Vec2::new(t.x - p.x, t.z - p.z).length() <= LEDGE_FIGHT_RANGE
+        });
+    let held = input.movement.length_squared() > 1e-6;
+    let yaw = facing.as_deref_mut().map(|f| &mut f.yaw);
+    let plan = crate::terrain::live_plan(settings.as_deref());
+    ledge_rescue_step(&mut rescue, &mut presence, yaw, held, realm, mid_fight, plan);
 }
 
 /// Latch the existing Peace **E** into a Use read the body can show.
@@ -7872,7 +8050,7 @@ mod tests {
         let hp = include_str!("human_presence.rs").split(cut).next().unwrap();
         assert_eq!([col.matches("fn prop_solids(").count(), col.matches("prop_solids(").count(), hp.matches("prop_solids(").count()], [1, 3, 1]);
         assert_eq!([col.matches("WARD_FOOTPRINT_RADIUS").count(), col.matches("ResMut<").count(), col.matches("add_systems").count(), col.matches("Collider").count()], [1, 1, 3, 5]);
-        assert_eq!([hp.matches("ResMut<").count(), hp.matches("add_systems").count(), hp.matches("push_out_of_rock(").count(), col.matches("push_out_of_rock(").count()], [21, 4, 1, 3]); // PLAYER-BODY-1: 21st ResMut is the rig walk graph (Assets<AnimationGraph>); it touches no collision state
+        assert_eq!([hp.matches("ResMut<").count(), hp.matches("add_systems").count(), hp.matches("push_out_of_rock(").count(), col.matches("push_out_of_rock(").count()], [24, 5, 1, 3]); // PLAYER-BODY-1: 21st ResMut is the rig walk graph (Assets<AnimationGraph>); it touches no collision state // LEDGE-ESCAPE-1: ledge_rescue adds ResMut LedgeRescue, SoftPresence and BodyFacing, and one FixedUpdate system; it writes no collision state
         assert!(col.contains("pub(crate) fn push_out_of_rock(pos: &mut Vec3, vel: &mut Vec3, spot: Vec3, stand: f32, feet: f32) {") && !col.contains("rapier") && !col.contains("avian"));
     }
 
@@ -7930,7 +8108,11 @@ mod tests {
                                 continue;
                             }
                             let (x, z) = (t.cos() * rr, t.sin() * rr);
-                            let truth = gs2_hip(&mesh, x, z);
+                            let mut truth = gs2_hip(&mesh, x, z);
+                            // LEDGE-ESCAPE-1 — Low ix 0 probes sit on the 15 degree ramp's top tread.
+                            if ix == 0 && crate::terrain::on_court_ramp(x, z) {
+                                truth = STAND + crate::terrain::walk_ground_offset(x, z, plan, None);
+                            }
                             gs2_place(&mut app, Vec3::new(x, truth, z), Vec2::ZERO);
                             jb_step(&mut app);
                             let p = app.world().resource::<SoftPresence>();
@@ -7960,11 +8142,21 @@ mod tests {
             let mut app = gs2_app(Some(p));
             gs2_place(&mut app, Vec3::new(c * start, lower, s * start), gs2_stick(-c, -s));
             let mut min_r = f32::MAX;
+            // LEDGE-ESCAPE-1 — Low ix 0 walks straight up the 15 degree ramp, so it
+            // climbs the stair onto the court. Every other case is unchanged.
+            let on_ramp = ix == 0 && crate::terrain::court_ramp_at(c * start, s * start).is_some();
             for tick in 0..150 {
                 jb_step(&mut app);
                 let at = app.world().resource::<SoftPresence>().position;
                 min_r = min_r.min(at.xz().length());
-                assert!(at.y <= lower + 1e-3, "{p:?} ix {ix} tick {tick} climbed y {} lower {lower}", at.y);
+                if !on_ramp {
+                    assert!(at.y <= lower + 1e-3, "{p:?} ix {ix} tick {tick} climbed y {} lower {lower}", at.y);
+                }
+            }
+            if on_ramp {
+                let at = app.world().resource::<SoftPresence>().position;
+                assert!(p == GraphicsPreset::Low && at.xz().length() < rho && (at.y - STAND).abs() < 1e-3, "{p:?} ix {ix} ramp climb ended at {at}");
+                continue;
             }
             assert!((min_r - (rho + PLAYER_TRUNK_RADIUS)).abs() <= 0.06, "{p:?} ix {ix} min r {min_r} rho {rho}");
         }
@@ -7987,6 +8179,12 @@ mod tests {
                 (!at.grounded).then(|| at.position.xz().length())
             });
             let r_f = fell.unwrap_or_else(|| panic!("{p:?} ix {ix} never left the tread"));
+            // LEDGE-ESCAPE-1 — Low ix 0 walks out down the 15 degree ramp, so it steps
+            // down the treads and only leaves the top tread past the ramp's outer end.
+            if ix == 0 && crate::terrain::on_court_ramp(c * (start + 2.5), s * (start + 2.5)) {
+                assert!(p == GraphicsPreset::Low && r_f > rho + 0.06, "{p:?} ix {ix} ramp descent left at {r_f} rho {rho}");
+                continue;
+            }
             // GROUND-SNAP-5: no gravity-sag lip shove; the body leaves the tread on its first tick past the rim.
             assert!((rho - 0.01..=rho + 0.06).contains(&r_f), "{p:?} ix {ix} fell at {r_f} rho {rho}");
         }
@@ -8195,6 +8393,11 @@ mod tests {
                 fly(&mut app, at(rho + 0.10, dy), vy);
                 jb_step(&mut app);
                 let r = app.world().resource::<SoftPresence>().position.xz().length();
+                // LEDGE-ESCAPE-1 — Low ix 0 is the 15 degree ramp mouth: the court lip is open there.
+                if ix == 0 && crate::terrain::in_court_ramp_mouth(c * (rho + 0.10), s * (rho + 0.10)) {
+                    assert!(p == GraphicsPreset::Low && (r - (rho + 0.10)).abs() <= 1e-3, "{p:?} ix {ix} dy {dy} r {r} pushed in the ramp mouth");
+                    continue;
+                }
                 assert!((r - want).abs() <= 1e-3, "{p:?} ix {ix} dy {dy} r {r} want {want}");
             }
         }
@@ -8882,4 +9085,1214 @@ mod tests {
         assert_eq!(turned, base_approach_horizontal(Vec2::new(2.0, 0.0), Vec2::new(0.0, -3.4), MOVE_ACCEL, MOVE_DECEL, dt));
         assert_eq!(turned, Vec2::new(1.1999999, -0.4666667));
     }
+
+    // ---- LEDGE-ESCAPE-1 ----------------------------------------------------
+    // Stick for a world direction (x, z): yaw 0 maps the stick (x, y) to (x, 0, -y).
+    const LE1_PLAN: crate::terrain::TerrainPlan = crate::terrain::terrain_plan(shared::local_settings::GraphicsPreset::Medium);
+
+    fn le1_place(app: &mut App, at: Vec3) {
+        let mut p = app.world_mut().resource_mut::<SoftPresence>();
+        (p.position, p.velocity, p.grounded) = (at, Vec3::ZERO, true);
+        (p.prev_tick, p.curr_tick) = (Some(at), Some(at));
+    }
+
+    fn le1_shelf_hip() -> f32 {
+        STAND + crate::terrain::SHELF_Y[1] - crate::terrain::PLAY_FLOOR_Y
+    }
+
+    /// mf_fresh plus the LEDGE-ESCAPE-1 rescue system, as HumanPresencePlugin runs it.
+    fn le1_rescue_app() -> App {
+        let mut app = mf_fresh();
+        app.init_resource::<LedgeRescue>()
+            .add_systems(FixedUpdate, ledge_rescue.after(apply_locomotion));
+        app
+    }
+
+    fn le1_on_court(app: &App) -> bool {
+        let p = app.world().resource::<SoftPresence>();
+        p.position.xz().length() < crate::terrain::COURT_RADIUS && p.grounded && (p.position.y - STAND).abs() < 0.02
+    }
+
+    /// Bound 1: verbatim BASE behaviour. Locomotion alone (no rescue system), a body
+    /// grounded on shelf 1 at r 44 on +X holding inward for 600 ticks stays on shelf 1
+    /// at the lip, r = 42.3.
+    #[test]
+    fn ledge_escape_1_base_inward_hold_600_ticks_stays_stuck_on_shelf_one() {
+        let mut app = mf_fresh();
+        le1_place(&mut app, Vec3::new(44.0, le1_shelf_hip(), 0.0));
+        mf_stick(&mut app, -1.0, 0.0, false);
+        for tick in 0..600 {
+            jb_step(&mut app);
+            let p = app.world().resource::<SoftPresence>();
+            let r = p.position.xz().length();
+            assert!(r > crate::terrain::COURT_RADIUS, "tick {tick} r {r} reached the court");
+            assert!((p.position.y - le1_shelf_hip()).abs() < 0.01, "tick {tick} y {}", p.position.y);
+        }
+        let r = app.world().resource::<SoftPresence>().position.xz().length();
+        assert!((r - (crate::terrain::COURT_RADIUS + PLAYER_TRUNK_RADIUS)).abs() < 0.01, "stuck r {r}");
+    }
+
+    /// Bound 3/4: the same 600-tick inward hold, with the rescue, ends on the court.
+    #[test]
+    fn ledge_escape_1_inward_hold_600_ticks_ends_on_court() {
+        let mut app = le1_rescue_app();
+        le1_place(&mut app, Vec3::new(44.0, le1_shelf_hip(), 0.0));
+        mf_stick(&mut app, -1.0, 0.0, false);
+        let mut first = None;
+        for tick in 1..=600 {
+            jb_step(&mut app);
+            if first.is_none() && le1_on_court(&app) {
+                first = Some(tick);
+            }
+        }
+        assert!(le1_on_court(&app), "not on court: {:?}", app.world().resource::<SoftPresence>().position);
+        // Walks from r 44 to the lip at 42.3 (progress), then 90 stuck ticks.
+        assert_eq!(first, Some(122), "rescue tick");
+        assert_eq!(app.world().resource::<LedgeRescue>().rescues, 1);
+    }
+
+    /// Bound 3: fires at tick 90, not at 89. Starts pressed against the lip at
+    /// r 42.3, so the count begins on the first tick.
+    #[test]
+    fn ledge_escape_1_rescue_fires_at_90_not_before() {
+        let mut app = le1_rescue_app();
+        le1_place(&mut app, Vec3::new(crate::terrain::COURT_RADIUS + PLAYER_TRUNK_RADIUS, le1_shelf_hip(), 0.0));
+        mf_stick(&mut app, -1.0, 0.0, false);
+        for tick in 1..=89 {
+            jb_step(&mut app);
+            assert!(!le1_on_court(&app), "rescued early at tick {tick}");
+        }
+        jb_step(&mut app);
+        assert!(le1_on_court(&app), "not rescued at tick 90");
+        let p = app.world().resource::<SoftPresence>().position;
+        assert!((p.xz().length() - (crate::terrain::COURT_RADIUS - LEDGE_COURT_INSET)).abs() < 1e-3);
+        assert!((p.x - (crate::terrain::COURT_RADIUS - LEDGE_COURT_INSET)).abs() < 1e-3, "nearest court point {p}");
+        let yaw = app.world().get_resource::<BodyFacing>().map(|f| f.yaw);
+        if let Some(yaw) = yaw {
+            assert!((yaw - (-1.0_f32).atan2(0.0)).abs() < 1e-4, "faces inward, yaw {yaw}");
+        }
+    }
+
+    /// Bound 3: no held input, no rescue.
+    #[test]
+    fn ledge_escape_1_rescue_needs_held_input() {
+        let mut app = le1_rescue_app();
+        le1_place(&mut app, Vec3::new(44.0, le1_shelf_hip(), 0.0));
+        mf_stick(&mut app, 0.0, 0.0, false);
+        for _ in 0..300 {
+            jb_step(&mut app);
+        }
+        assert_eq!(app.world().resource::<LedgeRescue>().rescues, 0);
+        assert!(app.world().resource::<SoftPresence>().position.xz().length() > 43.9);
+    }
+
+    /// Bound 3: never while airborne.
+    #[test]
+    fn ledge_escape_1_rescue_never_while_airborne() {
+        let mut rescue = LedgeRescue::default();
+        let mut p = SoftPresence { position: Vec3::new(44.0, le1_shelf_hip() + 0.6, 0.0), grounded: false, ..Default::default() };
+        for _ in 0..200 {
+            assert!(!ledge_rescue_step(&mut rescue, &mut p, None, true, None, false, LE1_PLAN));
+        }
+        assert_eq!((rescue.rescues, rescue.stuck_ticks), (0, 0));
+    }
+
+    /// Bound 3: never mid-fight.
+    #[test]
+    fn ledge_escape_1_rescue_never_mid_fight() {
+        let mut rescue = LedgeRescue::default();
+        let mut p = SoftPresence { position: Vec3::new(44.0, le1_shelf_hip(), 0.0), grounded: true, ..Default::default() };
+        for _ in 0..200 {
+            assert!(!ledge_rescue_step(&mut rescue, &mut p, None, true, None, true, LE1_PLAN));
+        }
+        assert_eq!(rescue.rescues, 0);
+        // The fight ends: the count starts again and fires 90 ticks later.
+        for t in 1..=89 {
+            assert!(!ledge_rescue_step(&mut rescue, &mut p, None, true, None, false, LE1_PLAN), "tick {t}");
+        }
+        assert!(ledge_rescue_step(&mut rescue, &mut p, None, true, None, false, LE1_PLAN));
+    }
+
+    /// Bound 3: never on a ramp, and never outside Sanctuary.
+    #[test]
+    fn ledge_escape_1_rescue_never_on_a_ramp_or_outside_sanctuary() {
+        let a = crate::terrain::COURT_RAMP_ANGLES[2];
+        let mut rescue = LedgeRescue::default();
+        let mut p = SoftPresence { position: Vec3::new(a.cos() * 44.0, le1_shelf_hip(), a.sin() * 44.0), grounded: true, ..Default::default() };
+        assert!(crate::terrain::on_court_ramp(p.position.x, p.position.z));
+        for _ in 0..200 {
+            assert!(!ledge_rescue_step(&mut rescue, &mut p, None, true, None, false, LE1_PLAN));
+        }
+        let mut q = SoftPresence { position: Vec3::new(44.0, le1_shelf_hip(), 0.0), grounded: true, ..Default::default() };
+        for _ in 0..200 {
+            assert!(!ledge_rescue_step(&mut rescue, &mut q, None, true, Some(2), false, LE1_PLAN));
+        }
+        assert_eq!(rescue.rescues, 0);
+    }
+
+    /// Bound 2: four ramps, four steps, each rise 0.345 m (at most 0.45), top tread at court height.
+    #[test]
+    fn ledge_escape_1_ramps_have_four_steps_of_at_most_0_45() {
+        use crate::terrain::*;
+        assert_eq!(COURT_RAMP_ANGLES.len(), 4);
+        assert!(COURT_RAMP_STEPS >= 4);
+        let rise = court_riser_height() / COURT_RAMP_STEPS as f32;
+        assert!(rise <= 0.45 + 1e-6, "rise {rise}");
+        assert!((court_riser_height() - 1.38).abs() < 1e-4);
+        for k in 0..COURT_RAMP_STEPS {
+            let top = crate::ledge_ramps::step_top(k);
+            let below = if k == 0 { SHELF_Y[1] } else { crate::ledge_ramps::step_top(k - 1) };
+            assert!(top - below <= 0.45 + 1e-5, "step {k} rise {}", top - below);
+        }
+        assert!((crate::ledge_ramps::step_top(COURT_RAMP_STEPS - 1) - SHELF_Y[0]).abs() < 1e-5);
+        assert!(!crate::climate_plane::is_brown_beige_family(Color::srgb(
+            crate::ledge_ramps::RAMP_STONE_SRGB[0],
+            crate::ledge_ramps::RAMP_STONE_SRGB[1],
+            crate::ledge_ramps::RAMP_STONE_SRGB[2]
+        )));
+    }
+
+    /// Bound 2: every ramp climbs from shelf 1 to the court by walking inward.
+    #[test]
+    fn ledge_escape_1_each_ramp_climbs_to_the_court() {
+        for (i, &a) in crate::terrain::COURT_RAMP_ANGLES.iter().enumerate() {
+            let (c, s) = (a.cos(), a.sin());
+            let mut app = le1_rescue_app();
+            le1_place(&mut app, Vec3::new(c * 46.5, le1_shelf_hip(), s * 46.5));
+            mf_stick(&mut app, -c, s, false);
+            let mut climbed = None;
+            let mut max_rise = 0.0_f32;
+            let mut last_y = le1_shelf_hip();
+            for tick in 1..=300 {
+                jb_step(&mut app);
+                let y = app.world().resource::<SoftPresence>().position.y;
+                if y > last_y {
+                    max_rise = max_rise.max(y - last_y);
+                }
+                last_y = y;
+                if climbed.is_none() && le1_on_court(&app) {
+                    climbed = Some(tick);
+                }
+            }
+            assert!(climbed.is_some(), "ramp {i} never reached the court");
+            assert_eq!(app.world().resource::<LedgeRescue>().rescues, 0, "ramp {i} used the rescue");
+            assert!(max_rise <= 0.45 + 1e-3, "ramp {i} rise {max_rise}");
+        }
+    }
+
+    /// Bound 2: a shelf-1 body cannot enter a high step through the ramp side.
+    #[test]
+    fn ledge_escape_1_ramp_sides_block_shelf_entry_onto_high_steps() {
+        let a = crate::terrain::COURT_RAMP_ANGLES[0];
+        let (c, s) = (a.cos(), a.sin());
+        // Beside the top tread, outside the ramp width.
+        let along = crate::terrain::COURT_RADIUS + 0.3;
+        let across = crate::terrain::COURT_RAMP_HALF_WIDTH + PLAYER_TRUNK_RADIUS + 0.4;
+        let (x, z) = (along * c - across * s, along * s + across * c);
+        let mut app = mf_fresh();
+        le1_place(&mut app, Vec3::new(x, le1_shelf_hip(), z));
+        // Walk sideways toward the ramp centre line: world direction (-sin a, cos a) * -sign.
+        let (wx, wz) = (s, -c);
+        mf_stick(&mut app, wx, -wz, false);
+        for tick in 0..120 {
+            jb_step(&mut app);
+            let p = app.world().resource::<SoftPresence>();
+            let (_, ac) = crate::terrain::court_ramp_frame(0, p.position.x, p.position.z);
+            assert!(ac.abs() >= crate::terrain::COURT_RAMP_HALF_WIDTH - 1e-3, "tick {tick} entered side, across {ac}");
+            assert!((p.position.y - le1_shelf_hip()).abs() < 0.02, "tick {tick} lifted to {}", p.position.y);
+        }
+    }
+
+    /// Bound 2: the moat stays blocked.
+    #[test]
+    fn ledge_escape_1_moat_stays_blocked() {
+        let mut app = le1_rescue_app();
+        le1_place(&mut app, Vec3::new(44.0, le1_shelf_hip(), 0.0));
+        mf_stick(&mut app, 1.0, 0.0, false);
+        for tick in 0..300 {
+            jb_step(&mut app);
+            let r = app.world().resource::<SoftPresence>().position.xz().length();
+            assert!(r <= crate::water::BATH_INNER - PLAYER_TRUNK_RADIUS + 1e-3, "tick {tick} entered the moat r {r}");
+        }
+    }
+
+    /// Bound 2: no plant stands on a ramp.
+    #[test]
+    fn ledge_escape_1_no_foliage_on_ramps() {
+        for preset in shared::local_settings::GraphicsPreset::ALL {
+            for p in crate::vegetation::vegetation_plants(preset) {
+                let fp = 0.0;
+                assert!(!crate::terrain::court_ramp_near(p.x, p.z, fp), "{preset:?} plant on a ramp at ({}, {})", p.x, p.z);
+            }
+        }
+    }
+
+    /// Bound 4: 64-angle drop-and-return sweep. Walk off the rim at each angle,
+    /// land on shelf 1, walk along the ring to the foot of the nearest ramp and
+    /// inward once lined up; return to the court (r < 42, standing height) by ramp
+    /// or rescue. Exact ticks are pinned.
+    #[test]
+    fn ledge_escape_1_sweep_64_angles_drop_and_return_to_court() {
+        let mut ticks = Vec::new();
+        let mut by_rescue = 0;
+        for k in 0..64 {
+            let a = std::f32::consts::TAU * k as f32 / 64.0;
+            let (c, s) = (a.cos(), a.sin());
+            let mut app = le1_rescue_app();
+            le1_place(&mut app, Vec3::new(c * 40.0, STAND, s * 40.0));
+            mf_stick(&mut app, c, -s, false);
+            let mut landed = false;
+            for _ in 0..240 {
+                jb_step(&mut app);
+                let p = app.world().resource::<SoftPresence>();
+                if p.grounded && p.position.xz().length() > crate::terrain::COURT_RADIUS + 0.5 {
+                    landed = true;
+                    break;
+                }
+            }
+            assert!(landed, "angle {k} never landed on shelf 1");
+            // Nearest ramp.
+            let target = crate::terrain::court_ramp_nearest(c, s).unwrap();
+            let ta = crate::terrain::COURT_RAMP_ANGLES[target];
+            let mut done = None;
+            let mut aligned = false;
+            for tick in 1..=900 {
+                let p = app.world().resource::<SoftPresence>().position;
+                let (along, across) = crate::terrain::court_ramp_frame(target, p.x, p.z);
+                let foot = crate::terrain::COURT_RADIUS + crate::terrain::court_ramp_length();
+                let r = p.xz().length();
+                if across.abs() <= 0.3 || (crate::terrain::on_court_ramp(p.x, p.z) && across.abs() < 1.0) {
+                    aligned = true;
+                }
+                let (wx, wz) = if !aligned {
+                    // Walk around the ring outside the ramp foot, then enter the ramp.
+                    let angle = (ta - p.z.atan2(p.x)).sin();
+                    let side = if angle >= 0.0 { 1.0 } else { -1.0 };
+                    let radial = ((46.6 - r) * 2.0).clamp(-1.0, 1.0);
+                    (-p.z / r * side + p.x / r * radial, p.x / r * side + p.z / r * radial)
+                } else if along > foot + 0.2 {
+                    (ta.cos() * (foot - 0.2) - p.x, ta.sin() * (foot - 0.2) - p.z)
+                } else {
+                    (-ta.cos(), -ta.sin())
+                };
+                let l = (wx * wx + wz * wz).sqrt();
+                mf_stick(&mut app, wx / l, -wz / l, false);
+                jb_step(&mut app);
+                if le1_on_court(&app) {
+                    done = Some(tick);
+                    break;
+                }
+            }
+            let t = done.unwrap_or_else(|| panic!("angle {k} never returned: {:?}", app.world().resource::<SoftPresence>().position));
+            if app.world().resource::<LedgeRescue>().rescues > 0 {
+                by_rescue += 1;
+            }
+            ticks.push(t);
+        }
+        assert_eq!(
+            ticks,
+            [
+                314, 237, 183, 45, 207, 291, 373, 452, 530, 614, 696, 722, 637, 560, 480, 399,
+                314, 237, 183, 45, 207, 291, 373, 452, 530, 614, 696, 722, 637, 560, 480, 399,
+                314, 237, 183, 45, 207, 291, 373, 452, 530, 614, 696, 722, 637, 560, 480, 399,
+                314, 237, 183, 45, 207, 291, 373, 452, 530, 614, 696, 722, 637, 560, 480, 399,
+            ]
+        );
+        assert_eq!(by_rescue, 0);
+        assert_eq!(ticks.len() - by_rescue, 64);
+    }
+
+    /// Walking along shelf 1 toward a ramp is progress: no rescue, from either side.
+    #[test]
+    fn ledge_escape_1_ring_walk_to_ramp_has_no_rescue() {
+        for (target, ta) in crate::terrain::COURT_RAMP_ANGLES.into_iter().enumerate() {
+            for offset in [-40.0_f32, -20.0, 20.0, 40.0] {
+                let a = ta + offset.to_radians();
+                let mut app = le1_rescue_app();
+                le1_place(&mut app, Vec3::new(a.cos() * 46.6, le1_shelf_hip(), a.sin() * 46.6));
+                let mut reached = false;
+                let mut walked = 0;
+                for tick in 1..=900 {
+                    let p = app.world().resource::<SoftPresence>().position;
+                    let (along, across) = crate::terrain::court_ramp_frame(target, p.x, p.z);
+                    let foot = crate::terrain::COURT_RADIUS + crate::terrain::court_ramp_length();
+                    let r = p.xz().length();
+                    let (wx, wz) = if across.abs() > 0.3 && !reached {
+                        // Follow the ring at r 46.6, outside the ramp foot, to the ramp centre line.
+                        let side = if offset > 0.0 { -1.0 } else { 1.0 };
+                        let radial = ((46.6 - r) * 2.0).clamp(-1.0, 1.0);
+                        (-p.z / r * side + p.x / r * radial, p.x / r * side + p.z / r * radial)
+                    } else {
+                        reached = true;
+                        let (c, sn) = (ta.cos(), ta.sin());
+                        if along > foot + 0.2 {
+                            let gx = c * (foot - 0.2) - p.x;
+                            let gz = sn * (foot - 0.2) - p.z;
+                            (gx, gz)
+                        } else {
+                            (-c, -sn)
+                        }
+                    };
+                    let l = (wx * wx + wz * wz).sqrt();
+                    mf_stick(&mut app, wx / l, -wz / l, false);
+                    jb_step(&mut app);
+                    walked = tick;
+                    let rescue = app.world().resource::<LedgeRescue>();
+                    assert_eq!(rescue.rescues, 0, "ramp {target} offset {offset} tick {tick}");
+                    if le1_on_court(&app) {
+                        break;
+                    }
+                }
+                assert!(reached && le1_on_court(&app), "ramp {target} offset {offset} ended at {:?}", app.world().resource::<SoftPresence>().position);
+                if offset.abs() > 30.0 {
+                    assert!(walked > LEDGE_RESCUE_TICKS as i32, "long ring walk took {walked} ticks");
+                }
+                assert_eq!(app.world().resource::<LedgeRescue>().rescues, 0);
+            }
+        }
+    }
+
+    // ---- LEDGE-ESCAPE-1 r2: exact BASE and head pins for changed goldens ----
+
+    // Records the placements and ticks of the verbatim BASE goldens.
+    mod le1_trace {
+        use super::*;
+
+        type Tick = (Vec3, bool);
+        thread_local! {
+            static TRACE: std::cell::RefCell<Option<Vec<Vec<Tick>>>> = const { std::cell::RefCell::new(None) };
+        }
+
+        pub(super) fn gs2_place(app: &mut App, at: Vec3, stick: Vec2) {
+            super::gs2_place(app, at, stick);
+            let p = app.world().resource::<SoftPresence>();
+            TRACE.with(|t| {
+                if let Some(v) = t.borrow_mut().as_mut() {
+                    v.push(vec![(p.position, p.grounded)]);
+                }
+            });
+        }
+
+        pub(super) fn jb_step(app: &mut App) -> bool {
+            let jumped = super::jb_step(app);
+            let p = app.world().resource::<SoftPresence>();
+            TRACE.with(|t| {
+                if let Some(v) = t.borrow_mut().as_mut() {
+                    if let Some(last) = v.last_mut() {
+                        last.push((p.position, p.grounded));
+                    }
+                }
+            });
+            jumped
+        }
+
+        pub(super) fn capture(f: impl FnOnce()) -> Vec<Vec<Tick>> {
+            TRACE.with(|t| *t.borrow_mut() = Some(Vec::new()));
+            f();
+            TRACE.with(|t| t.borrow_mut().take().unwrap())
+        }
+    }
+
+    // Generates the same ramp-case probes for BASE and head.
+    macro_rules! le1_ramp_probes {
+        () => {
+            type Le1Tick = (Vec3, bool);
+
+            fn le1_case() -> (crate::terrain::TerrainPlan, f32, f32, f32, Mesh) {
+                let (p, ix, t) = gs2_cases().into_iter()
+                    .find(|(p, ix, _)| *p == GraphicsPreset::Low && *ix == 0).unwrap();
+                let plan = crate::terrain::terrain_plan(p);
+                let (c, s) = (t.cos(), t.sin());
+                let rho = crate::terrain::rim_radius(c, s, ix, plan);
+                (plan, c, s, rho, crate::terrain::terrace_mesh(plan))
+            }
+
+            pub(super) fn le1_walk_height() -> Vec<(u32, [Vec3; 2], [Vec3; 2], [bool; 2])> {
+                use crate::terrain::{rim_radius, terrace_mesh, terrain_plan};
+                let mut rows = Vec::new();
+                let mut probe = 0u32;
+                for arm in GraphicsPreset::ALL.into_iter().map(Some).chain([None]) {
+                    let plan = terrain_plan(arm.unwrap_or(GraphicsPreset::Medium));
+                    let mesh = terrace_mesh(plan);
+                    let mut app = gs2_app(arm);
+                    let n = plan.segments;
+                    for ix in 0..5 {
+                        for i in [0, n / 4, n / 2, 3 * n / 4] {
+                            for f in [1e-4_f32, 0.5] {
+                                let t = (i as f32 + f) * std::f32::consts::TAU / n as f32;
+                                let rho = rim_radius(t.cos(), t.sin(), ix, plan);
+                                for rr in [rho - 0.40, rho + 0.40] {
+                                    if (47.7..=66.3).contains(&rr) {
+                                        continue;
+                                    }
+                                    let (x, z) = (t.cos() * rr, t.sin() * rr);
+                                    probe += 1;
+                                    if ix == 0 && crate::terrain::on_court_ramp(x, z) {
+                                        let drawn = gs2_hip(&mesh, x, z);
+                                        let start = if HEAD_PLACEMENT {
+                                            STAND + crate::terrain::walk_ground_offset(x, z, plan, None)
+                                        } else {
+                                            drawn
+                                        };
+                                        gs2_place(&mut app, Vec3::new(x, start, z), Vec2::ZERO);
+                                        jb_step(&mut app);
+                                        let p = app.world().resource::<SoftPresence>();
+                                        rows.push((probe - 1, [Vec3::new(x, drawn, z), Vec3::new(x, start, z)],
+                                            [p.position, p.velocity], [p.grounded, arm == Some(GraphicsPreset::Low)]));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                rows
+            }
+
+            pub(super) fn le1_inward() -> Vec<Le1Tick> {
+                let (_, c, s, rho, mesh) = le1_case();
+                let start = rho + 2.0;
+                let mut app = gs2_app(Some(GraphicsPreset::Low));
+                gs2_place(&mut app, Vec3::new(c * start, gs2_hip(&mesh, c * start, s * start), s * start), gs2_stick(-c, -s));
+                let mut rows = Vec::new();
+                for _ in 0..150 {
+                    jb_step(&mut app);
+                    let p = app.world().resource::<SoftPresence>();
+                    rows.push((p.position, p.grounded));
+                }
+                rows
+            }
+
+            pub(super) fn le1_outward() -> Vec<Le1Tick> {
+                let (_, c, s, rho, mesh) = le1_case();
+                let start = rho - 2.0;
+                let mut app = gs2_app(Some(GraphicsPreset::Low));
+                gs2_place(&mut app, Vec3::new(c * start, gs2_hip(&mesh, c * start, s * start), s * start), gs2_stick(c, s));
+                let mut rows = Vec::new();
+                for _ in 0..150 {
+                    jb_step(&mut app);
+                    let p = app.world().resource::<SoftPresence>();
+                    rows.push((p.position, p.grounded));
+                    if !p.grounded {
+                        break;
+                    }
+                }
+                rows
+            }
+
+            pub(super) fn le1_airborne() -> Vec<Vec<Le1Tick>> {
+                let (_, c, s, rho, mesh) = le1_case();
+                let up = gs2_hip(&mesh, c * (rho - 0.15), s * (rho - 0.15));
+                let mut app = gs2_app(Some(GraphicsPreset::Low));
+                let mut all = Vec::new();
+                let cases = [(rho - 0.15, 0.5, 0.0, true), (rho + 0.10, -0.02, 3.0, false), (rho + 0.10, -0.10, 0.0, false)];
+                for (r, dy, vy, land) in cases {
+                    gs2_place(&mut app, Vec3::new(c * r, up + dy, s * r), Vec2::ZERO);
+                    app.world_mut().resource_mut::<SoftPresence>().velocity.y = vy;
+                    app.world_mut().resource_mut::<SoftPresence>().grounded = false;
+                    let mut rows = Vec::new();
+                    for _ in 0..(if land { 60 } else { 1 }) {
+                        jb_step(&mut app);
+                        let p = app.world().resource::<SoftPresence>();
+                        rows.push((p.position, p.grounded));
+                        if land && p.grounded {
+                            break;
+                        }
+                    }
+                    all.push(rows);
+                }
+                all
+            }
+        };
+    }
+
+    // Every function between BEGIN BASE and END BASE is byte-verbatim from
+    // bef7b895 client/src/human_presence.rs, including its name and attributes.
+    mod le1_base_bef7b895 {
+        use super::*;
+        use super::le1_trace::{gs2_place, jb_step};
+        pub(super) fn call_goldens(which: usize) {
+            match which {
+                0 => ground_snap_2_walk_height_matches_drawn_tread_every_preset(),
+                1 => ground_snap_2_inward_walk_stops_at_drawn_riser(),
+                2 => ground_snap_2_outward_walk_falls_at_drawn_edge(),
+                3 => ground_snap_5_airborne_lip_reads_feet_before_fall(),
+                _ => collide_split_1_s7_one_helper_two_calls_no_new_writers(),
+            }
+        }
+
+
+        const HEAD_PLACEMENT: bool = false;
+        le1_ramp_probes!();
+
+        // BEGIN BASE bef7b895:1421-1554 apply_locomotion
+fn apply_locomotion(
+    input: Res<PlayerInput>,
+    time: Res<Time<Fixed>>,
+    bond: Option<Res<CompanionBond>>,
+    body: Option<Res<LivingBody>>,
+    door: Option<Res<LaunchDoor>>,
+    house: Option<Res<HouseLabel>>,
+    preset: Option<Res<ControlPreset>>,
+    mut orbit: Option<ResMut<FollowOrbit>>,
+    mut facing: Option<ResMut<BodyFacing>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    move_keys: Option<Res<MoveKeySnapshot>>,
+    settings: Option<Res<LocalSettingsState>>,
+    mut latch: ResMut<JumpLatch>,
+    mut landing: ResMut<LandingRecovery>,
+    mut presence: ResMut<SoftPresence>,
+    trees: (
+        Option<Res<crate::living_practice_loop::SoftPlayerRealm>>,
+        Option<Res<crate::vegetation::FieldTrunks>>,
+        Option<Res<crate::wood_expedition::WoodHub>>,
+        Option<Res<crate::hex_travel::HexTravelState>>,
+        Option<Res<crate::homeland::HomelandSolids>>,
+    ),
+) {
+    // SIM-SHARED-1: offline keeps 60 Hz FixedUpdate dt; movement integration and
+    // ground/bounds clamps delegate to shared::sim_step.
+    let dt = time.delta_secs();
+    let sprint_ok = body.as_ref().map(|b| b.can_sprint()).unwrap_or(true);
+    let carry_mul = body.as_ref().map(|b| b.carry_mul()).unwrap_or(1.0);
+    let mounted = bond.map(|b| b.mounted).unwrap_or(false);
+    let yard_step = match (door.as_deref(), house.as_deref()) {
+        (Some(door), Some(label)) => *door == LaunchDoor::InYard && !label.settings_open,
+        _ => true,
+    };
+    let mut wish_dir_xz = [0.0, 0.0];
+    if yard_step {
+        // CARD MOVE-STRAFE-DEFAULT-1 -- yaw 0 keeps today's wish (x, 0, -y).
+        let preset_now = preset.as_deref().copied().unwrap_or_default();
+        let orbit_yaw = orbit.as_deref().map(|o| o.yaw).unwrap_or(0.0);
+        let keys = keyboard_axes(
+            |code| move_key_held(code, move_keys.as_deref(), keyboard.as_deref()),
+            settings.as_deref().map(|state| &state.inner),
+        );
+        let facing_yaw = facing.as_deref().map(|f| f.yaw).unwrap_or(PI);
+        let wish = strafe_wish(preset_now, input.movement, keys, orbit_yaw, facing_yaw);
+        if preset_now == ControlPreset::Classic && keys.x != 0.0 {
+            if let Some(facing) = facing.as_deref_mut() {
+                // A is -1. Subtracting that increases yaw: a left turn.
+                facing.yaw = wrap_pi(facing.yaw - keys.x * CLASSIC_TURN_RATE * dt);
+                facing.turning = true;
+                let followed = wrap_pi(facing.yaw + PI);
+                if let Some(orbit) = orbit.as_deref_mut() {
+                    orbit.yaw = followed;
+                }
+            }
+        } else if let Some(facing) = facing.as_deref_mut() {
+            facing.turning = false;
+            if preset_now == ControlPreset::Modern && wish.length_squared() > 1e-8 {
+                facing.yaw = camera_forward_yaw(orbit_yaw);
+            }
+        }
+        wish_dir_xz = [wish.x, wish.z];
+    } else if let Some(facing) = facing.as_deref_mut() {
+        facing.turning = false;
+    }
+
+    let mut body_state = shared::sim_step::MoveBodyState {
+        position: [presence.position.x, presence.position.y, presence.position.z],
+        velocity: [presence.velocity.x, presence.velocity.y, presence.velocity.z],
+        grounded: presence.grounded,
+        prev_tick: presence.prev_tick.map(|v| [v.x, v.y, v.z]),
+        curr_tick: presence.curr_tick.map(|v| [v.x, v.y, v.z]),
+        jump_pending: latch.pending,
+        jump_buffer: latch.buffer,
+        clamp_landed: latch.clamp_landed,
+        landing_remaining: landing.remaining,
+    };
+    let move_input = shared::sim_step::MoveStepInput {
+        wish_dir_xz,
+        yard_step,
+        sprint_pressed: input.sprint,
+        can_sprint: sprint_ok,
+        carry_mul,
+        mounted,
+    };
+    let step_out = shared::sim_step::step_move_integrate(&mut body_state, &move_input, dt);
+    presence.position = Vec3::from_array(body_state.position);
+    presence.velocity = Vec3::from_array(body_state.velocity);
+
+    // CARD PT-COLLIDE-1 -- trunks and yard rocks push out on x/z, only for the set shown in this realm.
+    use crate::living_ecology::{yard_rocks_shown, yard_trees_shown, YARD_ROCK_SPOTS, YARD_TREE_SPOTS, YARD_TRUNK_R};
+    let realm = trees.0.as_ref().and_then(|realm| realm.current);
+    let yard = yard_trees_shown(realm).then_some(YARD_TREE_SPOTS).into_iter().flatten().map(|spot| (spot.xz(), YARD_TRUNK_R));
+    let field = trees.1.iter().flat_map(|f| f.0.iter().copied());
+    let owned = crate::wood_expedition::owned_blocker(trees.2.as_deref(), trees.3.as_ref().map(|state| state.current), realm);
+    let feet = silhouette().feet;
+    let mut vel = presence.velocity;
+    crate::collide::push_out_clear(&mut presence.position, &mut vel, yard);
+    // CARD ROCK-SHAPE-1 -- yard rocks push as their yawed mesh ellipse, only while the feet are under the rock top.
+    for spot in yard_rocks_shown(realm).then_some(YARD_ROCK_SPOTS).into_iter().flatten() {
+        crate::collide::push_out_of_rock(&mut presence.position, &mut vel, spot, STAND, feet);
+    }
+    crate::collide::push_out_clear(&mut presence.position, &mut vel, field.chain(owned).chain(crate::collide::prop_solids(trees.3.as_ref().map(|s| s.current), realm)).chain(trees.4.iter().flat_map(|h| h.0.iter().copied())));
+    if crate::water::water_shown(realm) { push_out_of_moat(&mut presence.position, &mut vel); }
+    let plan = crate::terrain::live_plan(settings.as_deref());
+    push_out_of_riser_lips(&mut presence.position, &mut vel, plan, realm, step_out.pre_y);
+    body_state.position = [presence.position.x, presence.position.y, presence.position.z];
+    body_state.velocity = [vel.x, vel.y, vel.z];
+
+    let circular_plate = crate::terrain::terrace_shown(realm);
+    let plate_bound = if circular_plate {
+        crate::terrain::SHELF_OUTER[crate::terrain::SHELF_COUNT - 1] - PLAYER_TRUNK_RADIUS
+    } else {
+        crate::terrain::PLAY_HALF - PLAYER_TRUNK_RADIUS
+    };
+    shared::sim_step::step_move_ground_and_bounds(
+        &mut body_state,
+        &step_out,
+        plate_bound,
+        circular_plate,
+        |x, z| crate::terrain::ground_offset(x, z, plan, realm),
+        dt,
+    );
+
+    presence.position = Vec3::from_array(body_state.position);
+    presence.velocity = Vec3::from_array(body_state.velocity);
+    presence.grounded = body_state.grounded;
+    presence.prev_tick = body_state.prev_tick.map(Vec3::from_array);
+    presence.curr_tick = body_state.curr_tick.map(Vec3::from_array);
+    latch.pending = body_state.jump_pending;
+    latch.buffer = body_state.jump_buffer;
+    latch.clamp_landed = body_state.clamp_landed;
+    landing.remaining = body_state.landing_remaining;
+}
+        // END BASE apply_locomotion
+
+        // BEGIN BASE bef7b895:1585-1616 push_out_of_riser_lips
+fn push_out_of_riser_lips(pos: &mut Vec3, vel: &mut Vec3, plan: crate::terrain::TerrainPlan, realm: Option<u8>, pre_y: f32) {
+    let feet = pos.y.max(pre_y) - STAND + silhouette().feet;
+    let xz = pos.xz();
+    let r = xz.length();
+    if r < 1e-4 || !crate::terrain::terrace_shown(realm) {
+        return;
+    }
+    let dir = xz / r;
+    for lip in 1..crate::terrain::SHELF_COUNT {
+        let lip_r = crate::terrain::rim_radius(pos.x, pos.z, lip - 1, plan);
+        let reach = lip_r + PLAYER_TRUNK_RADIUS;
+        if (r - lip_r).abs() > PLAYER_TRUNK_RADIUS + 0.05 {
+            continue;
+        }
+        let clear =
+            crate::terrain::SHELF_Y[lip - 1] - crate::terrain::PLAY_FLOOR_Y + silhouette().feet;
+        if feet + 1e-4 >= clear {
+            continue;
+        }
+        if r + 1e-4 >= reach {
+            continue;
+        }
+        let out = dir * reach;
+        (pos.x, pos.z) = (out.x, out.y);
+        let center = Vec2::new(-dir.x, -dir.y);
+        let into = vel.x * center.x + vel.z * center.y;
+        if into > 0.0 {
+            vel.x -= into * center.x;
+            vel.z -= into * center.y;
+        }
+    }
+}
+        // END BASE push_out_of_riser_lips
+
+        fn gs2_app(preset: Option<GraphicsPreset>) -> App {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(Time::<Fixed>::from_hz(60.0))
+                .insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(12))
+                .init_resource::<SoftPresence>()
+                .init_resource::<JumpLatch>()
+                .init_resource::<LandingRecovery>()
+                .insert_resource(PlayerInput {
+                    movement: Vec2::new(0.0, 1.0),
+                    ..Default::default()
+                })
+                .add_systems(FixedUpdate, apply_locomotion);
+            app.update();
+            app.update();
+            assert!(app.world().resource::<Time<Fixed>>().elapsed_secs() > 0.0);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
+            mf_stick(&mut app, 0.0, 0.0, false);
+            let at = Vec3::new(0.0, STAND, 0.0);
+            {
+                let mut p = app.world_mut().resource_mut::<SoftPresence>();
+                (p.position, p.velocity, p.grounded) = (at, Vec3::ZERO, true);
+                (p.prev_tick, p.curr_tick) = (Some(at), Some(at));
+            }
+            *app.world_mut().resource_mut::<JumpLatch>() = JumpLatch::default();
+            app.world_mut().resource_mut::<LandingRecovery>().remaining = 0.0;
+            crate::test_env::single_thread(&mut app);
+            if let Some(p) = preset {
+                let mut inner = LocalSettings::default();
+                inner.set_graphics_preset(p);
+                app.insert_resource(LocalSettingsState { inner, dirty: false });
+            }
+            app
+        }
+
+        // Reconstruct the BASE production source so the verbatim BASE
+        // collide_split_1_s7 golden reads the counts it checked before the ramps.
+        pub(super) fn base_production_source() -> &'static str {
+            static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            BASE.get_or_init(|| {
+                let src = std::include_str!("human_presence.rs");
+                let nl = char::from(10);
+                let mut prod = String::from(src);
+                let marker = format!("{nl}#[cfg(test)]{nl}mod tests {{");
+                let end = prod.find(&marker).unwrap();
+                prod.truncate(end);
+                {
+                    let added = r####"        // LEDGE-ESCAPE-1 — backstop rescue, right after locomotion on the same fixed clock.
+        app.init_resource::<LedgeRescue>()
+            .add_systems(FixedUpdate, ledge_rescue.after(apply_locomotion));
+        app.add_plugins(crate::ledge_ramps::LedgeRampsPlugin);
+"####;
+                    assert_eq!(prod.matches(added).count(), 1);
+                    prod = prod.replacen(added, "", 1);
+                }
+                {
+                    let added = r####"    // LEDGE-ESCAPE-1 — a ramp side is solid where its tread stands more than one
+    // step above the shelf: a body on shelf 1 cannot walk in sideways and be lifted.
+    let ramp_prev = presence.prev_tick;
+    push_out_of_ramp_sides(&mut presence.position, &mut vel, ramp_prev, realm);
+"####;
+                    assert_eq!(prod.matches(added).count(), 1);
+                    prod = prod.replacen(added, "", 1);
+                }
+                {
+                    let added = r####"        // LEDGE-ESCAPE-1 — the court lip opens only inside a ramp stair.
+        if lip == 1 && crate::terrain::in_court_ramp_mouth(pos.x, pos.z) {
+            continue;
+        }
+"####;
+                    assert_eq!(prod.matches(added).count(), 1);
+                    prod = prod.replacen(added, "", 1);
+                }
+                {
+                    let added = r####"/// LEDGE-ESCAPE-1 — keep a shelf-1 body from entering a ramp through its side
+/// where the tread there is more than [`crate::terrain::COURT_RAMP_SIDE_STEP`] above
+/// shelf 1. Entry from the foot, from the court, or along the stair stays open.
+fn push_out_of_ramp_sides(pos: &mut Vec3, vel: &mut Vec3, prev: Option<Vec3>, realm: Option<u8>) {
+    use crate::terrain::*;
+    if !terrace_shown(realm) {
+        return;
+    }
+    let Some(i) = court_ramp_at(pos.x, pos.z) else { return };
+    let Some(k) = court_ramp_step(i, pos.x, pos.z) else { return };
+    let rise = court_riser_height() / COURT_RAMP_STEPS as f32;
+    if rise * (k + 1) as f32 <= COURT_RAMP_SIDE_STEP {
+        return;
+    }
+    let Some(prev) = prev else { return };
+    let (_, prev_across) = court_ramp_frame(i, prev.x, prev.z);
+    if court_ramp_at(prev.x, prev.z) == Some(i) || prev_across.abs() <= COURT_RAMP_HALF_WIDTH {
+        return;
+    }
+    let (along, _) = court_ramp_frame(i, pos.x, pos.z);
+    let side = if prev_across < 0.0 { -1.0 } else { 1.0 };
+    let across = side * (COURT_RAMP_HALF_WIDTH + PLAYER_TRUNK_RADIUS);
+    let a = COURT_RAMP_ANGLES[i];
+    let (c, sn) = (a.cos(), a.sin());
+    let (nx, nz) = (along * c - across * sn, along * sn + across * c);
+    let n = Vec2::new(nx - pos.x, nz - pos.z).normalize_or_zero();
+    (pos.x, pos.z) = (nx, nz);
+    let into = vel.x * n.x + vel.z * n.y;
+    if into < 0.0 {
+        vel.x -= into * n.x;
+        vel.z -= into * n.y;
+    }
+}
+
+/// LEDGE-ESCAPE-1 — backstop rescue from the shelf-1 ring between the court
+/// riser and the moat. Fixed 60 Hz ticks only: no wall clock, no `sim_rng`,
+/// nothing saved.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct LedgeRescue {
+    /// Consecutive eligible ticks with held input and no progress.
+    pub stuck_ticks: u32,
+    /// Smallest radius reached since the count began.
+    pub best_r: f32,
+    /// Last angle, signed travel along the ring, and the extent of that travel.
+    pub ring_angle: f32,
+    pub ring_travel: f32,
+    pub ring_min: f32,
+    pub ring_max: f32,
+    /// Rescues so far this session (tests read it).
+    pub rescues: u32,
+}
+
+/// About 1.5 s at 60 Hz.
+pub const LEDGE_RESCUE_TICKS: u32 = 90;
+/// Inward radial progress that resets the stuck count, metres.
+pub const LEDGE_PROGRESS_M: f32 = 0.05;
+/// Where the rescue sets the body down: this far inside the court rim.
+pub const LEDGE_COURT_INSET: f32 = 1.0;
+/// A live foe this close means mid-fight (combat_bars NAME_RANGE).
+pub const LEDGE_FIGHT_RANGE: f32 = crate::foe_plate::NAME_RANGE;
+
+/// One rescue tick. Returns true when the body was moved onto the court.
+pub fn ledge_rescue_step(
+    rescue: &mut LedgeRescue,
+    presence: &mut SoftPresence,
+    facing_yaw: Option<&mut f32>,
+    held: bool,
+    realm: Option<u8>,
+    mid_fight: bool,
+    plan: crate::terrain::TerrainPlan,
+) -> bool {
+    use crate::terrain::{on_court_ramp, rim_radius, terrace_shown};
+    let (x, z) = (presence.position.x, presence.position.z);
+    let r = presence.position.xz().length();
+    let inner = crate::water::BATH_INNER - PLAYER_TRUNK_RADIUS;
+    // Outside the drawn court rim (its chords sit inside the 42 m circle on
+    // coarse presets) and short of the moat edge, standing on shelf 1.
+    let shelf_hip = STAND + crate::terrain::SHELF_Y[1] - crate::terrain::PLAY_FLOOR_Y;
+    let in_ring = r > rim_radius(x, z, 0, plan) && r < inner && (presence.position.y - shelf_hip).abs() < 0.05;
+    let eligible = terrace_shown(realm)
+        && in_ring
+        && presence.grounded
+        && held
+        && !mid_fight
+        && !on_court_ramp(presence.position.x, presence.position.z);
+    let angle = z.atan2(x);
+    if !eligible {
+        rescue.stuck_ticks = 0;
+        rescue.best_r = r;
+        return false;
+    }
+    if rescue.stuck_ticks == 0 {
+        rescue.best_r = r;
+        rescue.ring_angle = angle;
+        rescue.ring_travel = 0.0;
+        rescue.ring_min = 0.0;
+        rescue.ring_max = 0.0;
+        rescue.stuck_ticks = 1;
+        return false;
+    }
+    let delta = angle - rescue.ring_angle;
+    rescue.ring_angle = angle;
+    rescue.ring_travel += delta.sin().atan2(delta.cos()) * crate::terrain::COURT_RADIUS;
+    let inward = r < rescue.best_r - LEDGE_PROGRESS_M;
+    let mut along_ring = false;
+    if rescue.ring_travel > rescue.ring_max + LEDGE_PROGRESS_M {
+        rescue.ring_max = rescue.ring_travel;
+        along_ring = true;
+    }
+    if rescue.ring_travel < rescue.ring_min - LEDGE_PROGRESS_M {
+        rescue.ring_min = rescue.ring_travel;
+        along_ring = true;
+    }
+    if inward {
+        rescue.best_r = r;
+    }
+    if inward || along_ring {
+        rescue.stuck_ticks = 1;
+        return false;
+    }
+    rescue.stuck_ticks += 1;
+    if rescue.stuck_ticks < LEDGE_RESCUE_TICKS {
+        return false;
+    }
+    let dir = presence.position.xz() / r;
+    let at = dir * (rim_radius(x, z, 0, plan) - LEDGE_COURT_INSET);
+    presence.position.x = at.x;
+    presence.position.z = at.y;
+    presence.position.y = STAND;
+    presence.velocity = Vec3::ZERO;
+    presence.grounded = true;
+    presence.prev_tick = Some(presence.position);
+    presence.curr_tick = Some(presence.position);
+    if let Some(yaw) = facing_yaw {
+        // Face the court centre (inward).
+        *yaw = (-dir.x).atan2(-dir.y);
+    }
+    rescue.stuck_ticks = 0;
+    rescue.rescues += 1;
+    true
+}
+
+#[allow(clippy::too_many_arguments)] // LEDGE-ESCAPE-1: reads input, body, facing, realm, preset, combat and foes
+fn ledge_rescue(
+    input: Res<PlayerInput>,
+    mut rescue: ResMut<LedgeRescue>,
+    mut presence: ResMut<SoftPresence>,
+    mut facing: Option<ResMut<BodyFacing>>,
+    realm: Option<Res<crate::living_practice_loop::SoftPlayerRealm>>,
+    settings: Option<Res<LocalSettingsState>>,
+    combat: Option<Res<crate::combat_core::CombatState>>,
+    foes: Query<&GlobalTransform, With<crate::combat_core::Predator>>,
+) {
+    let realm = realm.as_ref().and_then(|r| r.current);
+    let p = presence.position;
+    let mid_fight = combat.as_ref().is_some_and(|c| c.predator_taken < crate::combat_core::HEALTH)
+        && foes.iter().any(|f| {
+            let t = f.translation();
+            Vec2::new(t.x - p.x, t.z - p.z).length() <= LEDGE_FIGHT_RANGE
+        });
+    let held = input.movement.length_squared() > 1e-6;
+    let yaw = facing.as_deref_mut().map(|f| &mut f.yaw);
+    let plan = crate::terrain::live_plan(settings.as_deref());
+    ledge_rescue_step(&mut rescue, &mut presence, yaw, held, realm, mid_fight, plan);
+}
+
+"####;
+                    assert_eq!(prod.matches(added).count(), 1);
+                    prod = prod.replacen(added, "", 1);
+                }
+                prod.replace(
+                    "crate::terrain::walk_ground_offset(x, z, plan, realm)",
+                    "crate::terrain::ground_offset(x, z, plan, realm)",
+                )
+            }).as_str()
+        }
+
+        macro_rules! include_str {
+            ("human_presence.rs") => {
+                $crate::human_presence::tests::le1_base_bef7b895::base_production_source()
+            };
+            ($file:literal) => {
+                std::include_str!($file)
+            };
+        }
+
+        // BEGIN BASE bef7b895:7868-7877 collide_split_1_s7_one_helper_two_calls_no_new_writers
+    #[test]
+    fn collide_split_1_s7_one_helper_two_calls_no_new_writers() {
+        let cut = "\n#[cfg(test)]\nmod tests {";
+        let col = include_str!("collide.rs").split(cut).next().unwrap();
+        let hp = include_str!("human_presence.rs").split(cut).next().unwrap();
+        assert_eq!([col.matches("fn prop_solids(").count(), col.matches("prop_solids(").count(), hp.matches("prop_solids(").count()], [1, 3, 1]);
+        assert_eq!([col.matches("WARD_FOOTPRINT_RADIUS").count(), col.matches("ResMut<").count(), col.matches("add_systems").count(), col.matches("Collider").count()], [1, 1, 3, 5]);
+        assert_eq!([hp.matches("ResMut<").count(), hp.matches("add_systems").count(), hp.matches("push_out_of_rock(").count(), col.matches("push_out_of_rock(").count()], [21, 4, 1, 3]); // PLAYER-BODY-1: 21st ResMut is the rig walk graph (Assets<AnimationGraph>); it touches no collision state
+        assert!(col.contains("pub(crate) fn push_out_of_rock(pos: &mut Vec3, vel: &mut Vec3, spot: Vec3, stand: f32, feet: f32) {") && !col.contains("rapier") && !col.contains("avian"));
+    }
+        // END BASE collide_split_1_s7_one_helper_two_calls_no_new_writers
+
+        // BEGIN BASE bef7b895:7914-7948 ground_snap_2_walk_height_matches_drawn_tread_every_preset
+    #[test]
+    fn ground_snap_2_walk_height_matches_drawn_tread_every_preset() {
+        use crate::terrain::{rim_radius, terrace_mesh, terrain_plan};
+        let (mut probes, mut bad) = (0, Vec::new());
+        for arm in GraphicsPreset::ALL.into_iter().map(Some).chain([None]) {
+            let plan = terrain_plan(arm.unwrap_or(GraphicsPreset::Medium));
+            let mesh = terrace_mesh(plan);
+            let mut app = gs2_app(arm);
+            let n = plan.segments;
+            for ix in 0..5 {
+                for i in [0, n / 4, n / 2, 3 * n / 4] {
+                    for f in [1e-4_f32, 0.5] {
+                        let t = (i as f32 + f) * std::f32::consts::TAU / n as f32;
+                        let rho = rim_radius(t.cos(), t.sin(), ix, plan);
+                        for rr in [rho - 0.40, rho + 0.40] {
+                            if (47.7..=66.3).contains(&rr) {
+                                continue;
+                            }
+                            let (x, z) = (t.cos() * rr, t.sin() * rr);
+                            let truth = gs2_hip(&mesh, x, z);
+                            gs2_place(&mut app, Vec3::new(x, truth, z), Vec2::ZERO);
+                            jb_step(&mut app);
+                            let p = app.world().resource::<SoftPresence>();
+                            probes += 1;
+                            if (p.position.y - truth).abs() > 0.01 || !p.grounded {
+                                bad.push(format!("{arm:?} ix {ix} i {i} f {f} r {rr:.2} y {:.3} truth {truth:.3} grounded {}", p.position.y, p.grounded));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(probes, 72 + 4 * 80 + 80);
+        assert!(bad.is_empty(), "{} off the drawn tread:\n{}", bad.len(), bad.join("\n"));
+    }
+        // END BASE ground_snap_2_walk_height_matches_drawn_tread_every_preset
+
+        // BEGIN BASE bef7b895:7950-7971 ground_snap_2_inward_walk_stops_at_drawn_riser
+    #[test]
+    fn ground_snap_2_inward_walk_stops_at_drawn_riser() {
+        use crate::terrain::{rim_radius, terrace_mesh, terrain_plan};
+        for (p, ix, t) in gs2_cases() {
+            let plan = terrain_plan(p);
+            let mesh = terrace_mesh(plan);
+            let (c, s) = (t.cos(), t.sin());
+            let rho = rim_radius(c, s, ix, plan);
+            let start = rho + 2.0;
+            let lower = gs2_hip(&mesh, c * start, s * start);
+            let mut app = gs2_app(Some(p));
+            gs2_place(&mut app, Vec3::new(c * start, lower, s * start), gs2_stick(-c, -s));
+            let mut min_r = f32::MAX;
+            for tick in 0..150 {
+                jb_step(&mut app);
+                let at = app.world().resource::<SoftPresence>().position;
+                min_r = min_r.min(at.xz().length());
+                assert!(at.y <= lower + 1e-3, "{p:?} ix {ix} tick {tick} climbed y {} lower {lower}", at.y);
+            }
+            assert!((min_r - (rho + PLAYER_TRUNK_RADIUS)).abs() <= 0.06, "{p:?} ix {ix} min r {min_r} rho {rho}");
+        }
+    }
+        // END BASE ground_snap_2_inward_walk_stops_at_drawn_riser
+
+        // BEGIN BASE bef7b895:7973-7993 ground_snap_2_outward_walk_falls_at_drawn_edge
+    #[test]
+    fn ground_snap_2_outward_walk_falls_at_drawn_edge() {
+        use crate::terrain::{rim_radius, terrace_mesh, terrain_plan};
+        for (p, ix, t) in gs2_cases() {
+            let plan = terrain_plan(p);
+            let mesh = terrace_mesh(plan);
+            let (c, s) = (t.cos(), t.sin());
+            let rho = rim_radius(c, s, ix, plan);
+            let start = rho - 2.0;
+            let mut app = gs2_app(Some(p));
+            gs2_place(&mut app, Vec3::new(c * start, gs2_hip(&mesh, c * start, s * start), s * start), gs2_stick(c, s));
+            let fell = (0..150).find_map(|_| {
+                jb_step(&mut app);
+                let at = app.world().resource::<SoftPresence>();
+                (!at.grounded).then(|| at.position.xz().length())
+            });
+            let r_f = fell.unwrap_or_else(|| panic!("{p:?} ix {ix} never left the tread"));
+            // GROUND-SNAP-5: no gravity-sag lip shove; the body leaves the tread on its first tick past the rim.
+            assert!((rho - 0.01..=rho + 0.06).contains(&r_f), "{p:?} ix {ix} fell at {r_f} rho {rho}");
+        }
+    }
+        // END BASE ground_snap_2_outward_walk_falls_at_drawn_edge
+
+        // BEGIN BASE bef7b895:8174-8201 ground_snap_5_airborne_lip_reads_feet_before_fall
+    #[test]
+    fn ground_snap_5_airborne_lip_reads_feet_before_fall() {
+        use crate::terrain::{rim_radius, terrace_mesh, terrain_plan};
+        let fly = |app: &mut App, at: Vec3, vy: f32| {
+            gs2_place(app, at, Vec2::ZERO);
+            let mut q = app.world_mut().resource_mut::<SoftPresence>();
+            (q.velocity.y, q.grounded) = (vy, false);
+        };
+        for (p, ix, t) in gs2_cases() {
+            let (plan, (c, s)) = (terrain_plan(p), (t.cos(), t.sin()));
+            let (mesh, rho) = (terrace_mesh(plan), rim_radius(c, s, ix, plan));
+            let up = gs2_hip(&mesh, c * (rho - 0.15), s * (rho - 0.15));
+            let at = |r: f32, dy: f32| Vec3::new(c * r, up + dy, s * r);
+            let mut app = gs2_app(Some(p));
+            // (a) Landing 0.15 inside the rim stays on the upper tread.
+            fly(&mut app, at(rho - 0.15, 0.5), 0.0);
+            assert!((0..60).any(|_| { jb_step(&mut app); app.world().resource::<SoftPresence>().grounded }), "{p:?} ix {ix} never landed");
+            let q = app.world().resource::<SoftPresence>().position;
+            assert!((q.xz() - at(rho - 0.15, 0.0).xz()).length() <= 1e-4 && (q.y - up).abs() <= 0.01, "{p:?} ix {ix} landed at {q:?}");
+            // (b) Rising past the lip top on this tick clears it; (c) feet under the lip top before and after are pushed to rho + trunk.
+            for (dy, vy, want) in [(-0.02, 3.0, rho + 0.10), (-0.10, 0.0, rho + PLAYER_TRUNK_RADIUS)] {
+                fly(&mut app, at(rho + 0.10, dy), vy);
+                jb_step(&mut app);
+                let r = app.world().resource::<SoftPresence>().position.xz().length();
+                assert!((r - want).abs() <= 1e-3, "{p:?} ix {ix} dy {dy} r {r} want {want}");
+            }
+        }
+    }
+        // END BASE ground_snap_5_airborne_lip_reads_feet_before_fall
+
+    }
+
+    mod le1_head_ramps {
+        use super::*;
+        const HEAD_PLACEMENT: bool = true;
+        le1_ramp_probes!();
+    }
+
+    // The probes below use the same Low ix 0 inputs as the five changed goldens.
+    // Each BASE probe is also checked against the trace of the verbatim BASE
+    // golden itself, tying these exact pins to that golden.
+    fn le1_low_segment() -> usize {
+        gs2_cases().iter().position(|(p, ix, _)| *p == GraphicsPreset::Low && *ix == 0).unwrap()
+    }
+
+    type Le1HeightPin = (u32, f32, f32, Vec3, bool);
+
+    fn le1_height_pins(rows: Vec<(u32, [Vec3; 2], [Vec3; 2], [bool; 2])>) -> Vec<Le1HeightPin> {
+        rows.into_iter().map(|(i, input, result, flags)| {
+            assert!(flags[1]);
+            assert_eq!(result[1], Vec3::ZERO);
+            (i, input[0].y, input[1].y, result[0], flags[0])
+        }).collect()
+    }
+
+    #[test]
+    fn ledge_escape_1_pin_walk_height_base_and_head() {
+        let base: Vec<Le1HeightPin> = vec![
+            (74, 0.9, 0.9, Vec3::new(38.80016, 0.9, 10.396471), true),
+            (75, -0.48, -0.48, Vec3::new(39.572903, -0.48000002, 10.603527), true),
+            (78, 0.9, 0.9, Vec3::new(-10.396476, 0.9, 38.80016), true),
+            (79, -0.48, -0.48, Vec3::new(-10.603532, -0.48000002, 39.572903), true),
+            (82, 0.9, 0.9, Vec3::new(-38.80016, 0.9, -10.396472), true),
+            (83, -0.48, -0.48, Vec3::new(-39.572903, -0.48000002, -10.603528), true),
+            (86, 0.9, 0.9, Vec3::new(10.396471, 0.9, -38.800163), true),
+            (87, -0.48, -0.48, Vec3::new(10.603527, -0.48000002, -39.572906), true),
+        ];
+        assert_eq!(le1_height_pins(le1_base_bef7b895::le1_walk_height()), base, "BASE");
+        let head: Vec<Le1HeightPin> = vec![
+            (74, 0.9, 0.9, Vec3::new(38.80016, 0.9, 10.396471), true),
+            (75, -0.48, 0.9, Vec3::new(39.572903, 0.9, 10.603527), true),
+            (78, 0.9, 0.9, Vec3::new(-10.396476, 0.9, 38.80016), true),
+            (79, -0.48, 0.9, Vec3::new(-10.603532, 0.9, 39.572903), true),
+            (82, 0.9, 0.9, Vec3::new(-38.80016, 0.9, -10.396472), true),
+            (83, -0.48, 0.9, Vec3::new(-39.572903, 0.9, -10.603528), true),
+            (86, 0.9, 0.9, Vec3::new(10.396471, 0.9, -38.800163), true),
+            (87, -0.48, 0.9, Vec3::new(10.603527, 0.9, -39.572906), true),
+        ];
+        assert_eq!(le1_height_pins(le1_head_ramps::le1_walk_height()), head, "HEAD");
+        let trace = le1_trace::capture(|| le1_base_bef7b895::call_goldens(0));
+        assert_eq!(trace.len(), 72 + 4 * 80 + 80);
+        for (i, _, start, at, grounded) in base {
+            let segment = &trace[i as usize];
+            assert_eq!(segment[0].0.y, start);
+            assert_eq!(segment[1..], [(at, grounded)]);
+        }
+    }
+
+    #[test]
+    fn ledge_escape_1_pin_inward_walk_base_and_head() {
+        let base = le1_base_bef7b895::le1_inward();
+        let head = le1_head_ramps::le1_inward();
+        assert_eq!((base.len(), head.len()), (150, 150));
+        assert_eq!((base[149], head[149]), ((Vec3::new(39.476307, -0.48000002, 10.577649), true), (Vec3::new(33.08062, 0.9, 8.863955), true)));
+        let min = |rows: &[(Vec3, bool)]| rows.iter().fold(f32::MAX, |m, (p, _)| m.min(p.xz().length()));
+        assert_eq!((min(&base), min(&head)), (40.86888, 34.247585));
+        let trace = le1_trace::capture(|| le1_base_bef7b895::call_goldens(1));
+        assert_eq!(trace[le1_low_segment()][1..], base[..]);
+    }
+
+    #[test]
+    fn ledge_escape_1_pin_outward_walk_base_and_head() {
+        let base = le1_base_bef7b895::le1_outward();
+        let head = le1_head_ramps::le1_outward();
+        assert_eq!((base.len(), base[base.len()-1]), (39, (Vec3::new(39.21662, 0.895, 10.508056), false)));
+        assert_eq!((head.len(), head[head.len()-1]), (80, (Vec3::new(41.460842, 0.895, 11.109385), false)));
+        let trace = le1_trace::capture(|| le1_base_bef7b895::call_goldens(2));
+        assert_eq!(trace[le1_low_segment()][1..], base[..]);
+    }
+
+    #[test]
+    fn ledge_escape_1_pin_airborne_lip_base_and_head() {
+        let base = le1_base_bef7b895::le1_airborne();
+        let head = le1_head_ramps::le1_airborne();
+        let ends = |rows: &[Vec<(Vec3, bool)>]| rows.iter().map(|r| (r.len(), r[r.len()-1])).collect::<Vec<_>>();
+        assert_eq!(ends(&base), vec![(14, (Vec3::new(39.04164, 0.9, 10.461176), true)), (1, (Vec3::new(39.283123, 0.925, 10.525881), false)), (1, (Vec3::new(39.47631, 0.79499996, 10.577644), false))], "BASE");
+        assert_eq!(ends(&head), vec![(14, (Vec3::new(39.04164, 0.9, 10.461176), true)), (1, (Vec3::new(39.283123, 0.925, 10.525881), false)), (1, (Vec3::new(39.283123, 0.9, 10.525881), true))], "HEAD");
+        let trace = le1_trace::capture(|| le1_base_bef7b895::call_goldens(3));
+        let first = le1_low_segment() * 3;
+        for i in 0..3 {
+            assert_eq!(trace[first + i][1..], base[i][..]);
+        }
+    }
+
+    #[test]
+    fn ledge_escape_1_pin_collide_split_base_and_head() {
+        le1_base_bef7b895::call_goldens(4);
+        collide_split_1_s7_one_helper_two_calls_no_new_writers();
+        let base = le1_base_bef7b895::base_production_source();
+        let src = std::include_str!("human_presence.rs");
+        let nl = char::from(10);
+        let marker = format!("{nl}#[cfg(test)]{nl}mod tests {{");
+        let head = src.split(marker.as_str()).next().unwrap();
+        let counts = |s: &str| [s.matches("ResMut<").count(), s.matches("add_systems").count()];
+        assert_eq!(counts(base), [21, 4]);
+        assert_eq!(counts(head), [24, 5]);
+    }
+
 }

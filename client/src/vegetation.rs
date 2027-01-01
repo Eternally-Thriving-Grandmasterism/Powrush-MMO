@@ -796,6 +796,10 @@ pub fn vegetation_plants(preset: GraphicsPreset) -> Vec<VegPlant> {
     // may overlap Sanctuary's +-28m cobblestone plate or the Endgame Arena floor pad.
     // On-plate courtyard trees come solely from FIELD_TREES (seated in sculpted stone planters).
     out.retain(clears_hard_surfaces);
+    // LEDGE-ESCAPE-1 — no tuft, shrub or tree on a ramp step (hard-surface law).
+    // The ramps sit between the lanes and the grove bearings, so this drops nothing
+    // today; ledge_escape_1 tests pin that.
+    out.retain(|p| !crate::terrain::court_ramp_near(p.x, p.z, footprint(p.kind, p.scale)));
     for (x, z, scale, yaw) in FIELD_TREES {
         let r = Vec2::new(x, z).length();
         out.push(VegPlant { kind: VegKind::Tree, lod: if plan.dense && r < plan.near_radius { VegLodTier::Fine } else { VegLodTier::Coarse }, x, z, scale, yaw });
@@ -1940,7 +1944,7 @@ mod tests {
             "Cuboid::new", "Cuboid {", "Torus", "Plane3d", "Tetrahedron", "Triangle3d", "Mesh::from(Sphere", "Mesh::from(Cuboid",
         ];
         // (file, lines of production code that build a primitive, reason it is not a tree)
-        const NOT_TREES: [(&str, usize, &str); 39] = [
+        const NOT_TREES: [(&str, usize, &str); 40] = [
             ("atmos_light_sky.rs", 1, "ATMOS-LIGHT-SKY-1: the luminous sun disc sphere on the sky dome"),
             ("aim_assist.rs", 1, "AIM-ASSIST-1: the thin gold aim line from the player to the assisted target"),
             ("class_kits.rs", 1, "the Vaultlance's flat strike strip"),
@@ -1979,6 +1983,7 @@ mod tests {
             ("unbound_camp.rs", 13, "UNBOUND-CAMP-1: angular salvaged deck plates, shelter plates, posts, mast, seams and crate of the Unbound camp, not trees"),
             ("salvage_compact.rs", 21, "SALVAGE-COMPACT-1: rectangular steel yard deck, stacked salvaged plates, gantry crane, barter bench, scale and banner poles of Rustgate, not trees"),
             ("cell_rack.rs", 6, "CELL-RACK-1: slate deck, steel base, posts, shelves, glow strip and steel-blue cells of the Power Cell Rack, not trees"),
+            ("ledge_ramps.rs", 1, "LEDGE-ESCAPE-1: stepped stone ramp blocks through the Sanctuary court riser, not trees"),
             ("bladehold.rs", 30, "BLADEHOLD-1: iron-slate bastion deck, broken-blade palisade, framed honour duel ring, war banner, forge-pit and four-armed Korrath figures of Bladehold, not trees"),
         ];
         // Tree-shaped primitives that are still primitives, flagged for the lead: the experimental light-gen scatter.

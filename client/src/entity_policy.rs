@@ -97,6 +97,8 @@ fn by_name(name: &str) -> Option<Result<Policy, String>> {
     if name.starts_with("HeroAppearanceFreckle") || name.starts_with("HeroAppearanceHair") { return Some(Ok(Policy::NoCollide)); }
     // CELL-RACK-1: the Power Cell Rack and its parts are look-only NoCollide, so the player can stand at it to hold E.
     if name.starts_with("PowerCellRack") { return Some(Ok(Policy::NoCollide)); }
+    // LEDGE-ESCAPE-1: the stepped stone ramps through the court riser are walked on; the walk height comes from terrain.
+    if name.starts_with("LEDGE-ESCAPE-1 ramp") { return Some(Ok(Policy::Walkable)); }
     if name == "ThresholdPeaceNode" { return Some(Ok(Policy::Trigger(THRESHOLD_SHELF_USE_RADIUS))); }
     if name == "DepthsVein" { return Some(Ok(Policy::Trigger(crate::depths_landing::VEIN_USE_RADIUS))); }
     if matches!(name, "DepthsLantern" | "DepthsLanternBulb") { return Some(Ok(Policy::NoCollide)); }
@@ -508,6 +510,7 @@ fn mesh3d_site_count_guard() {
         site!("unbound_camp.rs", 1), // UNBOUND-CAMP-1: Unbound camp landmark and Camp Keeper in Depths
         site!("salvage_compact.rs", 1), // SALVAGE-COMPACT-1: Rustgate salvage-yard outpost and Salvage Broker on Heartwood
         site!("cell_rack.rs", 6), // CELL-RACK-1: Power Cell Rack deck, frame, glow strip and cells on the Threshold shelf fringe
+        site!("ledge_ramps.rs", 1), // LEDGE-ESCAPE-1: stepped stone ramp steps through the Sanctuary court riser
         site!("bladehold.rs", 3), // BLADEHOLD-1: Bladehold Korrath warband keep, Duel Warden, Champion and duel ring tells in Depths
         site!("quest_unbound.rs", 7), // UNBOUND-QUEST-1: three Dominion salvage caches (4 parts each via one spawn site) and the Camp Keeper quest marker
     ];
