@@ -722,6 +722,30 @@ impl Default for HouseLabel {
 pub(crate) struct TitleRoot;
 #[derive(Component)]
 struct TitlePlate;
+
+/// HUD-FIT-1: identifies which menu plate a scroll viewport / gilt rail belongs to.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlateScrollKind {
+    Title,
+    Pause,
+}
+
+/// HUD-FIT-1: scrollable viewport inside Title or Pause/Settings plate.
+#[derive(Component)]
+pub(crate) struct PlateScrollArea(pub PlateScrollKind);
+
+/// HUD-FIT-1: gilt-framed scroll track (hidden when content fits the plate).
+#[derive(Component)]
+pub(crate) struct PlateScrollRail(pub PlateScrollKind);
+
+/// HUD-FIT-1: gilt scroll thumb inside [PlateScrollRail].
+#[derive(Component)]
+pub(crate) struct PlateScrollThumb(pub PlateScrollKind);
+
+const PLATE_SCROLL_LINE_PX: f32 = 32.0;
+const PLATE_SCROLL_KEY_PX: f32 = 44.0;
+const PLATE_SCROLL_PAD_PX: f32 = 36.0;
+const PLATE_SCROLL_RAIL_W: f32 = 8.0;
 #[derive(Component)]
 struct TitleCueText;
 /// CARD L1 GARDEN-WANT — People + Want spoken on the walkable title / God-plane.
@@ -1824,6 +1848,15 @@ impl Plugin for TitleScreenPlugin {
             .add_systems(Update, paint_persona_focus.after(sync_pause_tabs))
             .add_systems(
                 Update,
+                (plate_scroll_input, sync_plate_scroll)
+                    .chain()
+                    .after(sync_pause_tabs)
+                    .after(sync_title_visibility)
+                    .after(sync_settings_stub)
+                    .run_if(crate::age_gate::age_gate_clear),
+            )
+            .add_systems(
+                Update,
                 scripted_title_play
                     .run_if(crate::age_gate::age_gate_clear)
                     .in_set(InputMapSet)
@@ -1889,12 +1922,15 @@ GlobalZIndex(LIVED_UI_Z_TITLE),
                         row_gap: Val::Px(TITLE_PLATE_ROW_GAP),
                         border: UiRect::all(Val::Px(TITLE_PLATE_BORDER)),
                         align_items: AlignItems::Stretch,
+                        overflow: Overflow::scroll_y(),
                         ..default()
                     },
+                    ScrollPosition::default(),
                     ui_kit::plate(),
                     crate::ui_frame::plate_frame(),
                 ),
                 TitlePlate,
+                PlateScrollArea(PlateScrollKind::Title),
             ))
             .with_children(|p| {
                 p.spawn((
@@ -1907,6 +1943,7 @@ TextColor(TITLE_TEXT_PRIMARY),
 Text::new("Steward House · offline first"),
 ui_kit::font(ui_kit::TYPE_LABEL),
 TextColor(TITLE_TEXT_SECONDARY),
+Node { flex_shrink: 0.0, ..default() },
 ));
                 p.spawn((
                     (
@@ -1915,6 +1952,7 @@ ui_kit::font(garden_boot_want_font_px(1.0)),
 TextColor(TITLE_TEXT_PRIMARY),
 Node {
                         max_width: Val::Px(TITLE_PLATE_MAX_WIDTH - TITLE_PLATE_PAD * 2.0),
+                        flex_shrink: 0.0,
                         ..default()
                     },
 ),
@@ -1925,6 +1963,7 @@ Node {
 Text::new(""),
 ui_kit::font(ui_kit::TYPE_SMALL),
 TextColor(TITLE_TEXT_SECONDARY),
+Node { flex_shrink: 0.0, ..default() },
 ),
                     TitleCueText,
                 ));
@@ -1948,10 +1987,12 @@ TextColor(TITLE_TEXT_SECONDARY),
                     Text::new(TITLE_MENU_HINT),
                     ui_kit::font(hint_px),
                     TextColor(TITLE_TEXT_SECONDARY),
+                    Node { flex_shrink: 0.0, ..default() },
                     TitleMenuScaledLabel {
                         base_px: TITLE_MENU_HINT_BASE_PX,
                     },
                 ));
+                spawn_plate_scroll_rail(p, PlateScrollKind::Title, true);
             });
         });
 }
@@ -2415,6 +2456,7 @@ fn spawn_menu_btn<C: Component>(p: &mut ChildSpawnerCommands, label: &str, marke
                 padding: UiRect::axes(Val::Px(ui_kit::SPACE_2XL), Val::Px(ui_kit::SPACE_L)),
                 justify_content: JustifyContent::Center,
                 border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+                flex_shrink: 0.0,
                 ..default()
             },
         ),
@@ -2521,7 +2563,7 @@ fn spawn_settings_stub(mut commands: Commands) {
             (
                 Node {
                     position_type: PositionType::Absolute,
-                    // Single active tab keeps the Settings plate readable at 720p.
+                    // HUD-FIT-1: fits the real window horizontally (clamped in sync_plate_scroll if narrow) and scrolls vertically inside the plate when needed.
                     top: Val::Percent(1.0),
                     left: Val::Percent(50.0),
                     width: Val::Px(PAUSE_PLATE_WIDTH),
@@ -2546,21 +2588,23 @@ GlobalZIndex(LIVED_UI_Z_PAUSE),
             SettingsStubRoot,
             LivedUiPlate,
         ))
-        .with_children(|p| {
-            p.spawn((
+        .with_children(|plate| {
+            plate.spawn((
                 (
 Text::new(YARD_WAITING),
 ui_kit::font(ui_kit::TYPE_CUE),
 TextColor(TITLE_TEXT_PRIMARY),
+Node { flex_shrink: 0.0, ..default() },
 ),
                 PauseCueText,
             ));
             // Tab strip — click or Tab / [ ] while pause is open.
-            p.spawn(Node {
+            plate.spawn(Node {
                     width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Row,
                     column_gap: Val::Px(ui_kit::SPACE_S),
                     justify_content: JustifyContent::Center,
+                    flex_shrink: 0.0,
                     ..default()
                 })
             .with_children(|tabs| {
@@ -2568,6 +2612,33 @@ TextColor(TITLE_TEXT_PRIMARY),
                     spawn_pause_tab_btn(tabs, tab);
                 }
             });
+            // HUD-FIT-1: scrollable body + gilt scroll rail inside the same Settings plate.
+            plate.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                flex_shrink: 1.0,
+                min_height: Val::Px(0.0),
+                align_items: AlignItems::Stretch,
+                column_gap: Val::Px(ui_kit::SPACE_XS),
+                ..default()
+            })
+            .with_children(|scroll_row| {
+            scroll_row.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    flex_shrink: 1.0,
+                    min_width: Val::Px(0.0),
+                    min_height: Val::Px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(PAUSE_PLATE_ROW_GAP),
+                    align_items: AlignItems::Center,
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                ScrollPosition::default(),
+                PlateScrollArea(PlateScrollKind::Pause),
+            ))
+            .with_children(|p| {
             // Comfort tab (default visible).
             p.spawn((
                 comfort_tab_panel_bundle(true),
@@ -2581,7 +2652,7 @@ TextColor(TITLE_TEXT_PRIMARY),
                     SettingsGraphicsLabel,
                 );
                 // CARD PT-MOUSE-1 — [−] Mouse sensitivity · 1.00 [+], one row over `look_sensitivity`.
-                comfort.spawn(Node { width: Val::Percent(100.0), column_gap: Val::Px(ui_kit::SPACE_S), align_items: AlignItems::Center, ..default() }).with_children(|row| {
+                comfort.spawn(Node { width: Val::Percent(100.0), column_gap: Val::Px(ui_kit::SPACE_S), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|row| {
                     spawn_comfort_row(row, "−", SettingsLookDownBtn, Name::new("look −"));
                     let font = ui_kit::font(ui_kit::TYPE_BODY);
                     row.spawn((Text::new("Mouse sensitivity · 1.00"), font, TextColor(TITLE_BTN_FG), SettingsLookLabel, Node { flex_shrink: 0.0, ..default() }));
@@ -2779,6 +2850,9 @@ Node {
             spawn_menu_btn(p, "Resume", PauseResumeBtn, true);
             spawn_menu_btn(p, "Title", PauseTitleBtn, true);
             spawn_menu_btn(p, "Quit", PauseQuitBtn, true);
+            });
+            spawn_plate_scroll_rail(scroll_row, PlateScrollKind::Pause, false);
+            });
         });
 }
 
@@ -3321,7 +3395,15 @@ fn title_plate_height_px(text_scale: f32) -> f32 {
 
 /// 720 − 2×[`TITLE_SAFE_INSET`]. The plate's safe height on a 720p window.
 fn title_plate_safe_height_px() -> f32 {
-    720.0 - TITLE_SAFE_INSET * 2.0
+    window_safe_height_px(720.0, 1.0)
+}
+
+/// HUD-FIT-1: safe plate height for a real logical window height and effective UiScale.
+#[allow(dead_code)]
+pub(crate) fn window_safe_height_px(window_h: f32, ui_scale: f32) -> f32 {
+    let eff = if ui_scale.is_finite() && ui_scale > 0.0 { ui_scale } else { 1.0 };
+    let logical_h = if window_h.is_finite() && window_h > 0.0 { window_h / eff } else { 720.0 };
+    (logical_h - TITLE_SAFE_INSET * 2.0).max(0.0)
 }
 
 /// CARD L1 GARDEN-WANT / CARD S1 / CARD F7 — Title / God-plane speaks
@@ -3898,6 +3980,7 @@ fn settings_tab_panel_bundle_gap(visible: bool, row_gap: f32) -> impl Bundle {
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(row_gap),
             align_items: AlignItems::Stretch,
+            flex_shrink: 0.0,
             // Inactive tabs must leave the flex flow (Hidden still occupies space).
             display: if visible {
                 Display::Flex
@@ -4035,7 +4118,7 @@ fn sync_pause_tabs(
 }
 
 #[derive(Resource, Default)]
-struct PauseFocus { at: Option<Entity>, pressed: Option<Entity>, was_open: bool, licences_was_open: bool }
+struct PauseFocus { at: Option<Entity>, pressed: Option<Entity>, was_open: bool, licences_was_open: bool, kb_active: bool }
 
 fn pause_focus_ring(root: Entity, children: &Query<&Children>, nodes: &Query<&Node>, take: &impl Fn(Entity) -> bool, out: &mut Vec<Entity>) {
     let Ok(kids) = children.get(root) else { return };
@@ -4047,15 +4130,22 @@ fn pause_focus_ring(root: Entity, children: &Query<&Children>, nodes: &Query<&No
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct PauseNavInputs<'w, 's> {
+    pads: Query<'w, 's, &'static mut Gamepad>,
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    rebind: Option<Res<'w, PeaceRebindState>>,
+    places: Option<Res<'w, PlacesPlate>>,
+    edit: Option<Res<'w, crate::hud_edit_mode::HudEditMode>>,
+    licences: Option<Res<'w, crate::licences_screen::LicencesScreen>>,
+}
+
 #[allow(deprecated)]
 fn pause_pad_nav(
-    mut pads: Query<&mut Gamepad>,
+    mut inputs: PauseNavInputs,
     door: Res<LaunchDoor>,
     label: Res<HouseLabel>,
     persona: Res<PersonaCreatorState>,
-    places: Option<Res<PlacesPlate>>,
-    edit: Option<Res<crate::hud_edit_mode::HudEditMode>>,
-    licences: Option<Res<crate::licences_screen::LicencesScreen>>,
     mut focus: ResMut<PauseFocus>,
     children: Query<&Children>,
     nodes: Query<&Node>,
@@ -4067,17 +4157,28 @@ fn pause_pad_nav(
     if let Some(e) = focus.pressed.take() {
         if let Ok(mut click) = clicks.get_mut(e) { if *click == Interaction::Pressed { *click = Interaction::None; } }
     }
-    let places_open = places.as_ref().is_some_and(|p| p.open);
-    let licences_open = licences.as_ref().is_some_and(|l| l.open);
+    let places_open = inputs.places.as_ref().is_some_and(|p| p.open);
+    let licences_open = inputs.licences.as_ref().is_some_and(|l| l.open);
     let handoff = std::mem::replace(&mut focus.licences_was_open, licences_open);
-    let live = label.settings_open && settings_visible_with_places(label.settings_open, places_open) && *door != LaunchDoor::NameHouse && *door != LaunchDoor::HouseDress && !persona.open && !edit.as_ref().is_some_and(|mode| mode.active) && !licences_open && !handoff;
-    if !live { focus.was_open = false; return; }
+    let live = label.settings_open && settings_visible_with_places(label.settings_open, places_open) && *door != LaunchDoor::NameHouse && *door != LaunchDoor::HouseDress && !persona.open && !inputs.edit.as_ref().is_some_and(|mode| mode.active) && !licences_open && !handoff;
+    if !live { focus.was_open = false; focus.kb_active = false; return; }
     let mut ring = Vec::new();
     if let Ok(root) = roots.single() {
         pause_focus_ring(root, &children, &nodes, &|e| clicks.get(e).is_ok() && skip.get(e).is_err(), &mut ring);
     }
-    let (down, up, south) = (pads.iter().any(|g| g.just_pressed(GamepadButton::DPadDown)), pads.iter().any(|g| g.just_pressed(GamepadButton::DPadUp)), pads.iter().any(|g| g.just_pressed(GamepadButton::South)));
-    let east = *door == LaunchDoor::InYard && pads.iter().any(|g| g.just_pressed(GamepadButton::East));
+    let rebind_busy = inputs.rebind.as_ref().is_some_and(|r| r.waiting.is_some() || r.suppress_shortcuts);
+    let kb_down = !rebind_busy && inputs.keys.as_ref().is_some_and(|k| k.just_pressed(KeyCode::ArrowDown));
+    let kb_up = !rebind_busy && inputs.keys.as_ref().is_some_and(|k| k.just_pressed(KeyCode::ArrowUp));
+    let kb_enter = !rebind_busy && focus.kb_active && inputs.keys.as_ref().is_some_and(|k| k.just_pressed(KeyCode::Enter) || k.just_pressed(KeyCode::Space));
+    if kb_down || kb_up {
+        focus.kb_active = true;
+    }
+    let (down, up, south) = (
+        inputs.pads.iter().any(|g| g.just_pressed(GamepadButton::DPadDown)) || kb_down,
+        inputs.pads.iter().any(|g| g.just_pressed(GamepadButton::DPadUp)) || kb_up,
+        inputs.pads.iter().any(|g| g.just_pressed(GamepadButton::South)) || kb_enter,
+    );
+    let east = *door == LaunchDoor::InYard && inputs.pads.iter().any(|g| g.just_pressed(GamepadButton::East));
     if let Some(next) = (!ring.is_empty()).then(|| {
         if !focus.was_open || focus.at.is_none_or(|e| !ring.contains(&e)) { focus.at = Some(ring[0]); }
         focus.was_open = true;
@@ -4089,7 +4190,7 @@ fn pause_pad_nav(
         if east { if let Ok(e) = resume.single() { if let Ok(mut click) = clicks.get_mut(e) { *click = Interaction::Pressed; focus.pressed = Some(e); } } }
     }
     let yard = *door == LaunchDoor::InYard;
-    for mut pad in &mut pads {
+    for mut pad in &mut inputs.pads {
         let buttons = pad.digital_mut();
         buttons.reset(GamepadButton::South); buttons.reset(GamepadButton::DPadUp); buttons.reset(GamepadButton::DPadDown);
         if yard { buttons.reset(GamepadButton::East); }
@@ -4169,7 +4270,7 @@ fn paint_pause_focus(
     mut images: Query<&mut ImageNode, (Without<LaunchRow>, Or<(With<PauseTabBtn>, With<crate::licences_screen::LicencesOpenBtn>)>)>,
     mut fills: Query<&mut BackgroundColor>,
 ) {
-    if pads.is_empty() { return; }
+    if pads.is_empty() && !focus.kb_active { return; }
     let Ok(root) = roots.single() else { return };
     let mut ring = Vec::new();
     pause_focus_ring(root, &children, &nodes, &|e| clicks.get(e).is_ok() && skip.get(e).is_err(), &mut ring);
@@ -4180,6 +4281,273 @@ fn paint_pause_focus(
             if image.image.id() != want.id() { image.image = want; }
         } else if let Ok(mut bg) = fills.get_mut(row) {
             bg.set_if_neq(BackgroundColor(if on { TITLE_BTN_ACTIVE_BG } else { TITLE_BTN_BG }));
+        }
+    }
+}
+
+/// HUD-FIT-1: gilt-framed scroll rail using ui_kit tokens and ui_frame, hidden when content fits.
+fn spawn_plate_scroll_rail(p: &mut ChildSpawnerCommands, kind: PlateScrollKind, overlay: bool) {
+    let mut rail = Node {
+        width: Val::Px(PLATE_SCROLL_RAIL_W),
+        flex_shrink: 0.0,
+        border: UiRect::all(Val::Px(ui_kit::BORDER_HAIRLINE)),
+        display: Display::None,
+        overflow: Overflow::clip(),
+        ..default()
+    };
+    if overlay {
+        rail.position_type = PositionType::Absolute;
+        rail.right = Val::Px(5.0);
+        rail.top = Val::Px(10.0);
+        rail.bottom = Val::Px(10.0);
+    }
+    p.spawn((
+        rail,
+        BackgroundColor(TITLE_PLATE_BG),
+        BorderColor::all(TITLE_BORDER_MUTED),
+        crate::ui_frame::plate_frame(),
+        Visibility::Hidden,
+        PlateScrollRail(kind),
+    ))
+    .with_children(|r| {
+        r.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Percent(0.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            BackgroundColor(TITLE_BORDER),
+            PlateScrollThumb(kind),
+        ));
+    });
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct PlateScrollInputParams<'w, 's> {
+    wheel: Option<MessageReader<'w, 's, bevy::input::mouse::MouseWheel>>,
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    pads: Query<'w, 's, &'static Gamepad>,
+    rebind: Option<Res<'w, PeaceRebindState>>,
+    places: Option<Res<'w, PlacesPlate>>,
+    edit: Option<Res<'w, crate::hud_edit_mode::HudEditMode>>,
+    licences: Option<Res<'w, crate::licences_screen::LicencesScreen>>,
+}
+
+/// HUD-FIT-1: mouse wheel, keyboard (PageUp/PageDown; Title ArrowUp/ArrowDown), and pad stick/trigger scroll.
+fn plate_scroll_input(
+    mut inputs: PlateScrollInputParams,
+    door: Res<LaunchDoor>,
+    label: Res<HouseLabel>,
+    persona: Res<PersonaCreatorState>,
+    mut areas: Query<(&PlateScrollArea, &ComputedNode, &mut ScrollPosition)>,
+) {
+    let places_open = inputs.places.as_ref().is_some_and(|p| p.open);
+    let licences_open = inputs.licences.as_ref().is_some_and(|l| l.open);
+    let edit_open = inputs.edit.as_ref().is_some_and(|m| m.active);
+    let rebind_busy = inputs.rebind.as_ref().is_some_and(|r| r.waiting.is_some() || r.suppress_shortcuts);
+
+    let pause_live = label.settings_open
+        && settings_visible_with_places(label.settings_open, places_open)
+        && *door != LaunchDoor::NameHouse
+        && *door != LaunchDoor::HouseDress
+        && !persona.open
+        && !edit_open
+        && !licences_open;
+    let title_live = *door == LaunchDoor::Title
+        && !label.settings_open
+        && !persona.open
+        && !places_open
+        && !licences_open;
+
+    let mut wheel_dy = 0.0_f32;
+    if let Some(ref mut reader) = inputs.wheel {
+        for ev in reader.read() {
+            wheel_dy += match ev.unit {
+                bevy::input::mouse::MouseScrollUnit::Line => -ev.y * PLATE_SCROLL_LINE_PX,
+                bevy::input::mouse::MouseScrollUnit::Pixel => -ev.y,
+            };
+        }
+    }
+    let active = if pause_live {
+        Some(PlateScrollKind::Pause)
+    } else if title_live {
+        Some(PlateScrollKind::Title)
+    } else {
+        None
+    };
+    let Some(active) = active else { return };
+
+    for (area, cn, mut pos) in &mut areas {
+        if area.0 != active {
+            continue;
+        }
+        let max = ((cn.content_size.y - cn.size.y) * cn.inverse_scale_factor).max(0.0);
+        if max <= 1.0 {
+            if pos.y != 0.0 { pos.y = 0.0; }
+            continue;
+        }
+        let mut dy = wheel_dy;
+        let view_h = (cn.size.y * cn.inverse_scale_factor).max(PLATE_SCROLL_KEY_PX);
+        let page = (view_h * 0.6).max(PLATE_SCROLL_KEY_PX);
+        if !rebind_busy {
+            if let Some(ref k) = inputs.keys {
+                if k.just_pressed(KeyCode::PageDown) { dy += page; }
+                if k.just_pressed(KeyCode::PageUp) { dy -= page; }
+                if active == PlateScrollKind::Title {
+                    if k.just_pressed(KeyCode::ArrowDown) { dy += PLATE_SCROLL_KEY_PX; }
+                    if k.just_pressed(KeyCode::ArrowUp) { dy -= PLATE_SCROLL_KEY_PX; }
+                }
+            }
+        }
+        {
+            for pad in &inputs.pads {
+                let ry = pad.get(GamepadAxis::RightStickY).unwrap_or(0.0);
+                if ry.abs() > 0.25 { dy -= ry * PLATE_SCROLL_PAD_PX; }
+                if pad.just_pressed(GamepadButton::RightTrigger) { dy += page; }
+                if pad.just_pressed(GamepadButton::LeftTrigger) { dy -= page; }
+            }
+        }
+        if dy != 0.0 {
+            let next = (pos.y + dy).clamp(0.0, max);
+            if (next - pos.y).abs() > 1e-4 {
+                pos.y = next;
+            }
+        }
+    }
+}
+
+/// HUD-FIT-1: brings focused Title/Pause rows into view, resets Pause scroll on tab switch, and syncs gilt scroll rail.
+#[allow(clippy::type_complexity)]
+#[derive(bevy::ecs::system::SystemParam)]
+struct PlateScrollSyncExtra<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    ui_scale: Option<Res<'w, bevy::ui::UiScale>>,
+    stub_roots: Query<'w, 's, &'static mut Node, (With<SettingsStubRoot>, Without<PlateScrollRail>, Without<PlateScrollThumb>)>,
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn sync_plate_scroll(
+    tab: Res<PauseTab>,
+    pause_focus: Res<PauseFocus>,
+    launch_focus: Option<Res<crate::launch_menu::LaunchFocus>>,
+    launch_rows: Query<(Entity, &crate::launch_menu::LaunchRow)>,
+    parents: Query<&ChildOf>,
+    nodes_layout: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform)>,
+    mut areas: Query<(Entity, &PlateScrollArea, &ComputedNode, &bevy::ui::UiGlobalTransform, &mut ScrollPosition)>,
+    mut rails: Query<(&PlateScrollRail, &mut Node, &mut Visibility), (Without<PlateScrollThumb>, Without<SettingsStubRoot>)>,
+    mut thumbs: Query<(&PlateScrollThumb, &mut Node), (Without<PlateScrollRail>, Without<SettingsStubRoot>)>,
+    mut extra: PlateScrollSyncExtra,
+    mut last_tab: Local<Option<PauseTab>>,
+    mut last_pause_focus: Local<Option<Entity>>,
+    mut last_title_focus: Local<Option<crate::launch_menu::LaunchRow>>,
+) {
+    if let Ok(win) = extra.windows.single() {
+        let eff = extra.ui_scale.as_ref().map(|s| s.0).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+        let max_w = ((win.width() / eff) * 0.96).max(160.0);
+        let want_w = PAUSE_PLATE_WIDTH.min(max_w);
+        for mut stub in &mut extra.stub_roots {
+            if stub.width != Val::Px(want_w) {
+                stub.width = Val::Px(want_w);
+                stub.margin.left = Val::Px(-want_w / 2.0);
+            }
+        }
+    }
+    let tab_changed = *last_tab != Some(*tab);
+    *last_tab = Some(*tab);
+
+    let pause_focus_changed = *last_pause_focus != pause_focus.at;
+    *last_pause_focus = pause_focus.at;
+
+    let cur_title_focus = launch_focus.as_ref().map(|f| f.0);
+    let title_focus_changed = *last_title_focus != cur_title_focus;
+    *last_title_focus = cur_title_focus;
+
+    for (sc_e, area, sc_cn, sc_tf, mut pos) in &mut areas {
+        let max = ((sc_cn.content_size.y - sc_cn.size.y) * sc_cn.inverse_scale_factor).max(0.0);
+        if area.0 == PlateScrollKind::Pause && tab_changed && pos.y != 0.0 {
+            pos.y = 0.0;
+        }
+        if max <= 1.0 {
+            if pos.y != 0.0 {
+                pos.y = 0.0;
+            }
+        } else {
+            // Focus-into-view when focus moves.
+            let target_entity = match area.0 {
+                PlateScrollKind::Pause if pause_focus_changed => pause_focus.at,
+                PlateScrollKind::Title if title_focus_changed => cur_title_focus.and_then(|want| {
+                    launch_rows.iter().find(|(_, r)| **r == want).map(|(e, _)| e)
+                }),
+                _ => None,
+            };
+            if let Some(fe) = target_entity {
+                let mut cur = fe;
+                let mut inside = false;
+                while let Ok(p) = parents.get(cur) {
+                    cur = p.parent();
+                    if cur == sc_e {
+                        inside = true;
+                        break;
+                    }
+                }
+                if inside {
+                if let Ok((fe_cn, fe_tf)) = nodes_layout.get(fe) {
+                    if fe_cn.size().y > 0.0 && sc_cn.size().y > 0.0 {
+                        let sc_top = sc_tf.translation.y - sc_cn.size().y * 0.5;
+                        let sc_bot = sc_tf.translation.y + sc_cn.size().y * 0.5;
+                        let fe_top = fe_tf.translation.y - fe_cn.size().y * 0.5;
+                        let fe_bot = fe_tf.translation.y + fe_cn.size().y * 0.5;
+                        let margin = 4.0;
+                        let mut next = pos.y;
+                        if fe_top < sc_top {
+                            next = (pos.y - (sc_top - fe_top) * sc_cn.inverse_scale_factor - margin).clamp(0.0, max);
+                        } else if fe_bot > sc_bot {
+                            next = (pos.y + (fe_bot - sc_bot) * sc_cn.inverse_scale_factor + margin).clamp(0.0, max);
+                        }
+                        if (next - pos.y).abs() > 1e-4 {
+                            pos.y = next;
+                        }
+                    }
+                }
+                }
+            }
+            let clamped = pos.y.clamp(0.0, max);
+            if (clamped - pos.y).abs() > 1e-4 {
+                pos.y = clamped;
+            }
+        }
+
+        // Sync gilt scroll rail visibility and thumb geometry.
+        let show = max > 1.0 && sc_cn.content_size.y > 0.0 && sc_cn.size().y > 0.0;
+        let view_h = (sc_cn.size().y * sc_cn.inverse_scale_factor).max(24.0);
+        for (rail, mut node, mut vis) in &mut rails {
+            if rail.0 != area.0 { continue; }
+            let want_disp = if show { Display::Flex } else { Display::None };
+            if node.display != want_disp { node.display = want_disp; }
+            vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
+            if show && area.0 == PlateScrollKind::Title {
+                let want_top = Val::Px(10.0 + pos.y);
+                let want_h = Val::Px((view_h - 20.0).max(16.0));
+                if node.top != want_top { node.top = want_top; }
+                if node.height != want_h { node.height = want_h; }
+                if node.bottom != Val::Auto { node.bottom = Val::Auto; }
+            }
+        }
+        if show {
+            let frac_vis = (sc_cn.size().y / sc_cn.content_size.y).clamp(0.15, 1.0);
+            let frac_pos = (pos.y / max).clamp(0.0, 1.0);
+            let h_pct = frac_vis * 100.0;
+            let top_pct = frac_pos * (100.0 - h_pct);
+            for (thumb, mut node) in &mut thumbs {
+                if thumb.0 != area.0 { continue; }
+                let want_h = Val::Percent(h_pct);
+                let want_top = Val::Percent(top_pct);
+                if node.height != want_h { node.height = want_h; }
+                if node.top != want_top { node.top = want_top; }
+            }
         }
     }
 }
@@ -12369,13 +12737,13 @@ mod tests {
             let image = world.get::<ImageNode>(plate).expect("FN3");
             assert_eq!((image.image.id(), image.visual_box), (crate::ui_frame::FRAME_IMAGE.id(), VisualBox::PaddingBox));
             assert_eq!(image.image_mode, NodeImageMode::Sliced(crate::ui_frame::frame_slicer()));
-            assert_eq!(world.get::<Node>(plate).unwrap().clone(), Node { width: Val::Percent(100.0), max_width: Val::Px(TITLE_PLATE_MAX_WIDTH), max_height: Val::Percent(100.0), padding: UiRect::all(Val::Px(TITLE_PLATE_PAD)), flex_direction: FlexDirection::Column, row_gap: Val::Px(TITLE_PLATE_ROW_GAP), border: UiRect::all(Val::Px(TITLE_PLATE_BORDER)), align_items: AlignItems::Stretch, ..default() });
+            assert_eq!(world.get::<Node>(plate).unwrap().clone(), Node { width: Val::Percent(100.0), max_width: Val::Px(TITLE_PLATE_MAX_WIDTH), max_height: Val::Percent(100.0), padding: UiRect::all(Val::Px(TITLE_PLATE_PAD)), flex_direction: FlexDirection::Column, row_gap: Val::Px(TITLE_PLATE_ROW_GAP), border: UiRect::all(Val::Px(TITLE_PLATE_BORDER)), align_items: AlignItems::Stretch, overflow: Overflow::scroll_y(), ..default() });
             let (border, bg) = world.query_filtered::<(&BorderColor, &BackgroundColor), With<TitlePlate>>().single(world).unwrap();
             assert_eq!((*border, bg.0), (BorderColor::all(TITLE_BORDER), TITLE_PLATE_BG));
             let word = world.query::<(&Text, &TextFont, &TextLayout, &Node, Option<&ImageNode>)>().iter(world).find(|(t, ..)| t.0 == "POWRUSH").unwrap();
             let (face, plain) = (ui_kit::display_font(ui_kit::TYPE_DISPLAY), TextLayout::default());
             assert_eq!((word.1.font.clone(), word.1.font_size, word.2.justify, word.2.linebreak, word.3.clone(), word.4.is_none()), (face.font, face.font_size, plain.justify, plain.linebreak, Node::default(), true));
-            assert_eq!(world.query::<&ImageNode>().iter(world).count(), 6);
+            assert_eq!(world.query::<&ImageNode>().iter(world).count(), 7);
         }
     }
     #[test]
@@ -12384,7 +12752,7 @@ mod tests {
         app.add_plugins(MinimalPlugins).add_systems(Startup, (spawn_settings_stub, spawn_name_house_panel, spawn_house_dress_panel, spawn_persona_creator_panel));
         app.world_mut().run_schedule(Startup);
         let world = app.world_mut();
-        assert_eq!(world.query::<&ImageNode>().iter(world).count(), 5);
+        assert_eq!(world.query::<&ImageNode>().iter(world).count(), 6);
         assert_eq!(world.query_filtered::<Entity, Or<(With<SettingsStubRoot>, With<NameHouseRoot>, With<HouseDressRoot>, With<PersonaCreatorRoot>)>>().iter(world).count(), 4);
     }
 
@@ -12436,7 +12804,7 @@ mod tests {
     }
     #[test] fn button_frame_bf2_3_pause_tabs_use_frame_image() {
         let mut app = App::new(); app.add_plugins(MinimalPlugins).add_systems(Startup, (spawn_settings_stub, spawn_name_house_panel, spawn_house_dress_panel, spawn_persona_creator_panel)); app.world_mut().run_schedule(Startup); let w = app.world_mut();
-        let images: Vec<Entity> = w.query::<(Entity, &ImageNode)>().iter(w).map(|(e, _)| e).collect(); assert_eq!(images.into_iter().filter(|e| w.get::<PauseTabBtn>(*e).is_none() && w.get::<crate::licences_screen::LicencesOpenBtn>(*e).is_none()).count(), 0, "name dress persona rows chips places");
+        let images: Vec<Entity> = w.query::<(Entity, &ImageNode)>().iter(w).map(|(e, _)| e).collect(); assert_eq!(images.into_iter().filter(|e| w.get::<PauseTabBtn>(*e).is_none() && w.get::<crate::licences_screen::LicencesOpenBtn>(*e).is_none() && w.get::<PlateScrollRail>(*e).is_none()).count(), 0, "name dress persona rows chips places");
         let tabs: Vec<_> = w.query_filtered::<Option<&ImageNode>, With<PauseTabBtn>>().iter(w).map(|n| n.map(|i| i.image.id())).collect(); let entry: Vec<_> = w.query_filtered::<Option<&ImageNode>, With<crate::licences_screen::LicencesOpenBtn>>().iter(w).map(|n| n.map(|i| i.image.id())).collect();
         assert_eq!((tabs, entry), (vec![Some(crate::ui_frame::FRAME_IMAGE.id()); 4], vec![Some(crate::ui_frame::FRAME_IMAGE.id())]), "BF2-3");
     }
