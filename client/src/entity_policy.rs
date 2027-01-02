@@ -737,3 +737,40 @@ fn creator_hair_look_1_freckles_and_hair_curl_meshes_are_no_collide() {
     }
 }
 
+
+/// WORLD-RULES-CHECK-1: read-only snapshot of the declared walk-through gaps
+/// (mesh key, owning card) for the test-only map validator.
+pub(crate) fn world_rules_known_gaps() -> Vec<(&'static str, &'static str)> {
+    KNOWN_GAPS.to_vec()
+}
+
+/// WORLD-RULES-CHECK-1: read-only snapshot of every shown mesh in one
+/// place, preset and realm, as (name, world x, world z), from the isolated
+/// boot above. The map validator uses it to count visible bound markers.
+pub(crate) fn world_rules_shown_meshes(
+    place: PlaceId,
+    realm: Option<u8>,
+    preset: shared::local_settings::GraphicsPreset,
+) -> Vec<(String, f32, f32)> {
+    let mut app = boot();
+    let mut inner = shared::local_settings::LocalSettings::default();
+    inner.set_graphics_preset(preset);
+    app.insert_resource(crate::local_settings::LocalSettingsState { inner, dirty: false });
+    enter(&mut app, place, realm);
+    let ids = mesh_ids(&mut app);
+    let world = app.world();
+    let mut out: Vec<(String, f32, f32)> = ids
+        .into_iter()
+        .filter(|&id| shown(world, id))
+        .filter_map(|id| {
+            let t = world
+                .get::<GlobalTransform>(id)
+                .map(|g| g.translation())
+                .or_else(|| world.get::<Transform>(id).map(|t| t.translation))?;
+            let name = ancestor_name(world, id).unwrap_or_default();
+            Some((name, t.x, t.z))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2)));
+    out
+}

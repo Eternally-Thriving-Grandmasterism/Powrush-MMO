@@ -180,6 +180,7 @@ pub mod loading_lines;
 pub mod loading_screen;
 pub mod frame_pace;
 #[cfg(test)] mod entity_policy;
+#[cfg(test)] mod world_rules_check;
 #[cfg(test)] mod keys_namehouse_repro;
 pub mod boot_splash;
 
