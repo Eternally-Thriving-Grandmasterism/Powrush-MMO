@@ -232,6 +232,7 @@ fn open_creator_on_first_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(test)] mod menu_harness;
     use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent, RawGamepadButtonChangedEvent, RawGamepadEvent};
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
     use bevy::input::ButtonState;

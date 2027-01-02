@@ -6530,6 +6530,7 @@ fn persona_creator_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(test)] mod menu_harness;
     use shared::house_name::{
         continue_cue, continue_cue_when_persist, esc_from_title_preserves_persist, YARD_REMEMBERS,
     };
