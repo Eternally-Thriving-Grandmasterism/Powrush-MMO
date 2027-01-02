@@ -415,6 +415,7 @@ mod tests {
             .add_message::<bevy::input::gamepad::GamepadRumbleRequest>().add_plugins(crate::PowrushClientBundle);
         let texts = |app: &mut App| app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.as_str().to_string()).collect::<Vec<_>>();
         crate::test_env::single_thread(&mut app);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(1)));
         (0..3).for_each(|_| app.update());
         assert!(texts(&mut app).iter().any(|t| t.as_str() == crate::title_screen::TITLE_CHROME_PLAY), "fixture: Title texts exist");
         assert!(texts(&mut app).iter().any(|t| t.as_str() == "Autonomicity Games Inc."), "the splash shows the company line");
