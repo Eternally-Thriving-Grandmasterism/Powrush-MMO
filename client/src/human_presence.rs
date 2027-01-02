@@ -10295,4 +10295,7 @@ fn ledge_rescue(
         assert_eq!(counts(head), [24, 5]);
     }
 
+
+    // WORLD-RULES-CHECK-1: sampled live-locomotion holds (test-only child module).
+    mod world_rules_check;
 }

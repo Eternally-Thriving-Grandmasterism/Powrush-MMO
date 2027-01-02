@@ -37,6 +37,7 @@ pub mod net_mode;
 pub mod net_predict_persist; // NET-PREDICT-PERSIST-1: fixed-tick authoritative sim, versioned wire, loopback prediction, crash-safe persistence
 pub mod sim_tick; // SIM-TICK-1: engine-free fixed simulation clock and seeded deterministic RNG
 pub mod sim_step; // SIM-SHARED-1: engine-free player movement and core combat steps
+pub mod world_rules_check; // WORLD-RULES-CHECK-1: engine-free map validator core (tests and later seeded instances only)
 pub mod save_schema; // SAVE-SCHEMA-1: canonical versioned save envelope and migration chain
 pub mod economy_intent; // INTENT-SEAM-1: engine-free economy intents, pure validation and apply
 pub mod shard_slots;
