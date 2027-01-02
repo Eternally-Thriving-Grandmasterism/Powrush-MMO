@@ -28,20 +28,34 @@ pub struct BootSplashPlugin;
 impl Plugin for BootSplashPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, boot_splash_open)
-            .add_systems(Update, boot_splash_step.run_if(resource_exists::<BootSplash>))
+            .add_systems(Update, (sync_boot_splash_ui_scale, boot_splash_step).run_if(resource_exists::<BootSplash>))
             .add_systems(PostUpdate, boot_splash_close.run_if(resource_exists::<BootSplash>));
     }
 }
-fn boot_splash_open(mut commands: Commands, script: Option<Res<ScriptTimeline>>, no_ui: Option<Res<CaptureNoUi>>) {
+fn splash_compensated_px(ui_scale: Option<&UiScale>) -> f32 {
+    let eff = crate::hud_scale::sanitized_ui_scale(ui_scale);
+    SPLASH_PX / eff
+}
+fn boot_splash_open(mut commands: Commands, script: Option<Res<ScriptTimeline>>, no_ui: Option<Res<CaptureNoUi>>, ui_scale: Option<Res<UiScale>>) {
     let open = splash_enabled(std::env::var_os("POWRUSH_Q2_FRAME").is_some(), script.is_some(), no_ui.is_some_and(|no_ui| no_ui.0));
     commands.insert_resource(BootSplash { open, ..default() });
     if !open { return; }
+    let px = splash_compensated_px(ui_scale.as_deref());
     commands.spawn((
         Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
         BackgroundColor(TITLE_DIM_BG), FocusPolicy::Block, GlobalZIndex(SPLASH_Z), SplashRoot, LivedUiPlate,
     )).with_children(|root| {
-        root.spawn((Text::new(SPLASH_LINES[0]), TextFont { font_size: FontSize::Px(SPLASH_PX), ..default() }, TextColor(TITLE_TEXT_PRIMARY), SplashText));
+        root.spawn((Text::new(SPLASH_LINES[0]), TextFont { font_size: FontSize::Px(px), ..default() }, TextColor(TITLE_TEXT_PRIMARY), SplashText));
     });
+}
+fn sync_boot_splash_ui_scale(ui_scale: Option<Res<UiScale>>, mut texts: Query<&mut TextFont, With<SplashText>>) {
+    let want = splash_compensated_px(ui_scale.as_deref());
+    for mut font in &mut texts {
+        match font.font_size {
+            FontSize::Px(cur) if (cur - want).abs() <= 1e-3 => {}
+            _ => font.font_size = FontSize::Px(want),
+        }
+    }
 }
 fn boot_splash_step(
     mut splash: ResMut<BootSplash>, time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>,
@@ -140,5 +154,57 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, BootSplashPlugin)).insert_resource(CaptureNoUi(true));
         app.update();
         assert_eq!((app.world().get_resource::<BootSplash>().map(|s| s.open), roots(&mut app)), (Some(false), 0));
+    }
+    /// HUD-SCALE-1: splash text keeps today's rendered size at UiScale 0.7, 1.0 and 2.0.
+    #[test]
+    fn splash_node_size_is_invariant_across_ui_scale() {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+        let measure = |scale: f32| -> (f32, Vec2) {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                bevy::asset::AssetPlugin::default(),
+                bevy::image::ImagePlugin::default(),
+                bevy::input::InputPlugin,
+                bevy::text::TextPlugin,
+                bevy::ui::UiPlugin,
+                crate::ui_font::UiFontPlugin,
+                BootSplashPlugin,
+            ))
+            .init_asset::<TextureAtlasLayout>()
+            .add_message::<bevy::picking::pointer::PointerInput>()
+            .add_message::<bevy::picking::backend::PointerHits>()
+            .init_resource::<bevy::picking::hover::HoverMap>()
+            .init_resource::<bevy::picking::events::PointerState>();
+            app.world_mut().spawn((
+                Camera2d,
+                Camera {
+                    computed: ComputedCameraValues {
+                        target_info: Some(RenderTargetInfo {
+                            physical_size: UVec2::new(1920, 1080),
+                            scale_factor: 1.0,
+                        }),
+                        ..default()
+                    },
+                    ..default()
+                },
+            ));
+            app.world_mut().resource_mut::<UiScale>().0 = scale;
+            app.update();
+            app.update();
+            let world = app.world_mut();
+            let (font, cn) = world.query_filtered::<(&TextFont, &ComputedNode), With<SplashText>>().single(world).expect("SplashText");
+            let FontSize::Px(px) = font.font_size else { panic!("expected Px") };
+            (px * scale, cn.size())
+        };
+        let (eff1, size1) = measure(1.0);
+        assert!((eff1 - SPLASH_PX).abs() < 1e-3);
+        assert!(size1.x > 0.0 && size1.y > 0.0, "expected non-zero splash text layout: {size1:?}");
+        for s in [0.7_f32, 2.0] {
+            let (eff, size) = measure(s);
+            assert!((eff - SPLASH_PX).abs() < 1e-3, "effective font at scale {s}: {eff}");
+            assert!((size.x - size1.x).abs() <= 4.0 && (size.y - size1.y).abs() <= 4.0,
+                "splash node size drifted at scale {s}: got {size:?} vs baseline {size1:?}");
+        }
     }
 }

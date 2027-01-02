@@ -96,7 +96,7 @@ impl Plugin for LedgerBindPlugin {
 /// `14 / 1.2`. Non-finite input is that clamp: NaN stays NaN, infinities sit
 /// on the 11 and 22 rails, then ÷ 1.2.
 fn ledger_slab_font_px(text_scale: f32) -> f32 {
-    (14.0 * text_scale).clamp(11.0, 22.0) / 1.2
+    crate::ui_kit::scaled_px(14.0, text_scale) / 1.2
 }
 
 fn spawn_ledger_slab(mut commands: Commands) {
@@ -949,7 +949,7 @@ mod tests {
         );
         assert_eq!(
             ledger_slab_font_px(2.0).to_bits(),
-            (22.0_f32 / 1.2).to_bits()
+            (28.0_f32 / 1.2).to_bits()
         );
         assert_eq!(
             ledger_slab_font_px(0.5).to_bits(),
@@ -970,10 +970,7 @@ mod tests {
             ledger_slab_font_px(f32::NEG_INFINITY).to_bits(),
             (climate_slab_font_px(f32::NEG_INFINITY) / 1.2).to_bits()
         );
-        assert_eq!(
-            ledger_slab_font_px(f32::INFINITY).to_bits(),
-            (22.0_f32 / 1.2).to_bits()
-        );
+        assert!(ledger_slab_font_px(f32::INFINITY).is_infinite() && ledger_slab_font_px(f32::INFINITY).is_sign_positive());
         assert_eq!(
             ledger_slab_font_px(f32::NEG_INFINITY).to_bits(),
             (11.0_f32 / 1.2).to_bits()

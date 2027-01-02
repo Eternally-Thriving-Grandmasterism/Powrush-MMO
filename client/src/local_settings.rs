@@ -279,7 +279,7 @@ impl LocalUiFeel {
 
     /// Scaled font size for pause/settings rows (base * text_scale).
     pub fn scaled_font(&self, base: f32) -> f32 {
-        (base * self.text_scale).clamp(11.0, 22.0)
+        crate::ui_kit::scaled_px(base, self.text_scale)
     }
 }
 
@@ -573,12 +573,15 @@ impl Plugin for LocalSettingsPlugin {
             .init_resource::<LocalFeedbackFeel>()
             .init_resource::<LocalColorblindWells>()
             .init_resource::<LocalMeshLodFeel>()
+            .init_resource::<crate::hud_scale::LastValidAutoScale>()
+            .init_resource::<bevy::ui::UiScale>()
             .add_message::<HudLayoutCommand>()
-            .add_systems(Startup, seed_runtime_from_settings)
+            .add_systems(Startup, (seed_runtime_from_settings, crate::hud_scale::sync_hud_ui_scale).chain())
             .add_systems(
                 Update,
                 (
                     apply_local_settings_runtime,
+                    crate::hud_scale::sync_hud_ui_scale,
                     persist_dirty_settings,
                     sync_anti_alias,
                     sync_screen_space_reflections,

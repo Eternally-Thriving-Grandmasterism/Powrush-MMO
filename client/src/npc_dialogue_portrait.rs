@@ -1750,12 +1750,24 @@ type BarkRoots<'w, 's> = Query<
     With<BarkRoot>,
 >;
 
+/// HUD-SCALE-1: the world camera plus the effective UiScale, as one system parameter.
+#[derive(bevy::ecs::system::SystemParam)]
+struct HubBarkView<'w, 's> {
+    cam: WorldCam<'w, 's>,
+    ui_scale: Option<Res<'w, UiScale>>,
+}
+
+fn hub_bark_ui_pos(vp_win: Vec2, ui_scale: f32) -> Vec2 {
+    let vp = crate::hud_scale::window_vec2_to_ui(vp_win, ui_scale);
+    Vec2::new(vp.x - BARK_W_PX * 0.5, (vp.y - 34.0).max(4.0))
+}
+
 fn drive_hub_bark(
     inputs: PanelInputs,
     presence: Option<Res<SoftPresence>>,
     mut bark: ResMut<HubBark>,
     givers: Query<&GlobalTransform, With<QuestGiver>>,
-    cam: WorldCam,
+    view: HubBarkView,
     mut roots: BarkRoots,
     mut texts: Query<(&mut Text, &mut TextColor), With<BarkText>>,
 ) {
@@ -1788,7 +1800,7 @@ fn drive_hub_bark(
     bark.0.tick(dt, dist, allowed);
     let alpha = bark.0.alpha();
 
-    let screen = giver.zip(cam.single().ok()).and_then(|(t, (c, gt))| {
+    let screen = giver.zip(view.cam.single().ok()).and_then(|(t, (c, gt))| {
         c.world_to_viewport(gt, t.translation() + Vec3::Y * BARK_LIFT)
             .ok()
     });
@@ -1803,8 +1815,10 @@ fn drive_hub_bark(
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
-        node.left = Val::Px(vp.x - BARK_W_PX * 0.5);
-        node.top = Val::Px((vp.y - 34.0).max(4.0));
+        let eff = crate::hud_scale::sanitized_ui_scale(view.ui_scale.as_deref());
+        let pos = hub_bark_ui_pos(vp, eff);
+        node.left = Val::Px(pos.x);
+        node.top = Val::Px(pos.y);
         vis.set_if_neq(Visibility::Visible);
         bg.set_if_neq(BackgroundColor(PANEL_BG.with_alpha(0.92 * alpha)));
     }
@@ -2596,6 +2610,18 @@ mod tests {
             assert!(!low.contains("lights of sanctuary"), "{t}");
             assert!(!low.contains("harmonic well"), "{t}");
             assert!(!low.contains("tend sanctuary glows"), "{t}");
+        }
+    }
+
+    #[test]
+    fn hub_bark_stays_anchored_on_target_under_ui_scale() {
+        let vp_win = Vec2::new(900.0, 400.0);
+        for scale in [0.7_f32, 2.0] {
+            let pos = hub_bark_ui_pos(vp_win, scale);
+            let center_x_win = (pos.x + BARK_W_PX * 0.5) * scale;
+            assert!((center_x_win - vp_win.x).abs() < 1e-3, "x drift at {scale}");
+            let expected_y = ((vp_win.y / scale) - 34.0).max(4.0);
+            assert!((pos.y - expected_y).abs() < 1e-3, "y drift at {scale}");
         }
     }
 }

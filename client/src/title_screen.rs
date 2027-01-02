@@ -721,7 +721,7 @@ impl Default for HouseLabel {
 #[derive(Component)]
 pub(crate) struct TitleRoot;
 #[derive(Component)]
-struct TitlePlate;
+pub(crate) struct TitlePlate;
 
 /// HUD-FIT-1: identifies which menu plate a scroll viewport / gilt rail belongs to.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -750,7 +750,7 @@ const PLATE_SCROLL_RAIL_W: f32 = 8.0;
 struct TitleCueText;
 /// CARD L1 GARDEN-WANT — People + Want spoken on the walkable title / God-plane.
 #[derive(Component)]
-struct TitleGardenWantText;
+pub(crate) struct TitleGardenWantText;
 #[derive(Component)]
 struct TitleBreath;
 #[derive(Component)]
@@ -888,6 +888,16 @@ pub(crate) struct SettingsSystemShortcutsBtn;
 struct SettingsSystemShortcutsLabel;
 #[derive(Component)]
 struct SettingsSalvageConfirmLabel;
+#[derive(Component)]
+pub(crate) struct SettingsHudScaleDownBtn;
+#[derive(Component)]
+pub(crate) struct SettingsHudScaleUpBtn;
+#[derive(Component)]
+struct SettingsHudScaleLabel;
+#[derive(Component)]
+pub(crate) struct SettingsHudScaleAutoBtn;
+#[derive(Component)]
+struct SettingsHudScaleAutoLabel;
 #[derive(Component)]
 pub(crate) struct SettingsHudResetBtn;
 /// Label on the Reset UI row. Not the button marker.
@@ -1775,6 +1785,7 @@ impl Plugin for TitleScreenPlugin {
             .add_systems(Update, combat_text_settings_clicks.before(crate::hud_presets::apply_hud_layout_commands))
             .add_message::<HudLayoutCommand>()
             .add_systems(Update, refresh_hud_layout_label)
+            .add_systems(Update, (hud_scale_settings_clicks, refresh_hud_scale_settings_labels).chain())
             .add_systems(Update, refresh_system_shortcuts_label)
             .add_systems(Update, refresh_guide_want_line)
             // Same-frame as Places row Pressed: hide Comfort before soft-GPU composites.
@@ -1868,6 +1879,13 @@ impl Plugin for TitleScreenPlugin {
             .add_systems(
                 Update,
                 persist_in_yard_on_window_close.before(bevy::window::close_when_requested),
+            );
+        app.init_resource::<TitleSettingsHiddenDescendants>()
+            .add_systems(First, restore_title_descendants_after_settings)
+            .add_systems(
+                PostUpdate,
+                hide_title_descendants_under_settings
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             );
     }
 }
@@ -2542,8 +2560,8 @@ const CONTROLS_ROW_PAD_Y: f32 = 1.0;
 const CONTROLS_ROW_GAP: f32 = 1.0;
 /// Keep in sync with the Controls children in `spawn_settings_stub`.
 const CONTROLS_SETTINGS_ROWS: u32 = 16;
-/// COMBAT-TEXT-1b — HUD tab rows including the compact combat-text block.
-const HUD_SETTINGS_ROWS: u32 = 6;
+/// COMBAT-TEXT-1b / HUD-SCALE-1 — HUD tab rows including HUD scale, Auto, and compact combat-text block.
+const HUD_SETTINGS_ROWS: u32 = 8;
 
 // Council copy (COMBAT-TEXT-COPY-1)
 pub(crate) const PLACEHOLDER_COMBAT_TEXT_SECTION: &str = "Combat text";
@@ -2787,6 +2805,32 @@ Node { flex_shrink: 0.0, ..default() },
                     "HUD layout · Classic",
                     SettingsHudLayoutBtn,
                     SettingsHudLayoutLabel,
+                );
+                // HUD-SCALE-1 — [−] HUD scale · 1.00 [+] with UI-SETTINGS-1 sized targets, and Auto · on/off row.
+                hud.spawn(Node {
+                    width: Val::Percent(100.0),
+                    column_gap: Val::Px(ui_kit::SPACE_S),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    flex_shrink: 0.0,
+                    ..default()
+                })
+                .with_children(|row| {
+                    spawn_hud_scale_step_btn(row, "−", SettingsHudScaleDownBtn, Name::new("hud scale −"));
+                    row.spawn((
+                        Text::new("HUD scale · 1.00"),
+                        ui_kit::font(ui_kit::TYPE_BODY),
+                        TextColor(TITLE_BTN_FG),
+                        SettingsHudScaleLabel,
+                        Node { flex_shrink: 0.0, ..default() },
+                    ));
+                    spawn_hud_scale_step_btn(row, "+", SettingsHudScaleUpBtn, Name::new("hud scale +"));
+                });
+                spawn_settings_row(
+                    hud,
+                    "Auto · on",
+                    SettingsHudScaleAutoBtn,
+                    SettingsHudScaleAutoLabel,
                 );
                 spawn_settings_row(
                     hud,
@@ -3262,7 +3306,7 @@ fn refresh_title_cue(label: Res<HouseLabel>, door: Res<LaunchDoor>, mut roster: 
 
 /// Comfort Low bumps `text_scale` to 1.10 — Garden Want stays words, not a mesh.
 pub fn garden_boot_want_font_px(text_scale: f32) -> f32 {
-    (14.0 * text_scale.clamp(1.0, 1.6)).clamp(13.0, 22.0)
+    (14.0 * text_scale.clamp(1.0, 1.6)).max(13.0)
 }
 
 /// Today's Title button logical px. Stored as this value / 1.2.
@@ -3393,18 +3437,7 @@ fn title_plate_height_px(text_scale: f32) -> f32 {
     title + subtitle + want + cue + hint + buttons + gaps + chrome
 }
 
-/// 720 − 2×[`TITLE_SAFE_INSET`]. The plate's safe height on a 720p window.
-fn title_plate_safe_height_px() -> f32 {
-    window_safe_height_px(720.0, 1.0)
-}
 
-/// HUD-FIT-1: safe plate height for a real logical window height and effective UiScale.
-#[allow(dead_code)]
-pub(crate) fn window_safe_height_px(window_h: f32, ui_scale: f32) -> f32 {
-    let eff = if ui_scale.is_finite() && ui_scale > 0.0 { ui_scale } else { 1.0 };
-    let logical_h = if window_h.is_finite() && window_h > 0.0 { window_h / eff } else { 720.0 };
-    (logical_h - TITLE_SAFE_INSET * 2.0).max(0.0)
-}
 
 /// CARD L1 GARDEN-WANT / CARD S1 / CARD F7 — Title / God-plane speaks
 /// People + Want until H hushes. After a sealed People-door land, the
@@ -3416,6 +3449,7 @@ fn refresh_garden_boot_want(
     guidance: Option<Res<FirstSessionGuidance>>,
     settings: Res<LocalSettingsState>,
     lineage: Option<Res<crate::player_lineage::PlayerLineage>>,
+    label: Option<Res<HouseLabel>>,
     mut q: Query<(&mut Text, &mut TextFont, &mut Visibility), With<TitleGardenWantText>>,
 ) {
     let hush = guidance
@@ -3440,7 +3474,9 @@ fn refresh_garden_boot_want(
             FontSize::Px(current) if (current - font_px / 1.2).abs() <= 0.01 => {}
             _ => font_face.font_size = FontSize::Px(font_px / 1.2),
         }
-        vis.set_if_neq(if spoken.is_some() { Visibility::Visible } else { Visibility::Hidden });
+        // r4: Visibility::Visible draws through a hidden parent, so hide with the Title plate.
+        let under_settings = *door == LaunchDoor::Title && label.as_ref().is_some_and(|l| l.settings_open);
+        vis.set_if_neq(if spoken.is_some() && !under_settings { Visibility::Visible } else { Visibility::Hidden });
     }
 }
 
@@ -3497,6 +3533,10 @@ pub(crate) fn title_button_clicks(
         return;
     }
     if persona.open {
+        return;
+    }
+    // HUD-SCALE-1 r3: the Title plate is hidden while Settings is open over Title.
+    if label.settings_open {
         return;
     }
     let (script, capture) = (script.is_some(), no_ui.is_some_and(|n| n.0));
@@ -3585,7 +3625,10 @@ fn title_keyboard_shortcuts(
                 return;
             }
             let (script, capture) = (script.is_some(), no_ui.is_some_and(|n| n.0));
-            if keyboard.just_pressed(KeyCode::Digit1) || keyboard.just_pressed(KeyCode::Enter) {
+            // HUD-SCALE-1 r3: Play and Continue do not fire through the hidden Title plate.
+            // Enter stays available to the focused Settings row; Digit3 and Esc still close Settings.
+            let title_live = !label.settings_open;
+            if title_live && (keyboard.just_pressed(KeyCode::Digit1) || keyboard.just_pressed(KeyCode::Enter)) {
                 if !class_gate_holds_play(&mut persona, &mut label, script, capture) {
                     play_and_enter_yard(
                         &mut door,
@@ -3597,7 +3640,7 @@ fn title_keyboard_shortcuts(
                     );
                     consume_title_key_press(input.as_deref_mut(), &mut keyboard);
                 }
-            } else if keyboard.just_pressed(KeyCode::Digit2) {
+            } else if title_live && keyboard.just_pressed(KeyCode::Digit2) {
                 if label.persist_present && !class_gate_holds_play(&mut persona, &mut label, script, capture) {
                     if let (Some(travel), Some(bind), Some(hour)) =
                         (travel.as_mut(), bind.as_mut(), hour.as_ref())
@@ -3667,6 +3710,9 @@ fn scripted_title_play(
     if *door != LaunchDoor::Title {
         return;
     }
+    if label.settings_open {
+        return;
+    }
     play_and_enter_yard(
         &mut door,
         &mut label,
@@ -3684,12 +3730,20 @@ pub(crate) fn sync_title_visibility(
     door: Res<LaunchDoor>,
     label: Res<HouseLabel>,
     mut root: Query<&mut Visibility, With<TitleRoot>>,
+    mut plates: Query<&mut Visibility, (With<TitlePlate>, Without<TitleRoot>)>,
     mut cont_style: Query<(&mut BackgroundColor, &mut BorderColor), With<TitleContinueBtn>>,
     net: Res<SessionNetMode>,
 ) {
+    // HUD-SCALE-1 r2 (CUT bound 12): while Settings is open over Title, the Title plate hides,
+    // so its rows are neither visible nor interactive under the scaled Settings plate.
+    // r3: TitleRoot keeps its existing dimmer behind Settings; only the Title plate hides.
     let show = *door == LaunchDoor::Title;
     for mut vis in &mut root {
         vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
+    }
+    let plate = if label.settings_open && show { Visibility::Hidden } else { Visibility::Inherited };
+    for mut vis in &mut plates {
+        vis.set_if_neq(plate);
     }
     // Continue dims when no persist
     let enabled = label.persist_present;
@@ -3698,6 +3752,51 @@ pub(crate) fn sync_title_visibility(
         border.set_if_neq(TITLE_BORDER.into());
     }
     let _ = net.mode; // Online stays Offline; peer count never shown
+}
+
+#[derive(Resource, Default)]
+struct TitleSettingsHiddenDescendants(Vec<Entity>);
+
+/// HUD-SCALE-1 r4: restore the logical visibility saved by the previous frame,
+/// so the owning systems start this frame from the values they last chose.
+fn restore_title_descendants_after_settings(
+    mut saved: ResMut<TitleSettingsHiddenDescendants>,
+    mut vis: Query<&mut Visibility>,
+) {
+    for e in saved.0.drain(..) {
+        if let Ok(mut v) = vis.get_mut(e) {
+            if *v == Visibility::Inherited {
+                *v = Visibility::Visible;
+            }
+        }
+    }
+}
+
+/// HUD-SCALE-1 r4: Bevy draws Visibility::Visible even under a hidden parent.
+/// While Settings is open over Title, every Title-plate descendant follows the hidden plate.
+fn hide_title_descendants_under_settings(
+    door: Res<LaunchDoor>,
+    label: Res<HouseLabel>,
+    plates: Query<&Children, With<TitlePlate>>,
+    children: Query<&Children>,
+    mut vis: Query<&mut Visibility>,
+    mut saved: ResMut<TitleSettingsHiddenDescendants>,
+) {
+    if *door != LaunchDoor::Title || !label.settings_open {
+        return;
+    }
+    let mut stack: Vec<Entity> = plates.iter().flat_map(|c| c.iter()).collect();
+    while let Some(e) = stack.pop() {
+        if let Ok(mut v) = vis.get_mut(e) {
+            if *v == Visibility::Visible {
+                *v = Visibility::Inherited;
+                saved.0.push(e);
+            }
+        }
+        if let Ok(c) = children.get(e) {
+            stack.extend(c.iter());
+        }
+    }
 }
 
 fn sync_settings_stub(
@@ -4423,6 +4522,8 @@ fn plate_scroll_input(
 #[allow(clippy::type_complexity)]
 #[derive(bevy::ecs::system::SystemParam)]
 struct PlateScrollSyncExtra<'w, 's> {
+    door: Option<Res<'w, LaunchDoor>>,
+    label: Option<Res<'w, HouseLabel>>,
     windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     ui_scale: Option<Res<'w, bevy::ui::UiScale>>,
     stub_roots: Query<'w, 's, &'static mut Node, (With<SettingsStubRoot>, Without<PlateScrollRail>, Without<PlateScrollThumb>)>,
@@ -4527,7 +4628,10 @@ fn sync_plate_scroll(
             if rail.0 != area.0 { continue; }
             let want_disp = if show { Display::Flex } else { Display::None };
             if node.display != want_disp { node.display = want_disp; }
-            vis.set_if_neq(if show { Visibility::Visible } else { Visibility::Hidden });
+            let under_settings = area.0 == PlateScrollKind::Title
+                && extra.door.as_deref() == Some(&LaunchDoor::Title)
+                && extra.label.as_ref().is_some_and(|l| l.settings_open);
+            vis.set_if_neq(if show && !under_settings { Visibility::Visible } else { Visibility::Hidden });
             if show && area.0 == PlateScrollKind::Title {
                 let want_top = Val::Px(10.0 + pos.y);
                 let want_h = Val::Px((view_h - 20.0).max(16.0));
@@ -4587,7 +4691,7 @@ fn refresh_hud_layout_label(
     }
     let face = format!("HUD layout · {}", settings.inner.hud_preset_face());
     let salvage_face = format!("Salvage confirm · {}", settings.inner.salvage_double_confirm_face());
-    let font = (15.0 * settings.inner.text_scale).clamp(11.0, 22.0);
+    let font = ui_kit::scaled_px(15.0, settings.inner.text_scale);
     for (mut text, mut font_face) in &mut texts {
         set_btn_section_text(&mut text, &face);
         set_btn_section_font(&mut font_face, font);
@@ -4599,6 +4703,66 @@ fn refresh_hud_layout_label(
 }
 
 /// HUD-FIRST-RUN-POLISH-1: keeps the HUD tab row reading "System shortcuts · Auto / Always / Never".
+#[allow(deprecated)]
+fn hud_scale_settings_clicks(
+    label: Res<HouseLabel>,
+    mut settings: ResMut<LocalSettingsState>,
+    down: Query<&Interaction, (Changed<Interaction>, With<SettingsHudScaleDownBtn>)>,
+    up: Query<&Interaction, (Changed<Interaction>, With<SettingsHudScaleUpBtn>)>,
+    auto_btn: Query<&Interaction, (Changed<Interaction>, With<SettingsHudScaleAutoBtn>)>,
+) {
+    if !label.settings_open {
+        return;
+    }
+    let mut changed = false;
+    for i in &down {
+        if *i == Interaction::Pressed {
+            settings.inner.step_hud_scale(false);
+            changed = true;
+        }
+    }
+    for i in &up {
+        if *i == Interaction::Pressed {
+            settings.inner.step_hud_scale(true);
+            changed = true;
+        }
+    }
+    for i in &auto_btn {
+        if *i == Interaction::Pressed {
+            settings.inner.toggle_hud_scale_auto();
+            changed = true;
+        }
+    }
+    if changed {
+        settings.mark_and_persist();
+    }
+}
+
+type HudScaleLabelQuery<'w, 's, M, O> = Query<'w, 's, (&'static mut Text, &'static mut TextFont), (With<M>, Without<O>)>;
+
+fn refresh_hud_scale_settings_labels(
+    settings: Res<LocalSettingsState>,
+    mut scale_q: HudScaleLabelQuery<SettingsHudScaleLabel, SettingsHudScaleAutoLabel>,
+    mut auto_q: HudScaleLabelQuery<SettingsHudScaleAutoLabel, SettingsHudScaleLabel>,
+) {
+    let s = &settings.inner;
+    let font = ui_kit::scaled_px(15.0, s.text_scale);
+    let want_scale = hud_scale_btn_label(s);
+    for (mut text, mut font_face) in &mut scale_q {
+        if text.0 != want_scale {
+            text.0 = want_scale.clone();
+        }
+        set_btn_section_font(&mut font_face, font);
+    }
+    let want_auto = hud_scale_auto_btn_label(s);
+    for (mut text, mut font_face) in &mut auto_q {
+        if text.0 != want_auto {
+            text.0 = want_auto.clone();
+        }
+        set_btn_section_font(&mut font_face, font);
+    }
+}
+
 fn refresh_system_shortcuts_label(
     label: Res<HouseLabel>,
     settings: Res<crate::local_settings::LocalSettingsState>,
@@ -4611,7 +4775,7 @@ fn refresh_system_shortcuts_label(
         "System shortcuts · {}",
         settings.inner.system_shortcuts_face()
     );
-    let font = (15.0 * settings.inner.text_scale).clamp(11.0, 22.0);
+    let font = ui_kit::scaled_px(15.0, settings.inner.text_scale);
     for (mut text, mut font_face) in &mut texts {
         set_btn_section_text(&mut text, &face);
         set_btn_section_font(&mut font_face, font);
@@ -4702,6 +4866,34 @@ fn spawn_combat_text_chip<B: Component, L: Component>(p: &mut ChildSpawnerComman
         });
 }
 
+fn spawn_hud_scale_step_btn<B: Component>(
+    p: &mut ChildSpawnerCommands,
+    label: &str,
+    btn: B,
+    name: Name,
+) {
+    p.spawn((
+        (
+            ui_kit::button(TITLE_BTN_BG),
+            Node {
+                min_width: Val::Px(36.0),
+                min_height: Val::Px(32.0),
+                padding: UiRect::axes(Val::Px(ui_kit::SPACE_XL), Val::Px(SETTINGS_ROW_PAD_Y)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(SETTINGS_ROW_BORDER)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ),
+        btn,
+        name,
+    ))
+    .with_children(|b| {
+        b.spawn((Text::new(label), ui_kit::font(ui_kit::TYPE_BODY), TextColor(TITLE_BTN_FG)));
+    });
+}
+
 fn spawn_settings_row_padded<B: Component, L: Component>(
     p: &mut ChildSpawnerCommands,
     label: &str,
@@ -4779,7 +4971,7 @@ pub fn mouse_look_btn_label(s: &LocalSettings) -> String {
 /// tab buttons (pad 6, border 1, logical 14), and Online / Resume / Title / Quit
 /// (pad 10, border 1, logical 15).
 fn settings_row_line_px(text_scale: f32) -> f32 {
-    (15.0 * text_scale).clamp(11.0, 22.0).ceil()
+    ui_kit::scaled_px(15.0, text_scale).ceil()
 }
 
 /// Cue, tabs, Online, Resume, Title, Quit. Places stays hidden. The active
@@ -4834,7 +5026,7 @@ fn controls_row_text_width_px() -> f32 {
 
 /// Fira Mono subset advance is 0.6em. The row stores font size as logical/1.2.
 fn controls_glyph_advance_px(text_scale: f32) -> f32 {
-    let logical = (15.0 * text_scale).clamp(11.0, 22.0);
+    let logical = ui_kit::scaled_px(15.0, text_scale);
     0.6 * (logical / 1.2)
 }
 
@@ -4852,6 +5044,14 @@ pub fn hide_slabs_btn_label(s: &LocalSettings) -> String {
 
 pub fn brightness_btn_label(s: &LocalSettings) -> String {
     format!("Brightness · {:.2}", s.brightness)
+}
+
+pub fn hud_scale_btn_label(s: &LocalSettings) -> String {
+    format!("HUD scale · {:.2}", s.hud_scale)
+}
+
+pub fn hud_scale_auto_btn_label(s: &LocalSettings) -> String {
+    format!("Auto · {}", on_off(s.hud_scale_auto))
 }
 
 pub fn text_scale_btn_label(s: &LocalSettings) -> String {
@@ -5347,7 +5547,7 @@ fn refresh_peace_rebind_labels(
     if !label.settings_open {
         return;
     }
-    let font = (15.0 * settings.inner.text_scale).clamp(11.0, 22.0);
+    let font = ui_kit::scaled_px(15.0, settings.inner.text_scale);
     for (marker, mut text, mut font_face) in &mut texts {
         let value = if state.waiting == Some(marker.0) {
             format!(
@@ -5413,7 +5613,7 @@ fn refresh_local_settings_labels(
     let scale = text_scale_btn_label(s);
     let grove = grove_btn_label(s);
     let lan = lan_btn_label(s);
-    let font = (15.0 * s.text_scale).clamp(11.0, 22.0);
+    let font = ui_kit::scaled_px(15.0, s.text_scale);
     for (mut text, mut font_face) in &mut texts.p0() {
         set_btn_section_text(&mut text, &look);
         set_btn_section_font(&mut font_face, font);
@@ -5529,7 +5729,7 @@ fn refresh_accessibility_settings_labels(
     let rumble_label = rumble_btn_label(s);
     let colorblind_label = colorblind_wells_btn_label(s);
     let mouse_look_label = mouse_look_btn_label(s);
-    let font = (15.0 * s.text_scale).clamp(11.0, 22.0);
+    let font = ui_kit::scaled_px(15.0, s.text_scale);
     for (mut text, mut font_face) in &mut graphics {
         set_btn_section_text(&mut text, &graphics_label);
         set_btn_section_font(&mut font_face, font);
@@ -5803,7 +6003,7 @@ fn refresh_lethal_sign_label(
         .map(|b| b.standing.declared_lethal)
         .unwrap_or(false);
     let line = lethal_sign_btn_label(settled, book, charter, declared);
-    let font = (15.0 * settings.inner.text_scale).clamp(11.0, 22.0);
+    let font = ui_kit::scaled_px(15.0, settings.inner.text_scale);
     for (mut text, mut font_face) in &mut texts {
         set_btn_section_text(&mut text, line);
         set_btn_section_font(&mut font_face, font);
@@ -5872,7 +6072,7 @@ fn refresh_controls_settings_labels(
     let tap = tap_use_btn_label(s);
     let sprint = sprint_btn_label(s);
     let preset = control_preset_btn_label(s);
-    let font = (15.0 * s.text_scale).clamp(11.0, 22.0);
+    let font = ui_kit::scaled_px(15.0, s.text_scale);
     for (mut text, mut font_face) in &mut texts.p0() {
         set_btn_section_text(&mut text, &sticks);
         set_btn_section_font(&mut font_face, font);
@@ -9315,7 +9515,7 @@ mod tests {
         assert_eq!(title_menu_label_px(TITLE_MENU_BTN_BASE_PX, 1.00), 15.0);
         assert_eq!(title_menu_label_px(TITLE_MENU_BTN_BASE_PX, 1.35), 20.25);
         assert_eq!(title_menu_label_px(TITLE_MENU_BTN_BASE_PX, 0.5), 11.0);
-        assert_eq!(title_menu_label_px(TITLE_MENU_BTN_BASE_PX, 2.0), 22.0);
+        assert_eq!(title_menu_label_px(TITLE_MENU_BTN_BASE_PX, 2.0), 30.0);
         assert_eq!(title_menu_label_px(TITLE_MENU_HINT_BASE_PX, 0.85), 11.0);
         assert_eq!(title_menu_label_px(TITLE_MENU_HINT_BASE_PX, 1.00), 11.0);
         assert_eq!(
@@ -9337,7 +9537,7 @@ mod tests {
     #[test]
     fn title_plate_fits_within_672_at_text_scale_135() {
         let scale = 1.35_f32;
-        let safe = title_plate_safe_height_px();
+        let safe = 720.0 - TITLE_SAFE_INSET * 2.0;
         assert!((safe - 672.0).abs() < 0.01, "safe height {safe}");
         assert!(title_plate_buttons_fit_one_line(scale));
         assert!(title_label_fits_one_line(
@@ -9557,7 +9757,7 @@ mod tests {
         );
         let bottom = 720.0 * 0.01 + height;
         assert!(bottom <= 720.0, "HUD plate ends at {bottom}, past 720");
-        assert_eq!(HUD_SETTINGS_ROWS, 6);
+        assert_eq!(HUD_SETTINGS_ROWS, 8);
         assert!(hud_pause_plate_height_px(1.0) < height);
     }
 
@@ -14063,6 +14263,163 @@ mod tests {
             }
         }
     }
+    /// HUD-SCALE-1 r2: keyboard and pad reach and activate the HUD scale -/+ and Auto rows.
+    fn hs_key(app: &mut App, code: KeyCode) {
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput { key_code: code, logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified), state, repeat: false, text: None, window: Entity::PLACEHOLDER });
+            app.update();
+        }
+    }
+    fn hs_focus(app: &App) -> Option<Entity> { app.world().resource::<PauseFocus>().at }
+    fn hs_scale(app: &App) -> (f32, bool) { let s = &app.world().resource::<LocalSettingsState>().inner; (s.hud_scale, s.hud_scale_auto) }
+    fn hs_walk_to<T: Component>(app: &mut App, pad: bool) -> bool {
+        let target = pf_ent::<T>(app);
+        for _ in 0..40 {
+            if hs_focus(app) == Some(target) { return true; }
+            if pad { pf_tap(app, GamepadButton::DPadDown); } else { hs_key(app, KeyCode::ArrowDown); }
+        }
+        hs_focus(app) == Some(target)
+    }
+    fn hs_open_hud_tab(title: bool) -> App {
+        let mut app = pf_boot(title);
+        if title { hs_key(&mut app, KeyCode::Digit3); } else { pf_tap(&mut app, GamepadButton::Start); }
+        assert!(pf_open(&app), "settings open");
+        *app.world_mut().resource_mut::<PauseTab>() = PauseTab::Hud;
+        app.update(); app.update();
+        app
+    }
+    #[test]
+    fn hud_scale_rows_reachable_and_activated_by_keyboard_and_pad() {
+        for title in [true, false] {
+            for pad in [true, false] {
+                let _dir = NameRiteUserDir::new("hs-reach");
+                let mut app = hs_open_hud_tab(title);
+                let tag = format!("title={title} pad={pad}");
+                assert!(hs_walk_to::<SettingsHudScaleDownBtn>(&mut app, pad), "- not reached {tag}");
+                let (before, _) = hs_scale(&app);
+                if pad { pf_tap(&mut app, GamepadButton::South); } else { hs_key(&mut app, KeyCode::Space); }
+                let (after, _) = hs_scale(&app);
+                assert!((after - (before - 0.05)).abs() < 1e-4, "- did not step down {tag}: {before} -> {after}");
+                assert!(hs_walk_to::<SettingsHudScaleUpBtn>(&mut app, pad), "+ not reached {tag}");
+                if pad { pf_tap(&mut app, GamepadButton::South); } else { hs_key(&mut app, KeyCode::Space); }
+                let (back, _) = hs_scale(&app);
+                assert!((back - before).abs() < 1e-4, "+ did not step up {tag}: {after} -> {back}");
+                assert!(hs_walk_to::<SettingsHudScaleAutoBtn>(&mut app, pad), "Auto not reached {tag}");
+                let (_, auto0) = hs_scale(&app);
+                if pad { pf_tap(&mut app, GamepadButton::South); } else { hs_key(&mut app, KeyCode::Space); }
+                let (_, auto1) = hs_scale(&app);
+                assert_ne!(auto0, auto1, "Auto did not toggle {tag}");
+                // Esc / pad East returns to Title (or closes pause) .
+                if title {
+                    hs_key(&mut app, KeyCode::Escape);
+                    assert!(!pf_open(&app), "Esc did not close Settings {tag}");
+                    let root = pf_ent::<TitleRoot>(&mut app);
+                    assert_eq!(app.world().get::<Visibility>(root), Some(&Visibility::Visible), "Title root not restored {tag}");
+                    let plate = pf_ent::<TitlePlate>(&mut app);
+                    assert_eq!(app.world().get::<Visibility>(plate), Some(&Visibility::Inherited), "Title plate not restored {tag}");
+                }
+            }
+        }
+    }
+    fn hs_class_app() -> App {
+        let mut app = pf_boot(true);
+        {
+            let mut persona = app.world_mut().resource_mut::<PersonaCreatorState>();
+            persona.draft.presentation.class = ClassChoice::Legionnaire;
+            persona.kept_local = true;
+        }
+        app.world_mut().resource_mut::<HouseLabel>().persist_present = true;
+        app.update();
+        assert_eq!(effective_class(app.world().resource::<PersonaCreatorState>()), ClassChoice::Legionnaire);
+        app
+    }
+    fn hs_plate_visibility(app: &mut App) -> (Visibility, Visibility) {
+        let root = pf_ent::<TitleRoot>(app);
+        let plate = pf_ent::<TitlePlate>(app);
+        (*app.world().get::<Visibility>(root).unwrap(), *app.world().get::<Visibility>(plate).unwrap())
+    }
+    #[test]
+    fn settings_over_title_blocks_play_and_continue_with_a_class_selected() {
+        use crate::launch_menu::{LaunchFocus, LaunchRow};
+        for key in [KeyCode::Enter, KeyCode::Digit1, KeyCode::Digit2] {
+            let _dir = NameRiteUserDir::new("hs-hidden-title");
+            let mut app = hs_class_app();
+            app.world_mut().resource_mut::<LaunchFocus>().0 = LaunchRow::Play;
+            hs_key(&mut app, KeyCode::Digit3);
+            assert!(pf_open(&app), "settings open");
+            *app.world_mut().resource_mut::<PauseTab>() = PauseTab::Hud;
+            app.update(); app.update();
+            assert_eq!(hs_plate_visibility(&mut app), (Visibility::Visible, Visibility::Hidden));
+            if key == KeyCode::Enter {
+                assert!(hs_walk_to::<SettingsHudScaleAutoBtn>(&mut app, false), "Auto not reached");
+            }
+            let before = hs_scale(&app);
+            hs_key(&mut app, key);
+            app.update();
+            let tag = format!("{key:?}");
+            assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title, "{tag} left Title");
+            assert!(pf_open(&app), "{tag} closed Settings");
+            assert!(!app.world().resource::<PersonaCreatorState>().open, "{tag} opened creator");
+            let after = hs_scale(&app);
+            if key == KeyCode::Enter {
+                // Auto is a toggle: a second press in the same Enter would turn it back.
+                assert_ne!(after.1, before.1, "Enter did not press the focused Settings row once");
+                assert_eq!(after.0, before.0);
+            } else {
+                assert_eq!(after, before, "{tag} changed a Settings row");
+            }
+            hs_key(&mut app, KeyCode::Escape);
+            assert!(!pf_open(&app), "Esc did not close Settings");
+            hs_key(&mut app, key);
+            assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::InYard, "{tag} did not work after Settings closed");
+        }
+        // Pad South on Title focuses Play; while Settings is open it presses only the Settings row.
+        let _dir = NameRiteUserDir::new("hs-hidden-title-pad");
+        let mut app = hs_class_app();
+        app.world_mut().resource_mut::<LaunchFocus>().0 = LaunchRow::Play;
+        hs_key(&mut app, KeyCode::Digit3);
+        *app.world_mut().resource_mut::<PauseTab>() = PauseTab::Hud;
+        app.update(); app.update();
+        assert!(hs_walk_to::<SettingsHudScaleAutoBtn>(&mut app, true), "Auto not reached by pad");
+        let before = hs_scale(&app);
+        pf_tap(&mut app, GamepadButton::South);
+        app.update();
+        assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title);
+        assert!(pf_open(&app));
+        assert_ne!(hs_scale(&app).1, before.1, "South did not press the focused Settings row once");
+        pf_tap(&mut app, GamepadButton::East);
+        assert!(!pf_open(&app));
+        pf_tap(&mut app, GamepadButton::South);
+        assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::InYard, "South did not start Play after Settings closed");
+    }
+    #[test]
+    fn esc_and_pad_east_close_settings_and_keep_title_launch_focus() {
+        use crate::launch_menu::{LaunchFocus, LaunchRow};
+        for pad in [false, true] {
+            let _dir = NameRiteUserDir::new("hs-title-focus");
+            let mut app = pf_boot(true);
+            pf_tap(&mut app, GamepadButton::DPadDown);
+            let mut focus = app.world().resource::<LaunchFocus>().0;
+            for _ in 0..6 {
+                focus = app.world().resource::<LaunchFocus>().0;
+                if focus == LaunchRow::Credits { break; }
+                pf_tap(&mut app, GamepadButton::DPadDown);
+            }
+            assert_eq!(focus, LaunchRow::Credits);
+            hs_key(&mut app, KeyCode::Digit3);
+            assert!(pf_open(&app));
+            assert_eq!(hs_plate_visibility(&mut app).1, Visibility::Hidden);
+            pf_tap(&mut app, GamepadButton::DPadUp);
+            pf_tap(&mut app, GamepadButton::DPadDown);
+            assert_eq!(app.world().resource::<LaunchFocus>().0, LaunchRow::Credits);
+            if pad { pf_tap(&mut app, GamepadButton::East); } else { hs_key(&mut app, KeyCode::Escape); }
+            app.update();
+            assert!(!pf_open(&app), "Settings still open pad={pad}");
+            assert_eq!(*app.world().resource::<LaunchDoor>(), LaunchDoor::Title);
+            assert_eq!(hs_plate_visibility(&mut app), (Visibility::Visible, Visibility::Inherited));
+            assert_eq!(app.world().resource::<LaunchFocus>().0, LaunchRow::Credits, "focus changed pad={pad}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -14192,4 +14549,6 @@ mod nsq1_people_prefix_tests {
         a.update();
         assert_eq!(title(&mut a), (String::new(), Visibility::Hidden));
     }
+
+
 }

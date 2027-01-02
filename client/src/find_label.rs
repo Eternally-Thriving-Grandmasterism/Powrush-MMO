@@ -124,7 +124,16 @@ struct LabelUi<'w, 's> {
     parts: LabelParts<'w, 's>,
 }
 
-fn find_label(mut cmd: Commands, world: LabelWorld, view: LabelView, mut out: LabelUi) {
+fn find_label_spot_ui(vp_win: Vec2, hero_win: Option<Rect>, ui_scale: f32) -> Rect {
+    let vp = crate::hud_scale::window_vec2_to_ui(vp_win, ui_scale);
+    let hero = hero_win.map(|r| crate::hud_scale::window_rect_to_ui(r, ui_scale));
+    clear_of_hero(
+        Rect::from_corners(Vec2::new(vp.x - LABEL_W_PX / 2.0, vp.y - LABEL_H_PX), Vec2::new(vp.x + LABEL_W_PX / 2.0, vp.y)),
+        hero,
+    )
+}
+
+fn find_label(mut cmd: Commands, world: LabelWorld, view: LabelView, ui_scale: Option<Res<UiScale>>, mut out: LabelUi) {
     let (Some(travel), Some(presence)) = (world.travel, world.presence) else { return };
     let Ok((mut node, mut vis)) = out.root.single_mut() else {
         if let Ok(cam) = view.ui.single() { spawn_label(&mut cmd, cam); }
@@ -171,7 +180,8 @@ fn find_label(mut cmd: Commands, world: LabelWorld, view: LabelView, mut out: La
         return;
     };
     let hero = cam.and_then(|(cam, gt)| hero_rect(cam, gt, presence.render_position(0.0)));
-    let spot = clear_of_hero(Rect::from_corners(Vec2::new(vp.x - LABEL_W_PX / 2.0, vp.y - LABEL_H_PX), Vec2::new(vp.x + LABEL_W_PX / 2.0, vp.y)), hero);
+    let eff = crate::hud_scale::sanitized_ui_scale(ui_scale.as_deref());
+    let spot = find_label_spot_ui(vp, hero, eff);
     node.left = Val::Px(spot.min.x);
     node.top = Val::Px(spot.min.y);
     vis.set_if_neq(Visibility::Visible);
@@ -377,5 +387,17 @@ mod tests {
         app.world_mut().spawn(Gamepad::default());
         run(&mut app);
         assert_eq!(parts(&mut app).2, ("A Take".to_string(), Visibility::Inherited), "a pad connected: the pad's Use button");
+    }
+
+    #[test]
+    fn find_label_stays_anchored_on_target_under_ui_scale() {
+        let vp_win = Vec2::new(640.0, 380.0);
+        for scale in [0.7_f32, 2.0] {
+            let spot = find_label_spot_ui(vp_win, None, scale);
+            let center_x_win = (spot.min.x + LABEL_W_PX * 0.5) * scale;
+            let bottom_y_win = (spot.min.y + LABEL_H_PX) * scale;
+            assert!((center_x_win - vp_win.x).abs() < 1e-3, "x drift at {scale}");
+            assert!((bottom_y_win - vp_win.y).abs() < 1e-3, "y drift at {scale}");
+        }
     }
 }
