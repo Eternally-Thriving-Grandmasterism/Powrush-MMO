@@ -1855,7 +1855,7 @@ mod tests {
         for base in [14.0_f32, 13.5, 11.0] {
             assert_eq!(satchel_font_px(base, 1.0), base);
             assert_eq!(satchel_font_px(base, 0.1), 11.0);
-            assert_eq!(satchel_font_px(base, 5.0), 22.0);
+            assert_eq!(satchel_font_px(base, 5.0), base * 5.0);
         }
         assert!((satchel_font_px(14.0, 1.35) - 18.9).abs() < 1e-4);
         assert!((satchel_font_px(13.5, 1.35) - 18.225).abs() < 1e-4);
@@ -1933,7 +1933,7 @@ mod tests {
         for base in [WATCH_STRIP_FONT_BASE, PICKUP_FLASH_FONT_BASE] {
             assert_eq!(satchel_font_px(base, 1.0), base);
             assert_eq!(satchel_font_px(base, 0.1), 11.0);
-            assert_eq!(satchel_font_px(base, 5.0), 22.0);
+            assert_eq!(satchel_font_px(base, 5.0), base * 5.0);
         }
         assert!((satchel_font_px(WATCH_STRIP_FONT_BASE, 1.35) - 17.55).abs() < 1e-4);
         assert!((satchel_font_px(PICKUP_FLASH_FONT_BASE, 1.35) - 21.6).abs() < 1e-4);

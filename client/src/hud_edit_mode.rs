@@ -162,9 +162,9 @@ fn boot_load_hud_layout(
     mut edit: ResMut<HudEditMode>,
     mut session: ResMut<HudSessionLayout>,
     mut active: ResMut<ActiveHudPreset>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    view: HudEditView,
 ) {
-    let (view_w, view_h) = primary_view(&windows);
+    let (view_w, view_h) = view.size_ui();
     // HUD-MINIMIZE-BOOT-1. A minimized window reports 0×0: judging the layout there would drop it
     // for the session. Wait for a real size (retry_boot_load_hud_layout); nothing is written.
     if !(view_w > 0.0 && view_h > 0.0) {
@@ -181,9 +181,9 @@ fn retry_boot_load_hud_layout(
     mut edit: ResMut<HudEditMode>,
     mut session: ResMut<HudSessionLayout>,
     mut active: ResMut<ActiveHudPreset>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    view: HudEditView,
 ) {
-    let (view_w, view_h) = primary_view(&windows);
+    let (view_w, view_h) = view.size_ui();
     if !(view_w > 0.0 && view_h > 0.0) {
         return;
     }
@@ -284,7 +284,7 @@ fn drive_edit_mode(
     mut edit: ResMut<HudEditMode>,
     mut session: ResMut<HudSessionLayout>,
     mut active: ResMut<ActiveHudPreset>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    view: HudEditView,
     saves: Query<&Interaction, (Changed<Interaction>, With<HudEditSaveBtn>)>,
     cancels: Query<&Interaction, (Changed<Interaction>, With<HudEditCancelBtn>)>,
     resets: Query<&Interaction, (Changed<Interaction>, With<HudEditResetBtn>)>,
@@ -296,16 +296,19 @@ fn drive_edit_mode(
     if !edit.active {
         return;
     }
-    let (view_w, view_h) = primary_view(&windows);
+    let eff = view.eff();
+    let (view_w, view_h) = view.size_ui();
     // HUD-EDIT-MINIMIZE-1. A minimized window reports 0×0. The editor stands still until it has
     // a real size: no drag release is snapped against a 0×0 view, and the gate is not judged there.
     if !(view_w > 0.0 && view_h > 0.0) {
         return;
     }
-    let cursor = windows
+    let cursor = view
+        .windows
         .iter()
         .next()
-        .and_then(|window| window.cursor_position());
+        .and_then(|window| window.cursor_position())
+        .map(|p| crate::hud_scale::window_vec2_to_ui(p, eff));
 
     if cancels
         .iter()
@@ -449,7 +452,7 @@ fn pressed_grip(grips: &Query<(&Interaction, &HudEditGrip)>, id: &str) -> bool {
 
 fn sync_edit_chrome(
     edit: Res<HudEditMode>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    view: HudEditView,
     mut commands: Commands,
     roots: Query<Entity, With<HudEditRoot>>,
     mut frames: Query<(&HudEditFrame, &mut Node, &mut BorderColor)>,
@@ -462,7 +465,7 @@ fn sync_edit_chrome(
         }
         return;
     }
-    let (view_w, view_h) = primary_view(&windows);
+    let (view_w, view_h) = view.size_ui();
     let frame_count = frames.iter().count();
     if roots.iter().count() != 1 || frame_count != edit.staged.len() {
         for entity in &roots {
@@ -1104,12 +1107,33 @@ fn translated(origin: HudRect, cursor0: Vec2, cursor: Vec2) -> HudRect {
     }
 }
 
-fn primary_view(windows: &Query<&Window, With<PrimaryWindow>>) -> (f32, f32) {
-    windows
+/// HUD-SCALE-1: the primary window plus the effective UiScale, as one system parameter.
+#[derive(bevy::ecs::system::SystemParam)]
+struct HudEditView<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<'w, UiScale>>,
+}
+
+impl HudEditView<'_, '_> {
+    fn eff(&self) -> f32 {
+        crate::hud_scale::sanitized_ui_scale(self.ui_scale.as_deref())
+    }
+    /// Window size in UI px.
+    fn size_ui(&self) -> (f32, f32) {
+        primary_view_ui(&self.windows, self.eff())
+    }
+}
+
+fn primary_view_ui(windows: &Query<&Window, With<PrimaryWindow>>, ui_scale: f32) -> (f32, f32) {
+    let (w, h) = windows
         .iter()
         .next()
         .map(|window| (window.width(), window.height()))
-        .unwrap_or((1024.0, 640.0))
+        .unwrap_or((1024.0, 640.0));
+    (
+        crate::hud_scale::window_px_to_ui_px(w, ui_scale),
+        crate::hud_scale::window_px_to_ui_px(h, ui_scale),
+    )
 }
 
 #[cfg(test)]
@@ -2277,6 +2301,50 @@ mod tests {
     fn lt2_save_hud_logged_warns_once_on_failure_and_never_on_success() {
         let file = hidden_peer_file();
         crate::test_env::failure_logs_once("lt2-hud", "powrush::hud", true, false, || super::save_hud_logged(&file));
+    }
+
+    #[test]
+    fn hud_edit_mode_view_bounds_match_window_under_ui_scale() {
+        // The editor lays frames out with anchor_rect in UI px against the UI-space view size
+        // (primary_view_ui), and reads the cursor in UI px. Check where each preset frame is placed.
+        let win = Vec2::new(1920.0, 1080.0);
+        let cursor_win = Vec2::new(1440.0, 270.0);
+        for scale in [0.7_f32, 2.0] {
+            let view_ui = crate::hud_scale::window_vec2_to_ui(win, scale);
+            let cursor_ui = crate::hud_scale::window_vec2_to_ui(cursor_win, scale);
+            // The cursor keeps its fractional position inside the view, so a drag lands on the same frame.
+            assert!((cursor_ui.x / view_ui.x - cursor_win.x / win.x).abs() < 1e-5, "cursor x fraction at {scale}");
+            assert!((cursor_ui.y / view_ui.y - cursor_win.y / win.y).abs() < 1e-5, "cursor y fraction at {scale}");
+            assert!((cursor_ui * scale - cursor_win).length() < 1e-3, "cursor drift at {scale}");
+            for id in [HudPresetId::Classic, HudPresetId::Minimal] {
+                for anchor in preset(id).anchors {
+                    let one = anchor_rect(anchor, win.x, win.y);
+                    let ui = anchor_rect(anchor, view_ui.x, view_ui.y);
+                    // Drawn on screen the frame is the UI rect times the scale.
+                    let (dx0, dy0, dx1, dy1) = (ui.x0 as f32 * scale, ui.y0 as f32 * scale, ui.x1 as f32 * scale, ui.y1 as f32 * scale);
+                    // It stays inside the window.
+                    assert!(dx0 >= -1.0 && dy0 >= -1.0 && dx1 <= win.x + 1.0 && dy1 <= win.y + 1.0, "{id:?} {} leaves the window at {scale}: {ui:?}", anchor.id);
+                    // It keeps the corner it is pinned to: the gap to that corner scales with UiScale,
+                    // so a right/bottom anchored frame stays on the right/bottom side of the window.
+                    let mut checks: Vec<(&str, f32, f32)> = Vec::new();
+                    match anchor.corner {
+                        HudCorner::TopLeft | HudCorner::BottomLeft => checks.push(("left", one.x0 as f32, dx0)),
+                        HudCorner::TopRight | HudCorner::BottomRight => checks.push(("right", win.x - one.x1 as f32, win.x - dx1)),
+                        HudCorner::TopCentre | HudCorner::BottomCentre => {
+                            let c1 = (one.x0 + one.x1) as f32 * 0.5;
+                            checks.push(("centre", (c1 - win.x * 0.5).abs(), ((dx0 + dx1) * 0.5 - win.x * 0.5).abs()));
+                        }
+                    }
+                    match anchor.corner {
+                        HudCorner::TopLeft | HudCorner::TopCentre | HudCorner::TopRight => checks.push(("top", one.y0 as f32, dy0)),
+                        HudCorner::BottomLeft | HudCorner::BottomCentre | HudCorner::BottomRight => checks.push(("bottom", win.y - one.y1 as f32, win.y - dy1)),
+                    }
+                    for (edge, g1, gd) in checks {
+                        assert!((gd - g1 * scale).abs() <= scale + 1.0, "{id:?} {} {edge} gap drift at {scale}: {gd} vs {}", anchor.id, g1 * scale);
+                    }
+                }
+            }
+        }
     }
 }
 

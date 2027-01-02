@@ -90,15 +90,18 @@ PY
     DISPLAY="$D" xdotool keydown "$key"; sleep 0.5; DISPLAY="$D" xdotool keyup "$key"; sleep "$wait_s"
   }
   mh_seed_dir() {
-    local preset="$1" mode="$2" dir
+    local preset="$1" mode="$2" dir extra=""
     dir="$(mktemp -d)"
+    if [[ -n "${POWRUSH_MENU_HUD_SCALE:-}" ]]; then extra="${extra},\"hud_scale\":${POWRUSH_MENU_HUD_SCALE}"; fi
+    if [[ -n "${POWRUSH_MENU_HUD_AUTO:-}" ]]; then extra="${extra},\"hud_scale_auto\":${POWRUSH_MENU_HUD_AUTO}"; fi
+    if [[ -n "${POWRUSH_MENU_TEXT_SCALE:-}" ]]; then extra="${extra},\"text_scale\":${POWRUSH_MENU_TEXT_SCALE}"; fi
     # The caller registers this directory: command substitution runs in a subshell.
     if [[ "$mode" == "returning" ]]; then
-      printf '{"schema":"powrush_settings_v1","age_confirmed":true,"hud_preset":"%s","graphics_preset":"medium","show_gameplay_tips":false,"comfort_graphics_banner_dismissed":true}\n' "$preset" >"$dir/powrush_settings.json"
+      printf '{"schema":"powrush_settings_v1","age_confirmed":true,"hud_preset":"%s","graphics_preset":"medium","show_gameplay_tips":false,"comfort_graphics_banner_dismissed":true%s}\n' "$preset" "$extra" >"$dir/powrush_settings.json"
       printf '%s\n' '{"schema":"powrush_persona_v1","persona":{"mechanical_race":"Human","body_kit":{"height_band_min":0.85,"height_band_max":1.15,"reach":1.0},"presentation":{"given_name":"Mate","pronouns":"","people":"Unset","class":"Legionnaire","gear_cut":"FollowBuild","phenotype":{"skin_melanin":0.5,"undertone":0.5,"hair_curl":0.5,"hair_density":0.5,"hair_color":0.5,"eye_fold":0.5,"iris_color":0.5,"nose_scale":0.5,"lip_scale":0.5,"jaw_scale":0.5,"height_within_band":0.5,"build_within_band":0.5,"age_presentation":0.5,"scars":false,"vitiligo":false,"freckles":false,"assistive_cane":false,"residual_limb":false},"story":{"player_text":"","ai_assist_used":false,"model_id":null,"player_accepted":false,"shared_in_world":"Private"},"dress_intent":null}}}' >"$dir/powrush_persona.json"
       printf '%s\n' '{"v":1,"seen":["Human"]}' >"$dir/powrush_racial_intro.json"
     else
-      printf '{"schema":"powrush_settings_v1","age_confirmed":true,"hud_preset":"%s","graphics_preset":"medium","comfort_graphics_banner_dismissed":true}\n' "$preset" >"$dir/powrush_settings.json"
+      printf '{"schema":"powrush_settings_v1","age_confirmed":true,"hud_preset":"%s","graphics_preset":"medium","comfort_graphics_banner_dismissed":true%s}\n' "$preset" "$extra" >"$dir/powrush_settings.json"
     fi
     printf '%s\n' "$dir"
   }
@@ -147,7 +150,7 @@ PY
     read -r dims k edges < <(mh_inspect "$dst" "$w" "$h")
     local status="pass" review="none" saved
     saved="$(sed -n 's/.*"hud_preset"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$POWRUSH_USER_DIR/powrush_settings.json" | head -1)"
-    note="${note};saved_preset=${saved:-missing}"
+    note="${note};saved_preset=${saved:-missing};hud_scale=${POWRUSH_MENU_HUD_SCALE:-default};hud_auto=${POWRUSH_MENU_HUD_AUTO:-default}"
     if [[ "$dims" != "${w}x${h}" ]]; then
       status="fail_size"; FAILS=$((FAILS + 1))
     elif [[ "$k" -le 256 ]]; then
@@ -170,6 +173,41 @@ PY
     fi
     mh_start_xvfb "$W" "$H"
     for preset in $PRESETS; do
+      if [[ " $SURFACES " == *" splash "* ]]; then
+        udir="$(mh_seed_dir "$preset" returning)"; MH_TMP_DIRS+=("$udir")
+        xdg_s="$(mktemp -d)"; chmod 700 "$xdg_s"; MH_TMP_DIRS+=("$xdg_s")
+        export POWRUSH_NET=off POWRUSH_AUDIO=off POWRUSH_USER_DIR="$udir" WGPU_BACKEND=vulkan XDG_RUNTIME_DIR="$xdg_s"
+        unset POWRUSH_Q2_FRAME POWRUSH_CAPTURE_NO_UI || true
+        (cd "$ROOT" && exec "$CLIENT") >"${OUT}/.client-${preset}-${sz}-splash.log" 2>&1 &
+        MH_CLIENT_PID=$!
+        end_s=$((SECONDS + DL)); wid=""; grabbed=0
+        while (( SECONDS < end_s )); do
+          kill -0 "$MH_CLIENT_PID" 2>/dev/null || break
+          wid="$(DISPLAY="$D" xdotool search --name Powrush 2>/dev/null | head -1 || true)"
+          if [[ -n "$wid" ]]; then
+            DISPLAY="$D" xdotool windowmove "$wid" 0 0 windowsize --sync "$wid" "$W" "$H" || true
+            break
+          fi
+          sleep 0.2
+        done
+        if [[ -n "$wid" ]]; then
+          DISPLAY="$D" xdotool mousemove 5 5 || true
+          for _ in $(seq 1 60); do
+            kill -0 "$MH_CLIENT_PID" 2>/dev/null || break
+            mh_grab "${OUT}/menu-${preset}-${sz}-splash.png" "$W" "$H"
+            read -r _dims k _edges < <(mh_inspect "${OUT}/menu-${preset}-${sz}-splash.png" "$W" "$H")
+            if [[ -n "$k" && "$k" -gt 8 ]]; then grabbed=1; break; fi
+            sleep 0.2
+          done
+        fi
+        if [[ "$grabbed" == "1" ]]; then
+          printf '%s\t%s\t%sx%s\tsplash\tmenu-%s-%s-splash.png\tpass\t%s\tnone\tearly_splash;hud_scale=%s;hud_auto=%s\n' "$SHA" "$preset" "$W" "$H" "$preset" "$sz" "$k" "${POWRUSH_MENU_HUD_SCALE:-default}" "${POWRUSH_MENU_HUD_AUTO:-default}" >>"$MANIFEST"
+        else
+          printf '%s\t%s\t%sx%s\tsplash\tmenu-%s-%s-splash.png\tfail_blank\t0\tsplash_missed\tearly_splash\n' "$SHA" "$preset" "$W" "$H" "$preset" "$sz" >>"$MANIFEST"
+          FAILS=$((FAILS + 1))
+        fi
+        mh_stop_client
+      fi
       if [[ " $SURFACES " == *" creator "* ]]; then
         udir="$(mh_seed_dir "$preset" fresh)"; MH_TMP_DIRS+=("$udir")
         if mh_launch "$udir" "$W" "$H" "${OUT}/.client-${preset}-${sz}-creator.log" 0; then
@@ -180,6 +218,7 @@ PY
         fi
         mh_stop_client
       fi
+      if [[ " $SURFACES " == *" title "* || " $SURFACES " == *" settings "* || " $SURFACES " == *" settings-hud "* || " $SURFACES " == *" pause "* || " $SURFACES " == *" keybinds "* ]]; then
       udir="$(mh_seed_dir "$preset" returning)"; MH_TMP_DIRS+=("$udir")
       if mh_launch "$udir" "$W" "$H" "${OUT}/.client-${preset}-${sz}-main.log" 1; then
         if [[ " $SURFACES " == *" title "* ]]; then
@@ -188,6 +227,13 @@ PY
         if [[ " $SURFACES " == *" settings "* ]]; then
           mh_tap 3
           mh_record "$preset" "$W" "$H" settings "${OUT}/menu-${preset}-${sz}-settings.png" "title_digit3_settings"
+          mh_tap Escape
+        fi
+        if [[ " $SURFACES " == *" settings-hud "* ]]; then
+          mh_tap 3
+          mh_tap Tab
+          mh_tap Tab
+          mh_record "$preset" "$W" "$H" settings-hud "${OUT}/menu-${preset}-${sz}-settings-hud.png" "title_digit3_tab2_hud"
           mh_tap Escape
         fi
         if [[ " $SURFACES " == *" pause "* || " $SURFACES " == *" keybinds "* ]]; then
@@ -203,13 +249,14 @@ PY
           fi
         fi
       else
-        for s in title settings pause keybinds; do
+        for s in title settings settings-hud pause keybinds; do
           [[ " $SURFACES " == *" $s "* ]] || continue
           printf '%s\t%s\t%s\t%s\tmenu-%s-%s-%s.png\tfail_launch\t0\tlaunch_failed\tsession_failed\n' "$SHA" "$preset" "$sz" "$s" "$preset" "$sz" "$s" >>"$MANIFEST"
           FAILS=$((FAILS + 1))
         done
       fi
       mh_stop_client
+      fi
     done
   done
   rm -f "${OUT}/.probe.png" "${OUT}/.q2skip.png"

@@ -81,9 +81,16 @@ pub const BORDER_HAIRLINE: f32 = 1.0;
 /// Pause plate and satchel.
 pub const BORDER_PLATE: f32 = 1.5;
 
-/// `base × text_scale`, clamped to the type range.
+/// `base × text_scale`, keeping the `TYPE_MIN` (11 px) floor with the 22 px upper cap lifted.
 pub fn scaled_px(base: f32, text_scale: f32) -> f32 {
-    (base * text_scale).clamp(TYPE_MIN, TYPE_MAX)
+    let px = base * text_scale;
+    if px.is_nan() {
+        px
+    } else if px < TYPE_MIN {
+        TYPE_MIN
+    } else {
+        px
+    }
 }
 
 /// `TextFont` for a logical size.
@@ -172,7 +179,7 @@ mod tests {
             assert_eq!(scaled_px(px, 1.0), px);
             assert_eq!(font(px).font_size, FontSize::Px(px / 1.2));
         }
-        assert_eq!((scaled_px(15.0, 0.1), scaled_px(15.0, 5.0)), (TYPE_MIN, TYPE_MAX));
+        assert_eq!((scaled_px(15.0, 0.1), scaled_px(15.0, 5.0)), (TYPE_MIN, 75.0));
         let space = [SPACE_XS, SPACE_S, SPACE_M, SPACE_L, SPACE_XL, SPACE_2XL];
         assert!(space.windows(2).all(|w| w[0] < w[1]) && BORDER_HAIRLINE < BORDER_PLATE);
     }

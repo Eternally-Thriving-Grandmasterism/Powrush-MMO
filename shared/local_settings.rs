@@ -37,6 +37,11 @@ pub const DEFAULT_TEXT_SCALE: f32 = 1.0;
 pub const TEXT_SCALE_MIN: f32 = 0.85;
 pub const TEXT_SCALE_MAX: f32 = 1.35;
 pub const TEXT_SCALE_STEP: f32 = 0.05;
+pub const DEFAULT_HUD_SCALE: f32 = 1.0;
+pub const HUD_SCALE_MIN: f32 = 0.70;
+pub const HUD_SCALE_MAX: f32 = 2.00;
+pub const HUD_SCALE_STEP: f32 = 0.05;
+pub const DEFAULT_HUD_SCALE_AUTO: bool = true;
 
 /// Persisted keyboard keys for INPUT_CANON's remappable Peace actions.
 ///
@@ -352,6 +357,12 @@ pub struct LocalSettings {
     /// UI text scale. Default 1.0. Title contrast palette stays opaque law.
     #[serde(default = "default_text_scale")]
     pub text_scale: f32,
+    /// HUD scale user multiplier (0.70..=2.00, step 0.05). Default 1.0.
+    #[serde(default = "default_hud_scale")]
+    pub hud_scale: f32,
+    /// HUD scale Auto toggle. Default true.
+    #[serde(default = "default_hud_scale_auto")]
+    pub hud_scale_auto: bool,
     /// Esc Comfort graphics preset. Default **Medium** (device-safe).
     /// Applies brightness / text scale / reduced motion / rumble as a bundle.
     /// Also drives mesh LOD (MESH-LOD) and weather-bed fidelity (EARTH-CLIMATE).
@@ -503,6 +514,12 @@ pub fn text_scale_preset_name(scale: f32) -> &'static str {
 
 fn default_text_scale() -> f32 {
     DEFAULT_TEXT_SCALE
+}
+fn default_hud_scale() -> f32 {
+    DEFAULT_HUD_SCALE
+}
+fn default_hud_scale_auto() -> bool {
+    DEFAULT_HUD_SCALE_AUTO
 }
 
 fn default_grove() -> String {
@@ -673,6 +690,8 @@ impl Default for LocalSettings {
             hide_slabs: false,
             brightness: DEFAULT_BRIGHTNESS,
             text_scale: DEFAULT_TEXT_SCALE,
+            hud_scale: DEFAULT_HUD_SCALE,
+            hud_scale_auto: DEFAULT_HUD_SCALE_AUTO,
             graphics_preset: GraphicsPreset::Medium,
             comfort_graphics_banner_dismissed: false,
             grove: default_grove(),
@@ -780,10 +799,18 @@ impl LocalSettings {
         self.text_scale = self.text_scale.clamp(TEXT_SCALE_MIN, TEXT_SCALE_MAX);
     }
 
+    pub fn clamp_hud_scale(&mut self) {
+        if !self.hud_scale.is_finite() {
+            self.hud_scale = DEFAULT_HUD_SCALE;
+        }
+        self.hud_scale = self.hud_scale.clamp(HUD_SCALE_MIN, HUD_SCALE_MAX);
+    }
+
     pub fn clamp_all(&mut self) {
         self.clamp_look();
         self.clamp_brightness();
         self.clamp_text_scale();
+        self.clamp_hud_scale();
         self.normalize_graphics_preset();
         self.normalize_grove();
         self.normalize_colorblind_wells();
@@ -937,9 +964,24 @@ impl LocalSettings {
         };
     }
 
-    /// Reset UI saves classic.
+    /// Reset UI saves classic and resets HUD scale to 1.00 with Auto on (preserves text_scale).
     pub fn reset_hud_preset(&mut self) {
         self.hud_preset = default_hud_preset();
+        self.hud_scale = DEFAULT_HUD_SCALE;
+        self.hud_scale_auto = DEFAULT_HUD_SCALE_AUTO;
+    }
+
+    /// Step user HUD scale up or down by 0.05; stops at 0.70 and 2.00 (no wrap).
+    pub fn step_hud_scale(&mut self, up: bool) {
+        self.clamp_hud_scale();
+        let delta = if up { HUD_SCALE_STEP } else { -HUD_SCALE_STEP };
+        let next = ((self.hud_scale + delta) * 100.0).round() / 100.0;
+        self.hud_scale = next.clamp(HUD_SCALE_MIN, HUD_SCALE_MAX);
+    }
+
+    /// Toggle HUD scale Auto on/off.
+    pub fn toggle_hud_scale_auto(&mut self) {
+        self.hud_scale_auto = !self.hud_scale_auto;
     }
 
     /// Clamp grove to "off" | "light". Missing/unknown → off.
@@ -2499,5 +2541,91 @@ mod tests {
 
         let bad: LocalSettings = serde_json::from_str(r#"{"schema":"powrush_settings_v1","salvage_double_confirm":123}"#).unwrap();
         assert_eq!(bad.salvage_double_confirm, "high_quality");
+    }
+
+    #[test]
+    fn hud_scale_round_trip_all_27_steps_and_auto_modes() {
+        for auto in [true, false] {
+            for i in 0..=26 {
+                let scale = ((70 + i * 5) as f32) / 100.0;
+                let mut s = LocalSettings::default();
+                s.hud_scale = scale;
+                s.hud_scale_auto = auto;
+                s.text_scale = 1.25;
+                let raw = s.to_json().expect("serialize");
+                let back = LocalSettings::from_json(&raw).expect("deserialize");
+                assert!((back.hud_scale - scale).abs() < 1e-4, "step {scale} auto {auto}");
+                assert_eq!(back.hud_scale_auto, auto);
+                assert!((back.text_scale - 1.25).abs() < 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn hud_scale_legacy_missing_keys_and_malformed_recovery() {
+        // Legacy JSON missing both keys -> Auto on, user 1.0, preserves text_scale
+        let legacy = r#"{"schema":"powrush_settings_v1","text_scale":1.25,"hud_preset":"minimal"}"#;
+        let s = LocalSettings::from_json(legacy).expect("legacy");
+        assert!((s.hud_scale - 1.0).abs() < 1e-5);
+        assert!(s.hud_scale_auto);
+        assert!((s.text_scale - 1.25).abs() < 1e-5);
+
+        // Missing hud_scale only
+        let only_auto = r#"{"schema":"powrush_settings_v1","hud_scale_auto":false,"text_scale":1.15}"#;
+        let s = LocalSettings::from_json(only_auto).expect("only_auto");
+        assert!((s.hud_scale - 1.0).abs() < 1e-5);
+        assert!(!s.hud_scale_auto);
+        assert!((s.text_scale - 1.15).abs() < 1e-5);
+
+        // Missing hud_scale_auto only
+        let only_scale = r#"{"schema":"powrush_settings_v1","hud_scale":1.5,"text_scale":0.9}"#;
+        let s = LocalSettings::from_json(only_scale).expect("only_scale");
+        assert!((s.hud_scale - 1.5).abs() < 1e-5);
+        assert!(s.hud_scale_auto);
+        assert!((s.text_scale - 0.9).abs() < 1e-5);
+
+        // Out-of-range clamps
+        let oob = r#"{"schema":"powrush_settings_v1","hud_scale":9.5,"hud_scale_auto":false}"#;
+        assert!((LocalSettings::from_json(oob).unwrap().hud_scale - 2.0).abs() < 1e-5);
+        let low = r#"{"schema":"powrush_settings_v1","hud_scale":0.1,"hud_scale_auto":false}"#;
+        assert!((LocalSettings::from_json(low).unwrap().hud_scale - 0.7).abs() < 1e-5);
+
+        // Wrong types fall back to defaults while keeping text_scale
+        let bad = r#"{"schema":"powrush_settings_v1","hud_scale":"big","hud_scale_auto":42,"text_scale":1.3}"#;
+        let (s, resets) = LocalSettings::from_json_report(bad).expect("bad");
+        assert_eq!(resets, 2);
+        assert!((s.hud_scale - 1.0).abs() < 1e-5);
+        assert!(s.hud_scale_auto);
+        assert!((s.text_scale - 1.3).abs() < 1e-5);
+
+        // Non-finite clamp
+        let mut nf = LocalSettings::default();
+        nf.hud_scale = f32::NAN;
+        nf.clamp_all();
+        assert!((nf.hud_scale - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn hud_scale_step_stops_at_bounds_and_reset_ui_preserves_text_scale() {
+        let mut s = LocalSettings::default();
+        for _ in 0..40 { s.step_hud_scale(true); }
+        assert!((s.hud_scale - 2.0).abs() < 1e-5);
+        s.step_hud_scale(true);
+        assert!((s.hud_scale - 2.0).abs() < 1e-5, "must not wrap at max");
+
+        for _ in 0..40 { s.step_hud_scale(false); }
+        assert!((s.hud_scale - 0.7).abs() < 1e-5);
+        s.step_hud_scale(false);
+        assert!((s.hud_scale - 0.7).abs() < 1e-5, "must not wrap at min");
+
+        s.hud_preset = "minimal".into();
+        s.hud_scale = 1.65;
+        s.hud_scale_auto = false;
+        s.text_scale = 1.30;
+        s.reset_hud_preset();
+        assert_eq!(s.hud_preset, "classic");
+        assert!((s.hud_scale - 1.0).abs() < 1e-5);
+        assert!(s.hud_scale_auto);
+        assert!((s.text_scale - 1.30).abs() < 1e-5);
     }
 }

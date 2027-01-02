@@ -81,6 +81,7 @@ pub mod creator_preview;
 pub mod hero_armour;
 pub mod stone_foliage_clear;
 pub mod hud_first_run; // HUD-FIRST-RUN-POLISH-1
+pub mod hud_scale; // HUD-SCALE-1
 pub mod human_presence;
 pub mod first_whisper;
 pub mod local_human_sim;

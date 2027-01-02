@@ -286,9 +286,9 @@ fn tick_wards_notice_glow(
     glow.glow = tick_well_glow_breath(glow.glow, time.delta_secs());
 }
 
-/// CARD UI-SCALE-SLABS-1 — climate slab type follows `text_scale` (11–22).
+/// CARD UI-SCALE-SLABS-1 / HUD-SCALE-1 — climate slab type follows `text_scale` (11 px floor, upper cap lifted).
 pub fn climate_slab_font_px(text_scale: f32) -> f32 {
-    (14.0 * text_scale).clamp(11.0, 22.0)
+    crate::ui_kit::scaled_px(14.0, text_scale)
 }
 
 fn spawn_climate_state_slab(mut commands: Commands) {
@@ -953,7 +953,7 @@ mod tests {
         assert!((climate_slab_font_px(1.35) - 18.9).abs() < 1e-4);
         assert!((climate_slab_font_px(0.85) - 11.9).abs() < 1e-4);
         assert_eq!(climate_slab_font_px(0.1), 11.0);
-        assert_eq!(climate_slab_font_px(5.0), 22.0);
+        assert_eq!(climate_slab_font_px(5.0), 70.0);
     }
 
     #[test]

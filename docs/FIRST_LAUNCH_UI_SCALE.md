@@ -68,7 +68,7 @@ Test in one line: **press H, and the room must still be nameable; the teaching c
 | Feel | Law |
 |---|---|
 | Title | Play / Continue / Settings remain the three named rows. Settings is reachable on first launch without an account wall. Online row stays visible+disabled — *off (no listen)*. |
-| Settings | UI/text scale (presets + optional slider) lives on the **same** plate as Look / Mute / Invert-Y / Hide guidance / Brightness / Text scale. No second settings door. |
+| Settings | **Text scale** (0.85–1.35, step 0.05) stays on Comfort; **HUD scale · 1.00** (0.70–2.00, step 0.05, −/+) and **Auto · on/off** (default on; scales 1440p and 4K automatically via Bevy `UiScale`) live on the HUD tab of the **same** plate as Look / Mute / Invert-Y / Hide guidance / Brightness / Text scale. Reset UI resets HUD scale to 1.00 and Auto to on while keeping Text scale. No second settings door. |
 | Hands | WASD · **E** · **I** · **H** · **R** (then 1 flow · 2 reserve). Esc pause. L / Q sheets. No F-row. No second Camera3d. |
 | Offline | First run offline. Default binary `cargo run -p powrush-client`. `POWRUSH_NET` off. Zero sockets from this stamp. |
 

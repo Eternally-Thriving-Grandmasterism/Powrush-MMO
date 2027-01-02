@@ -1363,9 +1363,9 @@ pub(crate) fn update_guidance_visibility(
     }
 }
 
-/// CARD UI-SCALE-SLABS-1 — guidance card type follows `text_scale` (11–22).
+/// CARD UI-SCALE-SLABS-1 / HUD-SCALE-1 — guidance card type follows `text_scale` (11 px floor, upper cap lifted).
 pub fn guidance_card_font_px(text_scale: f32) -> f32 {
-    (17.0 * text_scale).clamp(11.0, 22.0)
+    crate::ui_kit::scaled_px(17.0, text_scale)
 }
 
 /// HEARTWOOD-CALL-1. Interim copy; Sherif may veto. The route is in the line because pause hides the strip.
@@ -2097,10 +2097,10 @@ mod tests {
     #[test]
     fn guidance_card_font_follows_text_scale() {
         assert_eq!(guidance_card_font_px(1.0), 17.0);
-        assert_eq!(guidance_card_font_px(1.35), 22.0);
+        assert!((guidance_card_font_px(1.35) - 22.95).abs() < 1e-4);
         assert!((guidance_card_font_px(0.85) - 14.45).abs() < 1e-4);
         assert_eq!(guidance_card_font_px(0.1), 11.0);
-        assert_eq!(guidance_card_font_px(5.0), 22.0);
+        assert_eq!(guidance_card_font_px(5.0), 85.0);
     }
 
     /// CARD UI-SCALE-SLABS-1 — spawn stays 17px; one text-scale bump resizes

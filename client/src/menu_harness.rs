@@ -1871,11 +1871,20 @@ fn check_layout_and_metrics(findings: &mut Vec<Finding>, metrics_lines: &mut Vec
                     .query_filtered::<Entity, With<TitleRoot>>()
                     .single(app.world())
                     .expect("TitleRoot");
+                // The root may stay visible as the dimmer while every Title plate under it is hidden.
+                let plates_hidden = app.world().get::<Children>(title_root).is_some_and(|kids| {
+                    !kids.is_empty()
+                        && kids.iter().all(|k| {
+                            app.world().get::<Visibility>(k) == Some(&Visibility::Hidden)
+                                || app.world().get::<Node>(k).is_some_and(|n| n.display == Display::None)
+                        })
+                });
                 let title_visible = app.world().get::<Visibility>(title_root) != Some(&Visibility::Hidden)
                     && !app
                         .world()
                         .get::<Node>(title_root)
-                        .is_some_and(|n| n.display == Display::None);
+                        .is_some_and(|n| n.display == Display::None)
+                    && !plates_hidden;
                 let title_rects = if title_visible {
                     measure_surface_rects(app.world(), title_root)
                 } else {
@@ -1992,7 +2001,6 @@ pub(crate) fn compute() -> Run {
     exceptions.sort_by(|a, b| (a.surface, a.subject).cmp(&(b.surface, b.subject)));
 
     let incomplete_lines = vec![
-        "hud_scale_corners | forced_only | HUD-FIT-1 proves all 16 forced effective UiScale x text_scale corners + DPI-2 (mh_hud_fit_all_corners_and_dpi2); runtime persisted Auto/UiScale awaits HUD-SCALE-1 | ruling 2".into(),
         "load_to_title_time | unmeasured | not measured in headless CI tests | ruling 5".into(),
         "still_matrix_review | manual | 30 packaged stills (5 surfaces x Classic/Minimal x 1080p/1440p/4K) captured by builder via POWRUSH_CAPTURE_MENU=1 | bound 11".into(),
         "keybind_journal_overlap | unverified | visual check deferred to packaged still review / KEYBIND-NAV-1 | section 4.5".into(),
@@ -2261,7 +2269,7 @@ fn mh_hud_fit_all_corners_and_dpi2() {
         app.world_mut().get_mut::<bevy::ui::ScrollPosition>(sc).unwrap().y = 0.0;
         app.update();
         let mut kb_seen: BTreeSet<Entity> = all_rows.iter().copied().filter(|&e| is_in_view(app.world(), e)).collect();
-        let step_key = if kind == PlateScrollKind::Title { KeyCode::PageDown } else { KeyCode::PageDown };
+        let step_key = KeyCode::PageDown;
         for _ in 0..16 {
             if kb_seen.len() == all_rows.len() { break; }
             tap_key_fast(app, step_key);
@@ -2334,9 +2342,19 @@ fn mh_hud_fit_all_corners_and_dpi2() {
         app.update();
     };
 
-    let set_viewport = |app: &mut App, w: u32, h: u32, dpi: f32, eff_scale: f32, text_scale: f32| {
-        app.world_mut().resource_mut::<bevy::ui::UiScale>().0 = eff_scale;
-        app.world_mut().resource_mut::<LocalSettingsState>().inner.text_scale = text_scale;
+    let set_viewport_persisted = |app: &mut App, w: u32, h: u32, dpi: f32, user_scale: f32, auto_on: bool, text_scale: f32, preset: HudPresetId, expected_ui_scale: f32| {
+        let mut s = LocalSettings::peace_defaults();
+        s.hud_preset = preset.name().to_string();
+        s.hud_scale = user_scale;
+        s.hud_scale_auto = auto_on;
+        s.text_scale = text_scale;
+        s.comfort_graphics_banner_dismissed = true;
+        s.persist();
+        let loaded = LocalSettings::load_or_default();
+        assert!((loaded.hud_scale - user_scale).abs() < 1e-4);
+        assert_eq!(loaded.hud_scale_auto, auto_on);
+        assert!((loaded.text_scale - text_scale).abs() < 1e-4);
+        app.world_mut().resource_mut::<LocalSettingsState>().inner = loaded;
         for mut cam in app.world_mut().query::<&mut Camera>().iter_mut(app.world_mut()) {
             cam.computed.target_info = Some(RenderTargetInfo {
                 physical_size: UVec2::new(w, h),
@@ -2351,6 +2369,11 @@ fn mh_hud_fit_all_corners_and_dpi2() {
         }
         app.update();
         app.update();
+        let actual_scale = app.world().resource::<bevy::ui::UiScale>().0;
+        assert!(
+            (actual_scale - expected_ui_scale).abs() < 1e-3,
+            "persisted UiScale mismatch at {w}x{h}@{dpi}x user={user_scale} auto={auto_on}: got {actual_scale}, want {expected_ui_scale}"
+        );
     };
 
     let configs: [(u32, u32, f32, f32, f32, &str); 10] = [
@@ -2375,7 +2398,7 @@ fn mh_hud_fit_all_corners_and_dpi2() {
         for &(w, h, dpi, eff_scale, text_scale, tag) in &configs {
             *app.world_mut().resource_mut::<LaunchDoor>() = LaunchDoor::Title;
             app.world_mut().resource_mut::<HouseLabel>().settings_open = false;
-            set_viewport(&mut app, w, h, dpi, eff_scale, text_scale);
+            set_viewport_persisted(&mut app, w, h, dpi, eff_scale, false, text_scale, preset, eff_scale);
 
             // 1. Title
             {
@@ -2416,5 +2439,136 @@ fn mh_hud_fit_all_corners_and_dpi2() {
     assert_eq!(checked, 20 * 9, "expected 16 corners + 4 DPI-2 cases x 9 surfaces = 180 checks");
     assert!(scrolled_cases > 0, "expected at least some 720p UiScale=2.0 corners to exercise in-plate scrolling");
     assert_eq!(reach_cases, scrolled_cases, "every scrolled corner must run mouse, keyboard and pad reach");
+    // HUD-SCALE-1: Auto-table cases (PATHS §2) and legacy-save case through persisted settings.
+    let mut app = build_layout_app(1920, 1080, 1.0, 1.0, HudPresetId::Classic);
+    app.world_mut().resource_mut::<HouseLabel>().persist_present = true;
+    let auto_table: [(u32, u32, f32, f32); 6] = [
+        (1280, 720, 1.0, 1.0),
+        (1920, 1080, 1.0, 1.0),
+        (2560, 1440, 1.0, 1440.0 / 1080.0),
+        (3840, 2160, 1.0, 2.0),
+        (3840, 2160, 1.5, 1440.0 / 1080.0),
+        (3840, 2160, 2.0, 1.0),
+    ];
+    for &(w, h, dpi, want) in &auto_table {
+        *app.world_mut().resource_mut::<LaunchDoor>() = LaunchDoor::Title;
+        app.world_mut().resource_mut::<HouseLabel>().settings_open = true;
+        *app.world_mut().resource_mut::<PauseTab>() = PauseTab::Hud;
+        set_viewport_persisted(&mut app, w, h, dpi, 1.0, true, 1.0, HudPresetId::Classic, want);
+        let root = find_pause_root(app.world_mut());
+        let (clipped, _scrolled, overlaps) = count_clips_and_overlaps(app.world(), root, w, h);
+        assert_eq!((clipped, overlaps), (0, 0), "Auto-table HUD tab failed at {w}x{h}@{dpi}x");
+    }
+    // Legacy save missing hud_scale and hud_scale_auto -> Auto on, user 1.0, preserves text_scale 1.25.
+    let settings_path = std::path::PathBuf::from(std::env::var_os("POWRUSH_USER_DIR").expect("POWRUSH_USER_DIR")).join("powrush_settings.json");
+    std::fs::write(
+        &settings_path,
+        r#"{"schema":"powrush_settings_v1","age_confirmed":true,"hud_preset":"classic","text_scale":1.25,"comfort_graphics_banner_dismissed":true}"#,
+    )
+    .expect("write legacy settings");
+    let legacy = LocalSettings::load_or_default();
+    assert!((legacy.hud_scale - 1.0).abs() < 1e-5);
+    assert!(legacy.hud_scale_auto);
+    assert!((legacy.text_scale - 1.25).abs() < 1e-5);
+    app.world_mut().resource_mut::<LocalSettingsState>().inner = legacy;
+    for mut cam in app.world_mut().query::<&mut Camera>().iter_mut(app.world_mut()) {
+        cam.computed.target_info = Some(RenderTargetInfo {
+            physical_size: UVec2::new(3840, 2160),
+            scale_factor: 1.0,
+        });
+    }
+    for mut win in app.world_mut().query_filtered::<&mut Window, With<PrimaryWindow>>().iter_mut(app.world_mut()) {
+        win.resolution = WindowResolution::new(3840, 2160).with_scale_factor_override(1.0);
+    }
+    app.update();
+    app.update();
+    assert!((app.world().resource::<bevy::ui::UiScale>().0 - 2.0).abs() < 1e-3, "legacy save at 4K must resolve Auto 2.0");
+
     println!("hud_fit_reach scrolled_cases={scrolled_cases} reach_cases={reach_cases} inputs=3 input_checks={}", reach_cases * 3);
+}
+
+#[test]
+fn mh_settings_over_title_hides_every_title_plate_descendant() {
+    use crate::title_screen::{PlateScrollKind, PlateScrollRail, TitleGardenWantText, TitlePlate, TitlePlayBtn};
+    use bevy::camera::visibility::NoCpuCulling;
+
+    fn descendants(world: &World, root: Entity) -> Vec<Entity> {
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(c) = world.get::<Children>(e) {
+                for child in c.iter() {
+                    out.push(child);
+                    stack.push(child);
+                }
+            }
+        }
+        out
+    }
+    fn seen(world: &World, e: Entity) -> bool {
+        world.get::<ViewVisibility>(e).is_some_and(|v| v.get())
+    }
+
+    let _dir = ScratchDir::new("mh-settings-title-visibility");
+    for preset in [HudPresetId::Classic, HudPresetId::Minimal] {
+        let mut app = build_layout_app(1280, 720, 1.0, 1.35, preset);
+        {
+            let mut s = app.world_mut().resource_mut::<LocalSettingsState>();
+            s.inner.hud_scale = 2.0;
+            s.inner.hud_scale_auto = false;
+        }
+        *app.world_mut().resource_mut::<LaunchDoor>() = LaunchDoor::Title;
+        app.world_mut().resource_mut::<HouseLabel>().settings_open = false;
+        app.update();
+        app.update();
+
+        let plate = app.world_mut().query_filtered::<Entity, With<TitlePlate>>().single(app.world()).unwrap();
+        let root = app.world_mut().query_filtered::<Entity, With<TitleRoot>>().single(app.world()).unwrap();
+        // A nested node that is explicitly visible stands for any other writer on the Title plate.
+        let extra = app.world_mut().spawn((Node::default(), Visibility::Visible, ChildOf(plate))).id();
+        app.update();
+
+        let mut all = descendants(app.world(), plate);
+        for e in all.iter().copied().chain([root, plate]) {
+            if app.world().get::<ViewVisibility>(e).is_some() {
+                app.world_mut().entity_mut(e).insert(NoCpuCulling);
+            }
+        }
+        app.update();
+        app.update();
+
+        let rail = app.world_mut().query::<(Entity, &PlateScrollRail)>().iter(app.world())
+            .find(|(_, r)| r.0 == PlateScrollKind::Title).map(|(e, _)| e).expect("Title scroll rail");
+        let garden = app.world_mut().query_filtered::<Entity, With<TitleGardenWantText>>().single(app.world()).unwrap();
+        let play = app.world_mut().query_filtered::<Entity, With<TitlePlayBtn>>().single(app.world()).unwrap();
+        for (name, e) in [("Title scroll rail", rail), ("TitleGardenWantText", garden), ("Play", play), ("explicit child", extra)] {
+            assert!(all.contains(&e), "{preset:?}: {name} is not under TitlePlate");
+            assert!(seen(app.world(), e), "{preset:?}: {name} must show on Title");
+        }
+        let before: Vec<(Entity, bool)> = all.iter().map(|&e| (e, seen(app.world(), e))).collect();
+
+        app.world_mut().resource_mut::<HouseLabel>().settings_open = true;
+        for frame in 0..3 {
+            app.update();
+            all = descendants(app.world(), plate);
+            assert!(!all.is_empty());
+            let visible: Vec<String> = all.iter()
+                .filter(|&&e| seen(app.world(), e)
+                    || app.world().get::<InheritedVisibility>(e).is_some_and(|v| v.get()))
+                .map(|&e| format!("{e:?} {:?} {:?}", app.world().get::<Visibility>(e),
+                    app.world().get::<Text>(e).map(|t| t.as_str().to_string())))
+                .collect();
+            assert!(visible.is_empty(), "{preset:?} frame {frame}: Title descendants visible under Settings: {visible:?}");
+            assert!(seen(app.world(), root), "{preset:?}: Title dimmer must remain");
+        }
+
+        app.world_mut().resource_mut::<HouseLabel>().settings_open = false;
+        app.update();
+        app.update();
+        for (e, was) in before {
+            if app.world().get_entity(e).is_ok() {
+                assert_eq!(seen(app.world(), e), was, "{preset:?}: {e:?} did not return to its Title visibility");
+            }
+        }
+    }
 }

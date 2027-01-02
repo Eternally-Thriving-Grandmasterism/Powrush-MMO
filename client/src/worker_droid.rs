@@ -1253,12 +1253,28 @@ type WorldCam<'w, 's> = Query<
 >;
 
 /// Projects the subtle overhead status pill above the deployed Mining Droid.
+/// HUD-SCALE-1: the world camera plus the effective UiScale, as one system parameter.
+#[derive(SystemParam)]
+struct DroidPillView<'w, 's> {
+    world_cam: WorldCam<'w, 's>,
+    ui_scale: Option<Res<'w, UiScale>>,
+}
+
+fn droid_pill_ui_pos(screen_win: Vec2, size_win: Vec2, ui_scale: f32) -> Vec2 {
+    let screen = crate::hud_scale::window_vec2_to_ui(screen_win, ui_scale);
+    let size = crate::hud_scale::window_vec2_to_ui(size_win, ui_scale);
+    Vec2::new(
+        (screen.x - PILL_W_PX * 0.5).clamp(8.0, (size.x - PILL_W_PX - 8.0).max(8.0)),
+        (screen.y - PILL_H_PX).clamp(64.0, (size.y - PILL_H_PX - 8.0).max(64.0)),
+    )
+}
+
 fn update_droid_status_pill(
     mut cmd: Commands,
     state: Res<WorkerDroidState>,
     travel: Option<Res<HexTravelState>>,
     ui_cam: Query<Entity, With<LivedUiCamera>>,
-    world_cam: WorldCam,
+    view: DroidPillView,
     mut pill_root: Query<(&mut Node, &mut Visibility), With<DroidPillRoot>>,
     mut pill_text: Query<&mut Text, With<DroidPillStateText>>,
 ) {
@@ -1313,7 +1329,7 @@ fn update_droid_status_pill(
         *vis = Visibility::Hidden;
         return;
     }
-    let Ok((cam, cam_tf)) = world_cam.single() else {
+    let Ok((cam, cam_tf)) = view.world_cam.single() else {
         *vis = Visibility::Hidden;
         return;
     };
@@ -1331,8 +1347,10 @@ fn update_droid_status_pill(
         return;
     }
 
-    node.left = Val::Px((screen.x - PILL_W_PX * 0.5).clamp(8.0, (size.x - PILL_W_PX - 8.0).max(8.0)));
-    node.top = Val::Px((screen.y - PILL_H_PX).clamp(64.0, (size.y - PILL_H_PX - 8.0).max(64.0)));
+    let eff = crate::hud_scale::sanitized_ui_scale(view.ui_scale.as_deref());
+    let pos = droid_pill_ui_pos(screen, size, eff);
+    node.left = Val::Px(pos.x);
+    node.top = Val::Px(pos.y);
     *vis = Visibility::Visible;
 
     if let Ok(mut txt) = pill_text.single_mut() {
@@ -1775,5 +1793,18 @@ mod tests {
         }
         let nacelle_count = names.iter().filter(|n| n.as_str() == "MiningDroidNacelle").count();
         assert_eq!(nacelle_count, 2, "twin stabilizer nacelles");
+    }
+
+    #[test]
+    fn droid_pill_stays_anchored_on_target_under_ui_scale() {
+        let screen_win = Vec2::new(960.0, 540.0);
+        let size_win = Vec2::new(1920.0, 1080.0);
+        for scale in [0.7_f32, 2.0] {
+            let pos = droid_pill_ui_pos(screen_win, size_win, scale);
+            let center_x_win = (pos.x + PILL_W_PX * 0.5) * scale;
+            let bottom_y_win = (pos.y + PILL_H_PX) * scale;
+            assert!((center_x_win - screen_win.x).abs() < 1e-3, "x drift at {scale}");
+            assert!((bottom_y_win - screen_win.y).abs() < 1e-3, "y drift at {scale}");
+        }
     }
 }

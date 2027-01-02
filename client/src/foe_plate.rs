@@ -145,11 +145,21 @@ struct PlateUi<'w, 's> {
     parts: PlateParts<'w, 's>,
 }
 
+fn foe_plate_spot_ui(vp_win: Vec2, hero_win: Option<Rect>, ui_scale: f32) -> Rect {
+    let vp = crate::hud_scale::window_vec2_to_ui(vp_win, ui_scale);
+    let hero = hero_win.map(|r| crate::hud_scale::window_rect_to_ui(r, ui_scale));
+    clear_of_hero(
+        Rect::from_corners(Vec2::new(vp.x - PLATE_W_PX / 2.0, vp.y - PLATE_H_PX), Vec2::new(vp.x + PLATE_W_PX / 2.0, vp.y)),
+        hero,
+    )
+}
+
 fn foe_plate(
     mut cmd: Commands,
     time: Res<Time>,
     (mut mem, mut rect): (ResMut<FoePlateMemory>, ResMut<FoePlateRect>),
     (combat, travel, presence): FightState,
+    ui_scale: Option<Res<UiScale>>,
     view: PlateView,
     mut out: PlateUi,
 ) {
@@ -193,7 +203,8 @@ fn foe_plate(
     };
     let _ = root;
     // Centre the plate column on the head point; its bottom edge sits on that point. COMBAT-BARS-1: over the hero's head it rises clear.
-    let spot = clear_of_hero(Rect::from_corners(Vec2::new(vp.x - PLATE_W_PX / 2.0, vp.y - PLATE_H_PX), Vec2::new(vp.x + PLATE_W_PX / 2.0, vp.y)), hero);
+    let eff = crate::hud_scale::sanitized_ui_scale(ui_scale.as_deref());
+    let spot = foe_plate_spot_ui(vp, hero, eff);
     node.left = Val::Px(spot.min.x);
     node.top = Val::Px(spot.min.y);
     let want = Some(spot);
@@ -440,5 +451,17 @@ mod tests {
         for _ in 0..3 { app.update(); }
         assert_eq!(text(&mut app), crate::combat_core::PREDATOR_NAME, "at the Prowler the plate still reads its name");
         assert_eq!(plate_parts(&mut app).0, Visibility::Visible);
+    }
+
+    #[test]
+    fn foe_plate_stays_anchored_on_target_under_ui_scale() {
+        let vp_win = Vec2::new(800.0, 420.0);
+        for scale in [0.7_f32, 2.0] {
+            let spot = foe_plate_spot_ui(vp_win, None, scale);
+            let center_x_win = (spot.min.x + PLATE_W_PX * 0.5) * scale;
+            let bottom_y_win = (spot.min.y + PLATE_H_PX) * scale;
+            assert!((center_x_win - vp_win.x).abs() < 1e-3, "x drift at {scale}");
+            assert!((bottom_y_win - vp_win.y).abs() < 1e-3, "y drift at {scale}");
+        }
     }
 }

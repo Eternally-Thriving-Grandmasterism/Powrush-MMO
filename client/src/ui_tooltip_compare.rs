@@ -1313,10 +1313,15 @@ fn set_if_changed(t: &mut Text, v: &str) {
     }
 }
 
+fn tooltip_view_ui(win_size: Vec2, ui_scale: f32) -> Vec2 {
+    crate::hud_scale::window_vec2_to_ui(win_size, ui_scale)
+}
+
 fn update_tooltip(
     inv: Res<HumanInventory>,
     read: SourceRead,
     binds: Option<Res<crate::keybind_remap::KeybindMap>>,
+    ui_scale: Option<Res<UiScale>>,
     mut focus: ResMut<TooltipFocus>,
     mut views: TipViews,
 ) {
@@ -1396,14 +1401,16 @@ fn update_tooltip(
         }
     }
 
-    // Viewport and Inventory rect in logical px.
-    let view = views
+    // Viewport and Inventory rect in UI logical px (under UiScale).
+    let eff = crate::hud_scale::sanitized_ui_scale(ui_scale.as_deref());
+    let view_win = views
         .windows
         .iter()
         .next()
         .map_or(Vec2::new(1280.0, 800.0), |w| {
             Vec2::new(w.width(), w.height())
         });
+    let view = tooltip_view_ui(view_win, eff);
     let inv_rect = views
         .inventory_root
         .iter()
@@ -2350,5 +2357,22 @@ mod tests {
             cells: crate::hunt_skin::MATERIAL_CAP,
             ..Default::default()
         })));
+    }
+
+    #[test]
+    fn tooltip_placement_stays_inside_scaled_viewport_under_ui_scale() {
+        let win = Vec2::new(1920.0, 1080.0);
+        let tip = Vec2::new(260.0, 180.0);
+        let cmp = Some(Vec2::new(240.0, 180.0));
+        for scale in [0.7_f32, 2.0] {
+            let view = tooltip_view_ui(win, scale);
+            let inv = Rect { x: 16.0, y: view.y * 0.3, w: 300.0, h: 300.0 };
+            let (tip_at, cmp_at) = place_tooltip_group(inv, tip, cmp, view);
+            assert!(tip_at.x >= 0.0 && tip_at.x + tip.x <= view.x + 1.0, "tip x at {scale}: {tip_at:?} in {view:?}");
+            assert!(tip_at.y >= 0.0 && tip_at.y + tip.y <= view.y + 1.0, "tip y at {scale}: {tip_at:?} in {view:?}");
+            if let Some(c) = cmp_at {
+                assert!(c.x >= 0.0 && c.x + 240.0 <= view.x + 1.0, "cmp x at {scale}");
+            }
+        }
     }
 }

@@ -259,13 +259,18 @@ pub(crate) fn hive_radius_px(window_height: f32) -> f32 {
     COMBAT_TEXT_HIVE_R_OF_HEIGHT * window_height
 }
 
+type CombatTextPlateFoeScale<'w, 's> = (
+    Option<Res<'w, crate::foe_plate::FoePlateRect>>,
+    Query<'w, 's, &'static GlobalTransform, With<crate::combat_core::Predator>>,
+    Option<Res<'w, UiScale>>,
+);
 pub(crate) fn combat_text_post(
     mut cmd: Commands, time: Res<Time>, mut queue: ResMut<CombatTextQueue>, mut log: ResMut<CombatTextLog>, mut float: ResMut<CombatTextFloaters>,
     mut rendered: ResMut<CombatLogRendered>,
     settings: Option<Res<LocalSettingsState>>, presence: Option<Res<SoftPresence>>, ui: Query<Entity, With<LivedUiCamera>>, world: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<LivedUiCamera>)>,
     win: Query<&Window, With<PrimaryWindow>>, mut floaters: Query<(Entity, &CombatFloater, &mut Node, &mut Visibility, &Text), Without<CombatLogRoot>>,
     mut roots: Query<(Entity, &mut Visibility, &Children), With<CombatLogRoot>>, mut log_root: Local<Option<Entity>>,
-    (plate, foe): (Option<Res<crate::foe_plate::FoePlateRect>>, Query<&GlobalTransform, With<crate::combat_core::Predator>>),
+    (plate, foe, ui_scale): CombatTextPlateFoeScale,
 ) {
     let Some(settings) = settings else { queue.events.clear(); return; };
     let (s, now) = (settings.inner.clone(), time.elapsed_secs_f64());
@@ -282,15 +287,17 @@ pub(crate) fn combat_text_post(
         cmd.spawn((CombatFloater { anchor: at, until: now + f64::from(FLOAT_SECS), lift_px, lane, side }, Visibility::Hidden, Node { position_type: PositionType::Absolute, ..default() }, UiTargetCamera(ui_cam), Text::new(line), TextFont { font_size: FontSize::Px(font_px), ..default() }, TextColor(color)));
     }
     if let (Ok((cam, gt)), Ok(window)) = (world.single(), win.single()) {
-        let h = window.resolution.height();
+        let eff = crate::hud_scale::sanitized_ui_scale(ui_scale.as_deref());
+        let h = crate::hud_scale::window_px_to_ui_px(window.resolution.height(), eff);
         let hive = s.combat_layout == "hive";
         let hive_r = if hive { hive_radius_px(h) } else { 0.0 };
-        let hive_center = hive.then(|| presence.as_ref().and_then(|p| cam.world_to_viewport(gt, p.render_position(0.0)).ok())).flatten();
+        let hive_center = hive.then(|| presence.as_ref().and_then(|p| cam.world_to_viewport(gt, p.render_position(0.0)).ok().map(|v| crate::hud_scale::window_vec2_to_ui(v, eff)))).flatten();
         let plate = plate.and_then(|p| p.0);
         let mut placed: Vec<(Entity, RowItem)> = Vec::new();
         for (e, f, _, _, text) in &floaters {
             if now >= f.until { cmd.entity(e).despawn(); continue; }
-            if let Ok(vp) = cam.world_to_viewport(gt, f.anchor + Vec3::Y * float_lift_m(f.side)) {
+            if let Ok(vp_win) = cam.world_to_viewport(gt, f.anchor + Vec3::Y * float_lift_m(f.side)) {
+                let vp = crate::hud_scale::window_vec2_to_ui(vp_win, eff);
                 let lift = f32::from(f.lane) * font_px * LANE_FONTS; // the lane holds the kind lift (lowest lane) and the separation
                 let width = text.0.chars().count() as f32 * font_px * 0.6;
                 let mut screen = Vec2::new(float_x(f.side, vp.x, width), float_screen_y(vp.y, lift));
@@ -325,15 +332,20 @@ pub(crate) fn combat_text_post(
 fn combat_text_hive_log_anchor(
     settings: Option<Res<LocalSettingsState>>, presence: Option<Res<SoftPresence>>,
     world: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<LivedUiCamera>)>, win: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
     mut log_nodes: Query<&mut Node, With<CombatLogRoot>>,
 ) {
     let Some(settings) = settings else { return; };
     if settings.inner.combat_layout != "hive" { return; }
     let Ok(window) = win.single() else { return };
-    let h = window.resolution.height();
+    let eff = crate::hud_scale::sanitized_ui_scale(ui_scale.as_deref());
+    let h = crate::hud_scale::window_px_to_ui_px(window.resolution.height(), eff);
     let hive_r = hive_radius_px(h);
     let Ok((cam, gt)) = world.single() else { return };
-    let char_vp = presence.and_then(|p| cam.world_to_viewport(gt, p.render_position(0.0)).ok().map(|vp| Vec2::new(vp.x, h - vp.y)));
+    let char_vp = presence.and_then(|p| cam.world_to_viewport(gt, p.render_position(0.0)).ok().map(|vp| {
+        let u = crate::hud_scale::window_vec2_to_ui(vp, eff);
+        Vec2::new(u.x, h - u.y)
+    }));
     let Some(center) = char_vp else { return };
     for mut node in &mut log_nodes {
         let anchor = hive_clamp_screen(center, center + Vec2::new(0.0, hive_r * 0.4), hive_r);
@@ -827,4 +839,43 @@ mod tests {
         assert!(float_lift_m(FloatSide::Hero) > 0.9 && float_lift_m(FloatSide::Foe) == crate::foe_plate::PLATE_LIFT && float_lift_m(FloatSide::Hero) != float_lift_m(FloatSide::Foe));
     }
 
+
+    #[test]
+    fn combat_text_stays_on_target_and_keeps_relative_size_under_ui_scale() {
+        // Placement the runtime writes to node.left/node.top: float_x / float_screen_y on the UI-space anchor.
+        let place = |vp_win: Vec2, side: FloatSide, lane: u8, font_px: f32, scale: f32| {
+            let vp = crate::hud_scale::window_vec2_to_ui(vp_win, scale);
+            let width = 6.0 * font_px * 0.6;
+            let lift = f32::from(lane) * font_px * LANE_FONTS;
+            Vec2::new(float_x(side, vp.x, width), float_screen_y(vp.y, lift))
+        };
+        let vp_win = Vec2::new(960.0, 540.0);
+        let mut s_small = shared::local_settings::LocalSettings::default();
+        s_small.combat_text_size = "small".into();
+        let mut s_large = shared::local_settings::LocalSettings::default();
+        s_large.combat_text_size = "large".into();
+        let base_ratio = combat_text_font_px(&s_large) / combat_text_font_px(&s_small);
+        for side in [FloatSide::Hero, FloatSide::Foe] {
+            let font_px = combat_text_font_px(&s_small);
+            let at_one = place(vp_win, side, 1, font_px, 1.0);
+            let off_one = at_one - vp_win;
+            for scale in [0.7_f32, 2.0] {
+                let at = place(vp_win, side, 1, font_px, scale);
+                // Drawn on screen at at * scale. The target anchor lands on the same window spot as at UiScale 1,
+                // and the column gap and lane lift, which are UI px, scale with it, so the float stays beside its body.
+                let drawn = at * scale;
+                let anchor_drawn = crate::hud_scale::window_vec2_to_ui(vp_win, scale) * scale;
+                assert!((anchor_drawn - vp_win).length() < 1e-3, "{side:?} anchor drift at {scale}");
+                let off = drawn - anchor_drawn;
+                assert!((off - off_one * scale).length() < 1e-3, "{side:?} placement drift at {scale}: {off:?} vs {:?}", off_one * scale);
+                // The float keeps its side of the body.
+                if side == FloatSide::Hero { assert!(off.x < 0.0); } else { assert!(off.x > 0.0); }
+                assert!(off.y < 0.0, "lane lift moves the float up");
+            }
+        }
+        for scale in [0.7_f32, 2.0] {
+            let scaled_ratio = (combat_text_font_px(&s_large) * scale) / (combat_text_font_px(&s_small) * scale);
+            assert!((scaled_ratio - base_ratio).abs() < 1e-5);
+        }
+    }
 }
