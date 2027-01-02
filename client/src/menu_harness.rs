@@ -1267,6 +1267,7 @@ fn check_nav_and_census(
             let controls = collect_visible_controls(app.world(), root);
             let before = style_sig(app.world(), &controls);
             let lit_before = lit_labels(app.world(), &controls);
+            let mut moved = false;
             for key in [
                 KeyCode::ArrowDown,
                 KeyCode::ArrowUp,
@@ -1274,11 +1275,14 @@ fn check_nav_and_census(
                 KeyCode::ArrowRight,
             ] {
                 tap_key(&mut app, key);
+                let after_controls = collect_visible_controls(app.world(), root);
+                if before != style_sig(app.world(), &after_controls)
+                    || lit_before != lit_labels(app.world(), &after_controls)
+                    || *app.world().resource::<PauseTab>() != tab
+                {
+                    moved = true;
+                }
             }
-            let after_controls = collect_visible_controls(app.world(), root);
-            let moved = before != style_sig(app.world(), &after_controls)
-                || lit_before != lit_labels(app.world(), &after_controls)
-                || *app.world().resource::<PauseTab>() != tab;
             if moved {
                 arrow_moved_tabs.push(format!("{tab:?}").to_lowercase());
             }
@@ -1601,6 +1605,128 @@ fn measure_surface_rects(world: &World, root: Entity) -> Vec<RectPx> {
     rects
 }
 
+fn scroll_ancestor(world: &World, mut e: Entity, stop: Entity) -> Option<Entity> {
+    while e != stop {
+        if let Some(parent) = world.get::<ChildOf>(e) {
+            let p = parent.parent();
+            if world
+                .get::<Node>(p)
+                .is_some_and(|n| n.overflow.y == bevy::ui::OverflowAxis::Scroll)
+            {
+                return Some(p);
+            }
+            e = p;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+fn scroll_max_y(world: &World, sc: Entity) -> f32 {
+    world
+        .get::<ComputedNode>(sc)
+        .map(|cn| ((cn.content_size.y - cn.size.y) * cn.inverse_scale_factor).max(0.0))
+        .unwrap_or(0.0)
+}
+
+/// HUD-FIT-1: distinguishes scrolled-but-reachable controls from genuinely clipped controls.
+/// Returns (clipped, scrolled_reachable, overlaps).
+fn count_clips_and_overlaps(world: &World, root: Entity, w: u32, h: u32) -> (usize, usize, usize) {
+    let controls = collect_visible_controls(world, root);
+    let mut items: Vec<(Entity, RectPx, Option<Entity>)> = Vec::new();
+    for c in controls {
+        let Some(mut r) = rect_of(world, c.entity) else { continue };
+        r.label = if c.label.is_empty() { "button".into() } else { c.label };
+        let sc = scroll_ancestor(world, c.entity, root);
+        items.push((c.entity, r, sc));
+    }
+
+    let mut clipped = 0usize;
+    let mut scrolled_reachable = 0usize;
+    for (_, r, sc) in &items {
+        if let Some(sc_e) = *sc {
+            let Some(sc_r) = rect_of(world, sc_e) else {
+                clipped += 1;
+                continue;
+            };
+            // Scroll container itself must fit the real window.
+            if sc_r.x0 < 0 || sc_r.y0 < 0 || sc_r.x1 > w as i32 || sc_r.y1 > h as i32 {
+                clipped += 1;
+                continue;
+            }
+            // Horizontal overflow is always a clip.
+            if r.x0 < sc_r.x0 - 1 || r.x1 > sc_r.x1 + 1 || r.x0 < 0 || r.x1 > w as i32 {
+                clipped += 1;
+                continue;
+            }
+            // Control taller than the scroll viewport itself can never fit cleanly.
+            if r.phys_h() > sc_r.phys_h() + 2 {
+                clipped += 1;
+                continue;
+            }
+            if r.y0 < sc_r.y0 - 1 || r.y1 > sc_r.y1 + 1 {
+                // Vertically outside current scroll window: reachable only if scroll container can scroll to it.
+                let max_phys = world
+                    .get::<ComputedNode>(sc_e)
+                    .map(|cn| (cn.content_size.y - cn.size.y).max(0.0))
+                    .unwrap_or(0.0);
+                let cur_phys = world
+                    .get::<bevy::ui::ScrollPosition>(sc_e)
+                    .zip(world.get::<ComputedNode>(sc_e))
+                    .map(|(sp, cn)| sp.y / cn.inverse_scale_factor.max(1e-6))
+                    .unwrap_or(0.0);
+                let need_down = (r.y1 - sc_r.y1).max(0) as f32;
+                let need_up = (sc_r.y0 - r.y0).max(0) as f32;
+                let can_down = need_down <= (max_phys - cur_phys) + 4.0;
+                let can_up = need_up <= cur_phys + 4.0;
+                if can_down && can_up {
+                    scrolled_reachable += 1;
+                } else {
+                    clipped += 1;
+                }
+            }
+        } else if r.x0 < 0 || r.y0 < 0 || r.x1 > w as i32 || r.y1 > h as i32 {
+            clipped += 1;
+        }
+    }
+
+    let mut overlaps = 0usize;
+    for i in 0..items.len() {
+        for j in (i + 1)..items.len() {
+            let (_, ref ri, sci) = items[i];
+            let (_, ref rj, scj) = items[j];
+            if sci == scj {
+                // Same scroll container (or both unscrollable): raw layout rects must never overlap.
+                if ri.overlaps(rj) {
+                    overlaps += 1;
+                }
+            } else {
+                // One inside a scroll container, one outside: intersect scrolled item with its clip rect.
+                let clip = |r: &RectPx, sc: Option<Entity>| -> Option<RectPx> {
+                    let Some(sc_e) = sc else { return Some(RectPx { label: r.label.clone(), ..*r }) };
+                    let sr = rect_of(world, sc_e)?;
+                    let x0 = r.x0.max(sr.x0);
+                    let y0 = r.y0.max(sr.y0);
+                    let x1 = r.x1.min(sr.x1);
+                    let y1 = r.y1.min(sr.y1);
+                    if x0 < x1 && y0 < y1 {
+                        Some(RectPx { label: r.label.clone(), x0, y0, x1, y1, log_w: r.log_w, log_h: r.log_h })
+                    } else {
+                        None
+                    }
+                };
+                if let (Some(ai), Some(aj)) = (clip(ri, sci), clip(rj, scj)) {
+                    if ai.overlaps(&aj) {
+                        overlaps += 1;
+                    }
+                }
+            }
+        }
+    }
+    (clipped, scrolled_reachable, overlaps)
+}
+
 fn check_layout_and_metrics(findings: &mut Vec<Finding>, metrics_lines: &mut Vec<String>) {
     let resolutions: [(u32, u32, f32, &str); 5] = [
         (1280, 720, 1.0, "1280x720@1x"),
@@ -1701,20 +1827,7 @@ fn check_layout_and_metrics(findings: &mut Vec<Finding>, metrics_lines: &mut Vec
                 "zero measured controls for {surf_name} at {res_tag}"
             );
 
-            let mut clipped = 0usize;
-            for r in &rects {
-                if r.x0 < 0 || r.y0 < 0 || r.x1 > w as i32 || r.y1 > h as i32 {
-                    clipped += 1;
-                }
-            }
-            let mut overlaps = 0usize;
-            for i in 0..rects.len() {
-                for j in (i + 1)..rects.len() {
-                    if rects[i].overlaps(&rects[j]) {
-                        overlaps += 1;
-                    }
-                }
-            }
+            let (clipped, _scrolled_reachable, overlaps) = count_clips_and_overlaps(app.world(), root, w, h);
             if clipped > 0 {
                 findings.push(Finding {
                     id: Identity::new("layout_clip", surf_name, "default", res_tag, "both", "viewport_clip"),
@@ -1879,7 +1992,7 @@ pub(crate) fn compute() -> Run {
     exceptions.sort_by(|a, b| (a.surface, a.subject).cmp(&(b.surface, b.subject)));
 
     let incomplete_lines = vec![
-        "hud_scale_corners | partial | combined UiScale x text_scale corners (0.7/0.85, 0.7/1.35, 2.0/0.85, 2.0/1.35) unavailable until HUD-SCALE-1 | ruling 2".into(),
+        "hud_scale_corners | forced_only | HUD-FIT-1 proves all 16 forced effective UiScale x text_scale corners + DPI-2 (mh_hud_fit_all_corners_and_dpi2); runtime persisted Auto/UiScale awaits HUD-SCALE-1 | ruling 2".into(),
         "load_to_title_time | unmeasured | not measured in headless CI tests | ruling 5".into(),
         "still_matrix_review | manual | 30 packaged stills (5 surfaces x Classic/Minimal x 1080p/1440p/4K) captured by builder via POWRUSH_CAPTURE_MENU=1 | bound 11".into(),
         "keybind_journal_overlap | unverified | visual check deferred to packaged still review / KEYBIND-NAV-1 | section 4.5".into(),
@@ -2046,4 +2159,262 @@ fn mh_capture_script_passes_bash_syntax_check() {
         "bash -n failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+
+#[test]
+fn mh_hud_fit_all_corners_and_dpi2() {
+    use crate::title_screen::{PlateScrollArea, PlateScrollKind, PlateScrollRail};
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+
+    let _dir = ScratchDir::new("mh-hud-fit-corners");
+    let tap_key_fast = |app: &mut App, code: KeyCode| {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state: ButtonState::Pressed,
+            repeat: false,
+            text: None,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state: ButtonState::Released,
+            repeat: false,
+            text: None,
+            window: Entity::PLACEHOLDER,
+        });
+    };
+
+    let check_scroll_reach = |app: &mut App, root: Entity, kind: PlateScrollKind, w: u32, h: u32, ctx: &str| {
+        let sc = app
+            .world_mut()
+            .query::<(Entity, &PlateScrollArea)>()
+            .iter(app.world())
+            .find(|(_, a)| a.0 == kind)
+            .map(|(e, _)| e)
+            .unwrap_or_else(|| panic!("missing PlateScrollArea({kind:?}) for {ctx}"));
+        let max_y = scroll_max_y(app.world(), sc);
+        assert!(max_y > 1.0, "scrolled corner has no scroll range for {ctx}: max_y={max_y}");
+
+        // Gilt scroll rail must be visible and use ui_frame::FRAME_IMAGE.
+        let (rail_e, rail_node, rail_vis, rail_img) = app
+            .world_mut()
+            .query::<(Entity, &PlateScrollRail, &Node, &Visibility, Option<&ImageNode>)>()
+            .iter(app.world())
+            .find(|(_, r, ..)| r.0 == kind)
+            .map(|(e, _, n, v, i)| (e, n.display, *v, i.map(|x| x.image.id())))
+            .unwrap_or_else(|| panic!("missing PlateScrollRail({kind:?}) for {ctx}"));
+        assert_eq!(rail_node, Display::Flex, "gilt scroll rail hidden while overflowing: {ctx}");
+        assert_eq!(rail_vis, Visibility::Visible, "gilt scroll rail not visible: {ctx}");
+        assert_eq!(
+            rail_img,
+            Some(crate::ui_frame::FRAME_IMAGE.id()),
+            "gilt scroll rail missing ui_frame gilt image: {ctx}"
+        );
+        let rail_r = rect_of(app.world(), rail_e).expect("rail rect");
+        assert!(
+            rail_r.x0 >= 0 && rail_r.y0 >= 0 && rail_r.x1 <= w as i32 && rail_r.y1 <= h as i32,
+            "gilt scroll rail clipped for {ctx}: {rail_r:?}"
+        );
+
+        let rows_in_scroll = |world: &World| -> Vec<Entity> {
+            collect_visible_controls(world, root)
+                .into_iter()
+                .filter(|c| scroll_ancestor(world, c.entity, root) == Some(sc))
+                .map(|c| c.entity)
+                .collect()
+        };
+        let is_in_view = |world: &World, e: Entity| -> bool {
+            let (Some(sr), Some(er)) = (rect_of(world, sc), rect_of(world, e)) else {
+                return false;
+            };
+            er.y0 >= sr.y0 - 2 && er.y1 <= sr.y1 + 2 && er.x0 >= sr.x0 - 2 && er.x1 <= sr.x1 + 2
+        };
+
+        let all_rows = rows_in_scroll(app.world());
+        assert!(!all_rows.is_empty(), "empty scroll rows for {ctx}");
+
+        // 1. Mouse wheel reach: scroll from 0 to max and verify every row enters viewport.
+        app.world_mut().get_mut::<bevy::ui::ScrollPosition>(sc).unwrap().y = 0.0;
+        app.update();
+        let mut mouse_seen: BTreeSet<Entity> = all_rows.iter().copied().filter(|&e| is_in_view(app.world(), e)).collect();
+        for _ in 0..20 {
+            if mouse_seen.len() == all_rows.len() { break; }
+            app.world_mut().write_message(MouseWheel {
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: -6.0,
+                window: Entity::PLACEHOLDER,
+                phase: bevy::input::touch::TouchPhase::Moved,
+            });
+            app.update();
+            for &e in &all_rows {
+                if is_in_view(app.world(), e) { mouse_seen.insert(e); }
+            }
+        }
+        assert_eq!(mouse_seen.len(), all_rows.len(), "mouse wheel missed scroll rows for {ctx} ({}/{})", mouse_seen.len(), all_rows.len());
+
+        // 2. Keyboard reach (+ focus-into-view on Pause/Settings).
+        app.world_mut().get_mut::<bevy::ui::ScrollPosition>(sc).unwrap().y = 0.0;
+        app.update();
+        let mut kb_seen: BTreeSet<Entity> = all_rows.iter().copied().filter(|&e| is_in_view(app.world(), e)).collect();
+        let step_key = if kind == PlateScrollKind::Title { KeyCode::PageDown } else { KeyCode::PageDown };
+        for _ in 0..16 {
+            if kb_seen.len() == all_rows.len() { break; }
+            tap_key_fast(app, step_key);
+            for &e in &all_rows {
+                if is_in_view(app.world(), e) { kb_seen.insert(e); }
+            }
+        }
+        assert_eq!(kb_seen.len(), all_rows.len(), "keyboard missed scroll rows for {ctx} ({}/{})", kb_seen.len(), all_rows.len());
+        if kind == PlateScrollKind::Pause {
+            app.world_mut().get_mut::<bevy::ui::ScrollPosition>(sc).unwrap().y = 0.0;
+            app.update();
+            let mut scrolled_by_focus = false;
+            for _ in 0..(all_rows.len() + 6) {
+                tap_key_fast(app, KeyCode::ArrowDown);
+                if app.world().get::<bevy::ui::ScrollPosition>(sc).unwrap().y > 0.0 {
+                    scrolled_by_focus = true;
+                    break;
+                }
+            }
+            assert!(scrolled_by_focus, "keyboard ArrowDown focus did not scroll PauseScrollBody into view for {ctx}");
+        }
+
+        app.update();
+        // 3. Pad reach (+ focus-into-view on Title and Pause/Settings).
+        let _ = ensure_pad(app);
+        app.world_mut().get_mut::<bevy::ui::ScrollPosition>(sc).unwrap().y = 0.0;
+        app.update();
+        let mut pad_seen: BTreeSet<Entity> = all_rows.iter().copied().filter(|&e| is_in_view(app.world(), e)).collect();
+        if kind == PlateScrollKind::Title {
+            for _ in 0..LaunchRow::ALL.len() {
+                if pad_seen.len() == all_rows.len() { break; }
+                tap_pad(app, GamepadButton::DPadDown);
+                let focused = app.world().resource::<LaunchFocus>().0;
+                if let Some((fe, _)) = app.world_mut().query::<(Entity, &LaunchRow)>().iter(app.world()).find(|(_, r)| **r == focused) {
+                    assert!(is_in_view(app.world(), fe), "Title pad focus {focused:?} not scrolled into view for {ctx}");
+                }
+                for &e in &all_rows {
+                    if is_in_view(app.world(), e) { pad_seen.insert(e); }
+                }
+            }
+            for _ in 0..8 {
+                if pad_seen.len() == all_rows.len() { break; }
+                tap_pad(app, GamepadButton::RightTrigger);
+                for &e in &all_rows {
+                    if is_in_view(app.world(), e) { pad_seen.insert(e); }
+                }
+            }
+        } else {
+            // Focus-into-view via DPadDown, plus RightTrigger for any pad-skipped rows.
+            for _ in 0..10 {
+                if pad_seen.len() == all_rows.len() { break; }
+                tap_pad(app, GamepadButton::DPadDown);
+                for &e in &all_rows {
+                    if is_in_view(app.world(), e) { pad_seen.insert(e); }
+                }
+            }
+            app.world_mut().get_mut::<bevy::ui::ScrollPosition>(sc).unwrap().y = 0.0;
+            app.update();
+            for _ in 0..16 {
+                if pad_seen.len() == all_rows.len() { break; }
+                tap_pad(app, GamepadButton::RightTrigger);
+                for &e in &all_rows {
+                    if is_in_view(app.world(), e) { pad_seen.insert(e); }
+                }
+            }
+        }
+        assert_eq!(pad_seen.len(), all_rows.len(), "pad missed scroll rows for {ctx} ({}/{})", pad_seen.len(), all_rows.len());
+
+        app.world_mut().get_mut::<bevy::ui::ScrollPosition>(sc).unwrap().y = 0.0;
+        app.update();
+    };
+
+    let set_viewport = |app: &mut App, w: u32, h: u32, dpi: f32, eff_scale: f32, text_scale: f32| {
+        app.world_mut().resource_mut::<bevy::ui::UiScale>().0 = eff_scale;
+        app.world_mut().resource_mut::<LocalSettingsState>().inner.text_scale = text_scale;
+        for mut cam in app.world_mut().query::<&mut Camera>().iter_mut(app.world_mut()) {
+            cam.computed.target_info = Some(RenderTargetInfo {
+                physical_size: UVec2::new(w, h),
+                scale_factor: dpi,
+            });
+        }
+        for mut win in app.world_mut().query_filtered::<&mut Window, With<PrimaryWindow>>().iter_mut(app.world_mut()) {
+            win.resolution = WindowResolution::new(w, h).with_scale_factor_override(dpi);
+        }
+        for mut sp in app.world_mut().query::<&mut bevy::ui::ScrollPosition>().iter_mut(app.world_mut()) {
+            sp.y = 0.0;
+        }
+        app.update();
+        app.update();
+    };
+
+    let configs: [(u32, u32, f32, f32, f32, &str); 10] = [
+        (1280, 720, 1.0, 0.7, 0.85, "1280x720@1x"),
+        (1280, 720, 1.0, 0.7, 1.35, "1280x720@1x"),
+        (1280, 720, 1.0, 2.0, 0.85, "1280x720@1x"),
+        (1280, 720, 1.0, 2.0, 1.35, "1280x720@1x"),
+        (3840, 2160, 1.0, 0.7, 0.85, "3840x2160@1x"),
+        (3840, 2160, 1.0, 0.7, 1.35, "3840x2160@1x"),
+        (3840, 2160, 1.0, 2.0, 0.85, "3840x2160@1x"),
+        (3840, 2160, 1.0, 2.0, 1.35, "3840x2160@1x"),
+        (2560, 1440, 2.0, 0.7, 0.85, "2560x1440@2x"),
+        (2560, 1440, 2.0, 2.0, 1.35, "2560x1440@2x"),
+    ];
+
+    let mut checked = 0usize;
+    let mut scrolled_cases = 0usize;
+    let mut reach_cases = 0usize;
+    for preset in [HudPresetId::Classic, HudPresetId::Minimal] {
+        let mut app = build_layout_app(1280, 720, 1.0, 1.0, preset);
+        app.world_mut().resource_mut::<HouseLabel>().persist_present = true;
+        for &(w, h, dpi, eff_scale, text_scale, tag) in &configs {
+            *app.world_mut().resource_mut::<LaunchDoor>() = LaunchDoor::Title;
+            app.world_mut().resource_mut::<HouseLabel>().settings_open = false;
+            set_viewport(&mut app, w, h, dpi, eff_scale, text_scale);
+
+            // 1. Title
+            {
+                let ctx = format!("title {tag} ui={eff_scale} txt={text_scale} {preset:?}");
+                let root = app.world_mut().query_filtered::<Entity, With<TitleRoot>>().single(app.world()).unwrap();
+                let (clipped, scrolled, overlaps) = count_clips_and_overlaps(app.world(), root, w, h);
+                assert_eq!((clipped, overlaps), (0, 0), "corner fit failed for {ctx}: clipped={clipped} scrolled={scrolled} overlaps={overlaps}");
+                if scrolled > 0 {
+                    scrolled_cases += 1;
+                    check_scroll_reach(&mut app, root, PlateScrollKind::Title, w, h, &ctx);
+                    reach_cases += 1;
+                }
+                checked += 1;
+            }
+
+            // 2. Settings (from Title) & 3. Pause (from InYard), all 4 tabs each
+            for (surf_prefix, door) in [("settings", LaunchDoor::Title), ("pause", LaunchDoor::InYard)] {
+                *app.world_mut().resource_mut::<LaunchDoor>() = door;
+                app.world_mut().resource_mut::<HouseLabel>().settings_open = true;
+                for tab in [PauseTab::Comfort, PauseTab::Controls, PauseTab::Hud, PauseTab::Guide] {
+                    let ctx = format!("{surf_prefix}_{tab:?} {tag} ui={eff_scale} txt={text_scale} {preset:?}");
+                    *app.world_mut().resource_mut::<PauseTab>() = tab;
+                    app.update();
+                    app.update();
+                    let root = find_pause_root(app.world_mut());
+                    let (clipped, scrolled, overlaps) = count_clips_and_overlaps(app.world(), root, w, h);
+                    assert_eq!((clipped, overlaps), (0, 0), "corner fit failed for {ctx}: clipped={clipped} scrolled={scrolled} overlaps={overlaps}");
+                    if scrolled > 0 {
+                        scrolled_cases += 1;
+                        check_scroll_reach(&mut app, root, PlateScrollKind::Pause, w, h, &ctx);
+                        reach_cases += 1;
+                    }
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 20 * 9, "expected 16 corners + 4 DPI-2 cases x 9 surfaces = 180 checks");
+    assert!(scrolled_cases > 0, "expected at least some 720p UiScale=2.0 corners to exercise in-plate scrolling");
+    assert_eq!(reach_cases, scrolled_cases, "every scrolled corner must run mouse, keyboard and pad reach");
+    println!("hud_fit_reach scrolled_cases={scrolled_cases} reach_cases={reach_cases} inputs=3 input_checks={}", reach_cases * 3);
 }

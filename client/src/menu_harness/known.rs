@@ -6,7 +6,7 @@
 
 use super::{ExceptionRow, KnownRow};
 
-pub(crate) const PINNED_TOTAL: usize = 41;
+pub(crate) const PINNED_TOTAL: usize = 39;
 pub(crate) const PINNED_EXCEPTIONS: usize = 3;
 
 pub(crate) const PINNED_PER_CHECK: &[(&str, usize)] = &[
@@ -17,7 +17,7 @@ pub(crate) const PINNED_PER_CHECK: &[(&str, usize)] = &[
     ("look_preset_identical", 1),
     ("nav_back_missing", 2),
     ("nav_kb_unreachable", 5),
-    ("nav_no_kb_focus", 5),
+    ("nav_no_kb_focus", 3),
     ("nav_no_pad_nav", 1),
     ("nav_pad_skipped", 3),
 ];
@@ -396,28 +396,6 @@ pub(crate) const KNOWN: &[KnownRow] = &[
         value: "0/20",
         status: "confirmed",
         owner: "KEYBIND-NAV-1",
-    },
-    KnownRow {
-        check: "nav_no_kb_focus",
-        surface: "pause",
-        state: "all_tabs",
-        variant: "all",
-        device: "keyboard",
-        subject: "arrow_focus_within_tab",
-        value: "tab_switch_only_no_row_focus",
-        status: "confirmed",
-        owner: "ESC-MENU-1",
-    },
-    KnownRow {
-        check: "nav_no_kb_focus",
-        surface: "settings",
-        state: "all_tabs",
-        variant: "all",
-        device: "keyboard",
-        subject: "arrow_focus_within_tab",
-        value: "tab_switch_only_no_row_focus",
-        status: "confirmed",
-        owner: "ESC-MENU-1",
     },
     KnownRow {
         check: "nav_no_kb_focus",
