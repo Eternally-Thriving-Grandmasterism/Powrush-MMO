@@ -448,9 +448,21 @@ pub const PAUSE_GUIDE_LINE: &str =
 pub struct GuideWantLine;
 
 /// HUD-NOW-1 — the Guide tab's want line follows the zone you stand in (Sanctuary, Heartwood, Depths), as the Now card's want words used to.
-pub fn refresh_guide_want_line(travel: Option<Res<HexTravelState>>, mut q: Query<&mut Text, With<GuideWantLine>>) {
+pub fn refresh_guide_want_line(
+    travel: Option<Res<HexTravelState>>,
+    lineage: Option<Res<crate::player_lineage::PlayerLineage>>,
+    guidance: Option<Res<crate::first_session_guidance::FirstSessionGuidance>>,
+    mut q: Query<&mut Text, With<GuideWantLine>>,
+) {
     let place = travel.map_or(shared::hex_travel::PlaceId::Sanctuary, |t| t.current);
-    let want = crate::first_session_guidance::first_minutes_people_want_line_for_place(place);
+    let people = crate::first_session_guidance::displayed_people_name(
+        lineage.as_deref(),
+        guidance.as_ref().and_then(|g| g.people_landing),
+    );
+    let want = crate::first_session_guidance::with_displayed_people(
+        crate::first_session_guidance::first_minutes_people_want_line_for_place(place),
+        people,
+    );
     for mut t in &mut q {
         if t.0 != want { t.0.clone_from(&want); }
     }
@@ -3321,6 +3333,7 @@ fn refresh_garden_boot_want(
     door: Res<LaunchDoor>,
     guidance: Option<Res<FirstSessionGuidance>>,
     settings: Res<LocalSettingsState>,
+    lineage: Option<Res<crate::player_lineage::PlayerLineage>>,
     mut q: Query<(&mut Text, &mut TextFont, &mut Visibility), With<TitleGardenWantText>>,
 ) {
     let hush = guidance
@@ -3329,7 +3342,9 @@ fn refresh_garden_boot_want(
         .unwrap_or(false);
     let landing = guidance.as_ref().and_then(|g| g.people_landing);
     let spoken = if *door == LaunchDoor::Title {
+        let people = crate::first_session_guidance::displayed_people_name(lineage.as_deref(), landing);
         f7_title_garden_want_plate(hush, landing)
+            .map(|line| crate::first_session_guidance::with_displayed_people(line, people))
     } else {
         None
     };
@@ -13678,5 +13693,134 @@ mod tests {
                 assert!(!low.contains(jargon), "developer wording {jargon:?} in {label:?}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod nsq1_people_prefix_tests {
+    use super::*;
+    use crate::first_session_guidance::{f7_first_minutes_aftermath_line, want_for_place, FirstSessionGuidance};
+    use crate::hour_sacred::{HousePeople, PeopleLanding};
+    use crate::player_lineage::{Lineage, PlayerLineage};
+
+    const CASES: [(HousePeople, Lineage, &str); 5] = [
+        (HousePeople::Human, Lineage::Human, "Human"),
+        (HousePeople::Cydruid, Lineage::Cydruid, "Cydruid"),
+        (HousePeople::Quellorian, Lineage::Quellorian, "Quellorian"),
+        (HousePeople::Draek, Lineage::Draek, "Draek"),
+        (HousePeople::Ambrosian, Lineage::Ambrosian, "Ambrosian"),
+    ];
+
+    fn app(lineage: Option<(Lineage, bool)>, landing: Option<PeopleLanding>, place: shared::hex_travel::PlaceId) -> App {
+        let mut app = App::new();
+        app.insert_resource(LaunchDoor::Title)
+            .insert_resource(LocalSettingsState { inner: shared::local_settings::LocalSettings::default(), dirty: false })
+            .insert_resource(crate::hex_travel::HexTravelState { current: place })
+            .add_systems(Update, (refresh_garden_boot_want, refresh_guide_want_line));
+        let mut g = FirstSessionGuidance::default();
+        g.people_landing = landing;
+        app.insert_resource(g);
+        if let Some((current, from_character)) = lineage {
+            app.insert_resource(PlayerLineage { current, from_character });
+        }
+        app.world_mut().spawn((Text::new(""), TextFont::default(), Visibility::Hidden, TitleGardenWantText));
+        app.world_mut().spawn((Text::new(""), GuideWantLine));
+        app.update();
+        app
+    }
+
+    fn title(app: &mut App) -> (String, Visibility) {
+        let w = app.world_mut();
+        let (t, v) = w.query_filtered::<(&Text, &Visibility), With<TitleGardenWantText>>().single(w).unwrap();
+        (t.0.clone(), *v)
+    }
+
+    fn guide(app: &mut App) -> String {
+        let w = app.world_mut();
+        w.query_filtered::<&Text, With<GuideWantLine>>().single(w).unwrap().0.clone()
+    }
+
+    fn expected(people: &str, landing: Option<PeopleLanding>, place: shared::hex_travel::PlaceId) -> (String, String) {
+        let old = f7_first_minutes_aftermath_line(landing);
+        (
+            format!("{people}{}", old.strip_prefix("Human").unwrap()),
+            format!("{people} · {}", want_for_place(place)),
+        )
+    }
+
+    fn check(app: &mut App, people: &str, landing: Option<PeopleLanding>, place: shared::hex_travel::PlaceId) {
+        let (want_title, want_guide) = expected(people, landing, place);
+        assert_eq!(title(app), (want_title, Visibility::Visible));
+        assert_eq!(guide(app), want_guide);
+    }
+
+    #[test]
+    fn nsq1_five_characters_show_their_people_on_title_and_guide() {
+        for (people, lineage, name) in CASES {
+            for landing in [None, Some(people.landing())] {
+                let place = people.landing().place_id();
+                let mut a = app(Some((lineage, true)), landing, place);
+                check(&mut a, name, landing, place);
+                if lineage == Lineage::Human {
+                    assert_eq!(title(&mut a).0.as_bytes(), f7_first_minutes_aftermath_line(landing).as_bytes());
+                    assert_eq!(
+                        guide(&mut a).as_bytes(),
+                        crate::first_session_guidance::first_minutes_people_want_line_for_place(place).as_bytes()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nsq1_character_crossing_another_door_keeps_its_people() {
+        for (_, lineage, name) in CASES {
+            for (door_people, _, _) in CASES {
+                let landing = Some(door_people.landing());
+                let place = door_people.landing().place_id();
+                let mut a = app(Some((lineage, true)), landing, place);
+                check(&mut a, name, landing, place);
+                a.world_mut().resource_mut::<crate::hex_travel::HexTravelState>().current = shared::hex_travel::PlaceId::Depths;
+                a.update();
+                check(&mut a, name, landing, shared::hex_travel::PlaceId::Depths);
+            }
+        }
+    }
+
+    #[test]
+    fn nsq1_legacy_door_then_human_default_on_title_and_guide() {
+        for (people, _, name) in CASES {
+            for lineage in [None, Some((Lineage::Human, false))] {
+                let landing = Some(people.landing());
+                let place = shared::hex_travel::PlaceId::Sanctuary;
+                let mut a = app(lineage, landing, place);
+                check(&mut a, name, landing, place);
+            }
+        }
+        for lineage in [None, Some((Lineage::Human, false))] {
+            for place in [
+                shared::hex_travel::PlaceId::Sanctuary,
+                shared::hex_travel::PlaceId::Heartwood,
+                shared::hex_travel::PlaceId::Depths,
+            ] {
+                let mut a = app(lineage, None, place);
+                check(&mut a, "Human", None, place);
+            }
+        }
+    }
+
+    #[test]
+    fn nsq1_title_keeps_hush_and_visibility() {
+        let mut a = app(Some((Lineage::Quellorian, true)), None, shared::hex_travel::PlaceId::Heartwood);
+        assert_eq!(title(&mut a).1, Visibility::Visible);
+        a.world_mut().resource_mut::<FirstSessionGuidance>().dismiss();
+        a.update();
+        assert_eq!(title(&mut a), (String::new(), Visibility::Hidden));
+        assert!(guide(&mut a).starts_with("Quellorian · "));
+
+        a.insert_resource(FirstSessionGuidance::default());
+        a.insert_resource(LaunchDoor::InYard);
+        a.update();
+        assert_eq!(title(&mut a), (String::new(), Visibility::Hidden));
     }
 }

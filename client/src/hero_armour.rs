@@ -1565,6 +1565,7 @@ mod tests {
             .init_asset::<StandardMaterial>()
             .insert_resource(PlayerLineage {
                 current: Lineage::Human,
+                from_character: false,
             })
             .add_plugins(HeroArmourPlugin);
         crate::test_env::single_thread(&mut app);
@@ -1683,6 +1684,7 @@ mod tests {
             .init_asset::<StandardMaterial>()
             .insert_resource(PlayerLineage {
                 current: Lineage::Human,
+                from_character: false,
             })
             .add_plugins(HeroArmourPlugin);
         crate::test_env::single_thread(&mut app);
