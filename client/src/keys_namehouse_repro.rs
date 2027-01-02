@@ -12,10 +12,9 @@ const KNOWN_LEAKS: &[(&str, &str)] = &[];
 const CENSUS_ROWS: &[&str] = &[
     "c01_crownstone_e", "c02_embassy_e", "c03_plaque_e", "c04_ledger_l", "c05_ledger_e", "c06_ledger_1",
     "c07_ledger_3", "c08_war_tab", "c09_companion_e", "c10_climate_e", "c11_mercy_t", "c12_factory_q", "c13_hour_tab",
-    "s01_lineage_c",
     "h01_harvest_take", "h02_harvest_hold_tend", "h03_depths_tend", "h04_lip_shelf_tend", "h05_wards_tend",
     "h06_hybrid_attune", "h07_redemption_tend", "h08_well_act",
-    "e04_ledger_l", "e06_ledger_1", "e07_ledger_3", "e08_war_tab", "e11_mercy_t", "e13_hour_tab", "es01_lineage_c",
+    "e04_ledger_l", "e06_ledger_1", "e07_ledger_3", "e08_war_tab", "e11_mercy_t", "e13_hour_tab",
     "p01_practice_p_toggle", "p02_practice_shift_p_dismiss", "p03_practice_e_credit", "ep01_practice_p",
 ];
 
@@ -39,7 +38,6 @@ const CENSUS_TESTS: &[(&str, &str)] = &[
     ("k1a_c10_climate_e", "census(\"c10_climate_e\","),
     ("k1a_c11_mercy_t", "census(\"c11_mercy_t\","),
     ("k1a_c12_factory_q", "census(\"c12_factory_q\","),
-    ("k1a_s01_lineage_c_shielded", "census(\"s01_lineage_c\","),
     ("k1b_p01_pad_south_does_not_witness_on_the_plate", "census(\"p01_crownstone_south\","),
     ("k1c_c01_crownstone_e", "census_ctx(\"c01_crownstone_e\","),
     ("k1c_c02_embassy_e", "census_ctx(\"c02_embassy_e\","),
@@ -53,7 +51,6 @@ const CENSUS_TESTS: &[(&str, &str)] = &[
     ("k1c_c10_climate_e", "census_ctx(\"c10_climate_e\","),
     ("k1c_c11_mercy_t", "census_ctx(\"c11_mercy_t\","),
     ("k1c_c12_factory_q", "census_ctx(\"c12_factory_q\","),
-    ("k1c_s01_lineage_c", "census_ctx(\"s01_lineage_c\","),
     ("k1c_c13_hour_tab", "census_ctx(\"c13_hour_tab\","),
     ("k1d_h01_harvest_take", "census_ctx(\"h01_harvest_take\","),
     ("k1d_h02_harvest_hold_tend", "census_ctx(\"h02_harvest_hold_tend\","),
@@ -69,7 +66,6 @@ const CENSUS_TESTS: &[(&str, &str)] = &[
     ("k1d_e08_war_tab", "census_edit(\"e08_war_tab\","),
     ("k1d_e11_mercy_t", "census_edit(\"e11_mercy_t\","),
     ("k1d_e13_hour_tab", "census_edit(\"e13_hour_tab\","),
-    ("k1d_es01_lineage_c", "census_edit(\"es01_lineage_c\","),
     ("k1e_p01_practice_p_toggle", "census_ctx(\"p01_practice_p_toggle\","),
     ("k1e_p02_practice_shift_p_dismiss", "census_ctx(\"p02_practice_shift_p_dismiss\","),
     ("k1e_p03_practice_e_credit", "census_ctx(\"p03_practice_e_credit\","),
@@ -520,15 +516,6 @@ fn factory(door: LaunchDoor) -> App {
     app
 }
 
-fn lineage(door: LaunchDoor) -> App {
-    let mut app = keys(door);
-    app.init_resource::<crate::world_answer::WorldAnswer>()
-        .init_resource::<crate::harvest_feel::SoftRbePool>()
-        .init_resource::<Assets<bevy::pbr::StandardMaterial>>()
-        .add_plugins(crate::player_lineage::PlayerLineagePlugin);
-    finish(&mut app);
-    app
-}
 
 /// Peace hour, allocation ready. Plugin load is disk-backed, so re-insert Peace after `add_plugins`.
 fn hour_tab(door: LaunchDoor) -> App {
@@ -605,9 +592,64 @@ fn k1a_c12_factory_q() {
     census("c12_factory_q", factory, |app| press(app, crate::soft_play_bindings::BUILD_WHEEL), |app| app.world().resource::<HourSacred>().session.charter_id.is_some());
 }
 #[test]
-fn k1a_s01_lineage_c_shielded() {
-    assert!(!listed("s01_lineage_c"));
-    census("s01_lineage_c", lineage, |app| press(app, KeyCode::KeyC), |app| app.world().resource::<crate::player_lineage::PlayerLineage>().current != crate::player_lineage::Lineage::Human);
+fn nsq1_c_does_nothing_with_the_lineage_plugin() {
+    use crate::human_inventory::HumanInventory;
+    use crate::player_lineage::{Lineage, PlayerLineage};
+
+    let all = [Lineage::Human, Lineage::Cydruid, Lineage::Quellorian, Lineage::Draek, Lineage::Ambrosian];
+    for start in all {
+        for from_character in [false, true] {
+            // Yard, the name plate, every capture context, HUD edit and a Peace rebind to C.
+            for case in 0..11 {
+                let mut app = keys(if case == 1 { LaunchDoor::NameHouse } else { LaunchDoor::InYard });
+                app.init_resource::<crate::world_answer::WorldAnswer>()
+                    .init_resource::<crate::harvest_feel::SoftRbePool>()
+                    .init_resource::<Assets<bevy::pbr::StandardMaterial>>()
+                    .add_plugins(crate::player_lineage::PlayerLineagePlugin)
+                    .init_resource::<HumanInventory>();
+                finish(&mut app);
+                {
+                    let mut lineage = app.world_mut().resource_mut::<PlayerLineage>();
+                    lineage.current = start;
+                    lineage.from_character = from_character;
+                }
+                {
+                    let mut inv = app.world_mut().resource_mut::<HumanInventory>();
+                    inv.pickup_line = "existing".into();
+                    inv.pickup_until = 3.0;
+                }
+                match case {
+                    0 | 1 => {}
+                    2..=8 => arm(&mut app, CTXS[case - 2]),
+                    9 => arm_edit(&mut app),
+                    _ => {
+                        let mut settings = shared::local_settings::LocalSettings::peace_defaults();
+                        settings.key_use = shared::local_settings::PeaceKey::C;
+                        app.insert_resource(crate::local_settings::LocalSettingsState { inner: settings, dirty: false });
+                    }
+                }
+                for _ in 0..2 {
+                    {
+                        let mut kb = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                        kb.release_all();
+                        kb.clear();
+                    }
+                    press(&mut app, KeyCode::KeyC);
+                    app.update();
+                    let lineage = app.world().resource::<PlayerLineage>();
+                    assert_eq!((lineage.current, lineage.from_character), (start, from_character), "{start:?} case {case}");
+                    let inv = app.world().resource::<HumanInventory>();
+                    assert_eq!((inv.pickup_line.as_str(), inv.pickup_until), ("existing", 3.0), "{start:?} case {case}");
+                }
+                if case == 10 {
+                    assert_eq!(
+                        app.world().resource::<crate::local_settings::LocalSettingsState>().inner.key_use,
+                        shared::local_settings::PeaceKey::C
+                    );
+                }
+            }
+        }
+    }
 }
 #[test]
 fn k1a_t01_known_leaks_rows_are_real() {
@@ -721,10 +763,6 @@ fn k1c_c11_mercy_t() {
 #[test]
 fn k1c_c12_factory_q() {
     census_ctx("c12_factory_q", factory, |app| press(app, crate::soft_play_bindings::BUILD_WHEEL), |app| app.world().resource::<HourSacred>().session.charter_id.is_some());
-}
-#[test]
-fn k1c_s01_lineage_c() {
-    census_ctx("s01_lineage_c", lineage, |app| press(app, KeyCode::KeyC), |app| app.world().resource::<crate::player_lineage::PlayerLineage>().current != crate::player_lineage::Lineage::Human);
 }
 #[test]
 fn k1c_c13_hour_tab() {
@@ -1094,10 +1132,6 @@ fn k1d_e11_mercy_t() {
 #[test]
 fn k1d_e13_hour_tab() {
     crate::loot_drops::tests::in_user_dir("k1d-e13", |_| census_edit("e13_hour_tab", hour_tab, |app| press(app, crate::soft_play_bindings::CHART), |app| app.world().resource::<HourSacred>().hex() != shared::space_law::HexFlag::Peace));
-}
-#[test]
-fn k1d_es01_lineage_c() {
-    census_edit("es01_lineage_c", lineage, |app| press(app, KeyCode::KeyC), |app| app.world().resource::<crate::player_lineage::PlayerLineage>().current != crate::player_lineage::Lineage::Human);
 }
 #[test]
 fn k1d_x02_edit_is_armed() {

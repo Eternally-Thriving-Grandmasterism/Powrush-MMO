@@ -91,12 +91,13 @@ fn wear_saved_peoples_lineage(lineage: Option<ResMut<crate::player_lineage::Play
     let Some(mut lineage) = lineage else { return };
     if let Some(saved) = shared::persona::PersonaCommit::load_or_none() {
         wear_peoples(Some(&mut lineage), saved.persona.mechanical_race);
+        lineage.from_character = true;
     }
 }
 
 /// CREATOR-PREVIEW-1 r2: when a character is committed from the creator, the in-world body
 /// takes the lineage of the committed Peoples, so the world shows what the preview showed.
-/// Runs once per commit; the C cycle stays in place afterwards.
+/// Runs once per commit.
 fn wear_committed_peoples_lineage(
     persona: Res<PersonaCreatorState>,
     mut lineage: Option<ResMut<crate::player_lineage::PlayerLineage>>,
@@ -107,6 +108,9 @@ fn wear_committed_peoples_lineage(
     *was_committed = committed_now;
     if just_committed {
         wear_peoples(lineage.as_deref_mut(), persona.draft.mechanical_race);
+        if let Some(lineage) = lineage.as_deref_mut() {
+            lineage.from_character = true;
+        }
     }
 }
 

@@ -194,8 +194,7 @@ pub fn want_after_people_landing(landing: Option<PeopleLanding>) -> &'static str
     }
 }
 
-/// Spoken People + Want after a People-door land. People prefix stays Human
-/// (ART_BIBLE cite). Want names the Place the body is in.
+/// Spoken People + Want after a People-door land. Default prefix Human; live displays name the character's people. Want names the Place the body is in.
 pub fn first_minutes_people_want_line_for_place(place: PlaceId) -> String {
     format!("{SANCTUARY_PEOPLE} · {}", want_for_place(place))
 }
@@ -251,7 +250,7 @@ pub fn aftermath_after_people_landing(landing: Option<PeopleLanding>) -> &'stati
 
 /// CARD S1 — spoken after land (or on Place Want): existing L6 Want plus
 /// landing aftermath. Skip House keeps the Garden boot People + Want.
-/// Not a trailer. People prefix stays Human (ART_BIBLE cite).
+/// Not a trailer. Default prefix Human; live displays name the character's people.
 pub fn first_minutes_aftermath_line(landing: Option<PeopleLanding>) -> String {
     match landing {
         None => first_minutes_people_want_line(),
@@ -335,7 +334,7 @@ pub fn f7_aftermath_variant_after_people_landing(
 
 /// CARD F7 — existing S1 aftermath plate plus exactly one extra local-evidence
 /// line per People. Skip House keeps [`first_minutes_aftermath_line`] (Garden Want).
-/// Not a trailer. People prefix stays Human (ART_BIBLE cite).
+/// Not a trailer. Default prefix Human; live displays name the character's people.
 pub fn f7_first_minutes_aftermath_line(landing: Option<PeopleLanding>) -> String {
     match landing {
         None => first_minutes_aftermath_line(None),
@@ -360,6 +359,43 @@ pub fn f7_garden_guidance_after_land(
     match landing {
         Some(land) => Some(f7_first_minutes_aftermath_line(Some(land))),
         None => garden_boot_want_line(on_garden_boot, false),
+    }
+}
+
+/// NOISE-SWEEP-QUICK-1 — the people shown on the title plate and Guide tab:
+/// committed or saved character, then legacy People door, then Human.
+/// Never inferred from PlaceId.
+pub fn displayed_people_name(
+    lineage: Option<&crate::player_lineage::PlayerLineage>,
+    landing: Option<PeopleLanding>,
+) -> &'static str {
+    use crate::player_lineage::Lineage;
+    if let Some(lineage) = lineage.filter(|l| l.from_character) {
+        return lineage.current.name();
+    }
+    if let Some(land) = landing {
+        if let Some(people) = HOUSE_PEOPLES.iter().find(|people| people.landing() == land) {
+            return match people {
+                HousePeople::Human => Lineage::Human,
+                HousePeople::Cydruid => Lineage::Cydruid,
+                HousePeople::Quellorian => Lineage::Quellorian,
+                HousePeople::Draek => Lineage::Draek,
+                HousePeople::Ambrosian => Lineage::Ambrosian,
+            }
+            .name();
+        }
+    }
+    Lineage::Human.name()
+}
+
+/// Replace only the leading people name; Human lines stay byte-identical.
+pub fn with_displayed_people(line: String, people: &str) -> String {
+    if people == SANCTUARY_PEOPLE {
+        return line;
+    }
+    match line.strip_prefix(SANCTUARY_PEOPLE) {
+        Some(rest) if rest.starts_with(" · ") => format!("{people}{rest}"),
+        _ => line,
     }
 }
 

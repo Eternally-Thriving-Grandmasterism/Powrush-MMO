@@ -162,7 +162,7 @@ Live bindings at `a7f21506`, copied from Clerk's PRE-PATH (6490612328). Live mea
 | Tab · Tab / Shift+Tab / ] / [ | CHART · settings tab next/prev | soft_play_bindings.rs:32; hour_sacred.rs:1005; war_week.rs:81 · title_screen.rs:3127-3133 |
 | T · Shift+T | MERCY_TRANSPORTERS (no Shift) · FORCE_CLOUD_FLUSH | soft_play_bindings.rs:24; mercy_transporters.rs:83 · soft_play_bindings.rs:39; steam_abundance_mirror.rs:241 |
 | J · U | JOURNEY_ECHO panel · PEER_INGEST | soft_play_bindings.rs:21; abundance_journey_echo.rs:315 · soft_play_bindings.rs:25; lattice_flow_share.rs:196 |
-| C · P / Shift+P | lineage · practice toggle / dismiss | player_lineage.rs:85 · living_practice_loop.rs:250-251 |
+| P / Shift+P | practice toggle / dismiss | living_practice_loop.rs:250-251 |
 | 1-4 | ability_slot 0-3 (always read) | input.rs:381-387 |
 | 1 / 2 (sash open) · 1 (with E) · 3 | coop vote aye / nay · ledger go · ledger confirm | coop_voice.rs:107-108 · ledger_bind.rs:213 · ledger_bind.rs:185 |
 | 1 / 2 / 3, Esc | care offer: tend hook / shell ward / dismiss | mercy_harvest_nodes.rs:571,586,559 |

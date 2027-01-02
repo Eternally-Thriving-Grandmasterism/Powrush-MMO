@@ -2,21 +2,26 @@
  * Player Lineage — v23.0.0
  *
  * Human, Cydruid, Quellorian, Draek, Ambrosian.
- * C cycles. Felt in tend / take / freshness / body tint.
+ * Chosen at character creation. Felt in tend / take / freshness / body tint.
  * Contact: info@Rathor.ai | Yoi ⚡
  */
 
 use bevy::prelude::*;
 
 use crate::harvest_feel::SoftRbePool;
+#[cfg(test)]
 use crate::hex_travel::PlacesPlate;
+#[cfg(test)]
 use crate::hud_edit_mode::HudEditMode;
 use crate::human_presence::HumanPresence;
 use crate::living_freshness::LivingFreshness;
+#[cfg(test)]
 use crate::local_settings::LocalSettingsState;
-use crate::title_screen::{HouseLabel, LaunchDoor, PersonaCreatorState};
+#[cfg(test)]
+use crate::title_screen::{HouseLabel, PersonaCreatorState};
 use crate::world_answer::{AnswerKind, WorldAnswer};
-use shared::local_settings::{LocalSettings, PeaceKey};
+#[cfg(test)]
+use shared::local_settings::PeaceKey;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lineage {
@@ -28,6 +33,7 @@ pub enum Lineage {
 }
 
 impl Lineage {
+    #[cfg(test)]
     pub fn next(self) -> Self {
         match self {
             Self::Human => Self::Cydruid,
@@ -65,12 +71,15 @@ impl Lineage {
 #[derive(Resource, Debug)]
 pub struct PlayerLineage {
     pub current: Lineage,
+    /// Runtime only, never saved: true once a saved or committed character set the lineage.
+    pub from_character: bool,
 }
 
 impl Default for PlayerLineage {
     fn default() -> Self {
         Self {
             current: Lineage::Human,
+            from_character: false,
         }
     }
 }
@@ -80,39 +89,8 @@ pub struct PlayerLineagePlugin;
 impl Plugin for PlayerLineagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerLineage>()
-            .add_systems(Update, (cycle_lineage, paint_body.after(crate::combat_core::predator_lunge), paint_traveler_outfit.after(crate::combat_core::predator_lunge), lineage_care));
+            .add_systems(Update, (paint_body.after(crate::combat_core::predator_lunge), paint_traveler_outfit.after(crate::combat_core::predator_lunge), lineage_care));
     }
-}
-
-fn peace_key_c_is_bound(s: &LocalSettings) -> bool {
-    [s.key_move_up,s.key_move_down,s.key_move_left,s.key_move_right,s.key_jump,s.key_sprint,s.key_use,s.key_satchel,s.key_hide,s.key_allocate].into_iter().any(|k| k==PeaceKey::C)
-}
-
-fn lineage_c_is_free(settings_open: bool, text_entry: bool, panel_open: bool, c_peace_bound: bool) -> bool {
-    !settings_open && !text_entry && !panel_open && !c_peace_bound
-}
-
-fn cycle_lineage(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mut lineage: ResMut<PlayerLineage>,
-    mut inv_line: Option<ResMut<crate::human_inventory::HumanInventory>>,
-    time: Res<Time>,
-    house: Option<Res<HouseLabel>>, door: Option<Res<LaunchDoor>>, persona: Option<Res<PersonaCreatorState>>,
-    places: Option<Res<PlacesPlate>>, hud_edit: Option<Res<HudEditMode>>, settings: Option<Res<LocalSettingsState>>,
-    licences: Option<Res<crate::licences_screen::LicencesScreen>>,
-) {
-    if !keyboard.just_pressed(KeyCode::KeyC) || !lineage_c_is_free(
-        house.as_deref().is_some_and(|h| h.settings_open),
-        door.as_deref().is_some_and(|d| *d == LaunchDoor::NameHouse) || persona.as_deref().is_some_and(|p| p.open),
-        places.as_deref().is_some_and(|p| p.open) || hud_edit.as_deref().is_some_and(|h| h.active),
-        settings.as_deref().is_some_and(|s| peace_key_c_is_bound(&s.inner)),
-    ) || crate::title_screen::keys_captured(door.as_deref(), house.as_deref(), licences.as_deref(), places.as_deref()) { return; }
-    lineage.current = lineage.current.next();
-    if let Some(mut inv) = inv_line {
-        inv.pickup_until = time.elapsed_secs_f64() + 2.2;
-        inv.pickup_line = format!("lineage · {}", lineage.current.name());
-    }
-    info!(target: "powrush::lineage", race = lineage.current.name(), "C cycled");
 }
 
 /// COMBAT-CORE-2a — the player body while Shell Plate is up. A look call; Sherif may veto at playtest.
@@ -256,38 +234,78 @@ fn lineage_care(
 }
 
 #[cfg(test)]
+fn nsq1_plugin_app(now: f64) -> App {
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<crate::world_answer::WorldAnswer>()
+        .init_resource::<SoftRbePool>()
+        .init_resource::<Assets<StandardMaterial>>();
+    let mut t = Time::<()>::default();
+    t.advance_by(std::time::Duration::from_secs_f64(now));
+    app.insert_resource(t);
+    app.add_plugins(PlayerLineagePlugin);
+    app
+}
+
+#[cfg(test)]
+fn nsq1_press_c(app: &mut App) {
+    let mut kb = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    kb.release_all();
+    kb.clear();
+    kb.press(KeyCode::KeyC);
+    app.update();
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use shared::local_settings::LocalSettings;
 
     #[test]
     fn default_c_free_cycles_all_five_and_wraps() {
-        assert!(lineage_c_is_free(false, false, false, false));
+        let mut app = nsq1_plugin_app(0.0);
+        for _ in 0..5 {
+            nsq1_press_c(&mut app);
+            assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human);
+        }
         let mut l = Lineage::Human;
         for _ in 0..5 {
             l = l.next();
         }
         assert_eq!(l, Lineage::Human);
-        assert!(!peace_key_c_is_bound(&LocalSettings::peace_defaults()));
     }
 
     #[test]
     fn ui_gates_block_c() {
-        assert!(!lineage_c_is_free(true, false, false, false));
-        assert!(!lineage_c_is_free(false, true, false, false));
-        assert!(!lineage_c_is_free(false, false, true, false));
+        let cases: [fn(&mut App); 3] = [
+            |a| { a.init_resource::<HouseLabel>(); a.world_mut().resource_mut::<HouseLabel>().settings_open = true; },
+            |a| { a.init_resource::<PersonaCreatorState>(); a.world_mut().resource_mut::<PersonaCreatorState>().open = true; },
+            |a| { a.init_resource::<PlacesPlate>(); a.world_mut().resource_mut::<PlacesPlate>().open = true; },
+        ];
+        for set in cases {
+            let mut app = nsq1_plugin_app(0.0);
+            set(&mut app);
+            nsq1_press_c(&mut app);
+            assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human);
+        }
     }
 
     #[test]
     fn peace_c_rebind_blocks_until_defaults() {
-        let mut s = LocalSettings::peace_defaults();
-        s.key_move_right = PeaceKey::C;
-        assert!(!lineage_c_is_free(false, false, false, peace_key_c_is_bound(&s)));
-        s = LocalSettings::peace_defaults();
-        s.key_use = PeaceKey::C;
-        assert!(!lineage_c_is_free(false, false, false, peace_key_c_is_bound(&s)));
-        s = LocalSettings::peace_defaults();
-        assert!(lineage_c_is_free(false, false, false, peace_key_c_is_bound(&s)));
+        for slot in 0..3 {
+            let mut s = LocalSettings::peace_defaults();
+            match slot {
+                0 => s.key_move_right = PeaceKey::C,
+                1 => s.key_use = PeaceKey::C,
+                _ => {}
+            }
+            let mut app = nsq1_plugin_app(0.0);
+            app.insert_resource(LocalSettingsState { inner: s.clone(), dirty: false });
+            nsq1_press_c(&mut app);
+            assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human);
+            let kept = &app.world().resource::<LocalSettingsState>().inner;
+            assert_eq!((kept.key_move_right, kept.key_use), (s.key_move_right, s.key_use));
+        }
     }
 
     #[test]
@@ -295,25 +313,18 @@ mod tests {
         assert!(PLATE_TINT == Color::srgb(0.86, 0.60, 0.22) && [Lineage::Human, Lineage::Cydruid, Lineage::Quellorian, Lineage::Draek, Lineage::Ambrosian].iter().all(|l| l.tint() != PLATE_TINT));
     }
 
-    /// CARD PLAYER-LINEAGE-EDGE-TESTS-1 — `Lineage` names/tints, `cycle_lineage` gates and pickup line,
+    /// CARD PLAYER-LINEAGE-EDGE-TESTS-1 — `Lineage` names/tints, C leaving the lineage and pickup line alone,
     /// `paint_body` lanes and `lineage_care` per-lineage answers, through a real `App`.
     /// Care amounts are pinned by which pool field moves and by order, not by value.
     mod pl1 {
         use super::super::*;
         use crate::combat_core::CombatState;
         use crate::human_inventory::HumanInventory;
-        use std::time::Duration;
 
         const ALL: [Lineage; 5] = [Lineage::Human, Lineage::Cydruid, Lineage::Quellorian, Lineage::Draek, Lineage::Ambrosian];
 
         fn key_app(now: f64) -> App {
-            let mut app = App::new();
-            app.init_resource::<ButtonInput<KeyCode>>().init_resource::<PlayerLineage>();
-            let mut t = Time::<()>::default();
-            t.advance_by(Duration::from_secs_f64(now));
-            app.insert_resource(t);
-            app.add_systems(Update, cycle_lineage);
-            app
+            nsq1_plugin_app(now)
         }
         fn tap(app: &mut App, key: KeyCode) {
             let mut kb = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -355,7 +366,7 @@ mod tests {
                 tap(&mut app, KeyCode::KeyC);
                 seen.push(current(&app));
             }
-            assert_eq!(seen, [Lineage::Cydruid, Lineage::Quellorian, Lineage::Draek, Lineage::Ambrosian, Lineage::Human, Lineage::Cydruid]);
+            assert_eq!(seen, [Lineage::Human; 6]);
         }
 
         #[test]
@@ -364,11 +375,11 @@ mod tests {
             tap(&mut app, KeyCode::KeyV);
             assert_eq!(current(&app), Lineage::Human, "another key does nothing");
             tap(&mut app, KeyCode::KeyC);
-            assert_eq!(current(&app), Lineage::Cydruid);
+            assert_eq!(current(&app), Lineage::Human);
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
             app.update();
             app.update();
-            assert_eq!(current(&app), Lineage::Cydruid, "C still held, not a new press: no second cycle");
+            assert_eq!(current(&app), Lineage::Human, "C still held, not a new press: no second cycle");
         }
 
         #[test]
@@ -377,21 +388,24 @@ mod tests {
             app.init_resource::<HumanInventory>();
             tap(&mut app, KeyCode::KeyC);
             let inv = app.world().resource::<HumanInventory>();
-            assert_eq!(inv.pickup_line, "lineage · Cydruid");
-            assert!(inv.pickup_until > 7.0, "the line shows for a while after now");
+            assert_eq!(inv.pickup_line, "");
+            assert_eq!(inv.pickup_until, 0.0, "C writes no pickup flash");
             tap(&mut app, KeyCode::KeyC);
-            assert_eq!(app.world().resource::<HumanInventory>().pickup_line, "lineage · Quellorian");
+            let inv = app.world().resource::<HumanInventory>();
+            assert_eq!(inv.pickup_line, "");
+            assert_eq!(inv.pickup_until, 0.0);
+            assert_eq!(current(&app), Lineage::Human);
         }
 
         #[test]
         fn pl1_cycle_without_an_inventory_still_cycles() {
-            assert!(cycles(key_app(0.0)));
+            assert!(!cycles(key_app(0.0)));
         }
 
         #[test]
         fn pl1_open_menus_leave_the_lineage_alone() {
             use crate::title_screen::{HouseLabel, LaunchDoor, PersonaCreatorState};
-            assert!(cycles({ let mut a = key_app(0.0); a.insert_resource(LaunchDoor::InYard); a.init_resource::<HouseLabel>(); a.init_resource::<PersonaCreatorState>(); a.init_resource::<PlacesPlate>(); a.init_resource::<HudEditMode>(); a.init_resource::<crate::licences_screen::LicencesScreen>(); a.init_resource::<LocalSettingsState>(); a }), "fixture: every resource present and shut cycles");
+            assert!(!cycles({ let mut a = key_app(0.0); a.insert_resource(LaunchDoor::InYard); a.init_resource::<HouseLabel>(); a.init_resource::<PersonaCreatorState>(); a.init_resource::<PlacesPlate>(); a.init_resource::<HudEditMode>(); a.init_resource::<crate::licences_screen::LicencesScreen>(); a.init_resource::<LocalSettingsState>(); a }), "fixture: every resource present and shut leaves C idle");
             let cases: [(&str, fn(&mut App)); 9] = [
                 ("pause plate", |a| { a.init_resource::<HouseLabel>(); a.world_mut().resource_mut::<HouseLabel>().settings_open = true; }),
                 ("name house door", |a| { a.insert_resource(LaunchDoor::NameHouse); }),
@@ -524,7 +538,7 @@ mod tests {
 
         fn care_app(l: Lineage, fresh: Option<f32>) -> App {
             let mut app = App::new();
-            app.insert_resource(PlayerLineage { current: l }).init_resource::<WorldAnswer>().init_resource::<SoftRbePool>();
+            app.insert_resource(PlayerLineage { current: l, from_character: false }).init_resource::<WorldAnswer>().init_resource::<SoftRbePool>();
             if let Some(age) = fresh { app.insert_resource(LivingFreshness { age, ..Default::default() }); }
             app.add_systems(Update, lineage_care);
             app.update();
@@ -635,7 +649,7 @@ mod tests {
             app.add_plugins(PlayerLineagePlugin);
             assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human);
             tap(&mut app, KeyCode::KeyC);
-            assert_eq!(current(&app), Lineage::Cydruid, "the plugin schedules cycle_lineage");
+            assert_eq!(current(&app), Lineage::Human, "the plugin leaves the lineage alone when C is pressed");
         }
     }
 
@@ -773,6 +787,227 @@ mod tests {
             app.world_mut().spawn((MeshMaterial3d(skin.clone()), ChildOf(root)));
             app.update();
             assert_eq!(base(&app, &skin), Color::srgb(0.73, 0.61, 0.48));
+        }
+    }
+}
+
+#[cfg(test)]
+mod nsq1_base_bb4557f4 {
+    // Every entry is byte-verbatim from bb4557f4, including its name and attributes.
+    // (name, BASE lines, bytes, BASE test, BASE value, head value)
+    const BASE_TESTS: &[(&str, &str, usize, &str, &str, &str)] = &[
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:263-272 default_c_free_cycles_all_five_and_wraps
+        (
+            "default_c_free_cycles_all_five_and_wraps",
+            "263-272",
+            343,
+            r####"    #[test]
+    fn default_c_free_cycles_all_five_and_wraps() {
+        assert!(lineage_c_is_free(false, false, false, false));
+        let mut l = Lineage::Human;
+        for _ in 0..5 {
+            l = l.next();
+        }
+        assert_eq!(l, Lineage::Human);
+        assert!(!peace_key_c_is_bound(&LocalSettings::peace_defaults()));
+    }
+"####,
+            r####"lineage_c_is_free(false, false, false, false) == true; C is free by default"####,
+            r####"5 presses of C -> Human after every press"####,
+        ),
+        // END BASE default_c_free_cycles_all_five_and_wraps
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:274-279 ui_gates_block_c
+        (
+            "ui_gates_block_c",
+            "274-279",
+            238,
+            r####"    #[test]
+    fn ui_gates_block_c() {
+        assert!(!lineage_c_is_free(true, false, false, false));
+        assert!(!lineage_c_is_free(false, true, false, false));
+        assert!(!lineage_c_is_free(false, false, true, false));
+    }
+"####,
+            r####"lineage_c_is_free with settings, text entry or panel open == [false, false, false]"####,
+            r####"C with pause, creator or Places open -> [Human, Human, Human]"####,
+        ),
+        // END BASE ui_gates_block_c
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:281-291 peace_c_rebind_blocks_until_defaults
+        (
+            "peace_c_rebind_blocks_until_defaults",
+            "281-291",
+            533,
+            r####"    #[test]
+    fn peace_c_rebind_blocks_until_defaults() {
+        let mut s = LocalSettings::peace_defaults();
+        s.key_move_right = PeaceKey::C;
+        assert!(!lineage_c_is_free(false, false, false, peace_key_c_is_bound(&s)));
+        s = LocalSettings::peace_defaults();
+        s.key_use = PeaceKey::C;
+        assert!(!lineage_c_is_free(false, false, false, peace_key_c_is_bound(&s)));
+        s = LocalSettings::peace_defaults();
+        assert!(lineage_c_is_free(false, false, false, peace_key_c_is_bound(&s)));
+    }
+"####,
+            r####"peace_key_c_is_bound: move right C -> true; use C -> true; defaults -> false"####,
+            r####"C with move right C, use C and defaults -> [Human, Human, Human]; bindings unchanged"####,
+        ),
+        // END BASE peace_c_rebind_blocks_until_defaults
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:350-359 pl1_c_cycles_in_order_and_wraps
+        (
+            "pl1_c_cycles_in_order_and_wraps",
+            "350-359",
+            423,
+            r####"        #[test]
+        fn pl1_c_cycles_in_order_and_wraps() {
+            let mut app = key_app(0.0);
+            let mut seen = Vec::new();
+            for _ in 0..6 {
+                tap(&mut app, KeyCode::KeyC);
+                seen.push(current(&app));
+            }
+            assert_eq!(seen, [Lineage::Cydruid, Lineage::Quellorian, Lineage::Draek, Lineage::Ambrosian, Lineage::Human, Lineage::Cydruid]);
+        }
+"####,
+            r####"6 presses: [Cydruid, Quellorian, Draek, Ambrosian, Human, Cydruid]"####,
+            r####"6 presses: [Human, Human, Human, Human, Human, Human]"####,
+        ),
+        // END BASE pl1_c_cycles_in_order_and_wraps
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:361-372 pl1_other_keys_and_a_held_c_do_not_cycle
+        (
+            "pl1_other_keys_and_a_held_c_do_not_cycle",
+            "361-372",
+            581,
+            r####"        #[test]
+        fn pl1_other_keys_and_a_held_c_do_not_cycle() {
+            let mut app = key_app(0.0);
+            tap(&mut app, KeyCode::KeyV);
+            assert_eq!(current(&app), Lineage::Human, "another key does nothing");
+            tap(&mut app, KeyCode::KeyC);
+            assert_eq!(current(&app), Lineage::Cydruid);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+            app.update();
+            app.update();
+            assert_eq!(current(&app), Lineage::Cydruid, "C still held, not a new press: no second cycle");
+        }
+"####,
+            r####"V -> Human; C -> Cydruid; held C -> Cydruid"####,
+            r####"V -> Human; C -> Human; held C -> Human"####,
+        ),
+        // END BASE pl1_other_keys_and_a_held_c_do_not_cycle
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:374-384 pl1_cycle_writes_the_pickup_line_with_a_future_deadline
+        (
+            "pl1_cycle_writes_the_pickup_line_with_a_future_deadline",
+            "374-384",
+            587,
+            r####"        #[test]
+        fn pl1_cycle_writes_the_pickup_line_with_a_future_deadline() {
+            let mut app = key_app(7.0);
+            app.init_resource::<HumanInventory>();
+            tap(&mut app, KeyCode::KeyC);
+            let inv = app.world().resource::<HumanInventory>();
+            assert_eq!(inv.pickup_line, "lineage · Cydruid");
+            assert!(inv.pickup_until > 7.0, "the line shows for a while after now");
+            tap(&mut app, KeyCode::KeyC);
+            assert_eq!(app.world().resource::<HumanInventory>().pickup_line, "lineage · Quellorian");
+        }
+"####,
+            r####"first C -> "lineage · Cydruid", pickup_until > 7.0; second C -> "lineage · Quellorian""####,
+            r####"first C -> "", pickup_until == 0.0; second C -> "", pickup_until == 0.0; Human"####,
+        ),
+        // END BASE pl1_cycle_writes_the_pickup_line_with_a_future_deadline
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:386-389 pl1_cycle_without_an_inventory_still_cycles
+        (
+            "pl1_cycle_without_an_inventory_still_cycles",
+            "386-389",
+            128,
+            r####"        #[test]
+        fn pl1_cycle_without_an_inventory_still_cycles() {
+            assert!(cycles(key_app(0.0)));
+        }
+"####,
+            r####"C without inventory -> Cydruid (cycles == true)"####,
+            r####"C without inventory -> Human (cycles == false)"####,
+        ),
+        // END BASE pl1_cycle_without_an_inventory_still_cycles
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:391-411 pl1_open_menus_leave_the_lineage_alone
+        (
+            "pl1_open_menus_leave_the_lineage_alone",
+            "391-411",
+            2025,
+            r####"        #[test]
+        fn pl1_open_menus_leave_the_lineage_alone() {
+            use crate::title_screen::{HouseLabel, LaunchDoor, PersonaCreatorState};
+            assert!(cycles({ let mut a = key_app(0.0); a.insert_resource(LaunchDoor::InYard); a.init_resource::<HouseLabel>(); a.init_resource::<PersonaCreatorState>(); a.init_resource::<PlacesPlate>(); a.init_resource::<HudEditMode>(); a.init_resource::<crate::licences_screen::LicencesScreen>(); a.init_resource::<LocalSettingsState>(); a }), "fixture: every resource present and shut cycles");
+            let cases: [(&str, fn(&mut App)); 9] = [
+                ("pause plate", |a| { a.init_resource::<HouseLabel>(); a.world_mut().resource_mut::<HouseLabel>().settings_open = true; }),
+                ("name house door", |a| { a.insert_resource(LaunchDoor::NameHouse); }),
+                ("title door", |a| { a.insert_resource(LaunchDoor::Title); }),
+                ("house dress door", |a| { a.insert_resource(LaunchDoor::HouseDress); }),
+                ("persona creator", |a| { a.insert_resource(LaunchDoor::InYard); a.init_resource::<PersonaCreatorState>(); a.world_mut().resource_mut::<PersonaCreatorState>().open = true; }),
+                ("places plate", |a| { a.init_resource::<PlacesPlate>(); a.world_mut().resource_mut::<PlacesPlate>().open = true; }),
+                ("hud edit", |a| { a.init_resource::<HudEditMode>(); a.world_mut().resource_mut::<HudEditMode>().active = true; }),
+                ("licences", |a| { a.init_resource::<crate::licences_screen::LicencesScreen>(); a.world_mut().resource_mut::<crate::licences_screen::LicencesScreen>().open = true; }),
+                ("peace key on C", |a| { a.init_resource::<LocalSettingsState>(); a.world_mut().resource_mut::<LocalSettingsState>().inner.key_allocate = PeaceKey::C; }),
+            ];
+            for (name, set) in cases {
+                let mut app = key_app(0.0);
+                set(&mut app);
+                assert!(!cycles(app), "{name} blocks C");
+            }
+        }
+"####,
+            r####"control with every resource present and shut -> Cydruid; 9 blocked contexts -> Human"####,
+            r####"control with every resource present and shut -> Human; 9 blocked contexts -> Human"####,
+        ),
+        // END BASE pl1_open_menus_leave_the_lineage_alone
+        // BEGIN BASE bb4557f4 client/src/player_lineage.rs:630-639 pl1_plugin_registers_the_lineage_and_its_systems
+        (
+            "pl1_plugin_registers_the_lineage_and_its_systems",
+            "630-639",
+            623,
+            r####"        #[test]
+        fn pl1_plugin_registers_the_lineage_and_its_systems() {
+            let mut app = App::new();
+            app.init_resource::<ButtonInput<KeyCode>>().init_resource::<WorldAnswer>().init_resource::<SoftRbePool>().init_resource::<Assets<StandardMaterial>>();
+            app.insert_resource(Time::<()>::default());
+            app.add_plugins(PlayerLineagePlugin);
+            assert_eq!(app.world().resource::<PlayerLineage>().current, Lineage::Human);
+            tap(&mut app, KeyCode::KeyC);
+            assert_eq!(current(&app), Lineage::Cydruid, "the plugin schedules cycle_lineage");
+        }
+"####,
+            r####"PlayerLineagePlugin: initial Human; C -> Cydruid"####,
+            r####"PlayerLineagePlugin: initial Human; C -> Human"####,
+        ),
+        // END BASE pl1_plugin_registers_the_lineage_and_its_systems
+    ];
+
+    // FNV-1a 64 over the verbatim BASE bytes.
+    fn fnv(s: &str) -> u64 {
+        s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
+    }
+
+    #[test]
+    fn nsq1_base_bb4557f4_pins() {
+        let source = include_str!("player_lineage.rs");
+        let expected: &[(&str, u64, &str, &str)] = &[
+            ("default_c_free_cycles_all_five_and_wraps", 0x60e75a57ea411ff7, r####"lineage_c_is_free(false, false, false, false) == true; C is free by default"####, r####"5 presses of C -> Human after every press"####),
+            ("ui_gates_block_c", 0xa6339c25cc6903d3, r####"lineage_c_is_free with settings, text entry or panel open == [false, false, false]"####, r####"C with pause, creator or Places open -> [Human, Human, Human]"####),
+            ("peace_c_rebind_blocks_until_defaults", 0xaa43456d67f3b4da, r####"peace_key_c_is_bound: move right C -> true; use C -> true; defaults -> false"####, r####"C with move right C, use C and defaults -> [Human, Human, Human]; bindings unchanged"####),
+            ("pl1_c_cycles_in_order_and_wraps", 0xd01c2c15feef02ce, r####"6 presses: [Cydruid, Quellorian, Draek, Ambrosian, Human, Cydruid]"####, r####"6 presses: [Human, Human, Human, Human, Human, Human]"####),
+            ("pl1_other_keys_and_a_held_c_do_not_cycle", 0xd9e4d14cede1fe4d, r####"V -> Human; C -> Cydruid; held C -> Cydruid"####, r####"V -> Human; C -> Human; held C -> Human"####),
+            ("pl1_cycle_writes_the_pickup_line_with_a_future_deadline", 0x14be9fa975aaf377, r####"first C -> "lineage · Cydruid", pickup_until > 7.0; second C -> "lineage · Quellorian""####, r####"first C -> "", pickup_until == 0.0; second C -> "", pickup_until == 0.0; Human"####),
+            ("pl1_cycle_without_an_inventory_still_cycles", 0xc8cc11f6ef18bc9f, r####"C without inventory -> Cydruid (cycles == true)"####, r####"C without inventory -> Human (cycles == false)"####),
+            ("pl1_open_menus_leave_the_lineage_alone", 0xcae2604ae1b60729, r####"control with every resource present and shut -> Cydruid; 9 blocked contexts -> Human"####, r####"control with every resource present and shut -> Human; 9 blocked contexts -> Human"####),
+            ("pl1_plugin_registers_the_lineage_and_its_systems", 0xe809da7238ed9bf6, r####"PlayerLineagePlugin: initial Human; C -> Cydruid"####, r####"PlayerLineagePlugin: initial Human; C -> Human"####),
+        ];
+        assert_eq!(BASE_TESTS.len(), expected.len());
+        for ((name, _, len, copy, old, new), pin) in BASE_TESTS.iter().zip(expected) {
+            assert_eq!(copy.len(), *len, "{name}");
+            assert_eq!((*name, fnv(copy), *old, *new), *pin, "{name}");
+            assert!(copy.contains(&format!("fn {name}(")), "{name}");
+            assert!(source.contains(&format!("fn {name}(")), "{name}");
         }
     }
 }
