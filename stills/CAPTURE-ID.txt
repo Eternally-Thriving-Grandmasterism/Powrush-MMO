@@ -1,0 +1,15 @@
+head=4766a8c82077f2ba0a1f0c74aa132545efed0767
+Captured with the corrected capture script before committing it on top of
+813bd5c51012c121a9959662982085954b1b6a21. The committed script is identical
+to the script used for all 30 captures. MANIFEST.tsv names the resulting
+commit; ../logs/MANIFEST-capture-time.tsv preserves the original manifest.
+capture_script_sha256=73cef4bf9614e80d634afaea55670d7e1a7d0a206ecb340ea7699adf8f71f36c
+Renderer: lavapipe llvmpipe (Mesa 25.0.7), software Vulkan.
+
+r2 reuse: all 30 stills were captured on r1
+4766a8c82077f2ba0a1f0c74aa132545efed0767 and were not recaptured.
+They are reused for r2 1b275803f80f817878891bdc2dbbbbe3a70b1df5 because
+scripts/capture-packaged-frames.sh is unchanged (same sha256 above) and
+r2 changes only client/src/menu_harness.rs and
+client/src/menu_harness/known.rs, both test-only. MANIFEST.tsv keeps the
+original capture sha in its sha column and names r2 in reused_for_head.
