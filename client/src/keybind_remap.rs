@@ -1528,6 +1528,7 @@ impl Plugin for KeybindRemapPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(test)] mod menu_harness;
     use bevy::input::keyboard::Key;
 
     fn tap(app: &mut App, key: KeyCode) {

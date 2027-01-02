@@ -2,8 +2,221 @@
 set -euo pipefail
 ROOT="${1:?usage: $0 <extracted-dist-dir> [out-dir]}"
 OUT="${2:-${ROOT}/media-capture-frames}"
-CLIENT="${ROOT}/powrush-client"
+CLIENT="${POWRUSH_MENU_BIN:-${ROOT}/powrush-client}"
 [[ -x "$CLIENT" ]] || { echo "FAIL: missing $CLIENT" >&2; exit 1; }
+
+if [[ "${POWRUSH_CAPTURE_MENU:-0}" == "1" ]]; then
+  # MENU-HARNESS-1 opt-in menu-matrix capture mode (builder-run; default CI path below is unchanged).
+  PRESETS="${POWRUSH_MENU_PRESETS:-classic minimal}"
+  SIZES="${POWRUSH_MENU_SIZES:-1920x1080 2560x1440 3840x2160}"
+  SURFACES="${POWRUSH_MENU_SURFACES:-title creator pause settings keybinds}"
+  D="${POWRUSH_DISPLAY:-:219}"
+  DL="${POWRUSH_CAPTURE_DEADLINE:-120}"
+  SHA="${POWRUSH_CAPTURE_SHA:-unknown}"
+  mkdir -p "$OUT"
+  if [[ -z "${VK_ICD_FILENAMES:-}" ]]; then
+    for icd in /usr/share/vulkan/icd.d/lvp_icd*.json; do [[ -f "$icd" ]] && export VK_ICD_FILENAMES="$icd" && break; done
+  fi
+  [[ -n "${VK_ICD_FILENAMES:-}" && -f "${VK_ICD_FILENAMES}" ]] || { echo "FAIL: lavapipe ICD missing (set VK_ICD_FILENAMES)" >&2; exit 1; }
+  USE_IM=0
+  if command -v import >/dev/null && command -v identify >/dev/null && command -v convert >/dev/null; then
+    USE_IM=1
+  elif command -v ffmpeg >/dev/null && command -v python3 >/dev/null; then
+    USE_IM=0
+  else
+    echo "FAIL: need imagemagick (import/identify/convert) or ffmpeg+python3" >&2; exit 1
+  fi
+  MH_XVFB_PID=""
+  MH_CLIENT_PID=""
+  MH_TMP_DIRS=()
+  mh_cleanup() {
+    if [[ -n "$MH_CLIENT_PID" ]]; then kill "$MH_CLIENT_PID" 2>/dev/null || true; wait "$MH_CLIENT_PID" 2>/dev/null || true; MH_CLIENT_PID=""; fi
+    if [[ -n "$MH_XVFB_PID" ]]; then kill "$MH_XVFB_PID" 2>/dev/null || true; wait "$MH_XVFB_PID" 2>/dev/null || true; MH_XVFB_PID=""; fi
+    for d in "${MH_TMP_DIRS[@]:-}"; do [[ -n "$d" && -d "$d" ]] && rm -rf "$d"; done
+  }
+  trap mh_cleanup EXIT INT TERM
+  mh_grab() {
+    local dst="$1" w="$2" h="$3"
+    if [[ "$USE_IM" -eq 1 ]]; then
+      DISPLAY="$D" import -window root "$dst"
+    else
+      ffmpeg -nostdin -loglevel error -y -f x11grab -video_size "${w}x${h}" -i "$D" -frames:v 1 "$dst"
+    fi
+  }
+  mh_inspect() {
+    # Prints: W H COLOURS UNIFORM_EDGES
+    local img="$1" w="$2" h="$3"
+    if [[ "$USE_IM" -eq 1 ]]; then
+      local dims k edges="" e c
+      dims="$(identify -format '%wx%h' "$img")"
+      k="$(convert "$img" -format %k info:)"
+      for e in "East:8x${h}" "South:${w}x8" "West:8x${h}" "North:${w}x8"; do
+        c="$(convert "$img" -gravity "${e%%:*}" -crop "${e#*:}+0+0" +repage -format %k info:)"
+        [[ "$c" -le 1 ]] && edges="${edges:+${edges},}${e%%:*}"
+      done
+      printf '%s %s %s\n' "$dims" "$k" "${edges:-none}"
+    else
+      python3 - "$img" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+colors = im.getcolors(maxcolors=257)
+k = 257 if colors is None else len(colors)
+edges = []
+for name, box in [("East", (max(0, w - 8), 0, w, h)), ("South", (0, max(0, h - 8), w, h)), ("West", (0, 0, min(8, w), h)), ("North", (0, 0, w, min(8, h)))]:
+    ec = im.crop(box).getcolors(maxcolors=2)
+    if ec is not None and len(ec) <= 1:
+        edges.append(name)
+print(f"{w}x{h} {k} {','.join(edges) if edges else 'none'}")
+PY
+    fi
+  }
+  mh_start_xvfb() {
+    local w="$1" h="$2"
+    if [[ -n "$MH_XVFB_PID" ]]; then kill "$MH_XVFB_PID" 2>/dev/null || true; wait "$MH_XVFB_PID" 2>/dev/null || true; MH_XVFB_PID=""; fi
+    Xvfb "$D" -screen 0 "${w}x${h}x24" -ac +extension GLX +render -noreset >/dev/null 2>&1 &
+    MH_XVFB_PID=$!
+    sleep 2
+    export DISPLAY="$D"
+  }
+  mh_stop_client() {
+    if [[ -n "$MH_CLIENT_PID" ]]; then kill "$MH_CLIENT_PID" 2>/dev/null || true; wait "$MH_CLIENT_PID" 2>/dev/null || true; MH_CLIENT_PID=""; fi
+  }
+  mh_tap() {
+    local key="$1" wait_s="${2:-$MH_NAV_WAIT}" wid
+    wid="$(DISPLAY="$D" xdotool search --name Powrush 2>/dev/null | head -1 || true)"
+    [[ -z "$wid" ]] || DISPLAY="$D" xdotool windowfocus --sync "$wid"
+    DISPLAY="$D" xdotool keydown "$key"; sleep 0.5; DISPLAY="$D" xdotool keyup "$key"; sleep "$wait_s"
+  }
+  mh_seed_dir() {
+    local preset="$1" mode="$2" dir
+    dir="$(mktemp -d)"
+    # The caller registers this directory: command substitution runs in a subshell.
+    if [[ "$mode" == "returning" ]]; then
+      printf '{"schema":"powrush_settings_v1","age_confirmed":true,"hud_preset":"%s","graphics_preset":"medium","show_gameplay_tips":false,"comfort_graphics_banner_dismissed":true}\n' "$preset" >"$dir/powrush_settings.json"
+      printf '%s\n' '{"schema":"powrush_persona_v1","persona":{"mechanical_race":"Human","body_kit":{"height_band_min":0.85,"height_band_max":1.15,"reach":1.0},"presentation":{"given_name":"Mate","pronouns":"","people":"Unset","class":"Legionnaire","gear_cut":"FollowBuild","phenotype":{"skin_melanin":0.5,"undertone":0.5,"hair_curl":0.5,"hair_density":0.5,"hair_color":0.5,"eye_fold":0.5,"iris_color":0.5,"nose_scale":0.5,"lip_scale":0.5,"jaw_scale":0.5,"height_within_band":0.5,"build_within_band":0.5,"age_presentation":0.5,"scars":false,"vitiligo":false,"freckles":false,"assistive_cane":false,"residual_limb":false},"story":{"player_text":"","ai_assist_used":false,"model_id":null,"player_accepted":false,"shared_in_world":"Private"},"dress_intent":null}}}' >"$dir/powrush_persona.json"
+      printf '%s\n' '{"v":1,"seen":["Human"]}' >"$dir/powrush_racial_intro.json"
+    else
+      printf '{"schema":"powrush_settings_v1","age_confirmed":true,"hud_preset":"%s","graphics_preset":"medium","comfort_graphics_banner_dismissed":true}\n' "$preset" >"$dir/powrush_settings.json"
+    fi
+    printf '%s\n' "$dir"
+  }
+  mh_wait_rendered() {
+    local w="$1" h="$2" end_s=$((SECONDS + DL)) k=""
+    while (( SECONDS < end_s )); do
+      kill -0 "$MH_CLIENT_PID" 2>/dev/null || return 1
+      mh_grab "${OUT}/.probe.png" "$w" "$h"
+      read -r _dims k _edges < <(mh_inspect "${OUT}/.probe.png" "$w" "$h")
+      [[ -n "$k" && "$k" -gt 256 ]] && return 0
+      sleep 2
+    done
+    return 1
+  }
+  mh_launch() {
+    local udir="$1" w="$2" h="$3" log="$4" q2="$5"
+    local xdg; xdg="$(mktemp -d)"; chmod 700 "$xdg"; MH_TMP_DIRS+=("$xdg")
+    export POWRUSH_NET=off POWRUSH_AUDIO=off POWRUSH_USER_DIR="$udir" WGPU_BACKEND=vulkan XDG_RUNTIME_DIR="$xdg"
+    if [[ "$q2" == "1" ]]; then export POWRUSH_Q2_FRAME="${OUT}/.q2skip.png"; else unset POWRUSH_Q2_FRAME || true; fi
+    (cd "$ROOT" && exec "$CLIENT") >"$log" 2>&1 &
+    MH_CLIENT_PID=$!
+    local start_s="$SECONDS" end_s=$((SECONDS + DL)) wid=""
+    while (( SECONDS < end_s )); do
+      kill -0 "$MH_CLIENT_PID" 2>/dev/null || return 1
+      wid="$(DISPLAY="$D" xdotool search --name Powrush 2>/dev/null | head -1 || true)"
+      [[ -n "$wid" ]] && break
+      sleep 1
+    done
+    [[ -n "$wid" ]] || return 1
+    DISPLAY="$D" xdotool windowmove "$wid" 0 0 windowsize --sync "$wid" "$w" "$h" windowfocus --sync "$wid" || return 1
+    DISPLAY="$D" xdotool mousemove 5 5
+    # The first non-uniform frame can contain only the pointer. Allow startup to finish.
+    local remaining=$((MH_START_WAIT - (SECONDS - start_s)))
+    (( remaining <= 0 )) || sleep "$remaining"
+    mh_wait_rendered "$w" "$h" || return 1
+    sleep 3
+    kill -0 "$MH_CLIENT_PID" 2>/dev/null
+  }
+  MANIFEST="${OUT}/MANIFEST.tsv"
+  printf 'sha\tpreset\tresolution\tsurface\tfile\tstatus\tcolours\tmanual_review\tnote\n' >"$MANIFEST"
+  FAILS=0
+  mh_record() {
+    local preset="$1" w="$2" h="$3" surface="$4" dst="$5" note="${6:-ok}"
+    mh_wait_rendered "$w" "$h" || true
+    mh_grab "$dst" "$w" "$h"
+    read -r dims k edges < <(mh_inspect "$dst" "$w" "$h")
+    local status="pass" review="none" saved
+    saved="$(sed -n 's/.*"hud_preset"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$POWRUSH_USER_DIR/powrush_settings.json" | head -1)"
+    note="${note};saved_preset=${saved:-missing}"
+    if [[ "$dims" != "${w}x${h}" ]]; then
+      status="fail_size"; FAILS=$((FAILS + 1))
+    elif [[ "$k" -le 256 ]]; then
+      status="fail_blank"; FAILS=$((FAILS + 1))
+    elif [[ "$saved" != "$preset" ]]; then
+      status="fail_preset"; FAILS=$((FAILS + 1))
+    elif [[ "$edges" != "none" ]]; then
+      review="uniform_outer_edge:${edges}"
+    fi
+    printf '%s\t%s\t%sx%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SHA" "$preset" "$w" "$h" "$surface" "$(basename "$dst")" "$status" "$k" "$review" "$note" >>"$MANIFEST"
+  }
+  for sz in $SIZES; do
+    W="${sz%x*}"; H="${sz#*x}"
+    MH_START_WAIT=30; MH_NAV_WAIT=4; MH_YARD_WAIT=12
+    if (( W * H > 1920 * 1080 )); then
+      MH_START_WAIT=40; MH_NAV_WAIT=5; MH_YARD_WAIT=16
+    fi
+    if (( W * H >= 3840 * 2160 )); then
+      MH_START_WAIT=60; MH_NAV_WAIT=8; MH_YARD_WAIT=25
+    fi
+    mh_start_xvfb "$W" "$H"
+    for preset in $PRESETS; do
+      if [[ " $SURFACES " == *" creator "* ]]; then
+        udir="$(mh_seed_dir "$preset" fresh)"; MH_TMP_DIRS+=("$udir")
+        if mh_launch "$udir" "$W" "$H" "${OUT}/.client-${preset}-${sz}-creator.log" 0; then
+          mh_record "$preset" "$W" "$H" creator "${OUT}/menu-${preset}-${sz}-creator.png" "first_run_creator"
+        else
+          printf '%s\t%s\t%s\tcreator\tmenu-%s-%s-creator.png\tfail_launch\t0\tlaunch_failed\tsession_failed\n' "$SHA" "$preset" "$sz" "$preset" "$sz" >>"$MANIFEST"
+          FAILS=$((FAILS + 1))
+        fi
+        mh_stop_client
+      fi
+      udir="$(mh_seed_dir "$preset" returning)"; MH_TMP_DIRS+=("$udir")
+      if mh_launch "$udir" "$W" "$H" "${OUT}/.client-${preset}-${sz}-main.log" 1; then
+        if [[ " $SURFACES " == *" title "* ]]; then
+          mh_record "$preset" "$W" "$H" title "${OUT}/menu-${preset}-${sz}-title.png" "title_before_return"
+        fi
+        if [[ " $SURFACES " == *" settings "* ]]; then
+          mh_tap 3
+          mh_record "$preset" "$W" "$H" settings "${OUT}/menu-${preset}-${sz}-settings.png" "title_digit3_settings"
+          mh_tap Escape
+        fi
+        if [[ " $SURFACES " == *" pause "* || " $SURFACES " == *" keybinds "* ]]; then
+          mh_tap Return "$MH_YARD_WAIT"
+          if [[ " $SURFACES " == *" pause "* ]]; then
+            mh_tap Escape
+            mh_record "$preset" "$W" "$H" pause "${OUT}/menu-${preset}-${sz}-pause.png" "yard_esc_pause"
+            mh_tap Escape
+          fi
+          if [[ " $SURFACES " == *" keybinds "* ]]; then
+            mh_tap o
+            mh_record "$preset" "$W" "$H" keybinds "${OUT}/menu-${preset}-${sz}-keybinds.png" "yard_o_keybinds"
+          fi
+        fi
+      else
+        for s in title settings pause keybinds; do
+          [[ " $SURFACES " == *" $s "* ]] || continue
+          printf '%s\t%s\t%s\t%s\tmenu-%s-%s-%s.png\tfail_launch\t0\tlaunch_failed\tsession_failed\n' "$SHA" "$preset" "$sz" "$s" "$preset" "$sz" "$s" >>"$MANIFEST"
+          FAILS=$((FAILS + 1))
+        done
+      fi
+      mh_stop_client
+    done
+  done
+  rm -f "${OUT}/.probe.png" "${OUT}/.q2skip.png"
+  [[ "$FAILS" -eq 0 ]] || { echo "FAIL: ${FAILS} menu-matrix captures failed (see $MANIFEST)" >&2; exit 1; }
+  echo "PASS: menu-matrix captures written to $OUT (manifest: $MANIFEST)"
+  exit 0
+fi
 command -v import >/dev/null && command -v identify >/dev/null && command -v convert >/dev/null \
   || { echo "FAIL: need imagemagick import/identify/convert" >&2; exit 1; }
 grab() { import -window root "$1"; }; mkdir -p "$OUT"
